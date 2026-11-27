@@ -123,6 +123,7 @@ import star.label_widget;
 import star.ordered_set;
 import star.main_application;
 import star.player_storage;
+import star.player_types;
 import star.char_selection;
 import star.gui_types;
 import star.player_companions;
@@ -2066,12 +2067,12 @@ void exercise_stale_character_selection(GameTest& fixture, Application const& ap
   ASSERT_TRUE(removed && remaining);
   for (auto const& player : {*removed, *remaining}) {
     ASSERT_TRUE(player->finalize_creation());
-    ASSERT_TRUE((*storage)->savePlayer(player));
+    ASSERT_TRUE((*storage)->save_player(*player));
   }
   auto removedId = (*removed)->uuid();
   auto remainingId = (*remaining)->uuid();
   ASSERT_TRUE(removedId && remainingId);
-  ASSERT_TRUE((*storage)->moveToFront(*removedId));
+  ASSERT_TRUE((*storage)->move_to_front(*removedId));
 
   std::shared_ptr<Player> selected;
   auto pane = CharSelectionPane::create(**context, *storage,
@@ -2082,7 +2083,7 @@ void exercise_stale_character_selection(GameTest& fixture, Application const& ap
   ASSERT_TRUE((*pane)->show());
   auto first = (*pane)->requireChild<ButtonWidget>("charSelector1");
   ASSERT_TRUE(first);
-  ASSERT_TRUE((*storage)->deletePlayer(*removedId));
+  ASSERT_TRUE((*storage)->delete_player(*removedId));
   ASSERT_TRUE((*first)->setPressed(true));
   auto staleClick = (*first)->setPressed(false);
   ASSERT_TRUE(staleClick) << staleClick.error().what();
@@ -2095,6 +2096,172 @@ void exercise_stale_character_selection(GameTest& fixture, Application const& ap
 
 const GameTestRegistration staleCharacterSelection("CharSelectionPane", "StaleClickRefreshesWithoutSelectingAnotherSave",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_stale_character_selection); });
+
+void exercise_character_preview_revisions(GameTest& fixture, Application const& application) {
+  auto succeeded = [&]<typename Result>(Result const& result, std::string_view operation,
+      std::source_location at = std::source_location::current())
+      requires requires { bool(result); { result.error().what() } -> std::convertible_to<std::string_view>; } {
+    return fixture.check(bool(result), result ? operation : Star::format("{}: {}", operation, result.error().what()), at);
+  };
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!succeeded(directory, "create isolated preview directory"))
+    return;
+  auto cleanup = make_scope_exit([&] { succeeded(File::remove_all(*directory), "remove isolated preview directory"); });
+  auto overlay = File::relative_to(*directory, "assets");
+  // Only hardcore presentation is broken; the Player itself is still loadable.
+  if (!succeeded(File::create_directory(overlay), "create preview asset overlay")
+      || !succeeded(File::write_file(String(R"([{"op":"replace","path":"/modeTypeTextAndColor/3","value":null}])"),
+          File::relative_to(overlay, "interface.config.patch")), "break one plate presentation mode"))
+    return;
+  auto owned_root = createPrivateOverlayRoot(fixture.rootSettings(), *directory, overlay, "preview.config");
+  if (!succeeded(owned_root, "create isolated preview root"))
+    return;
+  auto& root = **owned_root;
+  auto configuration = root.configuration();
+  if (!succeeded(configuration, "load preview configuration")
+      || !succeeded((*configuration)->set("bindings", JsonObject{}), "initialize preview input bindings"))
+    return;
+  auto input = Input::create(root);
+  auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2), application.appController());
+  if (!succeeded(input, "create preview input") || !succeeded(context, "create preview GUI context"))
+    return;
+  (*context)->bindInput(**input);
+  if (!succeeded((*context)->renderInit(application.renderer()), "initialize preview renderer"))
+    return;
+  auto storage = PlayerStorage::create(root, File::relative_to(*directory, "player"));
+  auto factory = root.player_factory();
+  if (!succeeded(storage, "open player storage") || !succeeded(factory, "load player factory"))
+    return;
+
+  constexpr std::size_t player_count = 5;
+  std::array<String, player_count> const names{"Broken", "Alpha Pilot", "Bravo Pilot", "Charlie Pilot", "Delta Pilot"};
+  std::array<std::shared_ptr<Player>, player_count> players;
+  std::array ids{Uuid::nil(), Uuid::nil(), Uuid::nil(), Uuid::nil(), Uuid::nil()};
+  static_assert(ids.size() == player_count);
+  auto const& broken_name = names[0];
+  auto const& alpha = names[1];
+  auto const& bravo = names[2];
+  for (std::size_t i = 0; i < players.size(); ++i) {
+    auto player = (*factory)->create();
+    if (!succeeded(player, "construct a saved character")
+        || !succeeded((*player)->set_name(names[i]), "name the saved character")
+        || !succeeded((*player)->set_mode_type(i == 0 ? PlayerMode::Hardcore : PlayerMode::Casual), "choose presentation mode")
+        || !succeeded((*player)->finalize_creation(), "finalize the saved character")
+        || !succeeded((*storage)->save_player(**player), "publish a saved character"))
+      return;
+    auto uuid = (*player)->uuid();
+    if (!succeeded(uuid, "read saved character UUID"))
+      return;
+    ids[i] = *uuid;
+    players[i] = std::move(*player);
+  }
+  for (auto const& uuid : ids | std::views::reverse) {
+    if (!succeeded((*storage)->move_to_front(uuid), "set deterministic character ordering"))
+      return;
+  }
+
+  std::size_t created = 0;
+  List<Uuid> deleted;
+  std::shared_ptr<Player> selected;
+  auto pane = CharSelectionPane::create(**context, *storage,
+      [&]() -> std::expected<void, StarException> { ++created; return {}; },
+      [&](std::shared_ptr<Player> const& player) -> std::expected<void, StarException> { selected = player; return {}; },
+      [&](Uuid uuid) -> std::expected<void, StarException> { deleted.push_back(uuid); return {}; });
+  if (!succeeded(pane, "create real selection pane") || !succeeded((*pane)->displayed(), "display character selection"))
+    return;
+  auto first = (*pane)->requireChild<ButtonWidget>("charSelector1");
+  auto second = (*pane)->requireChild<ButtonWidget>("charSelector2");
+  auto fourth = (*pane)->requireChild<ButtonWidget>("charSelector4");
+  auto down = (*pane)->requireChild<ButtonWidget>("playerDownButton");
+  auto create = (*pane)->requireChild<ButtonWidget>("createCharButton");
+  auto search = (*pane)->requireChild<TextBoxWidget>("searchCharacter");
+  if (!succeeded(first, "find first plate") || !succeeded(second, "find second plate")
+      || !succeeded(fourth, "find last plate") || !succeeded(down, "find scroll control")
+      || !succeeded(create, "find create control") || !succeeded(search, "find pane search"))
+    return;
+  auto name = (*first)->requireChild<LabelWidget>("player");
+  auto second_name = (*second)->requireChild<LabelWidget>("player");
+  auto trash = (*first)->requireChild<ButtonWidget>("trashButton");
+  auto click = [&](ButtonWidget& button) {
+    return succeeded(button.setPressed(true), "press a pane control")
+        && succeeded(button.setPressed(false), "release a pane control");
+  };
+  auto filter = [&](String const& text) {
+    auto result = (*search)->setText(text);
+    return succeeded(result, "edit the real search textbox") && fixture.check(*result, "the textbox accepted the filter");
+  };
+  if (!succeeded(name, "find first character label") || !succeeded(second_name, "find second character label")
+      || !succeeded(trash, "find writable row delete control")
+      || !fixture.check((*name)->text() == alpha && (*second_name)->text() == bravo && (*down)->visibility(),
+          "broken presentation does not leave a hole in the visible names")
+      || !fixture.check(bool((*storage)->player_snapshot(ids[0])), "failed presentation does not evict the saved character")
+      || !filter("pilot"))
+    return;
+
+  String const unchanged = "unchanged binding";
+  if (!succeeded((*name)->setText(unchanged), "mark the current row binding")
+      || !succeeded((*pane)->update_character_plates(), "refresh unchanged snapshots")
+      || !fixture.check((*name)->text() == unchanged, "unchanged snapshot is not rebound")
+      || !click(**first) || !fixture.check(bool(selected), "select the previewed character"))
+    return;
+  auto previously_selected = std::exchange(selected, {});
+  if (!succeeded(previously_selected->set_name("Not published"), "mutate the independently selected player")
+      || !click(**first) || !fixture.check(selected && selected != previously_selected, "each selection constructs a fresh player"))
+    return;
+  auto selected_name = selected->name();
+  if (!succeeded(selected_name, "read freshly selected name")
+      || !fixture.check(*selected_name == alpha && (*name)->text() == unchanged, "selection cannot mutate the visible preview"))
+    return;
+  selected.reset();
+
+  if (!succeeded((*first)->setPressed(true), "press a row before scrolling")
+      || !click(**down) || !succeeded((*first)->setPressed(false), "release the displaced row")
+      || !fixture.check(!selected && (*name)->text() == bravo, "scroll moves a preview without delivering a stale press")
+      || !click(**trash) || !fixture.check(deleted.empty(), "detached trash control cannot delete the new row"))
+    return;
+  auto bravo_trash = (*first)->requireChild<ButtonWidget>("trashButton");
+  if (!succeeded(bravo_trash, "find the rebound row's delete control") || !click(**bravo_trash)
+      || !fixture.check(deleted == List<Uuid>{ids[2]}, "new delete control targets the currently visible UUID")
+      || !filter("   BrAvO   "))
+    return;
+
+  String const updated_bravo = "Bravo Updated";
+  if (!succeeded(players[2]->set_name(updated_bravo), "change persisted preview name")
+      || !succeeded((*storage)->save_player(*players[2]), "publish a different revision under the same UUID")
+      || !click(**bravo_trash)
+      || !fixture.check(deleted.size() == 1, "a trash control cannot delete the unseen revision")
+      || !click(**first)
+      || !fixture.check(!selected && (*name)->text() == updated_bravo, "a stale click refreshes but does not select the unseen revision"))
+    return;
+  auto updated_trash = (*first)->requireChild<ButtonWidget>("trashButton");
+  if (!succeeded(updated_trash, "find the replaced row's delete control")
+      || !succeeded((*pane)->set_read_only(true), "switch the live pane to read-only")
+      || !fixture.check((*name)->text() == updated_bravo && !(*second)->visibility() && !(*fourth)->visibility() && !(*create)->visibility(),
+          "read-only filter hides the spare rows and create control")
+      || !click(**updated_trash) || !click(**second)
+      || !fixture.check(deleted.size() == 1 && created == 0, "hidden controls cannot delete or create"))
+    return;
+
+  if (!succeeded(players[0]->set_mode_type(PlayerMode::Casual), "repair the failed snapshot's presentation mode")
+      || !succeeded((*storage)->save_player(*players[0]), "publish a replacement for the failed snapshot")
+      || !filter("broken")
+      || !fixture.check((*name)->text() == broken_name && (*first)->visibility(), "a replacement for a failed preview can be displayed")
+      || !filter("bravo")
+      || !succeeded((*name)->setText(unchanged), "mark the pre-reload binding")
+      || !succeeded(root.hotReload(), "reload native assets")
+      || !succeeded((*pane)->update(0.0f), "update the selection pane after resource reload")
+      || !fixture.check((*name)->text() == updated_bravo, "root reload invalidates an unchanged saved revision")
+      || !succeeded((*name)->setText(unchanged), "mark the binding before switching tabs")
+      || !succeeded((*pane)->dismissed(), "leave the selection tab")
+      || !fixture.check(!(*first)->visibility(), "dismissing releases the visible layout")
+      || !succeeded((*pane)->displayed(), "re-enter with the same saved characters"))
+    return;
+  fixture.check((*search)->getText().empty() && (*name)->text() == broken_name,
+      "re-entering the pane resets the search and binds the newest snapshots");
+}
+
+const GameTestRegistration character_preview_revisions("CharSelectionPane", "PreviewRevisionsStayLocalToTheVisiblePane",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_character_preview_revisions); });
 #endif
 
 const GameTestRegistration stack_page_visibility("StackWidget", "PageSelectionPreservesVisibleChild", [](GameTest& fixture) {
@@ -2788,13 +2955,13 @@ void exercise_chat_history(GameTest& fixture, Application const& application) {
   ASSERT_TRUE((*pane)->add_callbacks("root", std::move(*root_bindings)));
   auto metadata = PlayerStorage::create(root, File::relative_to(*directory, "player"));
   ASSERT_TRUE(metadata) << metadata.error().what();
-  ASSERT_TRUE((*metadata)->setMetadata("chatHistory", JsonArray{"previous", "earlier"}));
+  ASSERT_TRUE((*metadata)->set_metadata("chatHistory", JsonArray{"previous", "earlier"}));
   LuaCallbacks client;
   ASSERT_TRUE(client.register_callback("storage", [storage = *metadata](String key) -> std::expected<LuaCallbacks, StarException> {
     LuaCallbacks scope;
-    if (auto get = scope.register_callback("get", [storage, key](Json) { return storage->getMetadata(key); }); !get)
+    if (auto get = scope.register_callback("get", [storage, key](Json) { return storage->get_metadata(key); }); !get)
       return std::unexpected(std::move(get.error()));
-    if (auto set = scope.register_callback("set", [storage, key](Json value) { return storage->setMetadata(key, std::move(value)); }); !set)
+    if (auto set = scope.register_callback("set", [storage, key](Json value) { return storage->set_metadata(key, std::move(value)); }); !set)
       return std::unexpected(std::move(set.error()));
     return scope;
   }));
@@ -2858,9 +3025,8 @@ void exercise_chat_history(GameTest& fixture, Application const& application) {
     assert(currentChat() == "draft")
     return true
   )LUA");
-  auto history = (*metadata)->getMetadata("chatHistory");
-  ASSERT_TRUE(history) << history.error().what();
-  EXPECT_EQ(*history, (JsonArray{"sent", "previous", "earlier"}));
+  auto history = (*metadata)->get_metadata("chatHistory");
+  EXPECT_EQ(history, (JsonArray{"sent", "previous", "earlier"}));
   ASSERT_TRUE(panes.dismissAllPanes());
 }
 

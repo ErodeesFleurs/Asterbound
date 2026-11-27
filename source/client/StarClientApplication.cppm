@@ -155,7 +155,7 @@ private:
   std::shared_ptr<ErrorScreen> m_errorScreen;
 
   // Valid if main app state >= Title
-  std::shared_ptr<PlayerStorage> m_playerStorage;
+  std::shared_ptr<PlayerStorage> m_player_storage;
   std::shared_ptr<Statistics> m_statistics;
   std::shared_ptr<UniverseClient> m_universeClient;
   std::shared_ptr<TitleScreen> m_titleScreen;

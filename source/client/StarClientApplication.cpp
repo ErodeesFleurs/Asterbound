@@ -449,7 +449,7 @@ std::expected<void, StarException> ClientApplication::shutdown() {
     remember(m_titleScreen->close());
   m_titleScreen.reset();
   m_player.reset();
-  m_playerStorage.reset();
+  m_player_storage.reset();
   m_cinematicOverlay.reset();
   m_errorScreen.reset();
   if (m_guiContext)
@@ -1421,7 +1421,7 @@ std::expected<void, StarException> ClientApplication::teardownTransition(MainApp
     m_mainMixer->set_universe_client({});
   }
   if (oldState >= MainAppState::Title && newState < MainAppState::Title) {
-    m_playerStorage.reset();
+    m_player_storage.reset();
     if (m_statistics) {
       remember(m_statistics->writeStatistics());
       m_statistics.reset();
@@ -1458,12 +1458,12 @@ std::expected<void, StarException> ClientApplication::prepareTitleServices() {
   auto storage = PlayerStorage::create(*m_root, m_root->toStoragePath("player"));
   if (!storage)
     return std::unexpected(std::move(storage.error()));
-  m_playerStorage = std::move(*storage);
+  m_player_storage = std::move(*storage);
   auto statistics = Statistics::create(*m_root, m_root->toStoragePath("player"), app->statisticsService());
   if (!statistics)
     return std::unexpected(std::move(statistics.error()));
   m_statistics = std::move(*statistics);
-  auto client = UniverseClient::create(*m_root, m_playerStorage, m_statistics, m_root->toStoragePath("universeclient"));
+  auto client = UniverseClient::create(*m_root, m_player_storage, m_statistics, m_root->toStoragePath("universeclient"));
   if (!client)
     return std::unexpected(std::move(client.error()));
   m_universeClient = std::move(*client);
@@ -1508,7 +1508,7 @@ std::expected<void, StarException> ClientApplication::prepareTitleServices() {
     return installed;
   installPlayerReloadCallbacks();
   m_mainMixer->set_universe_client(m_universeClient);
-  auto title = TitleScreen::create(*m_guiContext, m_playerStorage, m_mainMixer->mixer(), m_universeClient);
+  auto title = TitleScreen::create(*m_guiContext, m_player_storage, m_mainMixer->mixer(), m_universeClient);
   if (!title)
     return std::unexpected(std::move(title.error()));
   m_titleScreen = std::move(*title);
@@ -1621,8 +1621,8 @@ std::expected<bool, StarException> ClientApplication::activateSessionPlayer() {
   if (m_titleScreen->currentlySelectedPlayer()) {
     m_player = m_titleScreen->currentlySelectedPlayer();
   } else {
-    if (auto uuid = m_playerStorage->playerUuidAt(0)) {
-      auto player = m_playerStorage->loadPlayer(*uuid);
+    if (auto uuid = m_player_storage->player_uuid_at(0)) {
+      auto player = m_player_storage->load_player(*uuid);
       if (!player)
         return std::unexpected(std::move(player.error()));
       m_player = std::move(*player);

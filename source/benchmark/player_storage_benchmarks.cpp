@@ -66,7 +66,7 @@ void storage_updates(benchmark::State& state, Root& root, bool& failed, storage_
       return;
     }
     uuids[i] = *uuid;
-    if (auto saved = (*storage)->savePlayer(*player); !saved) {
+    if (auto saved = (*storage)->save_player(**player); !saved) {
       fail(saved.error());
       return;
     }
@@ -78,11 +78,11 @@ void storage_updates(benchmark::State& state, Root& root, bool& failed, storage_
   String const key = "selection";
   std::array<Json, 2> const values{Json("left"), Json("right")};
   std::size_t selected = 0;
-  if (auto ordered = (*storage)->moveToFront(uuids[selected]); !ordered) {
+  if (auto ordered = (*storage)->move_to_front(uuids[selected]); !ordered) {
     fail(ordered.error());
     return;
   }
-  if (auto seeded = (*storage)->setMetadata(key, values[selected]); !seeded) {
+  if (auto seeded = (*storage)->set_metadata(key, values[selected]); !seeded) {
     fail(seeded.error());
     return;
   }
@@ -116,8 +116,8 @@ void storage_updates(benchmark::State& state, Root& root, bool& failed, storage_
     (void)_;
     if (changed)
       selected = 1 - selected;
-    auto updated = operation == storage_operation::metadata ? (*storage)->setMetadata(key, values[selected])
-                                                            : (*storage)->moveToFront(uuids[selected]);
+    auto updated = operation == storage_operation::metadata ? (*storage)->set_metadata(key, values[selected])
+                                                            : (*storage)->move_to_front(uuids[selected]);
     benchmark::DoNotOptimize(updated.has_value());
     if (!updated) {
       fail(updated.error());
@@ -140,15 +140,11 @@ void storage_updates(benchmark::State& state, Root& root, bool& failed, storage_
     fail(reloaded.error());
     return;
   }
-  auto value = (*reloaded)->getMetadata(key);
-  if (!value) {
-    fail(value.error());
-    return;
-  }
+  auto value = (*reloaded)->get_metadata(key);
   auto value_index = operation == storage_operation::metadata ? selected : 0;
   auto front_index = operation == storage_operation::order ? selected : 0;
-  if ((*reloaded)->playerCount() != uuids.size() || *value != values[value_index]
-      || (*reloaded)->playerUuidAt(0) != uuids[front_index])
+  if ((*reloaded)->player_count() != uuids.size() || value != values[value_index]
+      || (*reloaded)->player_uuid_at(0) != uuids[front_index])
     fail(StarException("Storage benchmark new-owner reload mismatch"));
 }
 

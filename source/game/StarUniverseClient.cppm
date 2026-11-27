@@ -152,7 +152,7 @@ public:
 
   using ScriptComponent = LuaMessageScript;
 
-  [[nodiscard]] static std::expected<std::shared_ptr<UniverseClient>, StarException> create(Root& root, std::shared_ptr<PlayerStorage> playerStorage, std::shared_ptr<Statistics> statistics, String const& customWorldStorageDir);
+  [[nodiscard]] static std::expected<std::shared_ptr<UniverseClient>, StarException> create(Root& root, std::shared_ptr<PlayerStorage> player_storage, std::shared_ptr<Statistics> statistics, String const& customWorldStorageDir);
   ~UniverseClient() override;
 
   Root& root() const;
@@ -229,7 +229,7 @@ public:
   std::shared_ptr<ClientContext> client_context() const;
   std::shared_ptr<TeamClient> teamClient() const;
   std::shared_ptr<QuestManager> questManager() const;
-  std::shared_ptr<PlayerStorage> playerStorage() const;
+  std::shared_ptr<PlayerStorage> player_storage() const;
   std::shared_ptr<Statistics> statistics() const;
 
   std::shared_ptr<UniverseClient::ScriptComponent> scriptContext(String const& contextName);
@@ -270,7 +270,7 @@ private:
 
   mutable std::recursive_mutex m_mutex;
 
-  std::shared_ptr<PlayerStorage> m_playerStorage;
+  std::shared_ptr<PlayerStorage> m_player_storage;
   std::shared_ptr<Statistics> m_statistics;
   std::shared_ptr<Player> m_mainPlayer;
   

@@ -190,9 +190,9 @@ namespace Star {
 
 UniverseClient::UniverseClient(Root& root) : m_root(root), m_storageTriggerDeadline() {}
 
-std::expected<std::shared_ptr<UniverseClient>, StarException> UniverseClient::create(Root& root, std::shared_ptr<PlayerStorage> playerStorage, std::shared_ptr<Statistics> statistics, String const& customWorldStorageDir) {
+std::expected<std::shared_ptr<UniverseClient>, StarException> UniverseClient::create(Root& root, std::shared_ptr<PlayerStorage> player_storage, std::shared_ptr<Statistics> statistics, String const& customWorldStorageDir) {
   auto client = std::shared_ptr<UniverseClient>(new UniverseClient(root));
-  client->m_playerStorage = std::move(playerStorage);
+  client->m_player_storage = std::move(player_storage);
   client->m_statistics = std::move(statistics);
   client->m_customWorldStorageDirectory = customWorldStorageDir;
   client->m_pause = std::make_shared<std::atomic<bool>>(false);
@@ -224,7 +224,7 @@ std::expected<void, StarException> UniverseClient::setMainPlayer(std::shared_ptr
   if (isConnected())
     return std::unexpected(StarException("Cannot call UniverseClient::setMainPlayer while connected"));
   if (m_mainPlayer) {
-    auto saved = m_playerStorage->savePlayer(m_mainPlayer);
+    auto saved = m_player_storage->save_player(*m_mainPlayer);
     if (!saved)
       return std::unexpected(std::move(saved.error()));
     m_mainPlayer->set_client_context({});
@@ -236,17 +236,17 @@ std::expected<void, StarException> UniverseClient::setMainPlayer(std::shared_ptr
     m_mainPlayer->set_client_context(m_client_context);
     m_mainPlayer->set_statistics(m_statistics);
     m_mainPlayer->set_universe_client(std::ref(*this));
-    auto uuidResult = m_mainPlayer->uuid();
-    if (!uuidResult)
-      return std::unexpected(std::move(uuidResult.error()));
-    auto uuid = std::move(*uuidResult);
-    auto backedUp = m_playerStorage->backupCycle(uuid);
-    if (!backedUp)
-      return std::unexpected(std::move(backedUp.error()));
-    auto saved = m_playerStorage->savePlayer(m_mainPlayer);
+    auto uuid_result = m_mainPlayer->uuid();
+    if (!uuid_result)
+      return std::unexpected(std::move(uuid_result.error()));
+    auto uuid = std::move(*uuid_result);
+    auto backed_up = m_player_storage->backup_cycle(uuid);
+    if (!backed_up)
+      return std::unexpected(std::move(backed_up.error()));
+    auto saved = m_player_storage->save_player(*m_mainPlayer);
     if (!saved)
       return std::unexpected(std::move(saved.error()));
-    return m_playerStorage->moveToFront(uuid);
+    return m_player_storage->move_to_front(uuid);
   }
   return {};
 }
@@ -352,20 +352,20 @@ std::expected<std::optional<String>, StarException> UniverseClient::connect(Univ
     }
     NetCompatibilityRules rules(peer_version);
     socket.set_net_rules(rules);
-    auto uuidResult = m_mainPlayer->uuid();
-    if (!uuidResult)
-      return std::unexpected(std::move(uuidResult.error()));
-    auto uuid = std::move(*uuidResult);
+    auto uuid_result = m_mainPlayer->uuid();
+    if (!uuid_result)
+      return std::unexpected(std::move(uuid_result.error()));
+    auto uuid = std::move(*uuid_result);
     auto nameResult = m_mainPlayer->name();
     if (!nameResult)
       return std::unexpected(std::move(nameResult.error()));
     auto name = std::move(*nameResult);
-    auto shipDataResult = m_playerStorage->loadShipData(uuid);
-    if (!shipDataResult)
-      return std::unexpected(std::move(shipDataResult.error()));
-    auto shipData = std::move(*shipDataResult);
+    auto ship_data_result = m_player_storage->load_ship_data(uuid);
+    if (!ship_data_result)
+      return std::unexpected(std::move(ship_data_result.error()));
+    auto ship_data = std::move(*ship_data_result);
     auto request = std::make_shared<ClientConnectPacket>(assets->digest(), allowAssetsMismatch, uuid, name,
-        m_mainPlayer->ship_species(), std::move(shipData), m_mainPlayer->ship_upgrades(), m_mainPlayer->log().intro_complete(), account);
+        m_mainPlayer->ship_species(), std::move(ship_data), m_mainPlayer->ship_upgrades(), m_mainPlayer->log().intro_complete(), account);
     if (!legacyServer)
       request->info = JsonObject{{"brand", "Asterbound"}, {"openProtocolVersion", open_protocol_version}};
     auto operation8 = connection.pushSingle(std::move(request));
@@ -802,7 +802,7 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
     return std::unexpected(std::move(operation64.error()));
   if (std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() + std::chrono::microseconds(500)) >= m_storageTriggerDeadline) {
     if (m_mainPlayer) {
-      auto operation65 = m_playerStorage->savePlayer(m_mainPlayer);
+      auto operation65 = m_player_storage->save_player(*m_mainPlayer);
       if (!operation65)
         return std::unexpected(std::move(operation65.error()));
       auto originalResult = playerIsOriginal();
@@ -810,11 +810,11 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
         return std::unexpected(std::move(originalResult.error()));
       auto original = std::move(*originalResult);
       if (original) {
-        auto uuidResult = m_mainPlayer->uuid();
-        if (!uuidResult)
-          return std::unexpected(std::move(uuidResult.error()));
-        auto uuid = std::move(*uuidResult);
-        auto operation66 = m_playerStorage->moveToFront(uuid);
+        auto uuid_result = m_mainPlayer->uuid();
+        if (!uuid_result)
+          return std::unexpected(std::move(uuid_result.error()));
+        auto uuid = std::move(*uuid_result);
+        auto operation66 = m_player_storage->move_to_front(uuid);
         if (!operation66)
           return std::unexpected(std::move(operation66.error()));
       }
@@ -1292,23 +1292,23 @@ std::expected<bool, StarException> UniverseClient::reloadPlayer(Json const& data
       m_respawning = false;
       m_respawn_timer.reset();
     }
-    auto originalDataResult = m_playerStorage->savePlayer(player);
-    if (!originalDataResult)
-      return std::unexpected(std::move(originalDataResult.error()));
-    auto originalData = std::move(*originalDataResult);
+    auto original_data_result = m_player_storage->save_player(*player);
+    if (!original_data_result)
+      return std::unexpected(std::move(original_data_result.error()));
+    auto original_data = std::move(*original_data_result);
     auto changed = [&]() -> std::expected<void, StarException> {
-      auto movementResult = originalData.get("movementController");
-      if (!movementResult)
-        return std::unexpected(std::move(movementResult.error()));
-      auto movement = std::move(*movementResult);
-      auto newDataResult = data.set("movementController", std::move(movement));
-      if (!newDataResult)
-        return std::unexpected(std::move(newDataResult.error()));
-      auto newData = std::move(*newDataResult);
-      return player->disk_load(newData);
+      auto movement_result = original_data.get("movementController");
+      if (!movement_result)
+        return std::unexpected(std::move(movement_result.error()));
+      auto movement = std::move(*movement_result);
+      auto new_data_result = data.set("movementController", std::move(movement));
+      if (!new_data_result)
+        return std::unexpected(std::move(new_data_result.error()));
+      auto new_data = std::move(*new_data_result);
+      return player->disk_load(new_data);
     }();
     if (!changed) {
-      auto restored = player->disk_load(originalData);
+      auto restored = player->disk_load(original_data);
       if (!restored)
         return std::unexpected(changed.error().with_context(Star::format("Error restoring original player data: {}", restored.error().what())));
     }
@@ -1336,7 +1336,7 @@ std::expected<bool, StarException> UniverseClient::switchPlayer(Uuid const& uuid
   auto current = std::move(*currentResult);
   if (uuid == current)
     return false;
-  if (auto data = m_playerStorage->maybeGetPlayerData(uuid)) {
+  if (auto data = m_player_storage->maybe_get_player_data(uuid)) {
     auto reloadedResult = reloadPlayer(*data, uuid, true, true);
     if (!reloadedResult)
       return std::unexpected(std::move(reloadedResult.error()));
@@ -1366,27 +1366,27 @@ std::expected<bool, StarException> UniverseClient::switchPlayer(Uuid const& uuid
 }
 
 std::expected<bool, StarException> UniverseClient::switchPlayer(std::size_t index) {
-  if (auto uuid = m_playerStorage->playerUuidAt(index))
+  if (auto uuid = m_player_storage->player_uuid_at(index))
     return switchPlayer(*uuid);
   return false;
 }
 
 std::expected<bool, StarException> UniverseClient::switchPlayer(String const& name) {
-  auto currentResult = mainPlayer()->uuid();
-  if (!currentResult)
-    return std::unexpected(std::move(currentResult.error()));
-  auto current = std::move(*currentResult);
-  auto uuidResult = m_playerStorage->playerUuidByName(name, current);
-  if (!uuidResult)
-    return std::unexpected(std::move(uuidResult.error()));
-  auto uuid = std::move(*uuidResult);
+  auto current_result = mainPlayer()->uuid();
+  if (!current_result)
+    return std::unexpected(std::move(current_result.error()));
+  auto current = std::move(*current_result);
+  auto uuid_result = m_player_storage->player_uuid_by_name(name, current);
+  if (!uuid_result)
+    return std::unexpected(std::move(uuid_result.error()));
+  auto uuid = std::move(*uuid_result);
   if (uuid)
     return switchPlayer(*uuid);
   if (name.utf8_size() == uuid_size * 2) {
-    auto parsedResult = Uuid::from_hex((name).utf8());
-    if (!parsedResult)
-      return std::unexpected(std::move(parsedResult.error()));
-    auto parsed = std::move(*parsedResult);
+    auto parsed_result = Uuid::from_hex((name).utf8());
+    if (!parsed_result)
+      return std::unexpected(std::move(parsed_result.error()));
+    auto parsed = std::move(*parsed_result);
     return switchPlayer(parsed);
   }
   return false;
@@ -1420,8 +1420,8 @@ std::shared_ptr<QuestManager> UniverseClient::questManager() const {
   return m_mainPlayer->quest_manager();
 }
 
-std::shared_ptr<PlayerStorage> UniverseClient::playerStorage() const {
-  return m_playerStorage;
+std::shared_ptr<PlayerStorage> UniverseClient::player_storage() const {
+  return m_player_storage;
 }
 
 std::shared_ptr<Statistics> UniverseClient::statistics() const {
@@ -1889,7 +1889,7 @@ std::expected<void, StarException> UniverseClient::handlePackets(List<std::share
 std::expected<void, StarException> UniverseClient::persist_context_updates(ClientContext& client_context) {
   auto const& ship = client_context.pending_ship_updates();
   if (!ship.empty()) {
-    if (auto saved = m_playerStorage->applyShipUpdates(client_context.player_uuid(), ship); !saved)
+    if (auto saved = m_player_storage->apply_ship_updates(client_context.player_uuid(), ship); !saved)
       return std::unexpected(std::move(saved.error()));
     client_context.acknowledge_ship_updates();
   }
@@ -1981,7 +1981,7 @@ std::expected<void, StarException> UniverseClient::reset() {
   }();
   remember(std::move(timers));
   if (m_mainPlayer)
-    remember(m_playerStorage->savePlayer(m_mainPlayer));
+    remember(m_player_storage->save_player(*m_mainPlayer));
   if (m_connection)
     m_connection->close();
   m_connection.reset();

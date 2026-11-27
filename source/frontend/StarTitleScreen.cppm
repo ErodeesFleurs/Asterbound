@@ -90,7 +90,7 @@ enum class TitleState {
 
 class TitleScreen {
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<TitleScreen>, StarException> create(GuiContext& context, std::shared_ptr<PlayerStorage> playerStorage, std::shared_ptr<Mixer> mixer, std::shared_ptr<UniverseClient> client);
+  [[nodiscard]] static std::expected<std::shared_ptr<TitleScreen>, StarException> create(GuiContext& context, std::shared_ptr<PlayerStorage> player_storage, std::shared_ptr<Mixer> mixer, std::shared_ptr<UniverseClient> client);
   ~TitleScreen();
   [[nodiscard]] std::expected<void, StarException> close();
 
@@ -136,7 +136,7 @@ public:
   [[nodiscard]] std::expected<void, StarException> setMultiPlayerForceLegacy(bool const& forceLegacy);
 
 private:
-  TitleScreen(GuiContext& context, std::shared_ptr<PlayerStorage> playerStorage, std::shared_ptr<Mixer> mixer);
+  TitleScreen(GuiContext& context, std::shared_ptr<PlayerStorage> player_storage, std::shared_ptr<Mixer> mixer);
   [[nodiscard]] std::expected<void, StarException> initialize(std::shared_ptr<UniverseClient> client);
   [[nodiscard]] std::expected<void, StarException> initMainMenu();
   [[nodiscard]] std::expected<void, StarException> positionUpdateButton(Vec2I const& viewport);
@@ -185,7 +185,7 @@ private:
   std::shared_ptr<ButtonWidget> m_updateButton;
 
   std::shared_ptr<Player> m_mainAppPlayer;
-  std::shared_ptr<PlayerStorage> m_playerStorage;
+  std::shared_ptr<PlayerStorage> m_player_storage;
 
   bool m_skipMultiPlayerConnection;
   String m_connectionAddress;

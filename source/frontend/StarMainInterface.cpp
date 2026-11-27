@@ -560,14 +560,14 @@ std::expected<void, StarException> MainInterface::initScriptAndHudPanes(std::sha
 }
 
 std::expected<void, StarException> MainInterface::initCharacterSwap() {
-  auto selection = CharSelectionPane::create(context(), m_client->playerStorage(), []() -> std::expected<void, StarException> { return {}; },
+  auto selection = CharSelectionPane::create(context(), m_client->player_storage(), []() -> std::expected<void, StarException> { return {}; },
     [this, lifetime = callbackStopToken()](std::shared_ptr<Player> mainPlayer) -> std::expected<void, StarException> {
       if (lifetime.stop_requested())
         return std::unexpected(GuiException("Main interface is detached"));
-      auto playerUuid = mainPlayer->uuid();
-      if (!playerUuid)
-        return std::unexpected(std::move(playerUuid.error()));
-      if (auto result = m_client->switchPlayer(*playerUuid); !result)
+      auto player_uuid = mainPlayer->uuid();
+      if (!player_uuid)
+        return std::unexpected(std::move(player_uuid.error()));
+      if (auto result = m_client->switchPlayer(*player_uuid); !result)
         return std::unexpected(std::move(result.error()));
       auto configuration = context().root().configuration();
       if (!configuration)
@@ -575,11 +575,11 @@ std::expected<void, StarException> MainInterface::initCharacterSwap() {
       auto moveToFrontConfig = (*configuration)->get("characterSwapMovesToFront", false);
       if (!moveToFrontConfig)
         return std::unexpected(std::move(moveToFrontConfig.error()));
-      auto moveToFront = moveToFrontConfig->to_bool();
-      if (!moveToFront)
-        return std::unexpected(std::move(moveToFront.error()));
-      if (*moveToFront) {
-        if (auto result = m_client->playerStorage()->moveToFront(*playerUuid); !result)
+      auto move_to_front = moveToFrontConfig->to_bool();
+      if (!move_to_front)
+        return std::unexpected(std::move(move_to_front.error()));
+      if (*move_to_front) {
+        if (auto result = m_client->player_storage()->move_to_front(*player_uuid); !result)
           return std::unexpected(std::move(result.error()));
       }
       auto dismissAfterSwapConfig = (*configuration)->get("characterSwapDismisses", false);
@@ -595,7 +595,7 @@ std::expected<void, StarException> MainInterface::initCharacterSwap() {
   if (!selection)
     return std::unexpected(std::move(selection.error()));
   auto charSelectionMenu = std::move(*selection);
-  if (auto result = charSelectionMenu->setReadOnly(true); !result)
+  if (auto result = charSelectionMenu->set_read_only(true); !result)
     return std::unexpected(std::move(result.error()));
   charSelectionMenu->setAnchor(PaneAnchor::Center);
   charSelectionMenu->unlockPosition();
@@ -641,7 +641,7 @@ std::expected<void, StarException> MainInterface::initWorldOverlays() {
 
 std::expected<LuaCallbacks, StarException> MainInterface::makeClientCallbacks() {
   LuaCallbacks callbacks;
-  auto storage = m_client->playerStorage();
+  auto storage = m_client->player_storage();
   auto lifetime = callbackStopToken();
   if (auto added = callbacks.register_callback("storage",
       [storage, lifetime](String const& key) -> std::expected<LuaCallbacks, StarException> {
@@ -651,14 +651,15 @@ std::expected<LuaCallbacks, StarException> MainInterface::makeClientCallbacks() 
         LuaCallbacks scoped;
         if (auto added = scoped.register_callback("get", [storage, key, lifetime](std::optional<Json> fallback) -> std::expected<Json, StarException> {
               if (lifetime.stop_requested()) return std::unexpected(GuiException("Interface is detached"));
-              auto value = storage->getMetadata(key);
-              if (!value) return std::unexpected(std::move(value.error()));
-              return value->is_null() ? fallback.value_or(Json()) : *value;
+              auto value = storage->get_metadata(key);
+              if (value.is_null() && fallback)
+                return std::move(*fallback);
+              return value;
             }); !added)
           return std::unexpected(std::move(added.error()));
         if (auto added = scoped.register_callback("set", [storage, key, lifetime](Json value) -> std::expected<void, StarException> {
               if (lifetime.stop_requested()) return std::unexpected(GuiException("Interface is detached"));
-              return storage->setMetadata(key, std::move(value));
+              return storage->set_metadata(key, std::move(value));
             }); !added)
           return std::unexpected(std::move(added.error()));
         return scoped;

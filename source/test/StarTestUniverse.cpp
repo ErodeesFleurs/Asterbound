@@ -163,9 +163,9 @@ std::expected<std::unique_ptr<TestUniverse>, StarException> TestUniverse::create
   if (!storagePath)
     return std::unexpected(std::move(storagePath.error()));
   fixture->m_storagePath = std::move(*storagePath);
-  auto playerStorage = PlayerStorage::create(root, File::relative_to(fixture->m_storagePath, "player"));
-  if (!playerStorage)
-    return std::unexpected(std::move(playerStorage.error()));
+  auto player_storage = PlayerStorage::create(root, File::relative_to(fixture->m_storagePath, "player"));
+  if (!player_storage)
+    return std::unexpected(std::move(player_storage.error()));
   auto statistics = Statistics::create(root, File::relative_to(fixture->m_storagePath, "statistics"));
   if (!statistics)
     return std::unexpected(std::move(statistics.error()));
@@ -182,7 +182,7 @@ std::expected<std::unique_ptr<TestUniverse>, StarException> TestUniverse::create
   if (!server)
     return std::unexpected(std::move(server.error()));
   fixture->m_server = std::move(*server);
-  auto client = UniverseClient::create(root, *playerStorage, *statistics,
+  auto client = UniverseClient::create(root, *player_storage, *statistics,
                                        File::relative_to(fixture->m_storagePath, "universeclient"));
   if (!client)
     return std::unexpected(std::move(client.error()));
@@ -203,7 +203,7 @@ std::expected<std::unique_ptr<TestUniverse>, StarException> TestUniverse::create
   // A player only carries a ship species once it has been saved and loaded
   // (Player::diskStore falls back to the identity species, Player's save/load
   // ctor reads it back), which is what the real client always does
-  // (StarClientApplication::loadPlayer).  The connect packet sends the ship
+  // (StarClientApplication::load_player).  The connect packet sends the ship
   // species and the server builds the ship world from it, so a player that was
   // only created in memory cannot connect: the server fails to create its ship
   // world and drops the connection.

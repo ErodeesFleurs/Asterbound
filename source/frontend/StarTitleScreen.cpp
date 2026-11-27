@@ -251,8 +251,8 @@ StringList titleTracks(Json const& music, String const& phase) {
 
 }
 
-TitleScreen::TitleScreen(GuiContext& context, std::shared_ptr<PlayerStorage> playerStorage, std::shared_ptr<Mixer> mixer)
-  : m_guiContext(context), m_titleState(TitleState::Quit), m_playerStorage(std::move(playerStorage)),
+TitleScreen::TitleScreen(GuiContext& context, std::shared_ptr<PlayerStorage> player_storage, std::shared_ptr<Mixer> mixer)
+  : m_guiContext(context), m_titleState(TitleState::Quit), m_player_storage(std::move(player_storage)),
     m_skipMultiPlayerConnection(false), m_forceLegacy(false), m_mixer(std::move(mixer)),
     m_music_track_manager(context.root()) {}
 
@@ -292,8 +292,8 @@ std::expected<void, StarException> TitleScreen::close() {
 }
 
 std::expected<std::shared_ptr<TitleScreen>, StarException> TitleScreen::create(GuiContext& context,
-    std::shared_ptr<PlayerStorage> playerStorage, std::shared_ptr<Mixer> mixer, std::shared_ptr<UniverseClient> client) {
-  auto screen = std::shared_ptr<TitleScreen>(new TitleScreen(context, std::move(playerStorage), std::move(mixer)));
+    std::shared_ptr<PlayerStorage> player_storage, std::shared_ptr<Mixer> mixer, std::shared_ptr<UniverseClient> client) {
+  auto screen = std::shared_ptr<TitleScreen>(new TitleScreen(context, std::move(player_storage), std::move(mixer)));
   auto initialized = screen->initialize(std::move(client));
   if (!initialized) {
     auto closed = screen->close();
@@ -831,7 +831,7 @@ std::expected<void, StarException> TitleScreen::initCharSelectionMenu() {
   auto config = (*assets)->json("/interface/windowconfig/deletedialog.config");
   if (!config) return std::unexpected(std::move(config.error()));
   if (auto r = reader.construct(*config, **deleteDialog); !r) return std::unexpected(std::move(r.error()));
-  auto charSelectionMenu = CharSelectionPane::create(m_guiContext, m_playerStorage,
+  auto charSelectionMenu = CharSelectionPane::create(m_guiContext, m_player_storage,
       [this]() -> std::expected<void, StarException> {
         if (m_titleState == TitleState::SinglePlayerSelectCharacter)
           return switchState(TitleState::SinglePlayerCreateCharacter);
@@ -842,19 +842,19 @@ std::expected<void, StarException> TitleScreen::initCharSelectionMenu() {
         m_mainAppPlayer = std::move(mainPlayer);
         auto uuid = m_mainAppPlayer->uuid();
         if (!uuid) return std::unexpected(std::move(uuid.error()));
-        if (auto r = m_playerStorage->moveToFront(*uuid); !r) return std::unexpected(std::move(r.error()));
+        if (auto r = m_player_storage->move_to_front(*uuid); !r) return std::unexpected(std::move(r.error()));
         if (m_titleState == TitleState::SinglePlayerSelectCharacter)
           return switchState(TitleState::StartSinglePlayer);
         if (m_titleState == TitleState::MultiPlayerSelectCharacter)
           return switchState(m_skipMultiPlayerConnection ? TitleState::StartMultiPlayer : TitleState::MultiPlayerConnect);
         return {};
-      }, [this](Uuid playerUuid) -> std::expected<void, StarException> {
+      }, [this](Uuid player_uuid) -> std::expected<void, StarException> {
         auto dialog = m_paneManager->registeredPane("deleteDialog");
         if (!dialog) return std::unexpected(std::move(dialog.error()));
         auto button = (*dialog)->fetchChild<ButtonWidget>("delete");
         if (!button) return std::unexpected(std::move(button.error()));
-        (*button)->setCallback([this, playerUuid, dialog = *dialog](Widget&) -> std::expected<void, StarException> {
-          if (auto r = m_playerStorage->deletePlayer(playerUuid); !r) return std::unexpected(std::move(r.error()));
+        (*button)->setCallback([this, player_uuid, dialog = *dialog](Widget&) -> std::expected<void, StarException> {
+          if (auto r = m_player_storage->delete_player(player_uuid); !r) return std::unexpected(std::move(r.error()));
           dialog->dismiss();
           return {};
         });
@@ -866,7 +866,7 @@ std::expected<void, StarException> TitleScreen::initCharSelectionMenu() {
   (*charSelectionMenu)->setAnchor(PaneAnchor::Center);
   (*charSelectionMenu)->lockPosition();
   if (auto r = m_paneManager->registerPane("deleteDialog", PaneLayer::ModalWindow, *deleteDialog,
-      [menu = *charSelectionMenu](std::shared_ptr<Pane> const&) { return menu->updateCharacterPlates(); }); !r)
+      [menu = *charSelectionMenu](std::shared_ptr<Pane> const&) { return menu->update_character_plates(); }); !r)
     return std::unexpected(std::move(r.error()));
   return m_paneManager->registerPane("charSelectionMenu", PaneLayer::Hud, *charSelectionMenu);
 }
@@ -875,10 +875,10 @@ std::expected<void, StarException> TitleScreen::initCharCreationMenu() {
   auto menu = CharCreationPane::create(m_guiContext, [this](std::shared_ptr<Player> newPlayer) -> std::expected<void, StarException> {
     if (newPlayer) {
       m_mainAppPlayer = std::move(newPlayer);
-      if (auto r = m_playerStorage->savePlayer(m_mainAppPlayer); !r) return std::unexpected(std::move(r.error()));
+      if (auto r = m_player_storage->save_player(*m_mainAppPlayer); !r) return std::unexpected(std::move(r.error()));
       auto uuid = m_mainAppPlayer->uuid();
       if (!uuid) return std::unexpected(std::move(uuid.error()));
-      if (auto r = m_playerStorage->moveToFront(*uuid); !r) return std::unexpected(std::move(r.error()));
+      if (auto r = m_player_storage->move_to_front(*uuid); !r) return std::unexpected(std::move(r.error()));
     }
     return back();
   });
