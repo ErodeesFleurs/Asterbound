@@ -215,6 +215,57 @@ static std::expected<void, StarException> consume_filtered_items(PlayerInventory
   });
 }
 
+enum class CodexListShape { Legacy, Summary };
+
+template <CodexListShape shape>
+struct CodexLuaList {
+  List<CodexEntry> entries;
+};
+
+template <CodexListShape shape>
+struct LuaConverter<CodexLuaList<shape>> {
+  [[nodiscard]] static std::expected<void, StarException> from(LuaStack stack, CodexLuaList<shape> const& list) {
+    constexpr bool legacy = shape == CodexListShape::Legacy;
+    auto const size = list.entries.size();
+    if (!std::in_range<int>(size))
+      return std::unexpected(LuaException("Too many entries for a Lua codex list"));
+    auto array = stack.create_table(static_cast<int>(size), 0);
+    if (!array)
+      return std::unexpected(std::move(array.error()));
+    // The legacy JsonArray/JsonObject export tracks nil assignments and preserves
+    // array identity even when empty. Summary tables have always been plain.
+    if constexpr (legacy) {
+      if (auto result = array->set_json_metatable(Json::Type::Array); !result)
+        return result;
+    }
+    LuaInt index = 0;
+    for (auto const& [codex, read] : list.entries) {
+      auto row = stack.create_table(0, legacy ? 2 : 5);
+      if (!row)
+        return std::unexpected(std::move(row.error()));
+      if (auto result = row->raw_set("id", codex->id()); !result)
+        return result;
+      if (auto result = row->raw_set("read", read); !result)
+        return result;
+      if constexpr (legacy) {
+        if (auto result = row->set_json_metatable(Json::Type::Object); !result)
+          return result;
+      } else {
+        if (auto result = row->raw_set("title", codex->title()); !result)
+          return result;
+        if (auto result = row->raw_set("icon", codex->icon()); !result)
+          return result;
+        if (auto result = row->raw_set("species", codex->species()); !result)
+          return result;
+      }
+      if (auto result = array->raw_set(++index, *row); !result)
+        return result;
+      stack.pop();
+    }
+    return {};
+  }
+};
+
 std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Root& root, Player& player) {
   LuaCallbacks callbacks;
 
@@ -1831,13 +1882,8 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
-  if (auto registered = callbacks.register_callback("getCodexList", [&player]() -> std::expected<JsonArray, StarException> {
-    JsonArray result;
-    auto entries = player.codexes()->entries();
-    result.reserve(entries.size());
-    for (auto const& entry : entries)
-      result.push_back(JsonObject{{"id", entry.codex->id()}, {"read", entry.read}});
-    return result;
+  if (auto registered = callbacks.register_callback("getCodexList", [&player] {
+    return CodexLuaList<CodexListShape::Legacy>{player.codexes()->entries()};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
@@ -1847,22 +1893,8 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
-  if (auto registered = callbacks.register_callback("getCodexSummaries", [&player](LuaEngine& engine) -> std::expected<LuaTable, StarException> {
-    auto entries = player.codexes()->entries();
-    auto list = engine.create_table(static_cast<int>(entries.size()), 0);
-    if (!list) return std::unexpected(std::move(list.error()));
-    std::size_t index = 0;
-    for (auto const& [codex, read] : entries) {
-      auto row = engine.create_table(0, 5);
-      if (!row) return std::unexpected(std::move(row.error()));
-      if (auto r = row->set("id", codex->id()); !r) return std::unexpected(std::move(r.error()));
-      if (auto r = row->set("read", read); !r) return std::unexpected(std::move(r.error()));
-      if (auto r = row->set("title", codex->title()); !r) return std::unexpected(std::move(r.error()));
-      if (auto r = row->set("icon", codex->icon()); !r) return std::unexpected(std::move(r.error()));
-      if (auto r = row->set("species", codex->species()); !r) return std::unexpected(std::move(r.error()));
-      if (auto r = list->set(++index, std::move(*row)); !r) return std::unexpected(std::move(r.error()));
-    }
-    return list;
+  if (auto registered = callbacks.register_callback("getCodexSummaries", [&player] {
+    return CodexLuaList<CodexListShape::Summary>{player.codexes()->entries()};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 

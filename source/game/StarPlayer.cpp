@@ -818,7 +818,6 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
   auto codexes = PlayerCodexes::create(root(), *codexes_json);
   if (!codexes)
     return std::unexpected(std::move(codexes.error()));
-  m_codexes = std::move(*codexes);
   auto techs_json_result = disk_store.get("techs");
   if (!techs_json_result)
     return std::unexpected(std::move(techs_json_result.error()));
@@ -937,7 +936,7 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
     return std::unexpected(std::move(result.error()));
   if (auto result = set_net_armor_secrets(true); !result)
     return std::unexpected(std::move(result.error()));
-  if (auto result = m_codexes->learn_initial(species()); !result)
+  if (auto result = (*codexes)->learn_initial(species()); !result)
     return std::unexpected(std::move(result.error()));
   auto ai_json = disk_store.find("aiState");
   if (!ai_json)
@@ -980,6 +979,7 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
     m_description = "This guy seems to have nothing to say for himself.";
   else if (m_identity.gender == Gender::Female && m_description == "This guy seems to have nothing to say for himself.")
     m_description = "This gal seems to have nothing to say for herself.";
+  m_codexes = std::move(*codexes);
   return {};
 }
 

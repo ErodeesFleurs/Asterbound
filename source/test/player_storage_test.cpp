@@ -3,6 +3,7 @@
 
 import std;
 import star.algorithm;
+import star.assets;
 import star.byte_array;
 import star.codex;
 import star.configuration;
@@ -317,6 +318,59 @@ const GameTestRegistration
                EXPECT_FALSE((*final_storage)->maybeGetPlayerData(*first_uuid));
              });
 
+const GameTestRegistration codex_reload("PlayerCodexes", "FailedDefaultListKeepsLiveLibraryUntilRetry", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create private codex directory")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove private codex directory"); });
+  auto overlay = File::relative_to(*directory, "assets");
+  if (!fixture.check(bool(File::create_directory(overlay)), "create codex asset overlay")) return;
+  auto patch_path = File::relative_to(overlay, "player.config.patch");
+  if (!fixture.check(File::write_file(String("[]"), patch_path)
+          && File::write_file(String(R"({"id":"reload-old","title":"Old","contentPages":["old page"]})"),
+                 File::relative_to(overlay, "old.codex"))
+          && File::write_file(String(R"({"id":"reload-default","title":"Default","contentPages":["default page"]})"),
+                 File::relative_to(overlay, "default.codex")), "write codex fixtures")) return;
+  auto settings = fixture.rootSettings();
+  settings.assetSources.push_back(overlay);
+  settings.storageDirectory = File::relative_to(*directory, "storage");
+  settings.runtimeConfigFile = "codex.config";
+  settings.logDirectory = {};
+  settings.logFile = {};
+  settings.includeUGC = false;
+  auto root = Root::create(settings);
+  if (!fixture.check(bool(root), "open isolated codex root")) return;
+  auto player = create_player(**root, "Codex reader");
+  if (!fixture.check(bool(player), "create reader")) return;
+  auto original = (*player)->codexes();
+  if (!fixture.check(original->learn("reload-old") == CodexLearnResult::Learned, "learn original unread book")) return;
+  auto saved = (*player)->disk_store();
+  if (!fixture.check(bool(saved), "save reader")) return;
+  auto replacement = saved->set("codexes", JsonObject{{"reload-old", true}});
+  auto assets = (*root)->assets();
+  if (!fixture.check(replacement && assets, "prepare replacement library")) return;
+  auto set_defaults = [&](JsonArray list) {
+    Json patch = JsonArray{JsonObject{{"op", "add"}, {"path", "/defaultCodexes/" + (*player)->species()},
+                                      {"value", std::move(list)}}};
+    auto encoded = patch.repr();
+    if (!fixture.check(encoded && File::write_file(*encoded, patch_path), "change species default list")) return false;
+    (*assets)->hot_reload();
+    return true;
+  };
+  if (!set_defaults(JsonArray{"reload-default", false})) return;
+  if (!fixture.check(!(*player)->disk_load(*replacement), "reject non-string species default")) return;
+  auto const& live = (*player)->codexes();
+  auto old_book = live->find("reload-old");
+  if (!fixture.check(live == original && old_book && old_book->page(0) == "old page"
+          && !live->is_read("reload-old") && !live->contains("reload-default"),
+          "failed load retains original identity, pages and read flags")) return;
+  if (!set_defaults(JsonArray{"reload-default"})) return;
+  auto loaded = (*player)->disk_load(*replacement);
+  if (!fixture.check(bool(loaded), loaded ? "retry load" : loaded.error().what())) return;
+  fixture.check((*player)->codexes()->domain_id() != original->domain_id()
+          && (*player)->codexes()->is_read("reload-old") && (*player)->codexes()->is_read("reload-default")
+          && !original->is_read("reload-old"), "successful retry publishes saved and default books together");
+});
+
 const GameTestRegistration codex_state("PlayerCodexes", "DefaultsSaveReadTransitionsAndPinnedCatalog", [](GameTest& fixture) {
   auto temp = File::temporary_directory(fixture.root().random());
   ASSERT_TRUE(temp) << temp.error().what();
@@ -327,6 +381,14 @@ const GameTestRegistration codex_state("PlayerCodexes", "DefaultsSaveReadTransit
   ASSERT_TRUE(File::write_file(String(R"({"id":"test-z","title":"Zulu","contentPages":["original"]})"), first_path));
   ASSERT_TRUE(File::write_file(String(R"({"id":"test-a","title":"Alpha","contentPages":[]})"),
                                File::relative_to(overlay, "test-a.codex")));
+  std::array<String, 6> const order_ids{
+    "test-order-00", "test-order-01", "test-order-05", "test-order-10", "test-order-17", "test-order-22"};
+  for (auto const& id : order_ids) {
+    String config(Star::format(R"({{"id":"{}","title":"Tied","contentPages":[]}})", id));
+    if (!fixture.check(bool(File::write_file(config, File::relative_to(overlay, id + ".codex"))),
+                      "write same-title codex"))
+      return;
+  }
   ASSERT_TRUE(File::write_file(String(R"([
     {"op":"add","path":"/defaultCodexes/testmixed","value":["test-a","test-absent","test-z","test-a"]},
     {"op":"add","path":"/defaultCodexes/testknown","value":["test-z","test-a"]},
@@ -385,6 +447,90 @@ const GameTestRegistration codex_state("PlayerCodexes", "DefaultsSaveReadTransit
   EXPECT_TRUE((*restored)->set_read("test-z", true));
   EXPECT_FALSE((*restored)->first_unread());
   EXPECT_FALSE(PlayerCodexes::create(**root, JsonObject{{"test-absent", 1}}));
+
+  auto matches_order = [&](List<CodexEntry> const& snapshot, std::size_t count, std::optional<std::size_t> read_index = {}) {
+    if (snapshot.size() != count)
+      return false;
+    std::size_t row = 0;
+    for (std::size_t index = 0; index < count; ++index) {
+      if (index == read_index)
+        continue;
+      if (snapshot[row].read || snapshot[row].codex->id() != order_ids[index])
+        return false;
+      ++row;
+    }
+    return !read_index || (snapshot.back().read && snapshot.back().codex->id() == order_ids[*read_index]);
+  };
+  PlayerCodexes ordered(**root);
+  StringMap<CodexEntry> legacy_live;
+  auto learn_for_order = [&](String const& id) {
+    if (!fixture.check(ordered.learn(id) == CodexLearnResult::Learned, "learn same-title codex"))
+      return false;
+    legacy_live.try_emplace(id, ordered.find(id), false);
+    return true;
+  };
+  auto const before_growth = order_ids.size() - 1;
+  for (auto const& id : std::span(order_ids).first(before_growth)) {
+    if (!learn_for_order(id))
+      return;
+  }
+  auto first_snapshot = ordered.entries();
+  if (!fixture.check(matches_order(first_snapshot, before_growth), "same titles sort by ID before growth")
+      || !fixture.check(ordered.learn(order_ids.front(), true) == CodexLearnResult::AlreadyKnown,
+                       "a duplicate does not replace the cached entry")
+      || !learn_for_order(order_ids.back()))
+    return;
+  auto complete_snapshot = ordered.entries();
+  if (!fixture.check(matches_order(complete_snapshot, order_ids.size()), "learning after listing refreshes same-title order")
+      || !fixture.check(matches_order(first_snapshot, before_growth), "map growth does not affect an older snapshot"))
+    return;
+  std::size_t const read_index = 2;
+  auto const& read_id = order_ids[read_index];
+  if (!fixture.check(ordered.set_read(read_id, true), "mark a middle book read")
+      || !fixture.check(matches_order(ordered.entries(), order_ids.size(), read_index), "read state repartitions the same title order")
+      || !fixture.check(matches_order(complete_snapshot, order_ids.size()), "read changes do not mutate an older snapshot")
+      || !fixture.check(ordered.set_read(read_id, false), "restore all-unread state")
+      || !fixture.check(ordered.first_unread() == legacy_live.begin()->second.codex, "first unread uses the unsorted map"))
+    return;
+
+  // Six colliding IDs cross the first growth boundary. Pre-reserving this save
+  // object reverses the first two unread IDs after native binary serialization.
+  JsonObject legacy_save;
+  JsonObject reserved_save;
+  reserved_save.reserve(legacy_live.size());
+  for (auto const& [id, entry] : legacy_live) {
+    legacy_save.emplace(id, entry.read);
+    reserved_save.emplace(id, entry.read);
+  }
+  auto roundtrip = [&](Json codexes, String const& name) -> std::expected<std::shared_ptr<PlayerCodexes>, StarException> {
+    auto path = File::relative_to(*temp, name);
+    if (auto written = VersionedJson::write_file({"PlayerEntity", 1, JsonObject{{"codexes", std::move(codexes)}}, {}}, path); !written)
+      return std::unexpected(std::move(written.error()));
+    auto read = VersionedJson::read_file(path);
+    if (!read)
+      return std::unexpected(std::move(read.error()));
+    auto library = read->content.get("codexes");
+    if (!library)
+      return std::unexpected(std::move(library.error()));
+    return PlayerCodexes::create(**root, *library);
+  };
+  auto old_reload = roundtrip(std::move(legacy_save), "legacy.player");
+  auto reserved_reload = roundtrip(std::move(reserved_save), "reserved.player");
+  auto current_reload = roundtrip(ordered.to_json(), "current.player");
+  if (!fixture.check(old_reload && reserved_reload && current_reload, "reload libraries through native binary JSON"))
+    return;
+  auto const legacy_first = (*old_reload)->first_unread();
+  auto const reserved_first = (*reserved_reload)->first_unread();
+  if (!fixture.check(legacy_first && legacy_first->id() == order_ids[3], "legacy roundtrip starts with test-order-10")
+      || !fixture.check(reserved_first && reserved_first->id() == order_ids[2], "reserved roundtrip starts with test-order-05"))
+    return;
+  while (auto expected = (*old_reload)->first_unread()) {
+    if (!fixture.check((*current_reload)->first_unread() == expected, "binary roundtrip keeps the legacy unread order")
+        || !fixture.check((*old_reload)->set_read(expected->id(), true) && (*current_reload)->set_read(expected->id(), true),
+                         "advance both libraries to the next unread book"))
+      return;
+  }
+  fixture.check(!(*current_reload)->first_unread(), "roundtripped library has no additional unread books");
 
   // Even a broken replacement catalog cannot invalidate pinned books or make
   // an empty/all-known default list depend on loading that catalog.

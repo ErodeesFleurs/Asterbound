@@ -195,6 +195,8 @@ public:
   template <typename K, typename V> [[nodiscard]] std::expected<void, StarException> set(K const& key, V&& value) const;
   template <typename K, typename V>
   [[nodiscard]] std::expected<void, StarException> raw_set(K const& key, V&& value) const;
+  // Mark this table as a JSON array or object, with independent null tracking.
+  [[nodiscard]] std::expected<void, StarException> set_json_metatable(Json::Type type) const;
   template <typename Function> [[nodiscard]] std::expected<void, StarException> iterate(Function&& function) const;
   [[nodiscard]] std::expected<LuaInt, StarException> length() const;
   [[nodiscard]] std::expected<LuaInt, StarException> raw_length() const;

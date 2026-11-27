@@ -126,6 +126,15 @@ std::expected<void, StarException> push_json_container(LuaStack stack, Container
 }
 }// namespace
 
+std::expected<void, StarException> LuaStackValue::set_json_metatable(Json::Type type) const {
+  if (!is<LuaTable>() || (type != Json::Type::Array && type != Json::Type::Object))
+    return std::unexpected(LuaException("JSON metadata requires a table and a container type"));
+  LuaStackRestore restore(m_stack.state());
+  if (auto nils = push_json_metadata(*this, type); !nils)
+    return std::unexpected(std::move(nils.error()));
+  return {};
+}
+
 std::expected<void, StarException> LuaStack::push_callback_table(LuaCallbacks const& callbacks) const {
   LuaStackRestore restore(state());
   auto const& entries = callbacks.callbacks();
@@ -2035,10 +2044,7 @@ std::expected<void, StarException> LuaDetail::insert_json_metatable(LuaEngine& e
   LuaStack stack(engine, *engine.m_state);
   if (auto pushed = stack.push(table); !pushed)
     return std::unexpected(std::move(pushed.error()));
-  auto nils = push_json_metadata(stack.value(-1), type);
-  if (!nils)
-    return std::unexpected(std::move(nils.error()));
-  return {};
+  return stack.value(-1).set_json_metatable(type);
 }
 
 std::expected<LuaTable, StarException> LuaDetail::json_container_to_table(LuaEngine& engine, Json const& container) {

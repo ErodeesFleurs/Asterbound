@@ -47,21 +47,42 @@ std::expected<std::shared_ptr<PlayerCodexes>, StarException> PlayerCodexes::crea
 
 Json PlayerCodexes::to_json() const {
   JsonObject entries;
+  // Binary JSON preserves bucket iteration order on write. Keep the historical
+  // growth sequence: reserving can change which unread book is first on reload.
   for (auto const& [id, entry] : m_codexes)
     entries.emplace(id, entry.read);
   return entries;
 }
 
 List<CodexEntry> PlayerCodexes::entries() const {
+  auto const size = m_codexes.size();
+  if (m_title_order.empty() && size != 0) {
+    m_title_order.reserve(size);
+    for (auto const& entry : m_codexes)
+      m_title_order.emplace_back(entry.second);
+    std::sort(m_title_order.begin(), m_title_order.end(), [](auto const& left_ref, auto const& right_ref) {
+      auto const& left = *left_ref.get().codex;
+      auto const& right = *right_ref.get().codex;
+      auto const title_order = left.title() <=> right.title();
+      return title_order == 0 ? left.id() < right.id() : title_order < 0;
+    });
+  }
+
   List<CodexEntry> result;
-  result.reserve(m_codexes.size());
-  for (auto const& entry : m_codexes)
-    result.push_back(entry.second);
-  std::sort(result.begin(), result.end(), [](CodexEntry const& left, CodexEntry const& right) {
-    if (left.read != right.read)
-      return !left.read;
-    return left.codex->title() < right.codex->title();
-  });
+  result.reserve(size);
+  if (m_unread_count == 0 || m_unread_count == size) {
+    for (auto const& entry : m_title_order)
+      result.push_back(entry.get());
+    return result;
+  }
+  for (auto const& entry : m_title_order) {
+    if (!entry.get().read)
+      result.push_back(entry.get());
+  }
+  for (auto const& entry : m_title_order) {
+    if (entry.get().read)
+      result.push_back(entry.get());
+  }
   return result;
 }
 
@@ -78,6 +99,7 @@ bool PlayerCodexes::contains(String const& id) const {
 CodexLearnResult PlayerCodexes::insert(String const& id, std::shared_ptr<Codex const> codex, bool read) {
   if (!m_codexes.try_emplace(id, std::move(codex), read).second)
     return CodexLearnResult::AlreadyKnown;
+  m_title_order.clear();
   if (!read)
     ++m_unread_count;
   ++m_revision;
@@ -146,9 +168,7 @@ std::expected<void, StarException> PlayerCodexes::learn_initial(String const& sp
   return {};
 }
 
-std::shared_ptr<Codex const> PlayerCodexes::first_unread() const {
-  if (m_unread_count == 0)
-    return {};
+std::shared_ptr<Codex const> PlayerCodexes::find_first_unread() const {
   for (auto const& entry : m_codexes) {
     if (!entry.second.read)
       return entry.second.codex;

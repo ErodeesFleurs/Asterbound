@@ -368,6 +368,15 @@ parameters, not its stack count. A failed unlock notification leaves an unknown
 blueprint unknown and the blueprint item unconsumed. Silently relearning a
 known blueprint does not instantiate the item or read the notification assets.
 
+`Player::disk_load` keeps the current codex library until the replacement has
+loaded both saved read flags and species defaults and the load succeeds. A
+failed retry therefore does not invalidate an open reader's library or pages.
+This guarantee applies to the codex library, not to every field of `Player`.
+The reader lists unread books first, then orders each group by title and ID.
+Automatic opening follows a different order: the first unread entry in the
+library's hash traversal. Pre-sizing the save object can change that choice
+after a binary save/load, even when every saved ID and read flag is identical.
+
 ### Shutdown order
 
 Shutdown stops audio callbacks and client services first, releases SDK/GL owners

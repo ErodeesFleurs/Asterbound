@@ -4724,6 +4724,20 @@ const GameTestRegistration
     ASSERT_TRUE(factory) << factory.error().what();
     auto player = (*factory)->create();
     ASSERT_TRUE(player) << player.error().what();
+    auto player_callbacks = LuaBindings::make_player_callbacks(root, **player);
+    ASSERT_TRUE(player_callbacks) << player_callbacks.error().what();
+    auto controller = (*luaRoot)->create_context("/interface/asterbound/ui/manager.lua");
+    ASSERT_TRUE(controller) << controller.error().what();
+    ASSERT_TRUE(controller->set_callbacks("player", *player_callbacks));
+    auto empty_lists = controller->eval<Json>(R"LUA(
+      local legacy, summaries = player.getCodexList(), player.getCodexSummaries()
+      assert(#legacy == 0 and #summaries == 0)
+      assert(getmetatable(legacy).__typehint == getmetatable(jarray()).__typehint)
+      assert(getmetatable(summaries) == nil)
+      return {legacy, summaries}
+    )LUA");
+    ASSERT_TRUE(empty_lists) << empty_lists.error().what();
+    EXPECT_EQ(*empty_lists, (Json(JsonArray{JsonArray{}, JsonObject{}})));
     auto domain = (*player)->codexes();
     auto first = domain->learn("zzcodex-one");
     auto second = domain->learn("zzcodex-two");
@@ -4737,8 +4751,6 @@ const GameTestRegistration
     auto first_book = domain->find("zzcodex-one");
     ASSERT_TRUE(first_book);
     EXPECT_EQ(first_book->icon(), String("/interface/codex/iconBook.png"));
-    auto player_callbacks = LuaBindings::make_player_callbacks(root, **player);
-    ASSERT_TRUE(player_callbacks) << player_callbacks.error().what();
     auto assets = root.assets();
     ASSERT_TRUE(assets) << assets.error().what();
     auto config = (*assets)->json("/interface/asterbound/codex/codex.config");
@@ -4804,27 +4816,67 @@ const GameTestRegistration
     ASSERT_TRUE(scroll->addChild("bookList", *list));
     ASSERT_TRUE(pane->addChild("scrollArea", scroll));
     PaneManager panes(**context);
-    auto controller = (*luaRoot)->create_context("/interface/asterbound/ui/manager.lua");
-    ASSERT_TRUE(controller) << controller.error().what();
     auto rootCallbacks = LuaBindings::makeRootCallbacks(root);
     ASSERT_TRUE(rootCallbacks) << rootCallbacks.error().what();
     ASSERT_TRUE(controller->set_callbacks("root", *rootCallbacks));
-    ASSERT_TRUE(controller->set_callbacks("player", *player_callbacks));
-    auto compact = controller->eval<bool>(R"LUA(
+    auto list_contracts = controller->eval<Json>(R"LUA(
+      local function check_fields(row, fields)
+        local count = 0
+        for key, value in pairs(row) do
+          assert(type(value) == fields[key], "unexpected field: " .. key)
+          count = count + 1
+        end
+        return count
+      end
       local summaries, legacy = player.getCodexSummaries(), player.getCodexList()
-      if #summaries ~= #legacy then return false end
+      local array_hint, object_hint = getmetatable(jarray()).__typehint, getmetatable(jobject()).__typehint
+      assert(#summaries == 3 and #legacy == 3)
+      assert(getmetatable(summaries) == nil and getmetatable(legacy).__typehint == array_hint)
       for i, row in ipairs(summaries) do
         local old = legacy[i]
-        if old.id ~= row.id or old.read ~= row.read or old.title ~= nil or
-           row.contentPages ~= nil or row.description ~= nil or
-           type(row.title) ~= "string" or type(row.icon) ~= "string" or type(row.species) ~= "string" then
-          return false
-        end
+        assert(getmetatable(row) == nil and getmetatable(old).__typehint == object_hint)
+        assert(check_fields(row, {id="string", read="boolean", title="string", icon="string", species="string"}) == 5)
+        assert(check_fields(old, {id="string", read="boolean"}) == 2)
+        assert(old.id == row.id and old.read == row.read)
       end
-      return true
+      assert(not summaries[1].read and not summaries[2].read)
+      assert(summaries[1].title == "Duplicate" and summaries[2].title == "Duplicate")
+      assert(summaries[3].id == "zzcodex-empty" and summaries[3].read)
+
+      codex_saved_summaries, codex_saved_legacy = coroutine.wrap(function()
+        return player.getCodexSummaries(), player.getCodexList()
+      end)()
+      local changed_summary, changed_row = summaries[1], legacy[1]
+      assert(summaries ~= codex_saved_summaries and legacy ~= codex_saved_legacy)
+      assert(changed_summary ~= codex_saved_summaries[1] and changed_row ~= codex_saved_legacy[1])
+      changed_summary.title = "changed"
+      changed_row.id = "changed"
+      changed_row.read = true
+      changed_row.nullField = nil
+      assert(jsize(changed_row) == 3 and jsize(legacy[2]) == 2 and jsize(codex_saved_legacy[1]) == 2)
+      assert(codex_saved_summaries[1].title == "Duplicate" and codex_saved_legacy[1].id ~= "changed")
+      assert(player.getCodexSummaries()[1].title == "Duplicate" and player.getCodexList()[1].id ~= "changed")
+
+      assert(player.markCodexRead("zzcodex-one"))
+      local reordered, legacy_reordered = player.getCodexSummaries(), player.getCodexList()
+      assert(reordered[1].id == "zzcodex-two" and not reordered[1].read)
+      assert(reordered[2].id == "zzcodex-one" and reordered[2].read)
+      assert(reordered[3].id == "zzcodex-empty" and reordered[3].read)
+      for i, row in ipairs(reordered) do
+        assert(row.id == legacy_reordered[i].id and row.read == legacy_reordered[i].read)
+      end
+      assert(not codex_saved_summaries[1].read and not codex_saved_summaries[2].read)
+      assert(not codex_saved_legacy[1].read and not codex_saved_legacy[2].read)
+      assert(player.markCodexUnread("zzcodex-one"))
+
+      for i = #legacy, 1, -1 do legacy[i] = nil end
+      legacy[1] = nil
+      assert(#legacy == 0 and jsize(legacy) == 1 and #codex_saved_legacy == 3)
+      return {legacy, changed_row}
     )LUA");
-    ASSERT_TRUE(compact) << compact.error().what();
-    EXPECT_TRUE(*compact);
+    ASSERT_TRUE(list_contracts) << list_contracts.error().what();
+    EXPECT_EQ(*list_contracts,
+              (Json(JsonArray{JsonArray{Json()}, JsonObject{{"id", "changed"}, {"read", true}, {"nullField", Json()}}})));
     LuaCallbacks interface;
     ASSERT_TRUE(interface.register_callback("paneIdAvailable", &MainInterface::paneIdAvailable));
     ASSERT_TRUE(interface.register_callback(
@@ -4980,6 +5032,21 @@ const GameTestRegistration
     ASSERT_TRUE(loaded) << loaded.error().what();
     EXPECT_NE(replacement->domain_id(), (*player)->codexes()->domain_id());
     EXPECT_EQ(replacement->revision(), (*player)->codexes()->revision());
+    auto replacement_lists = controller->eval<bool>(R"LUA(
+      local function has(rows, id)
+        for _, row in ipairs(rows) do
+          if row.id == id then return true end
+        end
+        return false
+      end
+      local summaries, legacy = player.getCodexSummaries(), player.getCodexList()
+      assert(has(codex_saved_summaries, "zzcodex-one") and has(codex_saved_legacy, "zzcodex-one"))
+      assert(not has(summaries, "zzcodex-one") and not has(legacy, "zzcodex-one"))
+      assert(has(summaries, "zzcodex-empty") and has(legacy, "zzcodex-empty"))
+      return true
+    )LUA");
+    ASSERT_TRUE(replacement_lists) << replacement_lists.error().what();
+    EXPECT_TRUE(*replacement_lists);
     ASSERT_TRUE(pane->call("update"));
     EXPECT_EQ((*text)->getText(), String(""));
     EXPECT_FALSE((*list)->selectedWidget());
