@@ -37,7 +37,6 @@ import star.a_star;
 import star.ordered_set;
 import star.audio;
 import star.map;
-import star.either;
 import star.interpolation;
 import star.periodic_function;
 import star.matrix3;
@@ -678,14 +677,10 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
   auto mode_name_result = disk_store.get_string("modeType");
   if (!mode_name_result)
     return std::unexpected(std::move(mode_name_result.error()));
-  auto mode_name = std::move(*mode_name_result);
-  if (!PlayerModeNames)
-    return std::unexpected(PlayerModeNames.error());
-  auto mode_result = PlayerModeNames->get_left(mode_name);
+  auto mode_result = enum_value<player_mode_names>(*mode_name_result);
   if (!mode_result)
     return std::unexpected(std::move(mode_result.error()));
-  auto const& mode = mode_result->get();
-  if (auto result = set_mode_type(mode); !result)
+  if (auto result = set_mode_type(*mode_result); !result)
     return std::unexpected(std::move(result.error()));
   auto ship_result = disk_store.get("shipUpgrades");
   if (!ship_result)
@@ -1341,35 +1336,28 @@ std::expected<void, StarException> Player::destroy(std::optional<std::reference_
     auto disabled_result = current_world.disableDeathDrops();
     if (!disabled_result)
       return std::unexpected(std::move(disabled_result.error()));
-    auto disabled = std::move(*disabled_result);
-    if (!disabled) {
-      auto const& drop_types = m_mode_config.deathDropItemTypes;
-      if (auto drop_string = drop_types.maybe_left_ref()) {
-        if (drop_string->get() == "all") {
-          if (auto result = drop_everything(); !result)
+    if (!*disabled_result) {
+      auto const& policy = m_mode_config.death_drop_policy;
+      if (policy.drops_all()) {
+        if (auto result = drop_everything(); !result)
+          return std::unexpected(std::move(result.error()));
+      } else {
+        auto types = policy.selected_types();
+        if (!types)
+          return std::unexpected(std::move(types.error()));
+        if (*types) {
+          auto database = root().itemDatabase();
+          if (!database)
+            return std::unexpected(std::move(database.error()));
+          auto& item_database = **database;
+          if (auto result = drop_selected_items([types = **types, &item_database](std::shared_ptr<Item> const& item) -> std::expected<bool, StarException> {
+            auto type = item_database.item_type(item->name());
+            if (!type)
+              return std::unexpected(std::move(type.error()));
+            return types.contains(*type);
+          }); !result)
             return std::unexpected(std::move(result.error()));
         }
-      } else {
-        Set<ItemType> types;
-        for (auto const& name : drop_types.right_ref()) {
-          auto type_result = enum_value<item_type_names>(name);
-          if (!type_result)
-            return std::unexpected(std::move(type_result.error()));
-          auto const& type = *type_result;
-          types.add(type);
-        }
-        auto database_result = root().itemDatabase();
-        if (!database_result)
-          return std::unexpected(std::move(database_result.error()));
-        auto database = std::move(*database_result);
-        if (auto result = drop_selected_items([types = std::move(types), database](std::shared_ptr<Item> item) -> std::expected<bool, StarException> {
-          auto type_result = database->item_type(item->name());
-          if (!type_result)
-            return std::unexpected(std::move(type_result.error()));
-          auto type = std::move(*type_result);
-          return types.contains(type);
-        }); !result)
-          return std::unexpected(std::move(result.error()));
       }
     }
   }
@@ -1522,7 +1510,7 @@ std::expected<void, StarException> Player::revive(Vec2F const& foot_position) {
   m_movement_controller->set_velocity(Vec2F());
   if (auto result = m_tech_controller->reload_tech(); !result)
     return std::unexpected(std::move(result.error()));
-  float money_cost = m_inventory->currency("money") * m_mode_config.reviveCostPercentile;
+  float money_cost = m_inventory->currency("money") * m_mode_config.revive_cost_percentile;
   m_inventory->consume_currency(
     "money", std::min(static_cast<std::uint64_t>(std::round(money_cost)), m_inventory->currency("money")));
   return {};
@@ -3994,13 +3982,10 @@ bool Player::is_deployed() const {
 }
 
 std::expected<void, StarException> Player::set_busy_state(PlayerBusyState busy_state) {
-  if (!PlayerBusyStateNames)
-    return std::unexpected(PlayerBusyStateNames.error());
-  auto name_result = PlayerBusyStateNames->get_right(busy_state);
+  auto name_result = enum_name<player_busy_state_names>(busy_state);
   if (!name_result)
     return std::unexpected(std::move(name_result.error()));
-  auto const& name = name_result->get();
-  if (auto result = m_effects_animator->set_state("busy", name); !result)
+  if (auto result = m_effects_animator->set_state("busy", String(*name_result)); !result)
     return std::unexpected(std::move(result.error()));
   return {};
 }
@@ -4094,30 +4079,20 @@ PlayerMode Player::mode_type() const {
 }
 
 std::expected<void, StarException> Player::set_mode_type(PlayerMode mode) {
+  auto assets = root().assets();
+  if (!assets)
+    return std::unexpected(std::move(assets.error()));
+  auto config = (*assets)->json("/playermodes.config");
+  if (!config)
+    return std::unexpected(std::move(config.error()));
+  auto name = enum_name<player_mode_names>(mode);
+  if (!name)
+    return std::unexpected(std::move(name.error()));
+  auto rules = config->get(String(*name)).and_then([](Json const& value) { return PlayerModeConfig::create(value); });
+  if (!rules)
+    return std::unexpected(std::move(rules.error()));
+  m_mode_config = std::move(*rules);
   m_mode_type = mode;
-  auto assets_result = root().assets();
-  if (!assets_result)
-    return std::unexpected(std::move(assets_result.error()));
-  auto assets = std::move(*assets_result);
-  auto config_result = assets->json("/playermodes.config");
-  if (!config_result)
-    return std::unexpected(std::move(config_result.error()));
-  auto config = std::move(*config_result);
-  if (!PlayerModeNames)
-    return std::unexpected(PlayerModeNames.error());
-  auto name_result = PlayerModeNames->get_right(mode);
-  if (!name_result)
-    return std::unexpected(std::move(name_result.error()));
-  auto const& name = name_result->get();
-  auto mode_json_result = config.get(name);
-  if (!mode_json_result)
-    return std::unexpected(std::move(mode_json_result.error()));
-  auto mode_json = std::move(*mode_json_result);
-  auto mode_config_result = PlayerModeConfig::create(mode_json);
-  if (!mode_config_result)
-    return std::unexpected(std::move(mode_config_result.error()));
-  auto mode_config = std::move(*mode_config_result);
-  m_mode_config = std::move(mode_config);
   return {};
 }
 
@@ -4501,12 +4476,9 @@ std::expected<Json, StarException> Player::disk_store() {
   auto id = uniqueId();
   if (!id)
     return std::unexpected(PlayerException("Player has no unique id"));
-  if (!PlayerModeNames)
-    return std::unexpected(PlayerModeNames.error());
-  auto mode_result = PlayerModeNames->get_right(m_mode_type);
-  if (!mode_result)
-    return std::unexpected(std::move(mode_result.error()));
-  auto const& mode = mode_result->get();
+  auto mode = enum_name<player_mode_names>(m_mode_type);
+  if (!mode)
+    return std::unexpected(std::move(mode.error()));
   auto universe_map_result = m_universe_map->toJson();
   if (!universe_map_result)
     return std::unexpected(std::move(universe_map_result.error()));
@@ -4552,7 +4524,7 @@ std::expected<Json, StarException> Player::disk_store() {
     return std::unexpected(std::move(deployment_result.error()));
   auto deployment = std::move(*deployment_result);
   return JsonObject{
-    {"uuid", *id}, {"description", m_description}, {"modeType", mode},
+    {"uuid", *id}, {"description", m_description}, {"modeType", String(*mode)},
     {"shipUpgrades", m_ship_upgrades.to_json()}, {"shipSpecies", !m_ship_species.empty() ? m_ship_species : m_identity.species},
     {"blueprints", m_blueprints->to_json()}, {"universeMap", std::move(universe_map)}, {"codexes", m_codexes->to_json()},
     {"techs", std::move(techs)}, {"identity", std::move(identity)}, {"team", std::move(team)},

@@ -613,11 +613,10 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
-  if (auto registered = callbacks.register_callback(   "mode", [&player]() -> std::expected<String, StarException> {
-    if (!PlayerModeNames) return std::unexpected(PlayerModeNames.error());
-    auto value = PlayerModeNames->get_right(player.mode_type());
+  if (auto registered = callbacks.register_callback("mode", [&player]() -> std::expected<String, StarException> {
+    auto value = enum_name<player_mode_names>(player.mode_type());
     if (!value) return std::unexpected(std::move(value.error()));
-    return value->get();
+    return String(*value);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
   if (auto registered = callbacks.register_callback("hungerEnabled", [&player]() {
@@ -638,10 +637,9 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
   }); !registered)
     return std::unexpected(std::move(registered.error()));
   if (auto registered = callbacks.register_callback("setMode", [&player](String const& mode_name) -> std::expected<void, StarException> {
-    if (!PlayerModeNames) return std::unexpected(PlayerModeNames.error());
-    auto value = PlayerModeNames->get_left(mode_name);
+    auto value = enum_value<player_mode_names>(mode_name);
     if (!value) return std::unexpected(std::move(value.error()));
-    return player.set_mode_type(value->get());
+    return player.set_mode_type(*value);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 

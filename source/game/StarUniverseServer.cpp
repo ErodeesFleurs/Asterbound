@@ -1389,6 +1389,10 @@ std::expected<void, StarException> UniverseServer::updateTeams() {
 
 std::expected<void, StarException> UniverseServer::update_ships() {
   using ShipWork = std::pair<std::shared_ptr<ServerClientContext>, std::shared_ptr<WorldServerThread>>;
+  struct ShipStructureUpdate {
+    ShipUpgrades upgrades;
+    WorldChunks chunks;
+  };
   SmallVector<ShipWork, 8> clients;
   {
     std::unique_lock locker(m_mainLock, std::defer_lock);
@@ -1407,9 +1411,9 @@ std::expected<void, StarException> UniverseServer::update_ships() {
   for (auto const& [client, ship] : clients) {
     auto client_id = client->client_id();
     if (ship) {
-      auto upgrades = client->ship_upgrades();
+      auto seed = client->ship_upgrade_seed();
       auto species = client->ship_species();
-      std::optional<WorldChunks> updated_chunks;
+      std::optional<ShipStructureUpdate> structure_update;
       auto action = ship->executeAction([&](WorldServerThread&, WorldServer& world) -> std::expected<void, StarException> {
         auto species_json = world.getProperty("ship.species");
         if (!species_json)
@@ -1432,12 +1436,13 @@ std::expected<void, StarException> UniverseServer::update_ships() {
         auto level = world.getProperty("ship.level");
         if (!level)
           return std::unexpected(std::move(level.error()));
-        unsigned new_level = ships.empty() ? 0u : std::min<unsigned>(ships.size() - 1, upgrades.ship_level);
+        unsigned new_level = ships.empty() ? 0u : std::min<unsigned>(ships.size() - 1, seed.ship_level);
         if (level->is_type(Json::Type::Int)) {
           auto old_level = level->to_uint();
           if (!old_level)
             return std::unexpected(std::move(old_level.error()));
           if (*old_level < new_level) {
+            auto upgrades = seed;
             for (unsigned i = *old_level + 1; i <= new_level; ++i) {
               auto structure = WorldStructure::create(m_root, ships[i]);
               if (!structure)
@@ -1453,9 +1458,10 @@ std::expected<void, StarException> UniverseServer::update_ships() {
             auto chunks = world.readChunks();
             if (!chunks)
               return std::unexpected(std::move(chunks.error()));
-            updated_chunks.emplace(std::move(*chunks));
+            structure_update.emplace(std::move(upgrades), std::move(*chunks));
           }
         }
+        auto const& upgrades = structure_update ? structure_update->upgrades : seed;
         if (auto set = world.setProperty("ship.level", upgrades.ship_level); !set)
           return std::unexpected(std::move(set.error()));
         if (auto set = world.setProperty("ship.maxFuel", upgrades.max_fuel); !set)
@@ -1469,9 +1475,9 @@ std::expected<void, StarException> UniverseServer::update_ships() {
       if (!action)
         return std::unexpected(std::move(action.error()));
       client->set_ship_species(std::move(species));
-      if (updated_chunks) {
-        client->set_ship_upgrades(std::move(upgrades));
-        client->update_ship_chunks(std::move(*updated_chunks));
+      if (structure_update) {
+        client->commit_ship_structure_upgrades(seed, structure_update->upgrades);
+        client->update_ship_chunks(std::move(structure_update->chunks));
       }
     }
     if (auto system = client->system_world()) {
@@ -4266,7 +4272,8 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException> 
       auto central = ship->setCentralStructure(std::move(*structure));
       if (!central)
         return std::unexpected(std::move(central.error()));
-      auto upgrades = client->ship_upgrades();
+      auto seed = client->ship_upgrade_seed();
+      auto upgrades = seed;
       auto assets = m_root.assets();
       if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -4280,7 +4287,7 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException> 
         return std::unexpected(std::move(configured.error()));
       if (auto applied = upgrades.apply(*configured); !applied)
         return std::unexpected(std::move(applied.error()));
-      client->set_ship_upgrades(upgrades);
+      client->commit_ship_structure_upgrades(seed, upgrades);
       ship->setSpawningEnabled(false);
       if (auto set = ship->setProperty("invinciblePlayers", true); !set)
         return std::unexpected(std::move(set.error()));

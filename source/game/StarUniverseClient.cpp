@@ -870,24 +870,15 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
         m_respawning = false;
       } else if (!ownShip && !m_respawnWarped) {
         if (m_respawn_timer.duration > 0.f) {
-          auto cinematicJsonResult = assets->json("/client.config:respawnCinematic");
-          if (!cinematicJsonResult)
-            return std::unexpected(std::move(cinematicJsonResult.error()));
-          auto cinematicJson = std::move(*cinematicJsonResult);
-          auto cinematicResult = cinematicJson.to_string();
-          if (!cinematicResult)
-            return std::unexpected(std::move(cinematicResult.error()));
-          auto cinematic = std::move(*cinematicResult);
-          if (!PlayerModeNames)
-            return std::unexpected(PlayerModeNames.error());
-          auto modeResult = PlayerModeNames->get_right(m_mainPlayer->mode_type());
-          if (!modeResult)
-            return std::unexpected(std::move(modeResult.error()));
-          auto mode = std::move(*modeResult);
-          cinematic = cinematic.replace_tags(StringMap<String>{{"species", m_mainPlayer->species()}, {"mode", mode.get()}});
-          auto operation70 = m_mainPlayer->set_pending_cinematic(Json(std::move(cinematic)));
-          if (!operation70)
-            return std::unexpected(std::move(operation70.error()));
+          auto cinematic = assets->json("/client.config:respawnCinematic").and_then([](Json const& value) { return value.to_string(); });
+          if (!cinematic)
+            return std::unexpected(std::move(cinematic.error()));
+          auto mode = enum_name<player_mode_names>(m_mainPlayer->mode_type());
+          if (!mode)
+            return std::unexpected(std::move(mode.error()));
+          auto path = cinematic->replace_tags(StringMap<String>{{"species", m_mainPlayer->species()}, {"mode", String(*mode)}});
+          if (auto result = m_mainPlayer->set_pending_cinematic(Json(std::move(path))); !result)
+            return std::unexpected(std::move(result.error()));
         }
         m_respawnWarped = true;
         m_pendingWarp = WarpAlias::OwnShip;
@@ -944,7 +935,7 @@ std::expected<bool, StarException> UniverseClient::canBeamUp() const {
   if (rule == BeamUpRule::Anywhere || rule == BeamUpRule::AnywhereWithWarning)
     return true;
   if (rule == BeamUpRule::Surface) {
-    if (m_mainPlayer->mode_config().allowBeamUpUnderground)
+    if (m_mainPlayer->mode_config().allow_beam_up_underground)
       return true;
     return m_mainPlayer->is_outside();
   }

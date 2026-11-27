@@ -78,9 +78,12 @@ public:
   EntityDamageTeam team() const;
   void set_team(EntityDamageTeam team);
 
-  ShipUpgrades ship_upgrades() const;
+  // Owned scalar snapshot for ship world work. Capabilities are deliberately omitted.
+  ShipUpgrades ship_upgrade_seed() const;
   float ship_speed() const;
   void set_ship_upgrades(ShipUpgrades upgrades);
+  // Merge the upgrades staged against a seed without replacing concurrent RPC changes.
+  void commit_ship_structure_upgrades(ShipUpgrades const& seed, ShipUpgrades const& staged);
   void set_ship_species(String species);
 
   WorldChunks ship_chunks() const;

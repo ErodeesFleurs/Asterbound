@@ -6,7 +6,7 @@ import star.string;
 import star.data_stream;
 import star.json;
 import star.bi_map;
-import star.either;
+import star.item_database;
 
 namespace Star {
 
@@ -15,14 +15,18 @@ enum class PlayerMode {
   Survival,
   Hardcore
 };
-extern std::expected<EnumMap<PlayerMode>, StarException> const PlayerModeNames;
+inline constexpr auto player_mode_names = sorted_enum_names(std::to_array<std::pair<PlayerMode, std::string_view>>({
+  {PlayerMode::Casual, "casual"}, {PlayerMode::Survival, "survival"}, {PlayerMode::Hardcore, "hardcore"}
+}));
 
 enum class PlayerBusyState {
   None,
   Chatting,
   Menu
 };
-extern std::expected<EnumMap<PlayerBusyState>, StarException> const PlayerBusyStateNames;
+inline constexpr auto player_busy_state_names = sorted_enum_names(std::to_array<std::pair<PlayerBusyState, std::string_view>>({
+  {PlayerBusyState::None, "none"}, {PlayerBusyState::Chatting, "chatting"}, {PlayerBusyState::Menu, "menu"}
+}));
 
 struct PlayerWarpRequest {
   String action;
@@ -30,15 +34,39 @@ struct PlayerWarpRequest {
   bool deploy;
 };
 
-struct PlayerModeConfig {
-  explicit PlayerModeConfig();
-  [[nodiscard]] static std::expected<PlayerModeConfig, StarException> create(Json config);
+class DeathDropPolicy {
+public:
+  class ItemTypes {
+  public:
+    bool contains(ItemType type) const {
+      auto index = static_cast<std::size_t>(type);
+      return index < type_count && m_types[index];
+    }
 
-  bool hunger;
-  bool allowBeamUpUnderground;
-  float reviveCostPercentile;
-  Either<String, StringList> deathDropItemTypes;
-  bool permadeath;
+  private:
+    friend struct PlayerModeConfig;
+    static constexpr auto type_count = static_cast<std::size_t>(item_type_names.back().first) + 1;
+    std::bitset<type_count> m_types;
+  };
+
+  bool drops_all() const { return std::holds_alternative<All>(m_selection); }
+  [[nodiscard]] std::expected<std::optional<ItemTypes>, StarException> selected_types() const;
+
+private:
+  friend struct PlayerModeConfig;
+  struct All {};
+  std::variant<std::monostate, All, ItemTypes, StarException> m_selection;
+};
+
+struct PlayerModeConfig {
+  explicit PlayerModeConfig() = default;
+  [[nodiscard]] static std::expected<PlayerModeConfig, StarException> create(Json const& config);
+
+  bool hunger = true;
+  bool allow_beam_up_underground = false;
+  float revive_cost_percentile = 0.0f;
+  DeathDropPolicy death_drop_policy;
+  bool permadeath = false;
 };
 
 struct ShipUpgrades {
@@ -46,7 +74,8 @@ struct ShipUpgrades {
   [[nodiscard]] static std::expected<ShipUpgrades, StarException> create(Json const& config);
   Json to_json() const;
 
-  [[nodiscard]] std::expected<std::reference_wrapper<ShipUpgrades>, StarException> apply(Json const& upgrades);
+  // Invalid patches leave all fields untouched; successful patches report whether the value changed.
+  [[nodiscard]] std::expected<bool, StarException> apply(Json const& upgrades);
 
   bool operator==(ShipUpgrades const&) const = default;
 
@@ -67,10 +96,11 @@ export module star.player_types;
 
 export namespace Star {
   using ::Star::PlayerMode;
-  using ::Star::PlayerModeNames;
+  using ::Star::player_mode_names;
   using ::Star::PlayerBusyState;
-  using ::Star::PlayerBusyStateNames;
+  using ::Star::player_busy_state_names;
   using ::Star::PlayerWarpRequest;
+  using ::Star::DeathDropPolicy;
   using ::Star::PlayerModeConfig;
   using ::Star::ShipUpgrades;
   using ::Star::operator>>;

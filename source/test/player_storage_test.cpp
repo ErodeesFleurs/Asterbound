@@ -31,6 +31,7 @@ import star.player_log;
 import star.player_lua_bindings;
 import star.player_storage;
 import star.player_tech;
+import star.player_types;
 import star.root;
 import star.string;
 import star.tech_database;
@@ -54,6 +55,49 @@ std::expected<std::shared_ptr<Player>, StarException> create_player(Root& root, 
     return std::unexpected(std::move(finalized.error()));
   return std::move(*player);
 }
+
+const GameTestRegistration mode_publication("PlayerTypes", "FailedModeSwitchKeepsLiveRulesAndCanRetry", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create private player mode fixture")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove mode fixture"); });
+  auto assets = File::relative_to(*directory, "assets");
+  if (!fixture.check(bool(File::create_directory(assets)), "create mode overlay")) return;
+  auto write_modes = [&](String const& config) { return File::write_file(config, File::relative_to(assets, "playermodes.config")); };
+  if (!fixture.check(bool(write_modes(R"({"casual":{"hunger":false},"survival":{"hunger":true,"permadeath":"broken"}})")),
+      "supply a late malformed survival rule")) return;
+  auto settings = fixture.rootSettings();
+  settings.assetSources.push_back(assets);
+  settings.storageDirectory = File::relative_to(*directory, "storage");
+  settings.logDirectory = {};
+  settings.logFile = {};
+  settings.runtimeConfigFile = {};
+  settings.includeUGC = false;
+  auto root = Root::create(std::move(settings));
+  if (!fixture.check(bool(root), "open isolated mode assets")) return;
+  auto player = create_player(**root, "Mode reader");
+  if (!fixture.check(bool(player), "create player in casual mode")) return;
+  {
+    auto lua = LuaRoot::create(**root);
+    if (!fixture.check(bool(lua), "create Lua mode fixture")) return;
+    auto context = (*lua)->create_context(StringList{});
+    auto callbacks = LuaBindings::make_player_callbacks(**root, **player);
+    if (!fixture.check(context && callbacks && context->set_callbacks("player", *callbacks), "install real player bindings")) return;
+    auto retained = context->eval<bool>(R"(
+      local ok = pcall(player.setMode, "sUrViVaL")
+      return not ok and player.mode() == "casual" and not player.hungerEnabled()
+    )");
+    if (!fixture.check(retained && *retained, "failed Lua mode switch must retain both the old spelling and live rules")) return;
+  }
+  auto saved_mode = (*player)->disk_store().and_then([](Json const& save) { return save.get_string("modeType"); });
+  if (!fixture.check(saved_mode && *saved_mode == "casual", "only the committed mode is saved")) return;
+  auto reload = [&](String const& config) { return write_modes(config) && (*root)->hotReload(); };
+  if (!fixture.check(reload(R"({"casual":{"hunger":false},"survival":{"hunger":true}})")
+      && (*player)->set_mode_type(PlayerMode::Survival) && (*player)->mode_type() == PlayerMode::Survival
+      && (*player)->mode_config().hunger, "the same player can retry the repaired mode")) return;
+  fixture.check(reload(R"({"casual":{"hunger":false},"survival":{"hunger":false}})")
+      && (*player)->set_mode_type(PlayerMode::Survival) && !(*player)->mode_config().hunger,
+      "reselecting the current mode picks up changed rules");
+});
 
 template <typename T>
 concept can_borrow_player_tech = requires(T&& player) { std::forward<T>(player).techs(); };

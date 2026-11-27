@@ -6,6 +6,7 @@ import star.damage_types;
 import star.data_stream;
 import star.data_stream_devices;
 import star.data_stream_extra;
+import star.game_test;
 import star.json;
 import star.net_compatibility;
 import star.player_types;
@@ -20,20 +21,28 @@ using namespace Star;
 
 static_assert(!std::is_move_constructible_v<ContextNetState> && !std::is_copy_constructible_v<ContextNetState>);
 
-TEST(ContextLayout, ShipUpgradeKeysAndWireOrder) {
+const GameTestRegistration ship_upgrade_wire("ShipUpgrades", "ShipUpgradeKeysAndWireOrder", [](GameTest&) {
   Json document = JsonObject{{"shipLevel", 2}, {"maxFuel", 3000}, {"crewSize", 5},
-      {"fuelEfficiency", 1.5}, {"shipSpeed", 42}, {"capabilities", JsonArray{"teleport"}}};
-  auto upgrades = ShipUpgrades::create(document);
-  ASSERT_TRUE(upgrades);
-  auto round_trip = ShipUpgrades::create(upgrades->to_json());
-  ASSERT_TRUE(round_trip);
-  EXPECT_EQ(*round_trip, *upgrades);
+      {"fuelEfficiency", 1.25}, {"shipSpeed", 1.5}, {"capabilities", JsonArray{"teleport"}}};
+  ShipUpgrades upgrades;
+  auto applied = upgrades.apply(document);
+  if (!GameTest::check(applied && *applied, "upgrade patch changes the default ship"))
+    return;
+  auto saved = upgrades.to_json();
+  GameTest::check(saved == document, "save retains the upgrade keys and fractional floats");
+  auto round_trip = ShipUpgrades::create(saved);
+  if (!GameTest::check(round_trip.has_value(), "saved ship upgrades load"))
+    return;
+  GameTest::check(*round_trip == upgrades, "loaded ship upgrades match the patched value");
 
   DataStreamBuffer legacy;
-  ASSERT_TRUE(legacy << 2u << 3000u << 5u << 1.5f << 42.0f << StringSet{"teleport"});
-  auto encoded = DataStreamBuffer::serialize(*upgrades);
-  ASSERT_TRUE(encoded);
-  EXPECT_EQ(*encoded, legacy.data());
+  if (!GameTest::check((legacy << 2u << 3000u << 5u << 1.25f << 1.5f << StringSet{"teleport"}).has_value(),
+          "legacy fields encode"))
+    return;
+  auto encoded = DataStreamBuffer::serialize(*round_trip);
+  if (!GameTest::check(encoded.has_value(), "ship upgrades encode"))
+    return;
+  GameTest::check(*encoded == legacy.data(), "upgrade wire bytes retain the legacy field order");
 
   ShipUpgrades previous;
   previous.ship_level = 9;
@@ -41,14 +50,83 @@ TEST(ContextLayout, ShipUpgradeKeysAndWireOrder) {
   auto decoded = previous;
   for (std::size_t size = 0; size < legacy.size(); ++size) {
     DataStreamReader reader(legacy.span().first(size));
-    EXPECT_FALSE(reader.read(decoded)) << size;
-    EXPECT_EQ(decoded, previous) << size;
+    if (!GameTest::check(!reader.read(decoded) && decoded == previous,
+            "each truncated wire prefix must fail without replacing the previous value"))
+      return;
   }
-  ASSERT_TRUE(DataStreamBuffer::deserialize(decoded, legacy.span()));
-  EXPECT_EQ(decoded, *upgrades);
-  EXPECT_FALSE(decoded.apply(JsonObject{{"shipLevel", 99}, {"capabilities", JsonArray{false}}}));
-  EXPECT_EQ(decoded, *upgrades);
-}
+  if (!GameTest::check(DataStreamBuffer::deserialize(decoded, legacy.span()).has_value(), "complete legacy upgrade decodes"))
+    return;
+  GameTest::check(decoded == upgrades, "decoded legacy upgrade matches the patched value");
+});
+
+const GameTestRegistration ship_upgrade_unsigned("ShipUpgrades", "ShipUpgradeUnsignedJsonBounds", [](GameTest&) {
+  constexpr unsigned maximum = std::numeric_limits<unsigned>::max();
+  constexpr auto above_maximum = std::uint64_t{maximum} + 1;
+  auto boundary = JsonObject{{"shipLevel", maximum}, {"maxFuel", static_cast<double>(maximum)}, {"crewSize", 10.0}};
+  auto loaded = ShipUpgrades::create(boundary);
+  if (!GameTest::check(loaded && loaded->ship_level == maximum && loaded->max_fuel == maximum && loaded->crew_size == 10,
+          "integer and exact float JSON values are accepted up to the unsigned maximum"))
+    return;
+
+  ShipUpgrades upgrades;
+  auto changed = upgrades.apply(boundary);
+  GameTest::check(changed && *changed && upgrades == *loaded, "patch accepts the same unsigned boundaries as load");
+  for (std::string_view key : {"shipLevel", "maxFuel", "crewSize"}) {
+    for (auto const& invalid : std::array<Json, 7>{-1, -0.5, 1.25, above_maximum, static_cast<double>(above_maximum), false, "1"}) {
+      Json patch = JsonObject{{key, invalid}, {"shipSpeed", 3.5}, {"capabilities", JsonArray{"new"}}};
+      GameTest::check(!ShipUpgrades::create(patch), "load rejects an invalid unsigned field");
+      GameTest::check(!upgrades.apply(patch) && upgrades == *loaded, "patch rejects an invalid unsigned field without changes");
+    }
+  }
+
+  Json null_fields = JsonObject{{"shipLevel", Json()}, {"maxFuel", Json()}, {"crewSize", Json()},
+      {"fuelEfficiency", Json()}, {"shipSpeed", Json()}};
+  for (auto const& config : {Json(), Json(JsonObject{}), null_fields}) {
+    auto defaults = ShipUpgrades::create(config);
+    GameTest::check(defaults && *defaults == ShipUpgrades(), "missing or null scalar fields use load defaults");
+  }
+  auto unchanged = upgrades.apply(null_fields);
+  GameTest::check(unchanged && !*unchanged && upgrades == *loaded, "null scalar fields leave existing upgrades alone");
+});
+
+const GameTestRegistration ship_upgrade_patch("ShipUpgrades", "ShipUpgradePatchChangesAtomically", [](GameTest&) {
+  ShipUpgrades upgrades;
+  upgrades.ship_level = 3;
+  upgrades.max_fuel = 3000;
+  upgrades.crew_size = 4;
+  upgrades.capabilities.insert("existingShipCapability");
+  auto previous = upgrades;
+
+  for (auto const& invalid : std::array<Json, 3>{JsonArray{"new", false}, Json(), "new"}) {
+    Json patch = JsonObject{{"shipLevel", 99}, {"capabilities", invalid}};
+    GameTest::check(!ShipUpgrades::create(patch), "load rejects malformed capability arrays and explicit null");
+    GameTest::check(!upgrades.apply(patch) && upgrades == previous, "invalid late capability does not partially apply the patch");
+  }
+
+  Json no_op = JsonObject{{"shipLevel", 2}, {"maxFuel", 3000}, {"crewSize", 1}, {"fuelEfficiency", 1},
+      {"shipSpeed", 0}, {"capabilities", JsonArray{"existingShipCapability", "existingShipCapability"}}};
+  for (auto const& patch : {Json(JsonObject{}), Json(JsonObject{{"capabilities", JsonArray{}}}), no_op}) {
+    auto unchanged = upgrades.apply(patch);
+    GameTest::check(unchanged && !*unchanged && upgrades == previous, "missing, empty, or duplicate capabilities are unchanged");
+  }
+
+  Json patch = JsonObject{{"shipLevel", 2}, {"maxFuel", 1000.0}, {"crewSize", 5.0}, {"fuelEfficiency", -0.5},
+      {"shipSpeed", -1.5}, {"capabilities", JsonArray{"existingShipCapability", "newShipCapability", "newShipCapability"}}};
+  auto changed = upgrades.apply(patch);
+  GameTest::check(changed && *changed, "applying new values and capabilities reports a change");
+  GameTest::check(upgrades.ship_level == 3 && upgrades.max_fuel == 1000 && upgrades.crew_size == 5,
+      "level and crew only increase, but fuel can be replaced");
+  GameTest::check(upgrades.fuel_efficiency == -0.5f && upgrades.ship_speed == -1.5f,
+      "signed fractional efficiency and speed are preserved");
+  GameTest::check(upgrades.capabilities == StringSet{"existingShipCapability", "newShipCapability"},
+      "capability patches union and deduplicate strings");
+  auto unchanged = upgrades.apply(patch);
+  GameTest::check(unchanged && !*unchanged, "reapplying the same patch reports no change");
+
+  auto capability_only = upgrades.apply(JsonObject{{"capabilities", JsonArray{"capabilityOnlyChange"}}});
+  GameTest::check(capability_only && *capability_only && upgrades.capabilities.contains("capabilityOnlyChange"),
+      "adding only a capability reports a change");
+});
 
 TEST(ContextLayout, FullRecordMatchesLegacySixFieldOrder) {
   for (auto version : {14u, 15u}) {

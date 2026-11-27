@@ -70,11 +70,13 @@ std::expected<std::shared_ptr<ServerClientContext>, StarException> ServerClientC
 std::expected<void, StarException> ServerClientContext::initialize() {
   auto upgrade_handler = m_rpc.register_handler("ship.applyShipUpgrades", [&self = *this](Json const& args) -> std::expected<Json, StarException> {
     std::lock_guard lock(self.m_mutex);
-    auto upgrades = self.m_net_state.ship_upgrades.get();
-    if (auto applied = upgrades.apply(args); !applied)
+    std::expected<bool, StarException> applied;
+    self.m_net_state.ship_upgrades.update([&](ShipUpgrades& upgrades) {
+      applied = upgrades.apply(args);
+      return applied && *applied;
+    });
+    if (!applied)
       return std::unexpected(std::move(applied.error()));
-    if (self.m_net_state.ship_upgrades.get() != upgrades)
-      self.m_net_state.ship_upgrades.push(std::move(upgrades));
     return Json(true);
   });
   if (!upgrade_handler)
@@ -288,10 +290,17 @@ void ServerClientContext::set_team(EntityDamageTeam team) {
   m_net_state.team.set(team);
 }
 
-ShipUpgrades ServerClientContext::ship_upgrades() const {
+ShipUpgrades ServerClientContext::ship_upgrade_seed() const {
   std::unique_lock locker(m_mutex, std::defer_lock);
   lock_with_diagnostics(locker);
-  return m_net_state.ship_upgrades.get();
+  auto const& current = m_net_state.ship_upgrades.get();
+  ShipUpgrades seed;
+  seed.ship_level = current.ship_level;
+  seed.max_fuel = current.max_fuel;
+  seed.crew_size = current.crew_size;
+  seed.fuel_efficiency = current.fuel_efficiency;
+  seed.ship_speed = current.ship_speed;
+  return seed;
 }
 
 float ServerClientContext::ship_speed() const {
@@ -305,6 +314,35 @@ void ServerClientContext::set_ship_upgrades(ShipUpgrades upgrades) {
   lock_with_diagnostics(locker);
   if (m_net_state.ship_upgrades.get() != upgrades)
     m_net_state.ship_upgrades.push(std::move(upgrades));
+}
+
+void ServerClientContext::commit_ship_structure_upgrades(ShipUpgrades const& seed, ShipUpgrades const& staged) {
+  std::unique_lock locker(m_mutex, std::defer_lock);
+  lock_with_diagnostics(locker);
+  m_net_state.ship_upgrades.update([&](ShipUpgrades& current) {
+    auto ship_level = std::max(current.ship_level, staged.ship_level);
+    auto crew_size = std::max(current.crew_size, staged.crew_size);
+    // A world action runs without the context lock. The more recent writer
+    // wins for replacement fields; grow-only fields can safely be merged.
+    auto same_float = [](float left, float right) {
+      return std::bit_cast<std::uint32_t>(left) == std::bit_cast<std::uint32_t>(right);
+    };
+    auto max_fuel = current.max_fuel == seed.max_fuel ? staged.max_fuel : current.max_fuel;
+    auto fuel_efficiency = same_float(current.fuel_efficiency, seed.fuel_efficiency) ? staged.fuel_efficiency : current.fuel_efficiency;
+    auto ship_speed = same_float(current.ship_speed, seed.ship_speed) ? staged.ship_speed : current.ship_speed;
+    auto capability_count = current.capabilities.size();
+    for (auto const& capability : staged.capabilities)
+      current.capabilities.add(capability);
+    bool changed = current.ship_level != ship_level || current.crew_size != crew_size || current.max_fuel != max_fuel
+        || !same_float(current.fuel_efficiency, fuel_efficiency) || !same_float(current.ship_speed, ship_speed)
+        || current.capabilities.size() != capability_count;
+    current.ship_level = ship_level;
+    current.crew_size = crew_size;
+    current.max_fuel = max_fuel;
+    current.fuel_efficiency = fuel_efficiency;
+    current.ship_speed = ship_speed;
+    return changed;
+  });
 }
 
 void ServerClientContext::set_ship_species(String species) {

@@ -1356,6 +1356,132 @@ const GameTestRegistration missing_death_burst("WorldClientTest", "MissingPlayer
   EXPECT_FALSE(world->entity(id));
 });
 
+const GameTestRegistration death_drop_json("PlayerModeConfig", "DeathDropPolicyPreservesJsonRules", [](GameTest& fixture) {
+  auto make_mode = [](Json value) { return PlayerModeConfig::create(JsonObject{{"deathDropItemTypes", std::move(value)}}); };
+  for (Json const& value : {Json{}, Json(JsonObject{}), Json(JsonObject{
+      {"hunger", Json{}}, {"allowBeamUpUnderground", Json{}}, {"reviveCostPercentile", Json{}}, {"permadeath", Json{}}})}) {
+    auto defaults = PlayerModeConfig::create(value);
+    if (!fixture.check(bool(defaults), "null or missing mode values retain legacy defaults")) return;
+    fixture.check(defaults->hunger && !defaults->allow_beam_up_underground
+        && defaults->revive_cost_percentile == 0 && !defaults->permadeath
+        && !defaults->death_drop_policy.drops_all() && defaults->death_drop_policy.selected_types() == std::nullopt,
+        "defaults do not drop inventory");
+  }
+
+  auto all = make_mode("all");
+  fixture.check(all && all->death_drop_policy.drops_all(), "only the exact scalar all drops everything");
+  for (String const& spelling : {String("ALL"), String("material"), String("unexpected-scalar")}) {
+    auto none = make_mode(spelling);
+    fixture.check(none && !none->death_drop_policy.drops_all() && none->death_drop_policy.selected_types() == std::nullopt,
+        "other scalars select no drops without validating an item type name");
+  }
+  fixture.check(!make_mode(Json{}) && !make_mode(7) && !make_mode(JsonArray{"unknown-before-wrong-shape", 7}),
+      "explicit null, non-string scalars and non-string list entries fail at configuration load");
+
+  auto empty = make_mode(JsonArray{});
+  auto mixed = make_mode(JsonArray{"MATerial", "material", "GENERIC", "generic"});
+  auto unknown = make_mode(JsonArray{"material", "all", "later-unknown"});
+  if (!fixture.check(empty && mixed && unknown, "all correctly shaped lists load regardless of ItemType names")) return;
+  auto no_matches = empty->death_drop_policy.selected_types();
+  fixture.check(no_matches && *no_matches && !(**no_matches).contains(ItemType::MaterialItem),
+      "empty list stays a selection with no matching types");
+  auto types = mixed->death_drop_policy.selected_types();
+  fixture.check(types && *types && (**types).contains(ItemType::MaterialItem) && (**types).contains(ItemType::Generic)
+      && !(**types).contains(ItemType::ActiveItem), "mixed case and duplicates select exactly the named types");
+  auto deferred = unknown->death_drop_policy.selected_types();
+  fixture.check(!deferred && std::string_view(deferred.error().what()).find("Key 'all'") != std::string_view::npos,
+      "selection reports the first invalid array item, including all used as an ItemType");
+});
+
+const GameTestRegistration death_drop_world("WorldClientTest", "DeathDropPolicyDefersInvalidTypesAndDropsOnlySelectedItems", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create death-drop fixture directory")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove death-drop fixture directory"); });
+  auto settings = isolation_settings(fixture.rootSettings(), *directory, "death-drop-policy");
+  if (!fixture.check(bool(settings), "isolate death-drop configuration")) return;
+  auto overlay = File::relative_to(*directory, "assets");
+  auto modes = File::write_file(String(R"([
+    {"op":"add","path":"/casual/deathDropItemTypes","value":["material","unknown-death-drop-item-type"]},
+    {"op":"add","path":"/hardcore/deathDropItemTypes","value":["MATerial","material","MATERIAL"]}
+  ])"), File::relative_to(overlay, "playermodes.config.patch"));
+  auto instances = File::write_file(String(R"([
+    {"op":"add","path":"/outpost/disableDeathDrops","value":true}
+  ])"), File::relative_to(overlay, "instance_worlds.config.patch"));
+  if (!fixture.check(modes && instances, "write isolated mode and instance rules")) return;
+  auto root = Root::create(std::move(*settings));
+  if (!fixture.check(bool(root), "open death-drop fixture root")) return;
+  auto universe = TestUniverse::create(**root, {100, 100});
+  if (!fixture.check(bool(universe), universe ? "connect death-drop fixture" : universe.error().what())) return;
+  auto close = make_scope_exit([&] { fixture.check(bool((*universe)->close()), "close death-drop fixture"); });
+
+  auto const& client = (*universe)->client();
+  auto uuid = client->mainPlayer()->uuid();
+  if (!fixture.check(uuid && (*universe)->warpPlayer(ClientShipWorldId(*uuid)), "enter the enabled ship world")) return;
+  auto world = (*universe)->worldClient();
+  auto factory = (*root)->player_factory();
+  auto database = (*root)->itemDatabase();
+  if (!fixture.check(world->disableDeathDrops() == false && factory && database, "load enabled-world player and item catalogs")) return;
+  auto created = (*factory)->create();
+  if (!fixture.check(bool(created), "create master test player despite an invalid type in casual rules")) return;
+  auto player = std::move(*created);
+  player->set_client_context(client->client_context());
+  player->set_statistics(client->statistics());
+  player->set_universe_client(std::ref(*client));
+  if (!fixture.check(player->finalize_creation() && player->set_mode_type(PlayerMode::Casual), "publish the invalid selection before death")) return;
+
+  auto bag_material = ItemDescriptor::create("dirtmaterial", 3);
+  auto generic = ItemDescriptor::create("plantfibre", 2);
+  if (!fixture.check(bag_material && generic && (*database)->item_type(bag_material->name()) == ItemType::MaterialItem
+      && (*database)->item_type(generic->name()) == ItemType::Generic, "use known material and generic item types")) return;
+  auto inventory = player->inventory();
+  auto fill_material = [&] {
+    auto bag = (*database)->item(*bag_material);
+    auto swap = (*database)->item(bag_material->with_count(1));
+    if (!fixture.check(bag && *bag && swap && *swap, "create two distinct material stacks")) return false;
+    auto leftover = inventory->add_to_bags(*bag);
+    return fixture.check(leftover && !*leftover && inventory->set_swap_slot_item(*swap), "fill a bag and the swap slot");
+  };
+  auto unselected = (*database)->item(*generic);
+  if (!fixture.check(unselected && *unselected && inventory->add_to_bags(*unselected) == std::shared_ptr<Item>{},
+      "put unselected generic items in a bag") || !fill_material()) return;
+  auto const material_count = [&] { return inventory->has_count_of_item(*bag_material); };
+  auto const generic_count = [&] { return inventory->has_count_of_item(*generic); };
+  auto const count_drop_packets = [&] {
+    return std::ranges::count_if(world->getOutgoingPackets(), [](std::shared_ptr<Packet> const& packet) {
+      if (auto spawn = as<SpawnEntityPacket>(packet))
+        return spawn->entity_type == EntityType::ItemDrop;
+      if (auto create = as<EntityCreatePacket>(packet))
+        return create->entity_type == EntityType::ItemDrop;
+      return false;
+    });
+  };
+
+  (void)world->getOutgoingPackets();
+  if (!fixture.check(bool(world->addEntity(player)), "add test player to the enabled world")) return;
+  auto id = player->entityId();
+  auto rejected = world->removeEntity(id, true);
+  if (!fixture.check(!rejected && std::string_view(rejected.error().what()).find("unknown-death-drop-item-type") != std::string_view::npos,
+      "invalid selection fails only at death in the enabled world")) return;
+  if (!fixture.check(world->entity(id) == player && material_count() == 4 && generic_count() == 2 && count_drop_packets() == 0,
+      "error prevents partial inventory drops and player removal")) return;
+  if (!fixture.check(player->set_mode_type(PlayerMode::Hardcore) && world->removeEntity(id, true),
+      "retry the death with the valid mode's case-insensitive selection")) return;
+  fixture.check(!world->entity(id) && !player->inWorld() && !inventory->swap_slot_item()
+      && material_count() == 0 && generic_count() == 2 && count_drop_packets() == 2,
+      "selected bags and swap stack drop once each while other item types are kept");
+
+  if (!fixture.check(bool((*universe)->warpPlayer(InstanceWorldId("outpost"))), "enter patched outpost")) return;
+  world = (*universe)->worldClient();
+  (void)world->getOutgoingPackets();
+  if (!fixture.check(world->disableDeathDrops() == true && player->set_mode_type(PlayerMode::Casual)
+      && fill_material() && world->addEntity(player), "add player with invalid mode rules to the disabled world")) return;
+  id = player->entityId();
+  if (!fixture.check(bool(world->removeEntity(id, true)), "disabled world bypasses invalid ItemType names at death")) return;
+  fixture.check(!world->entity(id) && !player->inWorld() && inventory->swap_slot_item()
+      && material_count() == 4 && generic_count() == 2 && count_drop_packets() == 0,
+      "disabled world removes the player without dropping inventory");
+});
+
 const GameTestRegistration missing_flight_cues("SkyPresentationTest", "BadCuesAreConsumedAcrossFlightStages", [](GameTest& fixture) {
   auto sky = Sky::create(fixture.root());
   ASSERT_TRUE(sky);

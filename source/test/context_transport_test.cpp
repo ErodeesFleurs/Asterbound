@@ -1,4 +1,5 @@
 #include "gtest/gtest.h"
+#include "gtest/gtest-spi.h"
 
 import std;
 import star.byte_array;
@@ -18,12 +19,17 @@ import star.map;
 import star.net_compatibility;
 import star.net_packet_socket;
 import star.net_packets;
+import star.player;
+import star.player_types;
 import star.root;
 import star.rpc_promise;
 import star.server_client_context;
 import star.set;
 import star.string;
+import star.test_universe;
+import star.universe_client;
 import star.universe_connection;
+import star.universe_server;
 import star.universe_settings;
 import star.uuid;
 import star.vector;
@@ -39,6 +45,211 @@ namespace {
 auto make_session(Root& root, ConnectionId id, NetCompatibilityRules rules) {
   return ServerClientContext::create(root, id, {}, rules, Uuid::nil(), "crew", "human", false, {}, {}, {});
 }
+
+std::expected<RpcPromise<Json>, StarException> invoke_ship_upgrade(ServerClientContext& server, ClientContext& client, Json const& patch) {
+  auto call = client.rpc_interface()->invoke_remote("ship.applyShipUpgrades", patch);
+  if (!call)
+    return std::unexpected(std::move(call.error()));
+  auto request = client.write_update();
+  if (!request)
+    return std::unexpected(std::move(request.error()));
+  if (auto received = server.read_update(*request); !received)
+    return std::unexpected(std::move(received.error()));
+  return call;
+}
+
+// No value means no packet; false means a packet with no net-field data.
+std::expected<std::optional<bool>, StarException> deliver_v14_context_update(ServerClientContext& server, ClientContext& client) {
+  std::optional<bool> has_net_fields;
+  auto sent = server.send_update([&](std::shared_ptr<ClientContextUpdatePacket> const& packet) -> std::expected<void, StarException> {
+    DataStreamReader frame(packet->update_data.span());
+    ByteArray rpc, ship, net;
+    if (auto fields = frame >> rpc >> ship >> net; !fields)
+      return std::unexpected(std::move(fields.error()));
+    has_net_fields = !net.empty();
+    return client.read_update(packet->update_data.span());
+  });
+  if (!sent)
+    return std::unexpected(std::move(sent.error()));
+  return has_net_fields;
+}
+
+const GameTestRegistration ship_upgrade_publication("ContextTransport", "ShipUpgradeRpcPublishesOnlyCommittedChanges", [](GameTest& fixture) {
+  NetCompatibilityRules rules(14u);
+  auto server = make_session(fixture.root(), 3, rules);
+  auto client = ClientContext::create(fixture.root().logger(), Uuid::nil(), Uuid::nil(), 3, rules);
+  if (!fixture.check(server && client, "create both context endpoints"))
+    return;
+
+  ShipUpgrades expected;
+  expected.ship_level = 3;
+  expected.max_fuel = 200;
+  expected.crew_size = 4;
+  expected.ship_speed = 0.5f;
+  for (unsigned i = 0; i < 1024; ++i)
+    expected.capabilities.add(Star::format("upgrade-rpc-capability-{}", i));
+  (*server)->set_ship_upgrades(expected);
+  auto initial = deliver_v14_context_update(**server, **client);
+  if (!fixture.check(initial && *initial == true && (*client)->ship_upgrades() == expected, "deliver the initial upgrades"))
+    return;
+
+  auto check_patch = [&](Json const& patch, Json const& expected_reply, bool expect_delta) {
+    auto call = invoke_ship_upgrade(**server, **client, patch);
+    if (!fixture.check(bool(call), call ? "dispatch the RPC" : call.error().what()))
+      return false;
+    auto update = deliver_v14_context_update(**server, **client);
+    if (!fixture.check(update && *update == expect_delta, "the RPC reply includes a net delta only for a committed change"))
+      return false;
+    auto reply = call->result();
+    return fixture.check(reply && *reply && **reply == expected_reply, "preserve the RPC reply")
+        && fixture.check((*client)->ship_upgrades() == expected, "replicate only the committed upgrade values");
+  };
+
+  if (!check_patch(JsonObject{{"shipLevel", 2}, {"crewSize", 1}, {"maxFuel", 200}, {"shipSpeed", 0.5},
+        {"capabilities", JsonArray{"upgrade-rpc-capability-17", "upgrade-rpc-capability-17"}}}, Json(true), false))
+    return;
+  // The game fixture reports each error log as a gtest failure. Capture only
+  // this thread's expected RPC diagnostic; keep all reply/delta assertions.
+  testing::TestPartResultArray diagnostics;
+  bool rejected;
+  {
+    testing::ScopedFakeTestPartResultReporter reporter(testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &diagnostics);
+    rejected = check_patch(JsonObject{{"shipLevel", 9}, {"maxFuel", 999}, {"shipSpeed", 6.5},
+        {"capabilities", JsonArray{"must-not-publish", 1}}}, Json(), false);
+  }
+  if (!fixture.check(rejected && diagnostics.size() == 1
+      && std::string_view(diagnostics.GetTestPartResult(0).message()).contains("Cannot convert from int to string"),
+      "reject a malformed capability, log its type error, and leave the replicated fields unchanged"))
+    return;
+
+  expected.ship_speed = 1.5f;
+  expected.capabilities.add("committed-capability");
+  if (!check_patch(JsonObject{{"shipSpeed", 1.5}, {"capabilities", JsonArray{"committed-capability"}}}, Json(true), true))
+    return;
+  auto idle = deliver_v14_context_update(**server, **client);
+  fixture.check(idle && !*idle, "do not publish an already delivered upgrade again");
+});
+
+const GameTestRegistration ship_structure_merge("ContextTransport", "ShipStructureUpgradeMergesConcurrentRpc", [](GameTest& fixture) {
+  NetCompatibilityRules rules(14u);
+  auto server = make_session(fixture.root(), 3, rules);
+  auto client = ClientContext::create(fixture.root().logger(), Uuid::nil(), Uuid::nil(), 3, rules);
+  if (!fixture.check(server && client, "create both context endpoints"))
+    return;
+
+  ShipUpgrades initial;
+  initial.ship_level = 3;
+  initial.max_fuel = 200;
+  initial.crew_size = 2;
+  initial.capabilities.add("initial-capability");
+  (*server)->set_ship_upgrades(initial);
+  auto first = deliver_v14_context_update(**server, **client);
+  if (!fixture.check(first && *first == true, "deliver the initial context"))
+    return;
+  auto seed = (*server)->ship_upgrade_seed();
+  auto staged = seed;
+  initial.capabilities.clear();
+  if (!fixture.check(seed == initial, "the ship snapshot owns all scalars and no existing capabilities"))
+    return;
+  auto applied = staged.apply(JsonObject{{"shipLevel", 8}, {"maxFuel", 444}, {"crewSize", 7}, {"fuelEfficiency", 1.5},
+      {"shipSpeed", 9}, {"capabilities", JsonArray{"shared-capability", "structure-capability"}}});
+  if (!fixture.check(applied && *applied, "stage the world upgrade without mutating the context"))
+    return;
+
+  // The world action has a snapshot, not the context lock. Interleave a real
+  // RPC before publishing its staged change.
+  auto call = invoke_ship_upgrade(**server, **client, JsonObject{{"shipLevel", 9}, {"maxFuel", 888}, {"crewSize", 4},
+      {"shipSpeed", 1.5}, {"capabilities", JsonArray{"shared-capability", "rpc-capability"}}});
+  if (!fixture.check(bool(call), call ? "dispatch the intervening RPC" : call.error().what()))
+    return;
+  auto rpc_update = deliver_v14_context_update(**server, **client);
+  auto reply = call->result();
+  if (!fixture.check(rpc_update && *rpc_update == true && reply && *reply && **reply == Json(true), "publish the RPC first"))
+    return;
+  (*server)->commit_ship_structure_upgrades(seed, staged);
+  auto structure_update = deliver_v14_context_update(**server, **client);
+  auto const& merged = (*client)->ship_upgrades();
+  auto capabilities = StringSet{"initial-capability", "rpc-capability", "shared-capability", "structure-capability"};
+  if (!fixture.check(structure_update && *structure_update == true && merged.ship_level == 9 && merged.crew_size == 7
+        && merged.max_fuel == 888 && merged.ship_speed == 1.5f && merged.fuel_efficiency == 1.5f && merged.capabilities == capabilities,
+        "merge growth and capabilities, preserve newer RPC replacements, and apply the untouched efficiency field"))
+    return;
+
+  (*server)->commit_ship_structure_upgrades(seed, staged);
+  auto idle = deliver_v14_context_update(**server, **client);
+  fixture.check(idle && !*idle, "a repeated merge with no net change emits no packet");
+});
+
+const GameTestRegistration stable_ship_period("ContextTransport", "PeriodicShipUpdateRetainsLargeCapabilitySet", [](GameTest& fixture) {
+  auto universe = TestUniverse::create(fixture.root(), {100, 100});
+  if (!fixture.check(bool(universe), universe ? "connect a local universe" : universe.error().what()))
+    return;
+  auto context = (*universe)->client()->client_context();
+  if (!fixture.check(bool(context), "find the connected client context"))
+    return;
+  auto ship_world = ClientShipWorldId(context->player_uuid());
+  auto warped = (*universe)->warpPlayer(ship_world);
+  if (!fixture.check(warped && (*universe)->currentPlayerWorld() == WorldId(ship_world),
+        warped ? "enter the player's ship" : warped.error().what()))
+    return;
+
+  JsonArray new_capabilities;
+  auto capabilities = context->ship_upgrades().capabilities;
+  constexpr unsigned capability_count = 1024;
+  constexpr unsigned max_fuel = 65432;
+  new_capabilities.reserve(capability_count);
+  for (unsigned i = 0; i < capability_count; ++i) {
+    auto capability = Star::format("periodic-ship-capability-{}", i);
+    capabilities.add(capability);
+    new_capabilities.emplace_back(std::move(capability));
+  }
+  auto call = context->rpc_interface()->invoke_remote("ship.applyShipUpgrades",
+      JsonObject{{"maxFuel", max_fuel}, {"capabilities", std::move(new_capabilities)}});
+  if (!fixture.check(bool(call), call ? "queue the ship RPC" : call.error().what()))
+    return;
+  auto tick_client = [&] {
+    auto updated = (*universe)->update();
+    return fixture.check(bool(updated), updated ? "update the connected client" : updated.error().what());
+  };
+  for (unsigned i = 0; i < 120 && call->status() == RpcPromiseStatus::Pending; ++i) {
+    if (!tick_client())
+      return;
+  }
+  auto reply = call->result();
+  if (!fixture.check(reply && *reply && **reply == Json(true) && context->ship_upgrades().capabilities == capabilities,
+        "the peer receives all initialized capabilities"))
+    return;
+  auto ship_level = context->ship_level();
+
+  auto& server = *(*universe)->server();
+  auto marked = server.executeForClient(context->connection_id(), [](WorldServer& world, std::shared_ptr<Player> const&) {
+    return world.setProperty("ship.maxFuel", 0u);
+  });
+  if (!fixture.check(marked && *marked, "mark the live ship property without changing the context"))
+    return;
+  bool restored = false;
+  for (unsigned i = 0; i < 120 && !restored; ++i) {
+    if (!tick_client())
+      return;
+    auto checked = server.executeForClient(context->connection_id(),
+        [&](WorldServer& world, std::shared_ptr<Player> const&) -> std::expected<void, StarException> {
+      auto fuel = world.getProperty("ship.maxFuel");
+      if (!fuel)
+        return std::unexpected(std::move(fuel.error()));
+      auto level = world.getProperty("ship.level");
+      if (!level)
+        return std::unexpected(std::move(level.error()));
+      restored = *fuel == Json(max_fuel) && *level == Json(ship_level);
+      return {};
+    });
+    if (!fixture.check(checked && *checked, "read the live ship after its update"))
+      return;
+  }
+  fixture.check(restored && context->ship_level() == ship_level && context->ship_upgrades().capabilities == capabilities,
+      "a real no-level-up period restores scalar properties without losing capabilities");
+  auto closed = (*universe)->close();
+  fixture.check(bool(closed), closed ? "close the universe" : closed.error().what());
+});
 
 const GameTestRegistration retry_enqueued_packets("ContextTransport", "FailedSessionRetriesOldFrameBeforeFreshChanges", [](GameTest& fixture) {
   auto& root = fixture.root();
