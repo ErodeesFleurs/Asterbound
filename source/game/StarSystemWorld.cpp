@@ -794,7 +794,21 @@ SkyParameters SystemObject::skyParameters() const {
 }
 
 std::expected<JsonObject, StarException> SystemObject::parameters() const {
-  return json_merge(m_config.parameters, m_parameters).to_object();
+  if (m_mapped_parameters)
+    return *m_mapped_parameters;
+  return json_merge_object(m_config.parameters, m_parameters);
+}
+
+std::expected<std::reference_wrapper<std::shared_ptr<JsonObject const> const>, StarException> SystemObject::mapped_parameters() {
+  if (!m_mapped_parameters) {
+    // Spawn overrides and generated parameters are finalized before publication;
+    // the immutable merged value can outlive this object in the player's map.
+    auto merged = json_merge(m_config.parameters, m_parameters).object_ptr();
+    if (!merged)
+      return std::unexpected(std::move(merged.error()));
+    m_mapped_parameters = std::move(*merged);
+  }
+  return std::cref(m_mapped_parameters);
 }
 
 bool SystemObject::shouldDestroy() const {

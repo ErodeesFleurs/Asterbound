@@ -13,10 +13,16 @@ import star.json;
 import star.json_rpc;
 import star.list;
 import star.logging;
+import star.map;
 import star.net_compatibility;
+import star.net_packets;
 import star.player_types;
+import star.player_universe_map;
 import star.root;
+import star.system_world;
+import star.system_world_client;
 import star.test_universe;
+import star.time;
 import star.universe_client;
 import star.vector;
 import star.string;
@@ -229,6 +235,130 @@ const GameTestRegistration disk_retry("ContextPersistence", "DiskFailureRetiresS
   ASSERT_TRUE(saved) << saved.error().what();
   EXPECT_EQ(*saved, expected);
   ASSERT_TRUE((*universe)->close());
+});
+
+const GameTestRegistration dock_mapping("UniverseMap", "DockMappingReconcilesNetworkObjectLifecycle", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto map = std::make_shared<PlayerUniverseMap>();
+  map->set_server_uuid(Uuid::nil());
+  auto client = SystemWorldClient::create(root, std::make_shared<Clock>(), {}, map);
+  if (!fixture.check(bool(client), client ? "create system client" : client.error().what()))
+    return;
+  auto& world = **client;
+  CelestialCoordinate const system(Vec3I{41, -23, 7});
+  CelestialCoordinate const other_system(Vec3I{41, -23, 8});
+  auto station = Uuid::from_hex("11111111222222223333333344444444");
+  auto stale = Uuid::from_hex("22222222333333334444444455555555");
+  auto ship = Uuid::from_hex("33333333444444445555555566666666");
+  if (!fixture.check(station && stale && ship, "decode system object and ship identities"))
+    return;
+
+  auto make_object = [&](String const& type, JsonObject parameters) -> std::expected<std::shared_ptr<SystemObject>, StarException> {
+    auto config = world.systemObjectConfig(type, *station);
+    if (!config)
+      return std::unexpected(std::move(config.error()));
+    return SystemObject::create(root, std::move(*config), *station, Vec2F{10.0f, -15.0f}, std::move(parameters));
+  };
+  auto apply = [&](std::shared_ptr<Packet> packet) {
+    auto handled = world.handleIncomingPacket(std::move(packet));
+    return fixture.check(handled && *handled, handled ? "handle system packet" : handled.error().what());
+  };
+  auto tick = [&] {
+    auto updated = world.update(1.0f / 60.0f);
+    return fixture.check(bool(updated), updated ? "update docked client" : updated.error().what());
+  };
+  auto send_state = [&](ByteArray const& state) {
+    return apply(std::make_shared<SystemWorldUpdatePacket>(
+        HashMap<Uuid, ByteArray>{{*station, state}}, HashMap<Uuid, ByteArray>{}));
+  };
+  auto mapped_object = [&] {
+    return map->mapped_objects_json(system).and_then([&](Json const& objects) { return objects.get(station->hex()); });
+  };
+  auto check_mapped_object = [&](String const& type, Json orbit, Json parameters, std::string_view step) {
+    auto mapped = mapped_object();
+    return fixture.check(mapped == Json(JsonObject{{"typeName", type}, {"orbit", std::move(orbit)},
+        {"parameters", std::move(parameters)}}), mapped ? step : mapped.error().what());
+  };
+
+  if (!fixture.check(map->add_mapped_object(system, *stale, "stale")
+      && map->add_mapped_object(other_system, *stale, "remote"), "seed known objects in two systems"))
+    return;
+  String const permanent_type("playerstation");
+  String const temporary_type("researchship");
+  auto remote = make_object(permanent_type, JsonObject{{"displayName", "Original dock"}, {"probe", 17}});
+  if (!fixture.check(bool(remote), remote ? "create permanent station" : remote.error().what()))
+    return;
+  auto parameters = (*remote)->parameters();
+  auto store = (*remote)->net_store();
+  if (!fixture.check(parameters && store, "serialize permanent station and merged parameters"))
+    return;
+  Json const merged_parameters(std::move(*parameters));
+  auto start = std::make_shared<SystemWorldStartPacket>(system.location(), List<ByteArray>{std::move(*store)},
+      List<ByteArray>{}, std::pair<Uuid, SystemLocation>{*ship, *station});
+  if (!apply(std::move(start)) || !fixture.check(map->mapped_objects_json(system) == Json(JsonObject{})
+      && map->is_mapped(system) == true, "start maps the system and drops objects absent from the packet"))
+    return;
+  if (!tick() || !check_mapped_object(permanent_type, {}, merged_parameters, "dock remembers permanent station")
+      || !tick() || !check_mapped_object(permanent_type, {}, merged_parameters, "unchanged dock retains mapped values"))
+    return;
+
+  (*remote)->enterOrbit(system, Vec2F{}, 2.0);
+  auto initial_state = (*remote)->write_net_state(0);
+  if (!fixture.check(bool(initial_state), "encode initial orbit")
+      || !send_state(initial_state->first) || !tick()
+      || !check_mapped_object(permanent_type, (*remote)->orbit()->toJson(), merged_parameters, "map observes the initial network orbit"))
+    return;
+  (*remote)->enterOrbit(system, Vec2F{}, 3.0);
+  auto changed_state = (*remote)->write_net_state(initial_state->second);
+  Json const changed_orbit = (*remote)->orbit()->toJson();
+  if (!fixture.check(changed_state && !changed_state->first.empty(), "encode changed orbit delta")
+      || !send_state(changed_state->first) || !tick()
+      || !check_mapped_object(permanent_type, changed_orbit, merged_parameters, "same dock observes the changed network orbit"))
+    return;
+
+  auto replace = [&](String const& type, JsonObject overrides) {
+    auto replacement = make_object(type, std::move(overrides));
+    if (!fixture.check(bool(replacement), replacement ? "create replacement dock object" : replacement.error().what()))
+      return false;
+    auto replacement_store = (*replacement)->net_store();
+    if (!fixture.check(bool(replacement_store), "serialize replacement dock object"))
+      return false;
+    return apply(std::make_shared<SystemObjectCreatePacket>(std::move(*replacement_store)));
+  };
+  auto full_state = (*remote)->write_net_state(0);
+  if (!fixture.check(bool(full_state), "encode full state for the replacement replica")
+      || !replace(permanent_type, JsonObject{{"displayName", "Replacement dock"}, {"probe", 23}})
+      || !send_state(full_state->first) || !tick())
+    return;
+  auto replacement_name = mapped_object().and_then([](Json const& object) { return object.get("parameters"); })
+      .and_then([](Json const& parameters) { return parameters.get("displayName"); });
+  if (!fixture.check(replacement_name == Json("Replacement dock"),
+      "same UUID, type and orbit still use the replacement object's parameters"))
+    return;
+  if (!replace(temporary_type, JsonObject{{"displayName", "Must not persist"}})
+      || !send_state(full_state->first) || !tick()
+      || !check_mapped_object(temporary_type, {}, JsonObject{}, "temporary dock stores neither orbit nor parameters"))
+    return;
+
+  map->set_server_uuid(std::nullopt);
+  auto inactive = world.update(1.0f / 60.0f);
+  if (!fixture.check(!inactive && std::string_view(inactive.error().what()).contains("null server uuid"),
+      "dock reports mapping failure with no active role"))
+    return;
+  map->set_server_uuid(*ship);
+  if (!tick() || !check_mapped_object(temporary_type, {}, JsonObject{}, "same dock retries in the newly active role"))
+    return;
+  map->set_server_uuid(Uuid::nil());
+  if (!fixture.check(map->add_mapped_object(system, *stale, "stale") && world.synchronize_map()
+      && map->mapped_objects_json(system) == Json(JsonObject{{station->hex(), JsonObject{
+          {"typeName", temporary_type}, {"orbit", Json{}}, {"parameters", JsonObject{}}}}})
+      && map->mapped_objects_json(other_system) == Json(JsonObject{{stale->hex(), JsonObject{
+          {"typeName", "remote"}, {"orbit", Json{}}, {"parameters", JsonObject{}}}}}),
+      "reload reconciliation preserves the live local UUID and leaves other systems alone"))
+    return;
+  if (apply(std::make_shared<SystemObjectDestroyPacket>(*station)) && tick())
+    fixture.check(map->mapped_objects_json(system) == Json(JsonObject{}),
+        "a stale ship location cannot recreate a destroyed dock");
 });
 
 }

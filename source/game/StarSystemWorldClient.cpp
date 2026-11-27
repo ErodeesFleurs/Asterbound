@@ -98,11 +98,11 @@ import star.byte_array;
 import star.algorithm;
 namespace Star {
 
-SystemWorldClient::SystemWorldClient(Root& root, std::shared_ptr<Clock const> universeClock, std::shared_ptr<CelestialDatabase> celestial_database, std::shared_ptr<PlayerUniverseMap> universeMap)
-  : SystemWorld(root, std::move(universeClock), std::move(celestial_database)), m_universeMap(std::move(universeMap)) {}
+SystemWorldClient::SystemWorldClient(ConstructionKey, Root& root, std::shared_ptr<Clock const> universe_clock, std::shared_ptr<CelestialDatabase> celestial_database, std::shared_ptr<PlayerUniverseMap> universe_map)
+  : SystemWorld(root, std::move(universe_clock), std::move(celestial_database)), m_universe_map(std::move(universe_map)) {}
 
-std::expected<std::shared_ptr<SystemWorldClient>, StarException> SystemWorldClient::create(Root& root, std::shared_ptr<Clock const> universeClock, std::shared_ptr<CelestialDatabase> celestial_database, std::shared_ptr<PlayerUniverseMap> universeMap) {
-  auto client = std::shared_ptr<SystemWorldClient>(new SystemWorldClient(root, std::move(universeClock), std::move(celestial_database), std::move(universeMap)));
+std::expected<std::shared_ptr<SystemWorldClient>, StarException> SystemWorldClient::create(Root& root, std::shared_ptr<Clock const> universe_clock, std::shared_ptr<CelestialDatabase> celestial_database, std::shared_ptr<PlayerUniverseMap> universe_map) {
+  auto client = std::make_shared<SystemWorldClient>(ConstructionKey{}, root, std::move(universe_clock), std::move(celestial_database), std::move(universe_map));
   auto initialized = client->initialize();
   if (!initialized)
     return std::unexpected(std::move(initialized.error()));
@@ -147,44 +147,8 @@ std::expected<void, StarException> SystemWorldClient::update(float dt) {
   auto updated = m_ship->clientUpdate(dt);
   if (!updated)
     return std::unexpected(std::move(updated.error()));
-  auto location = m_ship->systemLocation();
-  if (std::holds_alternative<Uuid>(location)) {
-    auto const& uuid = std::get<Uuid>(location);
-    if (auto object = getObject(uuid)) {
-      if (object->permanent()) {
-        auto parameters = object->parameters();
-        if (!parameters)
-          return std::unexpected(std::move(parameters.error()));
-        auto mapped = m_universeMap->addMappedObject(CelestialCoordinate(m_location), uuid, object->name(), object->orbit(), std::move(*parameters));
-        if (!mapped)
-          return std::unexpected(std::move(mapped.error()));
-      } else {
-        auto mapped = m_universeMap->addMappedObject(CelestialCoordinate(m_location), uuid, object->name());
-        if (!mapped)
-          return std::unexpected(std::move(mapped.error()));
-      }
-    }
-  } else if (std::holds_alternative<CelestialCoordinate>(location)) {
-    auto const& coordinate = std::get<CelestialCoordinate>(location);
-    if (coordinate.is_planetary_body() || coordinate.is_satellite_body()) {
-      auto planet = coordinate.planet();
-      if (!planet)
-        return std::unexpected(std::move(planet.error()));
-      auto mapped = m_universeMap->addMappedCoordinate(*planet);
-      if (!mapped)
-        return std::unexpected(std::move(mapped.error()));
-    }
-  } else if (std::holds_alternative<CelestialOrbit>(location)) {
-    auto const& orbit = std::get<CelestialOrbit>(location);
-    if (orbit.target.is_planetary_body() || orbit.target.is_satellite_body()) {
-      auto planet = orbit.target.planet();
-      if (!planet)
-        return std::unexpected(std::move(planet.error()));
-      auto mapped = m_universeMap->addMappedCoordinate(*planet);
-      if (!mapped)
-        return std::unexpected(std::move(mapped.error()));
-    }
-  }
+  if (auto mapped = update_ship_mapping(m_ship->system_location_ref()); !mapped)
+    return std::unexpected(std::move(mapped.error()));
   for (auto const& entry : m_clientShips) {
     auto updated = entry.second->clientUpdate(dt);
     if (!updated)
@@ -204,6 +168,39 @@ std::expected<void, StarException> SystemWorldClient::update(float dt) {
     return slave->signal_system(currentSystem());
   }
   return {};
+}
+
+std::expected<void, StarException> SystemWorldClient::update_ship_mapping(SystemLocation const& location) {
+  if (std::holds_alternative<Uuid>(location)) {
+    auto const& uuid = std::get<Uuid>(location);
+    auto entry = m_objects.find_ref(uuid);
+    if (!entry)
+      return {};
+    auto& object = *entry->get();
+    CelestialCoordinate const system(m_location);
+    if (!object.permanent())
+      return m_universe_map->add_mapped_object(system, uuid, object.name_ref());
+    auto parameters = object.mapped_parameters();
+    if (!parameters)
+      return std::unexpected(std::move(parameters.error()));
+    return m_universe_map->add_mapped_object(system, uuid, object.name_ref(), object.orbit_ref(), parameters->get());
+  }
+
+  if (std::holds_alternative<CelestialCoordinate>(location) || std::holds_alternative<CelestialOrbit>(location)) {
+    auto const& coordinate = std::holds_alternative<CelestialCoordinate>(location)
+        ? std::get<CelestialCoordinate>(location)
+        : std::get<CelestialOrbit>(location).target;
+    if (coordinate.is_planetary_body() || coordinate.is_satellite_body())
+      return m_universe_map->add_mapped_coordinate(coordinate);
+  }
+  return {};
+}
+
+std::expected<void, StarException> SystemWorldClient::synchronize_map() {
+  CelestialCoordinate const system(m_location);
+  if (auto mapped = m_universe_map->add_mapped_coordinate(system); !mapped)
+    return std::unexpected(std::move(mapped.error()));
+  return m_universe_map->filter_mapped_objects(system, [this](Uuid const& uuid) { return m_objects.contains(uuid); });
 }
 
 List<std::shared_ptr<SystemObject>> SystemWorldClient::objects() const {
@@ -261,7 +258,7 @@ std::expected<bool, StarException> SystemWorldClient::handleIncomingPacket(std::
     m_objects.set(uuid, std::move(*object));
   } else if (auto destroyed = as<SystemObjectDestroyPacket>(packet)) {
     m_objects.remove(destroyed->object_uuid);
-    auto removed = m_universeMap->removeMappedObject(CelestialCoordinate(m_location), destroyed->object_uuid);
+    auto removed = m_universe_map->remove_mapped_object(CelestialCoordinate(m_location), destroyed->object_uuid);
     if (!removed)
       return std::unexpected(std::move(removed.error()));
   } else if (auto created = as<SystemShipCreatePacket>(packet)) {
@@ -294,12 +291,9 @@ std::expected<bool, StarException> SystemWorldClient::handleIncomingPacket(std::
     if (!ship)
       return std::unexpected(std::move(ship.error()));
     m_ship = std::move(*ship);
-    auto mapped = m_universeMap->addMappedCoordinate(CelestialCoordinate(m_location));
-    if (!mapped)
-      return std::unexpected(std::move(mapped.error()));
-    auto filtered = m_universeMap->filterMappedObjects(CelestialCoordinate(m_location), m_objects.keys());
-    if (!filtered)
-      return std::unexpected(std::move(filtered.error()));
+    auto synchronized = synchronize_map();
+    if (!synchronized)
+      return std::unexpected(std::move(synchronized.error()));
   } else {
     return false;
   }

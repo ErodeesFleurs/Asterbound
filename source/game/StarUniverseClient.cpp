@@ -1310,9 +1310,7 @@ std::expected<bool, StarException> UniverseClient::reloadPlayer(Json const& data
     remember(world->get().addEntity(player, entityId));
   if (indicator && indicator->inWorld())
     remember(world->get().removeEntity(indicator->entityId(), false));
-  CelestialCoordinate coordinate(m_systemWorldClient->location());
-  remember(player->universe_map()->addMappedCoordinate(coordinate));
-  remember(player->universe_map()->filterMappedObjects(coordinate, m_systemWorldClient->objectKeys()));
+  remember(m_systemWorldClient->synchronize_map());
   if (m_playerReloadCallback)
     remember(m_playerReloadCallback(resetInterfaces));
   if (error)
@@ -1694,9 +1692,9 @@ std::expected<void, StarException> UniverseClient::handlePackets(List<std::share
           if (!operation78)
             return std::unexpected(std::move(operation78.error()));
           if (warp->warp_action_invalid) {
-            auto operation79 = m_mainPlayer->universe_map()->invalidateWarpAction(warp->warp_action);
-            if (!operation79)
-              return std::unexpected(std::move(operation79.error()));
+            auto invalidated = m_mainPlayer->universe_map()->invalidate_warp_action(warp->warp_action);
+            if (!invalidated)
+              return std::unexpected(std::move(invalidated.error()));
           }
         }
       } else if (auto planet = as<PlanetTypeUpdatePacket>(packet)) {

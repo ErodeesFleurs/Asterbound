@@ -107,6 +107,8 @@ import star.material_database;
 import star.material_types;
 import star.tile_entity;
 import star.rpc_promise;
+import star.player_universe_map;
+import star.system_world;
 namespace Star {
 
 void PrintTo(ItemDescriptor const& descriptor, std::ostream* stream) {
@@ -1600,6 +1602,100 @@ const GameTestRegistration filtered_lua_consumption("ItemTest", "FilteredLuaCons
     auto swap_alias = inventory->items_at(SwapSlot());
     fixture.check(bag_alias && !*bag_alias && swap_alias && !*swap_alias, "both exhausted aliases are empty");
   }
+});
+
+const GameTestRegistration universe_map_lua_bindings(
+    "PlayerUniverseMapTest", "LuaBindingsPreserveShapeOrderAndTargetIdentity", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto factory = root.player_factory();
+  if (!fixture.check(bool(factory), "load player factory")) return;
+  auto player = (*factory)->create();
+  if (!fixture.check(bool(player), "create player")) return;
+  auto lua = LuaRoot::create(root);
+  if (!fixture.check(bool(lua), "create Lua root")) return;
+  auto context = (*lua)->create_context(StringList{});
+  if (!fixture.check(bool(context), "create Lua context")) return;
+  auto callbacks = LuaBindings::make_player_callbacks(root, **player);
+  if (!fixture.check(bool(callbacks), "create production player callbacks")) return;
+  if (!fixture.check(bool(context->set_callbacks("player", *callbacks)), "register player callbacks")) return;
+
+  auto disconnected = context->eval<bool>(R"(
+    local ok, error = pcall(player.teleportBookmarks)
+    return #player.orbitBookmarks() == 0 and not ok
+        and string.find(error, "Cannot get universe map of null server uuid", 1, true) ~= nil
+  )");
+  fixture.check(disconnected == true, disconnected ? "preserve disconnected read behavior" : disconnected.error().what());
+
+  auto map = (*player)->universe_map();
+  map->set_server_uuid(Uuid::nil());
+  Json const location = JsonArray{17, -33, 29};
+  Json const system = JsonObject{{"location", location}};
+  Json const planet = JsonObject{{"location", location}, {"planet", 1}, {"satellite", 0}};
+  Json const sibling = JsonObject{{"location", location}, {"planet", 2}, {"satellite", 0}};
+  String const object_hex = "00112233445566778899aabbccddeeff";
+  auto bookmark = [](Json target, String name) -> Json {
+    return JsonObject{{"target", std::move(target)}, {"targetName", "Destination"},
+        {"bookmarkName", std::move(name)}, {"icon", "default"}};
+  };
+  Json const world_bookmark = bookmark(planet, "Shared name");
+  Json const object_bookmark = bookmark(object_hex, "Shared name");
+  Json const renamed_world = bookmark(planet, "Different name");
+  if (!fixture.check(context->invoke_path<bool>("player.addOrbitBookmark", system, object_bookmark) == true
+      && context->invoke_path<bool>("player.addOrbitBookmark", system, world_bookmark) == true,
+      "add both target variants even when their names match")) return;
+  fixture.check(context->invoke_path<bool>("player.addOrbitBookmark", system, renamed_world) == false,
+      "a different name does not create another entry for the same orbit target");
+  fixture.check(context->invoke_path<bool>("player.worldHasOrbitBookmark", planet) == true
+      && context->invoke_path<bool>("player.worldHasOrbitBookmark", sibling) == false,
+      "world bookmark membership is exact");
+  auto system_bookmarks = context->invoke_path<Json>("player.systemBookmarks", system);
+  fixture.check(system_bookmarks == Json(JsonArray{world_bookmark, object_bookmark}),
+      system_bookmarks ? "system bookmarks preserve canonical JSON and target order" : system_bookmarks.error().what());
+  auto orbit_bookmarks = context->invoke_path<Json>("player.orbitBookmarks");
+  fixture.check(orbit_bookmarks == Json(JsonArray{JsonArray{location, world_bookmark}, JsonArray{location, object_bookmark}}),
+      orbit_bookmarks ? "global orbit bookmarks preserve the [location, bookmark] pairs" : orbit_bookmarks.error().what());
+  fixture.check(context->invoke_path<bool>("player.removeOrbitBookmark", system, renamed_world) == true
+      && context->invoke_path<bool>("player.worldHasOrbitBookmark", planet) == false,
+      "orbit removal uses target identity rather than the supplied name");
+
+  Json const first_target = JsonArray{"InstanceWorld:bookmarktest:-:-", "first"};
+  Json const last_target = JsonArray{"InstanceWorld:bookmarktest:-:-", "last"};
+  Json const first = bookmark(first_target, "Shared name");
+  Json const last = bookmark(last_target, "Shared name");
+  Json const renamed_first = bookmark(first_target, "Different name");
+  if (!fixture.check(context->invoke_path<bool>("player.addTeleportBookmark", last) == true
+      && context->invoke_path<bool>("player.addTeleportBookmark", first) == true,
+      "add teleport bookmarks with distinct targets in the same world")) return;
+  fixture.check(context->invoke_path<bool>("player.addTeleportBookmark", renamed_first) == false,
+      "a different name does not overwrite a teleport bookmark");
+  auto teleport_bookmarks = context->invoke_path<Json>("player.teleportBookmarks");
+  fixture.check(teleport_bookmarks == Json(JsonArray{first, last}),
+      teleport_bookmarks ? "teleport bookmarks preserve canonical JSON and target order" : teleport_bookmarks.error().what());
+  fixture.check(context->invoke_path<bool>("player.removeTeleportBookmark", renamed_first) == true
+      && context->invoke_path<Json>("player.teleportBookmarks") == Json(JsonArray{last}),
+      "teleport removal leaves the other target in the same world untouched");
+
+  auto coordinate = CelestialCoordinate::create(planet);
+  auto uuid = Uuid::from_hex(object_hex.utf8());
+  String const stationary_hex = "00112233445566778899aabbccddeeee";
+  auto stationary_uuid = Uuid::from_hex(stationary_hex.utf8());
+  if (!fixture.check(coordinate && uuid && stationary_uuid, "decode mapped-object fixture keys")) return;
+  if (!fixture.check(map->add_mapped_coordinate(*coordinate)
+      && map->add_mapped_object(*coordinate, *uuid, "station", CelestialOrbit{*coordinate, -1, 1.25, {2.5f, 3.5f}},
+          std::make_shared<JsonObject const>(JsonObject{{"icon", "custom"}}))
+      && map->add_mapped_object(*coordinate, *stationary_uuid, "gate"), "record a planet and two mapped objects")) return;
+  fixture.check(context->invoke_path<bool>("player.isMapped", planet) == true
+      && context->invoke_path<bool>("player.isMapped", sibling) == false,
+      "Lua exposes the mapped planet without marking its sibling");
+  auto objects = context->invoke_path<Json>("player.mappedObjects", system);
+  Json const expected_objects = JsonObject{
+      {object_hex, JsonObject{
+          {"typeName", "station"},
+          {"orbit", JsonObject{{"target", planet}, {"direction", -1}, {"enterTime", 1.25}, {"enterPosition", JsonArray{2.5, 3.5}}}},
+          {"parameters", JsonObject{{"icon", "custom"}}}}},
+      {stationary_hex, JsonObject{{"typeName", "gate"}, {"orbit", Json{}}, {"parameters", JsonObject{}}}}};
+  fixture.check(objects == expected_objects,
+      objects ? "mapped objects preserve UUID keys and the legacy orbit and parameter fields" : objects.error().what());
 });
 
 const GameTestRegistration object_placement_transaction("ItemTest", "ObjectPlacementCommitsOnceOrRestoresStackAndTiles", [](GameTest& fixture) {

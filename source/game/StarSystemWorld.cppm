@@ -45,6 +45,7 @@ class Celestial;
 class Clock;
 class ClientContext;
 class SystemWorldServer;
+class SystemWorldClient;
 class SystemObject;
 
 struct SystemObjectConfig;
@@ -196,6 +197,11 @@ public:
   [[nodiscard]] std::expected<ByteArray, StarException> net_store() const;
   [[nodiscard]] std::expected<Json, StarException> diskStore() const;
 private:
+  friend class SystemWorldClient;
+  String const& name_ref() const { return m_config.name; }
+  std::optional<CelestialOrbit> const& orbit_ref() const { return m_orbit.get(); }
+  [[nodiscard]] std::expected<std::reference_wrapper<std::shared_ptr<JsonObject const> const>, StarException> mapped_parameters();
+
   SystemObject(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position, double spawnTime, JsonObject parameters);
   [[nodiscard]] std::expected<void, StarException> init();
 
@@ -205,6 +211,7 @@ private:
   Uuid m_uuid;
   double m_spawnTime;
   JsonObject m_parameters;
+  std::shared_ptr<JsonObject const> m_mapped_parameters;
 
   std::optional<CelestialCoordinate> m_approach;
 
@@ -239,6 +246,9 @@ public:
 
   [[nodiscard]] std::expected<ByteArray, StarException> net_store() const;
 private:
+  friend class SystemWorldClient;
+  SystemLocation const& system_location_ref() const { return m_systemLocation.get(); }
+
   explicit SystemClientShip(Uuid uuid);
   [[nodiscard]] std::expected<void, StarException> initialize(SystemWorld& system, float speed, SystemLocation const& position);
   struct ClientShipConfig {

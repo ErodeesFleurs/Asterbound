@@ -975,7 +975,7 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
     EXPECT_EQ((*label)->text(), name);
   };
   expectDestination(*previous, "Ship");
-  auto saved = player->universe_map()->toJson();
+  auto saved = player->universe_map()->to_json();
   ASSERT_TRUE(saved);
   auto world = client->player_world();
   // Validate even a filtered-out row, before a bookmark editor or replacement
@@ -999,7 +999,7 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
   EXPECT_TRUE(previous->isDismissed());
   EXPECT_FALSE(next->isDismissed());
   expectDestination(*next, "Return trip");
-  auto after = player->universe_map()->toJson();
+  auto after = player->universe_map()->to_json();
   ASSERT_TRUE(after);
   EXPECT_EQ(*after, *saved);
   EXPECT_EQ(client->player_world(), world);
@@ -4663,32 +4663,16 @@ const GameTestRegistration bookmarkEditor("LuaBookmarkEditor", "NativeTextEditin
   // Keep the real configured TextBox and production script/domain model. The
   // display-only image/label widgets need a renderer and are covered by GUI smoke.
   paneConfig->set("gui", JsonObject{{"name", *textboxLayout}});
-  PlayerUniverseMap model;
-  model.setServerUuid(Uuid::nil());
+  auto factory = fixture.root().player_factory();
+  if (!fixture.check(bool(factory), factory ? "load player factory" : factory.error().what())) return;
+  auto player = (*factory)->create();
+  if (!fixture.check(bool(player), player ? "create player" : player.error().what())) return;
+  auto model = (*player)->universe_map();
+  model->set_server_uuid(Uuid::nil());
+  auto player_callbacks = LuaBindings::make_player_callbacks(fixture.root(), **player);
+  if (!fixture.check(bool(player_callbacks), player_callbacks ? "create production player callbacks" : player_callbacks.error().what())) return;
   Json session = JsonObject{{"hasPlayer", true}, {"inWorld", true}, {"playerGeneration", 1}, {"worldGeneration", 1}};
   bool sourceExists = true;
-  LuaCallbacks player;
-  ASSERT_TRUE(player.register_callback("teleportBookmarks", [&]() -> std::expected<JsonArray, StarException> {
-    auto bookmarks = model.teleportBookmarks();
-    if (!bookmarks) return std::unexpected(std::move(bookmarks.error()));
-    JsonArray result;
-    for (auto const& bookmark : *bookmarks) {
-      auto json = bookmark.toJson();
-      if (!json) return std::unexpected(std::move(json.error()));
-      result.push_back(std::move(*json));
-    }
-    return result;
-  }));
-  ASSERT_TRUE(player.register_callback("addTeleportBookmark", [&](Json const& value) -> std::expected<bool, StarException> {
-    auto bookmark = TeleportBookmark::fromJson(value);
-    if (!bookmark) return std::unexpected(std::move(bookmark.error()));
-    return model.addTeleportBookmark(std::move(*bookmark));
-  }));
-  ASSERT_TRUE(player.register_callback("removeTeleportBookmark", [&](Json const& value) -> std::expected<bool, StarException> {
-    auto bookmark = TeleportBookmark::fromJson(value);
-    if (!bookmark) return std::unexpected(std::move(bookmark.error()));
-    return model.removeTeleportBookmark(*bookmark);
-  }));
   LuaCallbacks interface;
   ASSERT_TRUE(interface.register_callback("session", [&]() { return session; }));
   LuaCallbacks world;
@@ -4709,7 +4693,7 @@ const GameTestRegistration bookmarkEditor("LuaBookmarkEditor", "NativeTextEditin
     if (!textbox) return std::unexpected(std::move(textbox.error()));
     // No glyph measurement is available in this renderer-free input fixture.
     (*textbox)->setMaxWidth(-1);
-    if (auto added = editor->add_callbacks("player", player); !added) return std::unexpected(std::move(added.error()));
+    if (auto added = editor->add_callbacks("player", *player_callbacks); !added) return std::unexpected(std::move(added.error()));
     if (auto added = editor->add_callbacks("interface", interface); !added) return std::unexpected(std::move(added.error()));
     if (auto added = editor->add_callbacks("world", world); !added) return std::unexpected(std::move(added.error()));
     if (auto displayed = panes.displayPane(PaneLayer::ModalWindow, editor, {}); !displayed)
@@ -4735,10 +4719,10 @@ const GameTestRegistration bookmarkEditor("LuaBookmarkEditor", "NativeTextEditin
   ASSERT_TRUE(editor->call("name", {}));
   EXPECT_EQ((*textbox)->getText(), String("Saved"));
   sendEditorEvent(**textbox, KeyDownEvent{Key::Return, KeyMod::NoMod});
-  auto saved = model.teleportBookmarks();
+  auto saved = model->teleport_bookmarks();
   ASSERT_TRUE(saved) << saved.error().what();
   ASSERT_EQ(saved->size(), 1u);
-  EXPECT_EQ((*saved)[0].bookmarkName, String("Saved"));
+  EXPECT_EQ((*saved)[0].bookmark_name, String("Saved"));
   ASSERT_TRUE(open(second));
   ASSERT_TRUE(editor->call("ok", {}));
   ASSERT_TRUE(open(first)); // The stored name wins over the caller's stale name.
@@ -4747,56 +4731,56 @@ const GameTestRegistration bookmarkEditor("LuaBookmarkEditor", "NativeTextEditin
   EXPECT_EQ((*textbox)->getText(), String("Saved"));
   ASSERT_TRUE((*textbox)->setText(""));
   sendEditorEvent(**textbox, KeyDownEvent{Key::Return, KeyMod::NoMod});
-  saved = model.teleportBookmarks();
+  saved = model->teleport_bookmarks();
   ASSERT_TRUE(saved);
   ASSERT_EQ(saved->size(), 2u);
-  auto firstTarget = TeleportBookmark::fromJson(first);
-  auto secondTarget = TeleportBookmark::fromJson(second);
-  ASSERT_TRUE(firstTarget);
-  ASSERT_TRUE(secondTarget);
+  auto first_target = TeleportBookmark::from_json(first);
+  auto second_target = TeleportBookmark::from_json(second);
+  ASSERT_TRUE(first_target);
+  ASSERT_TRUE(second_target);
   for (auto const& bookmark : *saved) {
-    EXPECT_EQ(bookmark.bookmarkName, bookmark == *firstTarget ? String("Remote Planet") : String("Duplicate"));
+    EXPECT_EQ(bookmark.bookmark_name, bookmark == *first_target ? String("Remote Planet") : String("Duplicate"));
   }
   ASSERT_TRUE(open(first));
   textbox = editor->fetchChild<TextBoxWidget>("name");
   ASSERT_TRUE(textbox);
   ASSERT_TRUE((*textbox)->setText("Cancelled"));
   sendEditorEvent(**textbox, KeyDownEvent{Key::Escape, KeyMod::NoMod});
-  auto stored = model.toJson();
+  auto stored = model->to_json();
   ASSERT_TRUE(stored) << stored.error().what();
   auto restored = PlayerUniverseMap::create(*stored);
   ASSERT_TRUE(restored) << restored.error().what();
-  restored->setServerUuid(Uuid::nil());
-  auto persisted = restored->teleportBookmarks();
+  restored->set_server_uuid(Uuid::nil());
+  auto persisted = restored->teleport_bookmarks();
   ASSERT_TRUE(persisted);
   ASSERT_EQ(persisted->size(), 2u);
   for (auto const& bookmark : *persisted)
-    EXPECT_NE(bookmark.bookmarkName, String("Cancelled"));
+    EXPECT_NE(bookmark.bookmark_name, String("Cancelled"));
   ASSERT_TRUE(open(first));
   session = JsonObject{{"hasPlayer", true}, {"inWorld", true}, {"playerGeneration", 2}, {"worldGeneration", 1}};
   ASSERT_TRUE(editor->call("remove", {}));
-  saved = model.teleportBookmarks();
+  saved = model->teleport_bookmarks();
   ASSERT_TRUE(saved);
   EXPECT_EQ(saved->size(), 2u);
   ASSERT_TRUE(open(first));
   session = JsonObject{{"hasPlayer", true}, {"inWorld", true}, {"playerGeneration", 2}, {"worldGeneration", 2}};
   ASSERT_TRUE(editor->call("ok", {}));
-  saved = model.teleportBookmarks();
+  saved = model->teleport_bookmarks();
   ASSERT_TRUE(saved);
   EXPECT_EQ(saved->size(), 2u);
   ASSERT_TRUE(open(first));
   sourceExists = false;
   ASSERT_TRUE(editor->call("ok", {}));
-  saved = model.teleportBookmarks();
+  saved = model->teleport_bookmarks();
   ASSERT_TRUE(saved);
   EXPECT_EQ(saved->size(), 2u);
   sourceExists = true;
   ASSERT_TRUE(open(second));
   ASSERT_TRUE(editor->call("remove", {}));
-  saved = model.teleportBookmarks();
+  saved = model->teleport_bookmarks();
   ASSERT_TRUE(saved);
   ASSERT_EQ(saved->size(), 1u);
-  EXPECT_EQ((*saved)[0], *firstTarget);
+  EXPECT_EQ((*saved)[0], *first_target);
   ASSERT_TRUE(panes.dismissAllPanes());
 });
 

@@ -1466,15 +1466,15 @@ std::expected<void, StarException> MainInterface::handle_interact_action(Interac
             icon = "default";
             planet_name = "???";
           }
-          current_location = TeleportBookmark{.target = {player_world, SpawnTargetUniqueEntity(*unique_entity_id)},
-                                             .targetName = std::move(planet_name),
-                                             .bookmarkName = std::move(request->bookmarkName),
+          current_location = TeleportBookmark{.target = {std::move(player_world), SpawnTargetUniqueEntity(*unique_entity_id)},
+                                             .target_name = std::move(planet_name),
+                                             .bookmark_name = std::move(request->bookmarkName),
                                              .icon = std::move(icon)};
-          auto bookmarks = m_client->mainPlayer()->universe_map()->teleportBookmarks();
-          if (!bookmarks)
-            return std::unexpected(std::move(bookmarks.error()));
-          if (!bookmarks->contains(current_location) || !request->canTeleport) {
-            auto bookmark = current_location.toJson();
+          auto has_bookmark = m_client->mainPlayer()->universe_map()->has_teleport_bookmark(current_location);
+          if (!has_bookmark)
+            return std::unexpected(std::move(has_bookmark.error()));
+          if (!*has_bookmark || !request->canTeleport) {
+            auto bookmark = current_location.to_json();
             if (!bookmark)
               return std::unexpected(std::move(bookmark.error()));
             auto sent = sendPaneEvent("bookmarkEditor", "edit", JsonObject{

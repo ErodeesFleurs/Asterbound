@@ -221,11 +221,11 @@ namespace {
 [[nodiscard]] std::expected<void, StarException> setupBookmarkEntry(Widget& entry, TeleportBookmark const& bookmark) {
   auto nameWidget = entry.fetchChild<LabelWidget>("name");
   if (!nameWidget) return std::unexpected(std::move(nameWidget.error()));
-  auto name = (*nameWidget)->setText(bookmark.bookmarkName);
+  auto name = (*nameWidget)->setText(bookmark.bookmark_name);
   if (!name) return std::unexpected(std::move(name.error()));
   auto planetNameWidget = entry.fetchChild<LabelWidget>("planetName");
   if (!planetNameWidget) return std::unexpected(std::move(planetNameWidget.error()));
-  auto planetName = (*planetNameWidget)->setText(bookmark.targetName);
+  auto planetName = (*planetNameWidget)->setText(bookmark.target_name);
   if (!planetName) return std::unexpected(std::move(planetName.error()));
   auto iconWidget = entry.fetchChild<ImageWidget>("icon");
   if (!iconWidget) return std::unexpected(std::move(iconWidget.error()));
@@ -233,7 +233,7 @@ namespace {
   if (!icon) return std::unexpected(std::move(icon.error()));
   auto editButton = entry.fetchChild<ButtonWidget>("editButton");
   if (!editButton) return std::unexpected(std::move(editButton.error()));
-  auto data = bookmark.toJson();
+  auto data = bookmark.to_json();
   if (!data) return std::unexpected(std::move(data.error()));
   (*editButton)->setData(std::move(*data));
   return {};
@@ -284,11 +284,11 @@ std::expected<TeleportDialog::Request, StarException> TeleportDialog::Request::p
   return result;
 }
 
-TeleportDialog::TeleportDialog(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, SendPaneEvent sendPaneEvent, EntityId sourceEntityId, TeleportBookmark currentLocation)
-  : Pane(guiContext), m_sourceEntityId(sourceEntityId), m_client(std::move(client)), m_sendPaneEvent(std::move(sendPaneEvent)), m_currentLocation(std::move(currentLocation)) {}
+TeleportDialog::TeleportDialog(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, SendPaneEvent sendPaneEvent, EntityId sourceEntityId, TeleportBookmark current_location)
+  : Pane(guiContext), m_sourceEntityId(sourceEntityId), m_client(std::move(client)), m_sendPaneEvent(std::move(sendPaneEvent)), m_current_location(std::move(current_location)) {}
 
-std::expected<std::shared_ptr<TeleportDialog>, StarException> TeleportDialog::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, SendPaneEvent sendPaneEvent, Request request, EntityId sourceEntityId, TeleportBookmark currentLocation) {
-  auto pane = std::shared_ptr<TeleportDialog>(new TeleportDialog(guiContext, std::move(client), std::move(sendPaneEvent), sourceEntityId, std::move(currentLocation)));
+std::expected<std::shared_ptr<TeleportDialog>, StarException> TeleportDialog::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, SendPaneEvent sendPaneEvent, Request request, EntityId sourceEntityId, TeleportBookmark current_location) {
+  auto pane = std::shared_ptr<TeleportDialog>(new TeleportDialog(guiContext, std::move(client), std::move(sendPaneEvent), sourceEntityId, std::move(current_location)));
   auto base = pane->initializePane();
   if (!base) return std::unexpected(std::move(base.error()));
   auto initialized = pane->initialize(std::move(request));
@@ -361,16 +361,16 @@ std::expected<void, StarException> TeleportDialog::initialize(Request request) {
     }
   }
   if (request.includeBookmarks) {
-    auto bookmarks = m_client->mainPlayer()->universe_map()->teleportBookmarks();
+    auto bookmarks = m_client->mainPlayer()->universe_map()->teleport_bookmarks();
     if (!bookmarks) return std::unexpected(std::move(bookmarks.error()));
-    auto sorted = sort_by_key(*bookmarks, [](TeleportBookmark const& bookmark) { return bookmark.bookmarkName.to_lower(); });
+    auto sorted = sort_by_key(*bookmarks, [](TeleportBookmark const& bookmark) { return bookmark.bookmark_name.to_lower(); });
     if (!sorted) return std::unexpected(std::move(sorted.error()));
     for (auto const& bookmark : *bookmarks) {
       auto entry = (*destList)->addItem();
       if (!entry) return std::unexpected(std::move(entry.error()));
       auto setup = setupBookmarkEntry(**entry, bookmark);
       if (!setup) return std::unexpected(std::move(setup.error()));
-      if (bookmark == m_currentLocation) {
+      if (bookmark == m_current_location) {
         auto disabled = (*destList)->setEnabled((*destList)->itemPosition(*entry), false);
         if (!disabled) return std::unexpected(std::move(disabled.error()));
         auto editButton = (*entry)->fetchChild<ButtonWidget>("editButton");

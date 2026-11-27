@@ -698,17 +698,13 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
   if (!blueprints)
     return std::unexpected(std::move(blueprints.error()));
   m_blueprints = std::make_shared<PlayerBlueprints>(std::move(*blueprints));
-  auto universe_map_json_result = disk_store.get("universeMap");
-  if (!universe_map_json_result)
-    return std::unexpected(std::move(universe_map_json_result.error()));
-  auto universe_map_json = std::move(*universe_map_json_result);
-  auto universe_map_result = PlayerUniverseMap::create(universe_map_json);
-  if (!universe_map_result)
-    return std::unexpected(std::move(universe_map_result.error()));
-  auto universe_map = std::move(*universe_map_result);
-  m_universe_map = std::make_shared<PlayerUniverseMap>(std::move(universe_map));
+  auto universe_map = disk_store.get("universeMap").and_then(PlayerUniverseMap::create);
+  if (!universe_map)
+    return std::unexpected(std::move(universe_map.error()));
   if (m_client_context)
-    m_universe_map->setServerUuid(m_client_context->server_uuid());
+    universe_map->set_server_uuid(m_client_context->server_uuid());
+  // The connected system world retains this instance even across character swaps.
+  *m_universe_map = std::move(*universe_map);
   auto codexes_json = disk_store.get("codexes");
   if (!codexes_json)
     return std::unexpected(std::move(codexes_json.error()));
@@ -872,8 +868,8 @@ std::shared_ptr<ClientContext> Player::client_context() const {
 
 void Player::set_client_context(std::shared_ptr<ClientContext> client_context) {
   m_client_context = std::move(client_context);
-  if (m_client_context && m_universe_map)
-    m_universe_map->setServerUuid(m_client_context->server_uuid());
+  if (m_universe_map)
+    m_universe_map->set_server_uuid(m_client_context ? std::optional(m_client_context->server_uuid()) : std::nullopt);
 }
 
 std::shared_ptr<Statistics> Player::statistics() const {
@@ -4479,7 +4475,7 @@ std::expected<Json, StarException> Player::disk_store() {
   auto mode = enum_name<player_mode_names>(m_mode_type);
   if (!mode)
     return std::unexpected(std::move(mode.error()));
-  auto universe_map_result = m_universe_map->toJson();
+  auto universe_map_result = m_universe_map->to_json();
   if (!universe_map_result)
     return std::unexpected(std::move(universe_map_result.error()));
   auto universe_map = std::move(*universe_map_result);

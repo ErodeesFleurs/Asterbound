@@ -21,6 +21,7 @@ import star.directives;
 import star.asset_path;
 import star.bi_map;
 import star.game_types;
+import star.system_world;
 import star.lua;
 import star.io_device;
 import star.ref_ptr;
@@ -143,7 +144,6 @@ import star.biome_placement;
 import star.versioning_database;
 import star.world_storage;
 import star.sky_parameters;
-import star.system_world;
 import star.damage_manager;
 import star.net_packets;
 import star.net_packet_socket;
@@ -1721,105 +1721,70 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
   if (auto registered = callbacks.register_callback("worldHasOrbitBookmark", [&player](Json const& coords) -> std::expected<bool, StarException> {
     auto coordinate = CelestialCoordinate::create(coords);
     if (!coordinate) return std::unexpected(std::move(coordinate.error()));
-    auto bookmark = player.universe_map()->worldBookmark(*coordinate);
-    if (!bookmark) return std::unexpected(std::move(bookmark.error()));
-    return bookmark->has_value();
+    return player.universe_map()->has_world_bookmark(*coordinate);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("orbitBookmarks", [&player]() -> std::expected<List<std::pair<Vec3I, Json>>, StarException> {
-    auto bookmarks = player.universe_map()->orbitBookmarks();
-    if (!bookmarks) return std::unexpected(std::move(bookmarks.error()));
-    List<std::pair<Vec3I, Json>> result;
-    for (auto const& bookmark : *bookmarks) {
-      auto json = bookmark.second.toJson();
-    if (!json) return std::unexpected(std::move(json.error()));
-    result.push_back({bookmark.first, std::move(*json)});
-    }
-    return result;
+    return player.universe_map()->orbit_bookmarks_json();
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("systemBookmarks", [&player](Json const& coords) -> std::expected<List<Json>, StarException> {
     auto coordinate = CelestialCoordinate::create(coords);
     if (!coordinate) return std::unexpected(std::move(coordinate.error()));
-    auto bookmarks = player.universe_map()->systemBookmarks(*coordinate);
-    if (!bookmarks) return std::unexpected(std::move(bookmarks.error()));
-    List<Json> result;
-    for (auto const& bookmark : *bookmarks) {
-      auto json = bookmark.toJson();
-    if (!json) return std::unexpected(std::move(json.error()));
-    result.push_back(std::move(*json));
-    }
-    return result;
+    return player.universe_map()->system_bookmarks_json(*coordinate);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("addOrbitBookmark", [&player](Json const& system, Json const& bookmark_config) -> std::expected<bool, StarException> {
     auto coordinate = CelestialCoordinate::create(system);
     if (!coordinate) return std::unexpected(std::move(coordinate.error()));
-    auto bookmark = OrbitBookmark::fromJson(bookmark_config);
+    auto bookmark = OrbitBookmark::from_json(bookmark_config);
     if (!bookmark) return std::unexpected(std::move(bookmark.error()));
-    return player.universe_map()->addOrbitBookmark(*coordinate, *bookmark);
+    return player.universe_map()->add_orbit_bookmark(*coordinate, std::move(*bookmark));
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("removeOrbitBookmark", [&player](Json const& system, Json const& bookmark_config) -> std::expected<bool, StarException> {
     auto coordinate = CelestialCoordinate::create(system);
     if (!coordinate) return std::unexpected(std::move(coordinate.error()));
-    auto bookmark = OrbitBookmark::fromJson(bookmark_config);
+    auto bookmark = OrbitBookmark::from_json(bookmark_config);
     if (!bookmark) return std::unexpected(std::move(bookmark.error()));
-    return player.universe_map()->removeOrbitBookmark(*coordinate, *bookmark);
+    return player.universe_map()->remove_orbit_bookmark(*coordinate, *bookmark);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("teleportBookmarks", [&player]() -> std::expected<List<Json>, StarException> {
-    auto bookmarks = player.universe_map()->teleportBookmarks();
-    if (!bookmarks) return std::unexpected(std::move(bookmarks.error()));
-    List<Json> result;
-    for (auto const& bookmark : *bookmarks) {
-      auto json = bookmark.toJson();
-    if (!json) return std::unexpected(std::move(json.error()));
-    result.push_back(std::move(*json));
-    }
-    return result;
+    return player.universe_map()->teleport_bookmarks_json();
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("addTeleportBookmark", [&player](Json const& bookmark_config) -> std::expected<bool, StarException> {
-    auto bookmark = TeleportBookmark::fromJson(bookmark_config);
+    auto bookmark = TeleportBookmark::from_json(bookmark_config);
     if (!bookmark) return std::unexpected(std::move(bookmark.error()));
-    return player.universe_map()->addTeleportBookmark(*bookmark);
+    return player.universe_map()->add_teleport_bookmark(std::move(*bookmark));
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("removeTeleportBookmark", [&player](Json const& bookmark_config) -> std::expected<bool, StarException> {
-    auto bookmark = TeleportBookmark::fromJson(bookmark_config);
+    auto bookmark = TeleportBookmark::from_json(bookmark_config);
     if (!bookmark) return std::unexpected(std::move(bookmark.error()));
-    return player.universe_map()->removeTeleportBookmark(*bookmark);
+    return player.universe_map()->remove_teleport_bookmark(*bookmark);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("isMapped", [&player](Json const& coords) -> std::expected<bool, StarException> {
     auto coordinate = CelestialCoordinate::create(coords);
     if (!coordinate) return std::unexpected(std::move(coordinate.error()));
-    return player.universe_map()->isMapped(*coordinate);
+    return player.universe_map()->is_mapped(*coordinate);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("mappedObjects", [&player](Json const& coords) -> std::expected<Json, StarException> {
     auto coordinate = CelestialCoordinate::create(coords);
     if (!coordinate) return std::unexpected(std::move(coordinate.error()));
-    auto objects = player.universe_map()->mappedObjects(*coordinate);
-    if (!objects) return std::unexpected(std::move(objects.error()));
-    JsonObject json;
-    for (auto const& [uuid, mapped] : *objects) {
-      Json orbit;
-      if (mapped.orbit)
-        orbit = mapped.orbit->toJson();
-      json.set(uuid.hex(), JsonObject{{"typeName", mapped.typeName}, {"orbit", std::move(orbit)}, {"parameters", mapped.parameters}});
-    }
-    return json;
+    return player.universe_map()->mapped_objects_json(*coordinate);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 

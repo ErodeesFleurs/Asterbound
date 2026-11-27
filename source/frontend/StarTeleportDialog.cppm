@@ -87,7 +87,7 @@ public:
     [[nodiscard]] static std::expected<Request, StarException> parse(Json const& config);
   };
   [[nodiscard]] static std::expected<std::shared_ptr<TeleportDialog>, StarException> create(GuiContext& guiContext, std::shared_ptr<UniverseClient> client,
-      SendPaneEvent sendPaneEvent, Request request, EntityId sourceEntityId, TeleportBookmark currentLocation);
+      SendPaneEvent sendPaneEvent, Request request, EntityId sourceEntityId, TeleportBookmark current_location);
   void detachInterface() { m_sendPaneEvent = {}; }
 
   [[nodiscard]] std::expected<void, StarException> tick(float dt) override;
@@ -97,13 +97,13 @@ public:
   [[nodiscard]] std::expected<void, StarException> editBookmark(Widget& button);
 
 private:
-  TeleportDialog(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, SendPaneEvent sendPaneEvent, EntityId sourceEntityId, TeleportBookmark currentLocation);
+  TeleportDialog(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, SendPaneEvent sendPaneEvent, EntityId sourceEntityId, TeleportBookmark current_location);
   [[nodiscard]] std::expected<void, StarException> initialize(Request request);
   EntityId m_sourceEntityId;
   std::shared_ptr<UniverseClient> m_client;
   SendPaneEvent m_sendPaneEvent;
   List<std::pair<WarpAction, bool>> m_destinations;
-  TeleportBookmark m_currentLocation;
+  TeleportBookmark m_current_location;
 };
 
 }
