@@ -124,6 +124,8 @@ import star.ordered_set;
 import star.main_application;
 import star.player_storage;
 import star.char_selection;
+import star.gui_types;
+import star.player_companions;
 #endif
 #include "gtest/gtest.h"
 #include "gtest/gtest-spi.h"
@@ -449,6 +451,35 @@ void exercise_sail(GameTest& fixture, Application const& application) {
   };
   ASSERT_TRUE(write_mission("sail-reveal", formatted));
   ASSERT_TRUE(write_mission("sail-empty", ""));
+  ASSERT_TRUE(File::write_file(String(R"([{"op":"add","path":"/companionsConfig","value":{"scripts":["/sailCrew.lua"]}}])"),
+      File::relative_to(overlay, "player.config.patch")));
+  ASSERT_TRUE(File::write_file(String(R"LUA(
+    function init()
+      message.setHandler("sailCrewPublish", function(_, isLocal, entries)
+        assert(isLocal)
+        playerCompanions.setCompanions("crew", entries)
+        return playerCompanions.getCompanions("crew")
+      end)
+      message.setHandler("sailCrewDismissal", function()
+        return storage.sailDismissal or { called = false }
+      end)
+    end
+
+    function dismissCompanion(category, uuid)
+      local kept = jarray()
+      local removed = 0
+      for _, recruit in ipairs(playerCompanions.getCompanions(category)) do
+        if recruit.podUuid == uuid then
+          removed = removed + 1
+        else
+          kept[#kept + 1] = recruit
+        end
+      end
+      assert(removed == 1)
+      playerCompanions.setCompanions(category, kept)
+      storage.sailDismissal = { category = category, uuid = uuid }
+    end
+  )LUA"), File::relative_to(overlay, "sailCrew.lua")));
   auto created_root = createPrivateOverlayRoot(fixture.rootSettings(), *directory, overlay, "sail.config");
   ASSERT_TRUE(created_root) << created_root.error().what();
   auto& root = **created_root;
@@ -533,6 +564,121 @@ void exercise_sail(GameTest& fixture, Application const& application) {
   ASSERT_TRUE(press("showCrew")); // An unrelated missing mission must not block the crew page.
   ASSERT_TRUE((*pane)->update(0.0f));
   EXPECT_EQ((*missions)->itemAt(0), row);
+  auto crew = (*pane)->findChild<ListWidget>("crewItemList");
+  auto crew_stack = (*pane)->findChild<StackWidget>("crewStack");
+  auto recruit_name = (*pane)->findChild<LabelWidget>("recruitName");
+  auto recruit_text = (*pane)->findChild<LabelWidget>("recruitText");
+  ASSERT_TRUE(crew && crew_stack && recruit_name && recruit_text);
+  auto empty_crew_page = (*crew_stack)->getChildNum(0);
+  auto crew_list_page = (*crew_stack)->getChildNum(1);
+  auto recruit_page = (*crew_stack)->getChildNum(2);
+  ASSERT_TRUE(empty_crew_page && crew_list_page && recruit_page);
+  EXPECT_TRUE((*empty_crew_page)->visibility());
+
+  auto crew_message = [&](String const& name, JsonArray const& args = {}) {
+    return client->worldClient()->send_entity_message(player->entityId(), name, args)
+        .and_then([](RpcPromise<Json> const& promise) { return promise.result(); });
+  };
+  auto publish_crew = [&](JsonArray const& recruits) {
+    Json expected(recruits);
+    auto published = crew_message("sailCrewPublish", {expected});
+    if (!published)
+      ADD_FAILURE() << published.error().what();
+    return published && *published && **published == expected;
+  };
+  String const pod_uuid("1234567890abcdef1234567890abcdef");
+  Json const first = JsonObject{{"name", "First"}, {"description", "The first recruit"},
+      {"podUuid", pod_uuid}, {"unknownField", "preserved"}};
+  Json const second = JsonObject{{"name", "Second"}, {"podUuid", "fedcba0987654321fedcba0987654321"}};
+  ASSERT_TRUE(publish_crew({first, second}));
+  ASSERT_TRUE((*pane)->update(0.0f));
+  ASSERT_TRUE((*crew_list_page)->visibility());
+  ASSERT_EQ((*crew)->listSize(), 2u);
+  auto first_row = (*crew)->itemAt(0);
+  ASSERT_TRUE(publish_crew({first, second}));
+  ASSERT_TRUE((*pane)->update(0.0f));
+  EXPECT_EQ((*crew)->itemAt(0), first_row);
+
+  ASSERT_TRUE((*crew)->setSelected(0));
+  ASSERT_TRUE((*recruit_page)->visibility());
+  EXPECT_EQ((*recruit_name)->text(), "First");
+  EXPECT_EQ((*recruit_text)->text(), "The first recruit");
+  ASSERT_TRUE((*pane)->update(2.0f / rate));
+  auto reveal_limit = (*recruit_text)->getTextCharLimit();
+  ASSERT_GT(reveal_limit, 0u);
+  for (int publication = 0; publication < 2; ++publication) {
+    ASSERT_TRUE(publish_crew({first, second}));
+    ASSERT_TRUE((*pane)->update(0.0f));
+    EXPECT_TRUE((*recruit_page)->visibility());
+    EXPECT_EQ((*recruit_text)->getTextCharLimit(), reveal_limit);
+  }
+  ASSERT_TRUE(publish_crew({second, first}));
+  ASSERT_TRUE((*pane)->update(0.0f));
+  EXPECT_TRUE((*recruit_page)->visibility());
+  EXPECT_EQ((*recruit_name)->text(), "First");
+  ASSERT_TRUE(press("backButton"));
+  ASSERT_TRUE((*crew_list_page)->visibility());
+  ASSERT_TRUE((*crew)->setSelected(1));
+  EXPECT_EQ((*recruit_name)->text(), "First");
+
+  Json const renamed = JsonObject{{"name", "Renamed"}, {"description", "The first recruit"}, {"podUuid", pod_uuid}};
+  ASSERT_TRUE(publish_crew({second, renamed}));
+  ASSERT_TRUE((*pane)->update(0.0f));
+  ASSERT_TRUE((*crew_list_page)->visibility());
+  EXPECT_FALSE((*recruit_page)->visibility());
+  auto renamed_label = (*crew)->itemAt(1)->fetchChild<LabelWidget>("itemName");
+  ASSERT_TRUE(renamed_label);
+  EXPECT_EQ((*renamed_label)->text(), "Renamed");
+  ASSERT_TRUE((*crew)->setSelected(1));
+  EXPECT_EQ((*recruit_name)->text(), "Renamed");
+  ASSERT_TRUE(publish_crew({second}));
+  ASSERT_TRUE((*pane)->update(0.0f));
+  EXPECT_TRUE((*crew_list_page)->visibility());
+  EXPECT_FALSE((*recruit_page)->visibility());
+  EXPECT_EQ((*crew)->listSize(), 1u);
+
+  ASSERT_TRUE(publish_crew({first}));
+  ASSERT_TRUE((*crew)->setSelected(0)); // The displayed row is stale; do not open the wrong recruit.
+  ASSERT_TRUE((*crew_list_page)->visibility());
+  ASSERT_EQ((*crew)->listSize(), 1u);
+  auto refreshed_label = (*crew)->itemAt(0)->fetchChild<LabelWidget>("itemName");
+  ASSERT_TRUE(refreshed_label);
+  EXPECT_EQ((*refreshed_label)->text(), "First");
+
+  ASSERT_TRUE(publish_crew({second, JsonObject{{"name", false}}}));
+  EXPECT_FALSE((*pane)->update(0.0f));
+  EXPECT_FALSE((*pane)->update(0.0f));
+  ASSERT_TRUE(publish_crew({first}));
+  ASSERT_TRUE((*pane)->update(0.0f));
+  EXPECT_EQ((*crew)->listSize(), 1u);
+  ASSERT_TRUE(publish_crew({JsonObject{{"name", "Bad description"}, {"description", false}}}));
+  ASSERT_TRUE((*pane)->update(0.0f));
+  EXPECT_FALSE((*crew)->setSelected(0));
+  EXPECT_TRUE((*crew_list_page)->visibility());
+  EXPECT_FALSE((*pane)->update(0.0f));
+
+  ASSERT_TRUE(publish_crew({JsonObject{{"name", "First"}, {"podUuid", "not-a-uuid"}}}));
+  ASSERT_TRUE((*pane)->update(0.0f));
+  ASSERT_TRUE((*crew)->setSelected(0));
+  EXPECT_TRUE((*recruit_page)->visibility());
+  EXPECT_FALSE(press("dismissRecruit")); // A malformed UUID is not needed until dismissal.
+  EXPECT_TRUE((*recruit_page)->visibility());
+  auto before_dismissal = crew_message("sailCrewDismissal");
+  ASSERT_TRUE(before_dismissal && *before_dismissal);
+  EXPECT_EQ(**before_dismissal, (JsonObject{{"called", false}}));
+
+  ASSERT_TRUE(publish_crew({first}));
+  ASSERT_TRUE((*pane)->update(0.0f));
+  ASSERT_TRUE((*crew_list_page)->visibility());
+  ASSERT_TRUE((*crew)->setSelected(0));
+  ASSERT_TRUE((*recruit_page)->visibility());
+  ASSERT_TRUE(press("dismissRecruit"));
+  auto dismissed = crew_message("sailCrewDismissal");
+  ASSERT_TRUE(dismissed && *dismissed);
+  EXPECT_EQ(**dismissed, (JsonObject{{"category", "crew"}, {"uuid", pod_uuid}}));
+  EXPECT_TRUE((*empty_crew_page)->visibility());
+  EXPECT_EQ((*crew)->listSize(), 0u);
+
   ASSERT_TRUE(press("backButton"));
   EXPECT_FALSE(press("showMissions")); // The same mission error belongs on its own page.
   state.available_missions.clear();
@@ -861,6 +1007,190 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
 
 const GameTestRegistration teleport_replacement("TeleportDialog", "RejectedRequestKeepsOldPaneAndNextActionOpens", [](GameTest& fixture) {
   run_surface_scenario(fixture, exercise_teleport_replacement);
+});
+
+void exercise_inventory_pet_panel(GameTest& fixture, Application const& application) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  ASSERT_TRUE(directory);
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+  auto overlay = File::relative_to(*directory, "assets");
+  auto configs = File::relative_to(overlay, "interface/windowconfig");
+  ASSERT_TRUE(File::create_directories(configs));
+  String const fallback = "Missing pet (fixture)";
+  Json patch = JsonArray{JsonObject{{"op", "replace"}, {"path", "/defaultPetNameLabel"}, {"value", fallback}}};
+  auto encoded = patch.print_json();
+  ASSERT_TRUE(encoded);
+  ASSERT_TRUE(File::write_file(*encoded, File::relative_to(configs, "playerinventory.config.patch")));
+  auto settings = fixture.rootSettings();
+  settings.assetsSettings.missing_image.reset();
+  auto private_root = createPrivateOverlayRoot(std::move(settings), *directory, overlay, "inventory-pets.config");
+  ASSERT_TRUE(private_root) << private_root.error().what();
+  auto& root = **private_root;
+  auto configuration = root.configuration();
+  ASSERT_TRUE(configuration);
+  ASSERT_TRUE((*configuration)->set("bindings", JsonObject{}));
+  ASSERT_TRUE((*configuration)->set("fullscreenResolution", JsonArray{800, 600}));
+  ASSERT_TRUE((*configuration)->set("fullscreen", false));
+  ASSERT_TRUE((*configuration)->set("borderless", false));
+  ASSERT_TRUE((*configuration)->set("speechBubbles", true));
+  ASSERT_TRUE((*configuration)->set("interactiveHighlight", true));
+  ASSERT_TRUE((*configuration)->set("monochromeLighting", false));
+  auto input = Input::create(root);
+  auto voice = Voice::create(root, application.appController());
+  auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2), application.appController());
+  ASSERT_TRUE(input && voice && context);
+  (*context)->bindInput(**input);
+  (*context)->bindVoice(**voice);
+  ASSERT_TRUE((*context)->renderInit(application.renderer()));
+
+  auto painter = WorldPainter::create(root);
+  ASSERT_TRUE(painter) << painter.error().what();
+  (*painter)->camera().setScreenSize(application.renderer()->screenSize());
+  auto universe = TestUniverse::create(root, {800, 600});
+  ASSERT_TRUE(universe) << universe.error().what();
+  auto const& client = (*universe)->client();
+  auto player = client->mainPlayer();
+  player->log()->setIntroComplete(true);
+  auto player_id = player->uuid();
+  ASSERT_TRUE(player_id);
+  auto warped = (*universe)->warpPlayer(ClientShipWorldId(*player_id));
+  ASSERT_TRUE(warped) << warped.error().what();
+  auto camera = LuaBindings::makeCameraCallbacks(root, (*painter)->camera());
+  ASSERT_TRUE(camera) << camera.error().what();
+  ASSERT_TRUE(client->setLuaCallbacks("camera", *camera));
+  auto cinema = Cinematic::create(**context);
+  ASSERT_TRUE(cinema) << cinema.error().what();
+  auto interface = MainInterface::create(**context, client, *painter, *cinema);
+  ASSERT_TRUE(interface) << interface.error().what();
+  auto& manager = (*interface)->paneManager();
+  auto opened = manager.displayRegisteredPane(MainInterfacePanes::Inventory);
+  ASSERT_TRUE(opened && *opened);
+  auto inventory = manager.registeredPane(MainInterfacePanes::Inventory);
+  ASSERT_TRUE(inventory) << inventory.error().what();
+  auto& pane = **inventory;
+  ASSERT_TRUE(pane.visibility());
+
+  auto portrait = pane.requireChild<ImageWidget>("companionSlot");
+  auto name = pane.requireChild<LabelWidget>("companionName");
+  auto attack = pane.requireChild<LabelWidget>("companionAttackStat");
+  auto defense = pane.requireChild<LabelWidget>("companionDefenseStat");
+  ASSERT_TRUE(portrait && name && attack && defense);
+
+  String const first_image = "/interface/title/joinserverUp.png";
+  String const second_image = "/assetmissing.png";
+  // Use a real progress widget with a single fill quad, independent of
+  // whether the assets supply the optional bar or how its skin is composed.
+  pane.removeChild("companionHealthBar");
+  ImageStretchSet fill{{}, first_image, {}, ImageStretchSet::ImageStretchType::Stretch};
+  auto health = ProgressWidget::create(**context, {}, {}, fill, GuiDirection::Horizontal);
+  ASSERT_TRUE(health) << health.error().what();
+  (*health)->setSize({40, 5});
+  ASSERT_TRUE(pane.addChild("companionHealthBar", *health));
+
+  auto expect_labels = [&](String const& expected_name, String const& expected_attack, String const& expected_defense) {
+    EXPECT_TRUE((*name)->visibility());
+    EXPECT_TRUE((*attack)->visibility());
+    EXPECT_TRUE((*defense)->visibility());
+    EXPECT_EQ((*name)->text(), expected_name);
+    EXPECT_EQ((*attack)->text(), expected_attack);
+    EXPECT_EQ((*defense)->text(), expected_defense);
+  };
+  auto expect_portrait = [&](bool visible, String const& expected_image) {
+    EXPECT_EQ((*portrait)->visibility(), visible);
+    auto image = (*portrait)->image();
+    ASSERT_TRUE(image) << image.error().what();
+    EXPECT_EQ(*image, expected_image);
+  };
+  auto expect_health = [&](float fraction) {
+    auto& renderer = *application.renderer();
+    ASSERT_TRUE(renderer.flush());
+    auto rendered = (*health)->render((*health)->screenBoundRect());
+    ASSERT_TRUE(rendered) << rendered.error().what();
+    auto const& primitives = renderer.immediatePrimitives();
+    ASSERT_EQ(primitives.size(), 1u);
+    ASSERT_TRUE(std::holds_alternative<RenderQuad>(primitives.back()));
+    auto const& quad = std::get<RenderQuad>(primitives.back());
+    EXPECT_FLOAT_EQ(quad.b.screenCoordinate[0] - quad.a.screenCoordinate[0],
+        fraction * (*health)->size()[0] * (*context)->interfaceScale());
+  };
+  auto companions = player->companions();
+  auto publish = [&](JsonArray pets) {
+    return companions->disk_load(JsonObject{{"companions", JsonObject{{"pets", std::move(pets)}}}});
+  };
+  ASSERT_TRUE(companions->disk_load(JsonObject{}));
+  ASSERT_TRUE(pane.update(0));
+  EXPECT_FALSE((*portrait)->visibility());
+  expect_labels(fallback, "", "");
+  expect_health(0);
+
+  String const pod_id = "9234567890abcdef1234567890abcdef";
+  Json first = JsonObject{{"name", "Flame"}, {"podUuid", pod_id},
+      {"portrait", JsonArray{JsonObject{{"image", first_image}}}},
+      {"status", JsonObject{{"stats", JsonObject{{"attack", 12.5}, {"defense", 0}}},
+          {"resources", JsonObject{{"health", 5}}}, {"resourceMax", JsonObject{{"health", 20}}}}}};
+  Json other = JsonObject{{"name", "Not the first pet"}, {"portrait", JsonArray{JsonObject{{"image", second_image}}}}};
+  ASSERT_TRUE(publish(JsonArray{first, other}));
+  auto updated = pane.update(0);
+  ASSERT_TRUE(updated) << updated.error().what();
+  expect_portrait(true, first_image);
+  expect_labels("FLAME", "12.5", "0.0");
+  expect_health(0.25f);
+  // setDrawables recomputes widget size. A stable companion must not undo a
+  // layout change; a rebuilt widget must receive the unchanged portrait.
+  Vec2I const resized{3, 7};
+  (*portrait)->setSize(resized);
+  ASSERT_TRUE(pane.update(0));
+  EXPECT_EQ((*portrait)->size(), resized);
+  auto rebuilt = ImageWidget::create(**context);
+  ASSERT_TRUE(rebuilt) << rebuilt.error().what();
+  (*rebuilt)->setPosition((*portrait)->relativePosition());
+  ASSERT_TRUE(pane.removeChild("companionSlot"));
+  ASSERT_TRUE(pane.addChild("companionSlot", *rebuilt));
+  portrait = std::move(rebuilt);
+  ASSERT_TRUE(pane.update(0));
+  expect_portrait(true, first_image);
+
+  // Same pod identifier, newly published immutable companion, no name or
+  // stats, and only half the health input: no stale text or fill survives.
+  Json replacement = JsonObject{{"podUuid", pod_id},
+      {"portrait", JsonArray{JsonObject{{"image", second_image}}}},
+      {"status", JsonObject{{"resources", JsonObject{{"health", 5}}}}}};
+  ASSERT_TRUE(publish(JsonArray{replacement}));
+  ASSERT_TRUE(pane.update(0));
+  expect_portrait(true, second_image);
+  expect_labels(fallback, "", "");
+  expect_health(0);
+
+  Json bad_health = JsonObject{{"name", ""}, {"portrait", JsonArray{JsonObject{{"image", second_image}}}},
+      {"status", JsonObject{{"resources", JsonObject{{"health", "bad"}}}}}};
+  ASSERT_TRUE(publish(JsonArray{bad_health}));
+  EXPECT_FALSE(pane.update(0));
+  ASSERT_TRUE(pane.removeChild("companionHealthBar"));
+  ASSERT_TRUE(pane.update(0));
+  expect_labels("", "", ""); // An explicit empty name is not the default.
+  ASSERT_TRUE(pane.addChild("companionHealthBar", *health));
+
+  Json bad_portrait = JsonObject{{"portrait", JsonArray{JsonObject{{"image", "relative.png"}, {"centered", false}}}}};
+  ASSERT_TRUE(publish(JsonArray{bad_portrait}));
+  EXPECT_FALSE(pane.update(0));
+  EXPECT_FALSE((*portrait)->visibility());
+  EXPECT_FALSE(pane.update(0)); // A failed upload cannot be a cache hit.
+  ASSERT_TRUE(publish(JsonArray{first}));
+  ASSERT_TRUE(pane.update(0));
+  expect_portrait(true, first_image);
+  expect_health(0.25f);
+
+  ASSERT_TRUE(publish({}));
+  ASSERT_TRUE(pane.update(0));
+  expect_portrait(false, "");
+  expect_labels(fallback, "", "");
+  expect_health(0);
+  interface->reset();
+  ASSERT_TRUE((*universe)->close());
+}
+
+const GameTestRegistration inventory_pet_panel("InventoryPane", "PetPanelRefreshesVisibleControls", [](GameTest& fixture) {
+  run_surface_scenario(fixture, exercise_inventory_pet_panel);
 });
 
 void exercise_crafting(GameTest& fixture, Application const& application) {

@@ -9,6 +9,7 @@ import star.algorithm;
 import star.armor_wearer;
 import star.armors;
 import star.asset_path;
+import star.buffer;
 import star.byte_array;
 import star.assets;
 import star.casting;
@@ -35,6 +36,7 @@ import star.humanoid;
 import star.interaction_types;
 import star.inspectable_entity;
 import star.interactive_entity;
+import star.image;
 import star.image_metadata_database;
 import star.item;
 import star.item_database;
@@ -50,6 +52,7 @@ import star.object;
 import star.object_database;
 import star.physics_entity;
 import star.player;
+import star.player_companions;
 import star.player_inventory;
 import star.inventory_types;
 import star.poly;
@@ -223,6 +226,131 @@ std::expected<std::unique_ptr<Root>, StarException> headless_player_root(GameTes
   settings.includeUGC = false;
   return Root::create(std::move(settings));
 }
+
+const GameTestRegistration companion_load("PlayerCompanions", "LiveScriptAndCategoriesCommitTogether", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create private companion directory")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove companion directory"); });
+  auto overlay = File::relative_to(*directory, "assets");
+  if (!fixture.check(bool(File::create_directory(overlay)), "create companion assets")) return;
+  auto script = File::relative_to(overlay, "companion-probe.lua");
+  if (!fixture.check(bool(File::write_file(String(R"LUA(
+    function init()
+      storage.missingCount = #playerCompanions.getCompanions("absent")
+      playerCompanions.setCompanions("empty", {})
+    end
+    function dismissCompanion(category, podUuid)
+      storage.observed = playerCompanions.getCompanions(category)[1].opaque
+    end
+  )LUA"), script)), "write real companion script")) return;
+  auto root = headless_player_root(fixture, *directory);
+  if (!fixture.check(bool(root), "open companion root")) return;
+  PlayerWorldContext setup;
+  auto entered = setup.init(**root);
+  if (!fixture.check(bool(entered), entered ? "initialize player" : entered.error().what())) return;
+  PlayerCompanions companions(**root, JsonObject{{"scripts", JsonArray{"/companion-probe.lua"}}});
+  auto state = [](int version) -> Json {
+    return JsonObject{{"scriptStorage", JsonObject{{"version", version}}},
+        {"companions", JsonObject{{"crew", JsonArray{JsonObject{{"opaque", version}}}}}}};
+  };
+  if (!fixture.check(bool(companions.disk_load(state(1))), "load initial companion state")) return;
+  auto installed = companions.init(*setup.player, *setup.world);
+  if (!fixture.check(bool(installed), installed ? "install companion script" : installed.error().what())) return;
+  auto shutdown = make_scope_exit([&] { fixture.check(bool(companions.uninit()), "shut down companion script"); });
+  Uuid pod_uuid((*root)->random());
+  if (!fixture.check(bool(companions.dismiss_companion("crew", pod_uuid)), "inspect active crew from Lua")) return;
+  auto before = companions.disk_store();
+  Json const original = JsonObject{{"scriptStorage", JsonObject{{"version", 1}, {"missingCount", 0}, {"observed", 1}}},
+      {"companions", JsonObject{{"crew", JsonArray{JsonObject{{"opaque", 1}}}}, {"empty", JsonArray{}}}}};
+  if (!fixture.check(before && *before == original, "Lua reads do not create absent groups; explicitly empty groups persist")) return;
+  auto retained = companions.category_snapshot("crew");
+  Json const broken = JsonObject{{"scriptStorage", JsonObject{{"version", 2}}},
+      {"companions", JsonObject{{"crew", JsonArray{JsonObject{{"opaque", 2}},
+          JsonObject{{"portrait", JsonArray{JsonObject{{"image", false}}}}}}}}}};
+  if (!fixture.check(!companions.disk_load(broken), "reject invalid portrait after a valid companion")) return;
+  if (!fixture.check(companions.category_snapshot("crew") == retained && companions.disk_store() == original,
+        "failed live load leaves script storage and category snapshots untouched")) return;
+  if (!fixture.check(bool(companions.disk_load(state(2))), "retry repaired companion load")) return;
+  if (!fixture.check(bool(companions.dismiss_companion("crew", pod_uuid)), "inspect replacement from active Lua")) return;
+  auto expected = state(2).set("scriptStorage", JsonObject{{"version", 2}, {"observed", 2}});
+  auto saved = companions.disk_store();
+  fixture.check(expected && saved && *saved == *expected && retained->size() == 1
+          && (*retained)[0]->to_json() == Json(JsonObject{{"opaque", 1}}),
+      "retry publishes both new values; previously retained snapshot still owns the old companion");
+});
+
+const GameTestRegistration companion_portrait_reload("PlayerCompanions", "LuaPublicationKeepsExactJsonAndRefreshesCenteredPortrait", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create private companion portrait directory")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove companion portrait directory"); });
+  auto overlay = File::relative_to(*directory, "assets");
+  if (!fixture.check(bool(File::create_directory(overlay)), "create companion portrait overlay")) return;
+  auto image_path = File::relative_to(overlay, "companion-reload-probe.png");
+  auto write_image = [&](Vec2U size) -> std::expected<void, StarException> {
+    auto png = std::make_shared<Buffer>();
+    auto encoded = Image::filled(size, {255, 255, 255, 255}).write_png(fixture.root().logger(), png);
+    if (!encoded)
+      return encoded;
+    return File::write_file(png->take_data(), image_path);
+  };
+  if (!fixture.check(bool(write_image({8, 4})), "write original portrait image")) return;
+  auto script = File::relative_to(overlay, "companion-reload-probe.lua");
+  if (!fixture.check(bool(File::write_file(String(R"LUA(
+    function dismissCompanion(category, podUuid)
+      local value = podUuid == "00000000000000000000000000000000" and 1 or 1.0
+      playerCompanions.setCompanions(category, {{
+        portrait = {{image = "/companion-reload-probe.png"}},
+        opaque = {nested = {value = value}}
+      }})
+      storage.publications = (storage.publications or 0) + 1
+    end
+  )LUA"), script)), "write companion publication script")) return;
+
+  auto root = headless_player_root(fixture, *directory);
+  if (!fixture.check(bool(root), "open portrait fixture Root")) return;
+  PlayerWorldContext setup;
+  auto entered = setup.init(**root);
+  if (!fixture.check(bool(entered), entered ? "initialize player" : entered.error().what())) return;
+  PlayerCompanions companions(**root, JsonObject{{"scripts", JsonArray{"/companion-reload-probe.lua"}}});
+  auto installed = companions.init(*setup.player, *setup.world);
+  if (!fixture.check(bool(installed), installed ? "install companion script" : installed.error().what())) return;
+  auto shutdown = make_scope_exit([&] { fixture.check(bool(companions.uninit()), "shut down companion publication script"); });
+  auto integer_pod = Uuid::nil();
+  auto float_pod = Uuid::from_hex("00000000000000000000000000000001");
+  if (!fixture.check(bool(float_pod), "construct distinct companion argument")) return;
+
+  if (!fixture.check(bool(companions.dismiss_companion("crew", integer_pod)), "publish centered portrait from Lua")) return;
+  auto original = companions.category_snapshot("crew");
+  if (!fixture.check(original->size() == 1 && original->front()->portrait().size() == 1
+        && original->front()->portrait().front().is_image(), "original snapshot contains one image")) return;
+  auto origin = [](Companion const& companion) {
+    return companion.portrait().front().image_part().transformation.transform_point(Vec2F());
+  };
+  if (!fixture.check(origin(*original->front()) == Vec2F(-4, -2), "original portrait is centered on the original dimensions")) return;
+  if (!fixture.check(bool(companions.dismiss_companion("crew", integer_pod)) && companions.category_snapshot("crew") == original,
+        "identical Lua publication retains the original centered portrait snapshot")) return;
+
+  if (!fixture.check(bool(companions.dismiss_companion("crew", *float_pod)), "publish a float in the opaque nested field")) return;
+  auto floating = companions.category_snapshot("crew");
+  if (!fixture.check(floating->size() == 1 && floating->front()->portrait().size() == 1
+        && floating->front()->portrait().front().is_image() && floating != original
+        && floating->front()->to_json() == original->front()->to_json(),
+        "ordinary JSON equality does not suppress changes to the source representation")) return;
+  auto old_value = original->front()->to_json().query("opaque.nested.value");
+  auto new_value = floating->front()->to_json().query("opaque.nested.value");
+  if (!fixture.check(old_value && old_value->type() == Json::Type::Int && new_value && new_value->type() == Json::Type::Float,
+        "retained and current snapshots preserve their exact opaque Lua numeric values")) return;
+
+  if (!fixture.check(bool(write_image({14, 10})) && bool((*root)->reload()), "replace the same image path and reload Root")) return;
+  if (!fixture.check(bool(companions.dismiss_companion("crew", *float_pod)), "republish identical Lua state after Root reload")) return;
+  auto refreshed = companions.category_snapshot("crew");
+  fixture.check(refreshed->size() == 1 && refreshed != floating && refreshed->front()->to_json() == floating->front()->to_json()
+        && refreshed->front()->portrait().size() == 1 && refreshed->front()->portrait().front().is_image()
+        && origin(*refreshed->front()) == Vec2F(-7, -5) && origin(*floating->front()) == Vec2F(-4, -2),
+      "same JSON picks up new image dimensions while the old snapshot retains its geometry");
+  auto saved = companions.disk_store();
+  fixture.check(saved && saved->query_int("scriptStorage.publications") == 4, "all Lua publications completed");
+});
 
 struct UseTarget final : InteractiveEntity, PhysicsEntity {
   UseTarget(Root& root, Player& player, Vec2F position)

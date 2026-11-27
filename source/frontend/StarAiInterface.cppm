@@ -3,7 +3,6 @@ import std;
 import star.type_identity;
 import star.format;
 import star.string;
-import star.list;
 import star.audio;
 
 namespace Star {
@@ -16,13 +15,13 @@ class CanvasWidget;
 class ListWidget;
 class ButtonWidget;
 class StackWidget;
-class Companion;
 }
 
 import star.ai_types;
 import star.gui_context;
 import star.pane;
 import star.animation;
+import star.player_companions;
 
 namespace Star {
 
@@ -65,6 +64,11 @@ private:
     StringList completed;
   };
 
+  struct CrewSelection {
+    std::shared_ptr<CompanionGroup const> snapshot;
+    std::size_t index;
+  };
+
   struct SpeechPlayback {
     std::shared_ptr<LabelWidget> label;
     String animation;
@@ -73,7 +77,7 @@ private:
     float progress = 0;
   };
 
-  [[nodiscard]] std::expected<void, StarException> update_breadcrumbs();
+  [[nodiscard]] std::expected<void, StarException> update_breadcrumbs(AiPages page);
   [[nodiscard]] std::expected<void, StarException> show_status();
 
   [[nodiscard]] std::expected<void, StarException> populate_missions(AiState const& state);
@@ -81,7 +85,7 @@ private:
   [[nodiscard]] std::expected<void, StarException> select_mission();
   [[nodiscard]] std::expected<void, StarException> start_mission();
 
-  [[nodiscard]] std::expected<void, StarException> populate_crew(List<std::shared_ptr<Companion>> const& crew);
+  [[nodiscard]] std::expected<void, StarException> populate_crew(CompanionGroup const& crew);
   [[nodiscard]] std::expected<void, StarException> show_crew(ListAction action);
   [[nodiscard]] std::expected<void, StarException> select_recruit();
   [[nodiscard]] std::expected<void, StarException> dismiss_recruit();
@@ -140,8 +144,8 @@ private:
   std::optional<MissionRows> m_mission_rows;
   std::optional<String> m_selected_mission;
 
-  std::optional<List<std::shared_ptr<Companion>>> m_crew_rows;
-  std::shared_ptr<Companion> m_selected_recruit;
+  std::shared_ptr<CompanionGroup const> m_crew_rows;
+  std::optional<CrewSelection> m_selected_recruit;
 
   std::optional<SpeechPlayback> m_speech;
 };

@@ -377,6 +377,12 @@ Automatic opening follows a different order: the first unread entry in the
 library's hash traversal. Pre-sizing the save object can change that choice
 after a binary save/load, even when every saved ID and read flag is identical.
 
+Player companion categories keep their script-defined order and unknown JSON
+fields. Reading an absent category from Lua returns an empty list without
+creating a save key; explicitly writing an empty category does create one.
+If a companion or portrait cannot be decoded during load, both the current
+roster and its script storage remain unchanged.
+
 ### Shutdown order
 
 Shutdown stops audio callbacks and client services first, releases SDK/GL owners

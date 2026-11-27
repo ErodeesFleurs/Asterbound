@@ -902,8 +902,7 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
   auto companions_result = disk_store.get("companions", JsonObject{});
   if (!companions_result)
     return std::unexpected(std::move(companions_result.error()));
-  auto companions = std::move(*companions_result);
-  if (auto result = m_companions->diskLoad(companions); !result)
+  if (auto result = m_companions->disk_load(*companions_result); !result)
     return std::unexpected(std::move(result.error()));
   auto deployment_result = disk_store.get("deployment", JsonObject{});
   if (!deployment_result)
@@ -4640,7 +4639,7 @@ std::expected<Json, StarException> Player::disk_store() {
   if (!quests_result)
     return std::unexpected(std::move(quests_result.error()));
   auto quests = std::move(*quests_result);
-  auto companions_result = m_companions->diskStore();
+  auto companions_result = m_companions->disk_store();
   if (!companions_result)
     return std::unexpected(std::move(companions_result.error()));
   auto companions = std::move(*companions_result);

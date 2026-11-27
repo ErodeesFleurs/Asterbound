@@ -985,6 +985,106 @@ std::expected<void, StarException> InventoryPane::clearChangedSlots() {
   return {};
 }
 
+std::expected<void, StarException> InventoryPane::update_pet_panel() {
+  auto pet = m_player->companions()->first_companion("pets");
+  auto portrait = requireChild<ImageWidget>("companionSlot");
+  if (!portrait)
+    return std::unexpected(std::move(portrait.error()));
+
+  auto previous_widget = m_pet_portrait_widget.lock();
+  if (pet && (previous_widget != *portrait || m_pet_portrait_companion.lock() != pet)) {
+    // An unsuccessful transform can leave new drawables in the widget. Keep
+    // it hidden and remember the companion only after a successful upload.
+    if (auto hidden = (*portrait)->hide(); !hidden)
+      return std::unexpected(std::move(hidden.error()));
+    m_pet_portrait_widget = *portrait;
+    m_pet_portrait_companion.reset();
+    if (auto uploaded = (*portrait)->setDrawables(pet->portrait()); !uploaded)
+      return std::unexpected(std::move(uploaded.error()));
+    m_pet_portrait_companion = pet;
+  }
+  if (auto visible = (*portrait)->setVisibility(bool(pet)); !visible)
+    return std::unexpected(std::move(visible.error()));
+
+  if (!pet) {
+    m_pet_portrait_companion.reset();
+    if (previous_widget == *portrait) {
+      if (auto cleared = (*portrait)->setDrawables({}); !cleared)
+        return std::unexpected(std::move(cleared.error()));
+    }
+    m_pet_portrait_widget.reset();
+  }
+
+  auto name_label = requireChild<LabelWidget>("companionName");
+  if (!name_label)
+    return std::unexpected(std::move(name_label.error()));
+  auto name_text = [&]() -> std::expected<String, StarException> {
+    if (pet) {
+      auto name = pet->name();
+      if (!name)
+        return std::unexpected(std::move(name.error()));
+      if (*name)
+        return (**name).to_upper();
+    }
+    auto assets = context().root().assets();
+    if (!assets)
+      return std::unexpected(std::move(assets.error()));
+    auto config = (*assets)->json("/interface/windowconfig/playerinventory.config");
+    if (!config)
+      return std::unexpected(std::move(config.error()));
+    return config->get_string("defaultPetNameLabel");
+  }();
+  if (!name_text)
+    return std::unexpected(std::move(name_text.error()));
+  if (auto labeled = (*name_label)->setText(std::move(*name_text)); !labeled)
+    return std::unexpected(std::move(labeled.error()));
+
+  auto update_stat = [&](String const& label_name, String const& stat_name) -> std::expected<void, StarException> {
+    auto label = requireChild<LabelWidget>(label_name);
+    if (!label)
+      return std::unexpected(std::move(label.error()));
+    if (pet) {
+      auto stat = pet->stat(stat_name);
+      if (!stat)
+        return std::unexpected(std::move(stat.error()));
+      if (*stat)
+        return (*label)->setText(Star::format("{:.1f}", **stat));
+    }
+    return (*label)->setText({});
+  };
+  if (auto attack = update_stat("companionAttackStat", "attack"); !attack)
+    return std::unexpected(std::move(attack.error()));
+  if (auto defense = update_stat("companionDefenseStat", "defense"); !defense)
+    return std::unexpected(std::move(defense.error()));
+
+  auto health_widget = fetchChild("companionHealthBar");
+  if (!health_widget)
+    return std::unexpected(std::move(health_widget.error()));
+  if (!*health_widget)
+    return {};
+  auto health_bar = convert<ProgressWidget>(*health_widget);
+  if (!health_bar)
+    return std::unexpected(std::move(health_bar.error()));
+
+  float current = 0;
+  float maximum = 1;
+  if (pet) {
+    auto health = pet->resource("health");
+    if (!health)
+      return std::unexpected(std::move(health.error()));
+    auto health_max = pet->resource_max("health");
+    if (!health_max)
+      return std::unexpected(std::move(health_max.error()));
+    if (*health && *health_max) {
+      current = **health;
+      maximum = **health_max;
+    }
+  }
+  (*health_bar)->setCurrentProgressLevel(current);
+  (*health_bar)->setMaxProgressLevel(maximum);
+  return {};
+}
+
 std::expected<void, StarException> InventoryPane::update(float dt) {
   auto inventory = m_player->inventory();
   auto& context = Widget::context();
@@ -1264,168 +1364,8 @@ std::expected<void, StarException> InventoryPane::update(float dt) {
       return std::unexpected(std::move(hideResult173.error()));
   }
 
-  auto assetsResult174 = context.root().assets();
-  if (!assetsResult174)
-    return std::unexpected(std::move(assetsResult174.error()));
-  auto jsonResult175 = std::move(*assetsResult174)->json("/interface/windowconfig/playerinventory.config");
-  if (!jsonResult175)
-    return std::unexpected(std::move(jsonResult175.error()));
-  auto config = std::move(*jsonResult175);
-
-  auto pets = m_player->companions()->getCompanions("pets");
-  if (pets.size() > 0) {
-    auto firstResult176 = pets.first();
-    if (!firstResult176)
-      return std::unexpected(std::move(firstResult176.error()));
-    auto pet = firstResult176->get();
-    auto fetchChildResult177 = fetchChild<ImageWidget>("companionSlot");
-    if (!fetchChildResult177)
-      return std::unexpected(std::move(fetchChildResult177.error()));
-    auto companionImage = std::move(*fetchChildResult177);
-    auto setVisibilityResult178 = companionImage->setVisibility(true);
-    if (!setVisibilityResult178)
-      return std::unexpected(std::move(setVisibilityResult178.error()));
-
-    auto setDrawablesResult179 = companionImage->setDrawables(pet->portrait());
-    if (!setDrawablesResult179)
-      return std::unexpected(std::move(setDrawablesResult179.error()));
-    auto fetchChildResult180 = fetchChild<LabelWidget>("companionName");
-    if (!fetchChildResult180)
-      return std::unexpected(std::move(fetchChildResult180.error()));
-    auto nameLabel = std::move(*fetchChildResult180);
-    {
-      auto nameResult181 = pet->name();
-      if (!nameResult181)
-        return std::unexpected(std::move(nameResult181.error()));
-      if (auto name = std::move(*nameResult181)) {
-        auto nameResult182 = pet->name();
-        if (!nameResult182)
-          return std::unexpected(std::move(nameResult182.error()));
-        auto toUpperResult183 = std::move(*nameResult182)->to_upper();
-        if (!toUpperResult183)
-          return std::unexpected(std::move(toUpperResult183.error()));
-        auto setTextResult184 = nameLabel->setText(std::move(*toUpperResult183));
-        if (!setTextResult184)
-          return std::unexpected(std::move(setTextResult184.error()));
-      } else {
-        auto getStringResult185 = config.get_string("defaultPetNameLabel");
-        if (!getStringResult185)
-          return std::unexpected(std::move(getStringResult185.error()));
-        auto setTextResult186 = nameLabel->setText(std::move(*getStringResult185));
-        if (!setTextResult186)
-          return std::unexpected(std::move(setTextResult186.error()));
-      }
-    }
-
-    auto fetchChildResult187 = fetchChild<LabelWidget>("companionAttackStat");
-    if (!fetchChildResult187)
-      return std::unexpected(std::move(fetchChildResult187.error()));
-    auto attackLabel = std::move(*fetchChildResult187);
-    {
-      auto statResult188 = pet->stat("attack");
-      if (!statResult188)
-        return std::unexpected(std::move(statResult188.error()));
-      if (auto attack = std::move(*statResult188)) {
-        auto setTextResult189 = attackLabel->setText(Star::format("{:.1f}", *attack));
-        if (!setTextResult189)
-          return std::unexpected(std::move(setTextResult189.error()));
-      } else {
-        auto setTextResult190 = attackLabel->setText("");
-        if (!setTextResult190)
-          return std::unexpected(std::move(setTextResult190.error()));
-      }
-    }
-
-    auto fetchChildResult191 = fetchChild<LabelWidget>("companionDefenseStat");
-    if (!fetchChildResult191)
-      return std::unexpected(std::move(fetchChildResult191.error()));
-    auto defenseLabel = std::move(*fetchChildResult191);
-    {
-      auto statResult192 = pet->stat("defense");
-      if (!statResult192)
-        return std::unexpected(std::move(statResult192.error()));
-      if (auto defense = std::move(*statResult192)) {
-        auto setTextResult193 = defenseLabel->setText(Star::format("{:.1f}", *defense));
-        if (!setTextResult193)
-          return std::unexpected(std::move(setTextResult193.error()));
-      } else {
-        auto setTextResult194 = defenseLabel->setText("");
-        if (!setTextResult194)
-          return std::unexpected(std::move(setTextResult194.error()));
-      }
-    }
-
-    {
-      auto containsChildResult195 = containsChild("companionHealthBar");
-      if (!containsChildResult195)
-        return std::unexpected(std::move(containsChildResult195.error()));
-      if (std::move(*containsChildResult195)) {
-        auto fetchChildResult196 = fetchChild<ProgressWidget>("companionHealthBar");
-        if (!fetchChildResult196)
-          return std::unexpected(std::move(fetchChildResult196.error()));
-        auto healthBar = std::move(*fetchChildResult196);
-        auto resourceResult197 = pet->resource("health");
-        if (!resourceResult197)
-          return std::unexpected(std::move(resourceResult197.error()));
-        std::optional<float> health = std::move(*resourceResult197);
-        auto resourceMaxResult198 = pet->resourceMax("health");
-        if (!resourceMaxResult198)
-          return std::unexpected(std::move(resourceMaxResult198.error()));
-        std::optional<float> healthMax = std::move(*resourceMaxResult198);
-        if (health && healthMax) {
-          healthBar->setCurrentProgressLevel(*health);
-          healthBar->setMaxProgressLevel(*healthMax);
-        } else {
-          healthBar->setCurrentProgressLevel(0);
-          healthBar->setMaxProgressLevel(1);
-        }
-      }
-    }
-  } else {
-    auto fetchChildResult199 = fetchChild<ImageWidget>("companionSlot");
-    if (!fetchChildResult199)
-      return std::unexpected(std::move(fetchChildResult199.error()));
-    auto setVisibilityResult200 = std::move(*fetchChildResult199)->setVisibility(false);
-    if (!setVisibilityResult200)
-      return std::unexpected(std::move(setVisibilityResult200.error()));
-
-    auto fetchChildResult201 = fetchChild<LabelWidget>("companionName");
-    if (!fetchChildResult201)
-      return std::unexpected(std::move(fetchChildResult201.error()));
-    auto getStringResult202 = config.get_string("defaultPetNameLabel");
-    if (!getStringResult202)
-      return std::unexpected(std::move(getStringResult202.error()));
-    auto setTextResult203 = std::move(*fetchChildResult201)->setText(std::move(*getStringResult202));
-    if (!setTextResult203)
-      return std::unexpected(std::move(setTextResult203.error()));
-
-    auto fetchChildResult204 = fetchChild<LabelWidget>("companionAttackStat");
-    if (!fetchChildResult204)
-      return std::unexpected(std::move(fetchChildResult204.error()));
-    auto setTextResult205 = std::move(*fetchChildResult204)->setText("");
-    if (!setTextResult205)
-      return std::unexpected(std::move(setTextResult205.error()));
-    auto fetchChildResult206 = fetchChild<LabelWidget>("companionDefenseStat");
-    if (!fetchChildResult206)
-      return std::unexpected(std::move(fetchChildResult206.error()));
-    auto setTextResult207 = std::move(*fetchChildResult206)->setText("");
-    if (!setTextResult207)
-      return std::unexpected(std::move(setTextResult207.error()));
-
-    {
-      auto containsChildResult208 = containsChild("companionHealthBar");
-      if (!containsChildResult208)
-        return std::unexpected(std::move(containsChildResult208.error()));
-      if (std::move(*containsChildResult208)) {
-        auto fetchChildResult209 = fetchChild<ProgressWidget>("companionHealthBar");
-        if (!fetchChildResult209)
-          return std::unexpected(std::move(fetchChildResult209.error()));
-        auto healthBar = std::move(*fetchChildResult209);
-        healthBar->setCurrentProgressLevel(0);
-        healthBar->setMaxProgressLevel(1);
-      }
-    }
-  }
+  if (auto pet_panel = update_pet_panel(); !pet_panel)
+    return std::unexpected(std::move(pet_panel.error()));
 
   if (auto item = inventory->swapSlotItem()) {
     float pitch = 1.f - (static_cast<float>(item->count()) / static_cast<float>(item->max_stack())) * .2f;

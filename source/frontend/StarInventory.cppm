@@ -74,6 +74,7 @@ class Item;
 class ItemSlotWidget;
 class ItemGridWidget;
 class ImageWidget;
+class Companion;
 class Widget;
 
 class InventoryPane : public Pane {
@@ -106,6 +107,8 @@ protected:
 private:
   InventoryPane(GuiContext& guiContext, MainInterface& parent);
   [[nodiscard]] std::expected<void, StarException> initialize(std::shared_ptr<Player> player, std::shared_ptr<ContainerInteractor> containerInteractor);
+  [[nodiscard]] std::expected<void, StarException> update_pet_panel();
+
   std::optional<std::reference_wrapper<MainInterface>> m_parent;
   std::shared_ptr<Player> m_player;
   std::shared_ptr<ContainerInteractor> m_containerInteractor;
@@ -131,6 +134,9 @@ private:
   std::optional<ItemDescriptor> m_currentSwapSlotItem;
 
   List<std::shared_ptr<ImageWidget>> m_disabledTechOverlays;
+
+  std::weak_ptr<ImageWidget> m_pet_portrait_widget;
+  std::weak_ptr<Companion const> m_pet_portrait_companion;
 };
 
 }
