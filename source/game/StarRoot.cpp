@@ -364,7 +364,7 @@ std::expected<void, StarException> Root::reload() {
 
     // These databases depend on various things below, but not the item database
     std::lock_guard objectDatabaseLock(m_objectDatabaseMutex);
-    std::lock_guard playerFactoryLock(m_playerFactoryMutex);
+    std::lock_guard player_factory_lock(m_player_factory_mutex);
     std::lock_guard npc_database_lock(m_npc_database_mutex);
     std::lock_guard stagehandDatabaseLock(m_stagehandDatabaseMutex);
     std::lock_guard vehicleDatabaseLock(m_vehicleDatabaseMutex);
@@ -425,7 +425,7 @@ std::expected<void, StarException> Root::reload() {
     m_speciesDatabase.reset();
     m_itemDatabase.reset();
     m_objectDatabase.reset();
-    m_playerFactory.reset();
+    m_player_factory.reset();
     m_stagehandDatabase.reset();
     m_vehicleDatabase.reset();
     m_npc_database.reset();
@@ -532,7 +532,7 @@ std::expected<void, StarException> Root::fullyLoad() {
   add(&Root::itemDatabase);
   add(&Root::monster_database);
   add(&Root::vehicleDatabase);
-  add(&Root::playerFactory);
+  add(&Root::player_factory);
   add(&Root::entityFactory);
   add(&Root::biome_database);
   add(&Root::liquids_database);
@@ -770,8 +770,8 @@ std::expected<std::shared_ptr<VehicleDatabase const>, StarException> Root::vehic
   return loadMember(m_vehicleDatabase, m_vehicleDatabaseMutex, "VehicleDatabase", *this);
 }
 
-std::expected<std::shared_ptr<PlayerFactory const>, StarException> Root::playerFactory() {
-  return loadMember(m_playerFactory, m_playerFactoryMutex, "PlayerFactory", *this);
+std::expected<std::shared_ptr<PlayerFactory const>, StarException> Root::player_factory() {
+  return loadMember(m_player_factory, m_player_factory_mutex, "PlayerFactory", *this);
 }
 
 std::expected<std::shared_ptr<EntityFactory const>, StarException> Root::entityFactory() {

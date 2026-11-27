@@ -541,7 +541,7 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
     ASSERT_NO_FATAL_FAILURE(expectCatalog("projectileDatabase", root.projectileDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("monsterDatabase", root.monster_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("npcDatabase", root.npc_database()));
-    ASSERT_NO_FATAL_FAILURE(expectCatalog("playerFactory", root.playerFactory()));
+    ASSERT_NO_FATAL_FAILURE(expectCatalog("player_factory", root.player_factory()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("entityFactory", root.entityFactory()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("nameGenerator", root.name_generator()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("itemDatabase", root.itemDatabase()));
@@ -1117,7 +1117,7 @@ const GameTestRegistration missing_death_burst("WorldClientTest", "MissingPlayer
   ASSERT_TRUE((*universe)->warpPlayer(ClientShipWorldId(*uuid)));
   auto world = (*universe)->worldClient();
   ASSERT_EQ(world->disableDeathDrops(), false);
-  auto factory = root.playerFactory();
+  auto factory = root.player_factory();
   ASSERT_TRUE(factory);
   auto created = (*factory)->create();
   ASSERT_TRUE(created);
@@ -4241,7 +4241,7 @@ const GameTestRegistration hudInventoryLinks("HudDomainTest", "InventoryLinksPre
 
 const GameTestRegistration pending_interaction_completion(
     "InteractionQueueTest", "PendingAtObservationDeliversOnNextPoll", [](GameTest& fixture) {
-  auto factory = fixture.root().playerFactory();
+  auto factory = fixture.root().player_factory();
   ASSERT_TRUE(factory) << factory.error().what();
   auto created = (*factory)->create();
   ASSERT_TRUE(created) << created.error().what();
@@ -4280,7 +4280,7 @@ const GameTestRegistration pending_interaction_completion(
 
 const GameTestRegistration retry_interaction_batch(
     "InteractionQueueTest", "DiagnosticPreservesSiblingsAndStableOrder", [](GameTest& fixture) {
-  auto factory = fixture.root().playerFactory();
+  auto factory = fixture.root().player_factory();
   ASSERT_TRUE(factory) << factory.error().what();
   auto created = (*factory)->create();
   ASSERT_TRUE(created) << created.error().what();
@@ -4336,7 +4336,7 @@ const GameTestRegistration retry_interaction_batch(
 });
 
 const GameTestRegistration hud_radio_dequeue("HudDomainTest", "RadioUniqueAccountingOccursAtDequeue", [](GameTest& fixture) {
-  auto factory = fixture.root().playerFactory();
+  auto factory = fixture.root().player_factory();
   ASSERT_TRUE(factory) << factory.error().what();
   auto created = (*factory)->create();
   ASSERT_TRUE(created) << created.error().what();
@@ -4452,7 +4452,7 @@ const GameTestRegistration hud_radio_delayed("HudDomainTest", "RadioDelayedDispa
 });
 
 const GameTestRegistration hud_radio_species("HudDomainTest", "RadioSpeciesOverrideUsesShipThenPlayer", [](GameTest& fixture) {
-  auto factory = fixture.root().playerFactory();
+  auto factory = fixture.root().player_factory();
   ASSERT_TRUE(factory) << factory.error().what();
   auto created = (*factory)->create();
   ASSERT_TRUE(created) << created.error().what();

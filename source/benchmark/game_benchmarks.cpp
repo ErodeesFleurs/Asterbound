@@ -829,7 +829,7 @@ void benchmark_collection(benchmark::State& state, BenchmarkSession& session, Co
   auto db = (*root)->collection_database();
   if (!db) return session.fail(state, db.error());
   if (probe == CollectionProbe::Duplicate) {
-    auto factory = (*root)->playerFactory();
+    auto factory = (*root)->player_factory();
     if (!factory) return session.fail(state, factory.error());
     auto player = (*factory)->create();
     if (!player) return session.fail(state, player.error());
@@ -868,7 +868,7 @@ void benchmark_player_codexes(benchmark::State& state, BenchmarkSession& session
   auto ids = (*catalog)->entries().keys();
   std::ranges::sort(ids);
   if (ids.empty()) return session.fail(state, "Empty codex benchmark catalog");
-  auto factory = session.root.playerFactory();
+  auto factory = session.root.player_factory();
   if (!factory) return session.fail(state, factory.error());
   auto player = (*factory)->create();
   if (!player) return session.fail(state, player.error());

@@ -383,6 +383,16 @@ creating a save key; explicitly writing an empty category does create one.
 If a companion or portrait cannot be decoded during load, both the current
 roster and its script storage remain unchanged.
 
+The player factory decodes creation settings once per factory generation.
+Players retain that immutable snapshot; mutable timers and script overrides
+such as interaction radius remain local to each player. A freshly acquired
+factory sees reloaded settings. Operation-specific assets such as blueprint
+notifications are still read when the operation runs.
+
+Each changed save returned by a player error handler is loaded into a fresh
+player. The next handler receives the latest load error. Returning the same
+save stops repair; an error in the handler itself is reported separately.
+
 Deployment tracks the request for the next arrival separately from the current
 world's deployed state. The deployment script sees the arrival state in `init`;
 a native initialization failure leaves the request available for retry. Each

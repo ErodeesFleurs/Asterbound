@@ -322,7 +322,7 @@ std::expected<void, StarException> CharCreationPane::init(
 }
 
 std::expected<void, StarException> CharCreationPane::createPlayer() {
-  auto factory = context().root().playerFactory();
+  auto factory = context().root().player_factory();
   if (!factory)
     return std::unexpected(std::move(factory.error()));
   auto player = (*factory)->create();

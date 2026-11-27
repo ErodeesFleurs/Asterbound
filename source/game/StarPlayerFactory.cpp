@@ -1,105 +1,49 @@
+import std;
+import star.byte_array;
+import star.format;
 import star.json;
 import star.json_extra;
-import star.data_stream_extra;
-import star.color;
-import star.bi_map;
 import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.asset_path;
-import star.id_map;
-import star.casting;
-import star.rpc_promise;
-import star.strong_typedef;
-import star.game_types;
-import star.a_star;
-import star.ordered_set;
-import star.audio;
-import star.map;
-import star.set;
-import star.string;
-import star.random;
-import star.periodic_function;
-import star.ordered_map;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
-import star.listener;
-import std;
-import star.format;
 import star.math_common;
-
-import star.lua_root;
-import star.animation;
-import star.particle;
-import star.uuid;
-import star.item_descriptor;
-import star.drawable;
-import star.animated_part_set;
-import star.mixer;
-import star.light_source;
-import star.networked_animator;
-import star.humanoid;
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.entity;
-import star.interaction_types;
-import star.tile_damage;
-import star.interactive_entity;
-import star.collision_block;
-import star.tile_entity;
-import star.tile_modification;
-import star.force_regions;
-import star.world;
-import star.physics_entity;
-import star.anchorable_entity;
-import star.mobile_entity;
-import star.actor_entity;
-import star.tool_user_entity;
-import star.lounging_entities;
-import star.chat_action;
-import star.chatty_entity;
-import star.emote_entity;
-import star.portrait_entity;
-import star.damage_bar_entity;
-import star.nametag_entity;
-import star.inspectable_entity;
-import star.inventory_types;
-import star.movement_controller;
-import star.platformer_astar_types;
-import star.game_timers;
-import star.actor_movement_controller;
-import star.celestial_coordinate;
-import star.quest_descriptor;
-import star.ai_types;
-import star.entity_rendering_types;
-import star.entity_rendering;
-import star.player_types;
-import star.lua_components;
-import star.lua_actor_movement_component;
-import star.lua_animation_component;
-import star.radio_message_database;
-import star.player;
-import star.asset_source;
-import star.assets;
-import star.root_base;
-import star.configuration;
-import star.root;
-import star.utility_lua_bindings;
-import star.rebuilder;
-import star.player_factory;
-
-import star.entity_splash;
-
 import star.net_compatibility;
-import star.byte_array;
+import star.string;
+
+import star.actor_movement_controller;
+import star.assets;
+import star.entity_splash;
+import star.humanoid;
+import star.item_descriptor;
+import star.player;
+import star.player_factory;
+import star.rebuilder;
+import star.root;
+import star.status_types;
+
 namespace Star {
+namespace {
+
+std::expected<void, StarException> read_default_descriptors(Json const& json, String const& key,
+                                                           List<ItemDescriptor>& descriptors) {
+  auto field = json.find(key);
+  if (!field)
+    return std::unexpected(std::move(field.error()));
+  if (!*field || (*field)->get().is_null())
+    return {};
+
+  auto entries = (*field)->get().array_ptr();
+  if (!entries)
+    return std::unexpected(std::move(entries.error()));
+  descriptors.reserve((*entries)->size());
+  for (auto const& entry : **entries) {
+    auto descriptor = ItemDescriptor::create(entry);
+    if (!descriptor)
+      return std::unexpected(std::move(descriptor.error()));
+    descriptors.push_back(std::move(*descriptor));
+  }
+  return {};
+}
+
+}
 
 std::expected<DeploymentConfig, StarException> DeploymentConfig::parse(Json raw_config) {
   auto script_paths = raw_config.find("scripts");
@@ -122,8 +66,10 @@ std::expected<DeploymentConfig, StarException> DeploymentConfig::parse(Json raw_
   return DeploymentConfig(std::move(raw_config), std::move(scripts), static_cast<unsigned>(*delta));
 }
 
-std::expected<std::shared_ptr<PlayerConfig>, StarException> PlayerConfig::create(Root& root, JsonObject const& cfg) {
-  Json json(cfg);
+std::expected<std::shared_ptr<PlayerConfig const>, StarException> PlayerConfig::create(Root& root, Json const& json) {
+  if (auto object = json.object_ptr(); !object)
+    return std::unexpected(std::move(object.error()));
+
   auto timing_config = json.get("humanoidTiming", {});
   if (!timing_config)
     return std::unexpected(std::move(timing_config.error()));
@@ -144,26 +90,15 @@ std::expected<std::shared_ptr<PlayerConfig>, StarException> PlayerConfig::create
   if (!identity)
     return std::unexpected(std::move(identity.error()));
   config->default_identity = std::move(*identity);
-  auto items = json.get_array("defaultItems", JsonArray());
-  if (!items)
+  if (auto items = read_default_descriptors(json, "defaultItems", config->default_items); !items)
     return std::unexpected(std::move(items.error()));
-  for (auto const& item_json : *items) {
-    auto item = ItemDescriptor::create(item_json);
-    if (!item)
-      return std::unexpected(std::move(item.error()));
-    config->default_items.push_back(std::move(*item));
-  }
-  auto blueprint_config = json.get("defaultBlueprints", JsonObject());
+  auto blueprint_config = json.find("defaultBlueprints");
   if (!blueprint_config)
     return std::unexpected(std::move(blueprint_config.error()));
-  auto blueprints = blueprint_config->get_array("tier1", JsonArray());
-  if (!blueprints)
-    return std::unexpected(std::move(blueprints.error()));
-  for (auto const& item_json : *blueprints) {
-    auto item = ItemDescriptor::create(item_json);
-    if (!item)
-      return std::unexpected(std::move(item.error()));
-    config->default_blueprints.push_back(std::move(*item));
+  if (*blueprint_config) {
+    auto blueprints = read_default_descriptors((*blueprint_config)->get(), "tier1", config->default_blueprints);
+    if (!blueprints)
+      return std::unexpected(std::move(blueprints.error()));
   }
   auto bounds_config = json.get("metaBoundBox");
   if (!bounds_config)
@@ -172,9 +107,14 @@ std::expected<std::shared_ptr<PlayerConfig>, StarException> PlayerConfig::create
   if (!bounds)
     return std::unexpected(std::move(bounds.error()));
   config->meta_bound_box = *bounds;
+  auto movement_parameters = json.get("movementParameters");
+  if (!movement_parameters)
+    return std::unexpected(std::move(movement_parameters.error()));
+  config->movement_parameters = std::move(*movement_parameters);
+  auto zero_g_config = json.get("zeroGMovementParameters");
+  if (!zero_g_config)
+    return std::unexpected(std::move(zero_g_config.error()));
   for (auto const& field : {
-      std::pair{std::string_view{"movementParameters"}, std::ref(config->movement_parameters)},
-      std::pair{std::string_view{"zeroGMovementParameters"}, std::ref(config->zero_g_movement_parameters)},
       std::pair{std::string_view{"statusControllerSettings"}, std::ref(config->status_controller_settings)},
       std::pair{std::string_view{"companionsConfig"}, std::ref(config->companions_config)}}) {
     auto value = json.get(field.first);
@@ -223,10 +163,10 @@ std::expected<std::shared_ptr<PlayerConfig>, StarException> PlayerConfig::create
   auto context_config = json.get("genericScriptContexts");
   if (!context_config)
     return std::unexpected(std::move(context_config.error()));
-  auto contexts = context_config->opt_object();
-  if (!contexts)
-    return std::unexpected(std::move(contexts.error()));
-  if (*contexts) {
+  if (!context_config->is_null()) {
+    auto contexts = context_config->object_ptr();
+    if (!contexts)
+      return std::unexpected(std::move(contexts.error()));
     for (auto const& entry : **contexts) {
       auto name = entry.second.to_string();
       if (!name)
@@ -234,60 +174,87 @@ std::expected<std::shared_ptr<PlayerConfig>, StarException> PlayerConfig::create
       config->generic_script_contexts[entry.first] = std::move(*name);
     }
   }
+
+  auto zero_g_parameters = ActorMovementParameters::create(*zero_g_config);
+  if (!zero_g_parameters)
+    return std::unexpected(std::move(zero_g_parameters.error()).with_context("Reading zeroGMovementParameters"));
+  config->zero_g_movement_parameters = std::move(*zero_g_parameters);
+
+  for (auto const& [key, field] : {
+      std::pair{std::string_view{"interactRadius"}, std::ref(config->interact_radius)},
+      std::pair{std::string_view{"emoteCooldown"}, std::ref(config->emote_cooldown)},
+      std::pair{std::string_view{"ageItemsEvery"}, std::ref(config->age_items_every)},
+      std::pair{std::string_view{"foodLowThreshold"}, std::ref(config->food_low_threshold)}}) {
+    auto value = json.get_float(key);
+    if (!value)
+      return std::unexpected(std::move(value.error()).with_context(Star::format("Reading {}", key)));
+    field.get() = *value;
+  }
+  for (auto const& [key, field] : {
+      std::pair{std::string_view{"walkIntoInteractBias"}, std::ref(config->walk_into_interact_bias)},
+      std::pair{std::string_view{"blinkInterval"}, std::ref(config->blink_interval)}}) {
+    auto value = json.get(key).and_then(json_to_vec2f);
+    if (!value)
+      return std::unexpected(std::move(value.error()).with_context(Star::format("Reading {}", key)));
+    field.get() = *value;
+  }
+  for (auto const& [key, field] : {
+      std::pair{std::string_view{"foodLowStatusEffects"}, std::ref(config->food_low_status_effects)},
+      std::pair{std::string_view{"foodEmptyStatusEffects"}, std::ref(config->food_empty_status_effects)},
+      std::pair{std::string_view{"inCinematicStatusEffects"}, std::ref(config->in_cinematic_status_effects)}}) {
+    auto entries = json.get(key).and_then([](Json const& value) { return value.array_ptr(); });
+    if (!entries)
+      return std::unexpected(std::move(entries.error()).with_context(Star::format("Reading {}", key)));
+    auto& effects = field.get();
+    effects.reserve((*entries)->size());
+    for (auto const& entry : **entries) {
+      auto effect = jsonToPersistentStatusEffect(entry);
+      if (!effect)
+        return std::unexpected(std::move(effect.error()).with_context(Star::format("Reading {}", key)));
+      effects.push_back(std::move(*effect));
+    }
+  }
   return config;
 }
 
-PlayerFactory::PlayerFactory(Root& root) : m_root(root) {}
+PlayerFactory::PlayerFactory(ConstructionKey, Root& root, std::shared_ptr<PlayerConfig const> config,
+                             std::shared_ptr<Rebuilder> rebuilder)
+  : m_root(root), m_config(std::move(config)), m_rebuilder(std::move(rebuilder)) {}
 
 std::expected<std::shared_ptr<PlayerFactory>, StarException> PlayerFactory::create(Root& root) {
-  auto factory = std::shared_ptr<PlayerFactory>(new PlayerFactory(root));
   auto rebuilder = Rebuilder::create(root, "player");
   if (!rebuilder)
     return std::unexpected(std::move(rebuilder.error()));
-  factory->m_rebuilder = std::move(*rebuilder);
   auto assets = root.assets();
   if (!assets)
     return std::unexpected(std::move(assets.error()));
   String const config_path = "/player.config";
-  auto config_json = (*assets)->json(config_path);
-  if (!config_json)
-    return std::unexpected(std::move(config_json.error()));
-  auto object = config_json->to_object();
-  if (!object)
-    return std::unexpected(std::move(object.error()));
-  auto config = PlayerConfig::create(root, *object);
+  auto config = (*assets)->json(config_path).and_then([&](Json const& json) {
+    return PlayerConfig::create(root, json);
+  });
   if (!config)
     return std::unexpected((*assets)->with_asset_context(std::move(config.error()), config_path, "Loading player configuration"));
-  factory->m_config = std::move(*config);
-  return factory;
+  return std::make_shared<PlayerFactory>(ConstructionKey{}, root, std::move(*config), std::move(*rebuilder));
 }
 
 std::expected<std::shared_ptr<Player>, StarException> PlayerFactory::create() const {
   return Player::create(m_root, m_config);
 }
 
-std::expected<std::shared_ptr<Player>, StarException> PlayerFactory::diskLoadPlayer(Json const& diskStore) const {
-  auto player = Player::create(m_root, m_config, diskStore);
+std::expected<std::shared_ptr<Player>, StarException> PlayerFactory::disk_load_player(Json const& disk_store) const {
+  auto player = Player::create(m_root, m_config, disk_store);
   if (player)
-    return std::move(*player);
-  auto lastError = std::move(player.error());
-  auto rebuilt = m_rebuilder->rebuild(diskStore, lastError,
+    return player;
+  auto rebuilt = m_rebuilder->rebuild(disk_store, player.error(),
       [&](Json const& store) -> std::expected<void, StarException> {
     player = Player::create(m_root, m_config, store);
-    if (!player) {
-      lastError = player.error();
-      return std::unexpected(lastError);
-    }
+    if (!player)
+      return std::unexpected(player.error());
     return {};
   });
   if (!rebuilt)
     return std::unexpected(std::move(rebuilt.error()));
-  if (!*rebuilt)
-    return std::unexpected(std::move(lastError));
-  // Rebuilder reports success only after a successful attempt.
-  if (!player)
-    return std::unexpected(std::move(player.error()));
-  return std::move(*player);
+  return player;
 }
 
 std::expected<std::shared_ptr<Player>, StarException> PlayerFactory::net_load_player(ByteArray const& net_store, NetCompatibilityRules rules) const {

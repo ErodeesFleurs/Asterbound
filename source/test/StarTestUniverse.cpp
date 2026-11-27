@@ -190,10 +190,10 @@ std::expected<std::unique_ptr<TestUniverse>, StarException> TestUniverse::create
   auto started = fixture->m_server->start();
   if (!started)
     return std::unexpected(std::move(started.error()));
-  auto playerFactory = root.playerFactory();
-  if (!playerFactory)
-    return std::unexpected(std::move(playerFactory.error()));
-  auto player = (*playerFactory)->create();
+  auto player_factory = root.player_factory();
+  if (!player_factory)
+    return std::unexpected(std::move(player_factory.error()));
+  auto player = (*player_factory)->create();
   if (!player)
     return std::unexpected(std::move(player.error()));
   fixture->m_mainPlayer = std::move(*player);

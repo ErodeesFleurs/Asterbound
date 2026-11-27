@@ -175,7 +175,7 @@ public:
   [[nodiscard]] std::expected<std::shared_ptr<NpcDatabase const>, StarException> npc_database();
   [[nodiscard]] std::expected<std::shared_ptr<StagehandDatabase const>, StarException> stagehandDatabase();
   [[nodiscard]] std::expected<std::shared_ptr<VehicleDatabase const>, StarException> vehicleDatabase();
-  [[nodiscard]] std::expected<std::shared_ptr<PlayerFactory const>, StarException> playerFactory();
+  [[nodiscard]] std::expected<std::shared_ptr<PlayerFactory const>, StarException> player_factory();
   [[nodiscard]] std::expected<std::shared_ptr<EntityFactory const>, StarException> entityFactory();
   [[nodiscard]] std::expected<std::shared_ptr<PatternedNameGenerator const>, StarException> name_generator();
   [[nodiscard]] std::expected<std::shared_ptr<ItemDatabase const>, StarException> itemDatabase();
@@ -303,8 +303,8 @@ private:
   std::shared_ptr<VehicleDatabase> m_vehicleDatabase;
   std::mutex m_vehicleDatabaseMutex;
 
-  std::shared_ptr<PlayerFactory> m_playerFactory;
-  std::mutex m_playerFactoryMutex;
+  std::shared_ptr<PlayerFactory> m_player_factory;
+  std::mutex m_player_factory_mutex;
 
   std::shared_ptr<EntityFactory> m_entityFactory;
   std::mutex m_entityFactoryMutex;

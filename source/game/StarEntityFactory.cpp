@@ -144,7 +144,7 @@ std::expected<std::shared_ptr<EntityFactory>, StarException> EntityFactory::crea
     explicit MakeShared(Root& root) : EntityFactory(root) {}
   };
   auto factory = std::make_shared<MakeShared>(root);
-  auto player = root.playerFactory();
+  auto player = root.player_factory();
   if (!player) return std::unexpected(std::move(player.error()));
   factory->m_player_factory = std::move(*player);
   auto monster = root.monster_database();
@@ -317,7 +317,7 @@ std::expected<std::shared_ptr<Entity>, StarException> EntityFactory::disk_load_e
 
   switch (type) {
     case EntityType::Player:
-      return m_player_factory->diskLoadPlayer(disk_store);
+      return m_player_factory->disk_load_player(disk_store);
     case EntityType::Monster:
       return m_monster_database->disk_load_monster(disk_store);
     case EntityType::Object:

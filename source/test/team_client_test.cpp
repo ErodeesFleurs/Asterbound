@@ -58,7 +58,7 @@ const GameTestRegistration teamStatusSynchronization(
     settings.includeUGC = false;
     auto root = Root::create(std::move(settings));
     ASSERT_TRUE(root);
-    auto factory = (*root)->playerFactory();
+    auto factory = (*root)->player_factory();
     ASSERT_TRUE(factory);
     auto player = (*factory)->create();
     ASSERT_TRUE(player);

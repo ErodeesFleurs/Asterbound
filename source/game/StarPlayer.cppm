@@ -156,10 +156,10 @@ public:
   };
   static std::expected<EnumMap<State>, StarException> const state_names;
 
-  [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException> create(Root& root, std::shared_ptr<PlayerConfig> config);
-  [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException> create(Root& root, std::shared_ptr<PlayerConfig> config, Uuid uuid);
-  [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException> create(Root& root, std::shared_ptr<PlayerConfig> config, ByteArray const& net_store, NetCompatibilityRules rules = {});
-  [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException> create(Root& root, std::shared_ptr<PlayerConfig> config, Json const& disk_store);
+  [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException> create(Root& root, std::shared_ptr<PlayerConfig const> config);
+  [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException> create(Root& root, std::shared_ptr<PlayerConfig const> config, Uuid uuid);
+  [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException> create(Root& root, std::shared_ptr<PlayerConfig const> config, ByteArray const& net_store, NetCompatibilityRules rules = {});
+  [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException> create(Root& root, std::shared_ptr<PlayerConfig const> config, Json const& disk_store);
 
   [[nodiscard]] std::expected<void, StarException> disk_load(Json const& disk_store);
 
@@ -534,7 +534,7 @@ public:
   std::shared_ptr<StatusController> status_controller_ptr();
   std::shared_ptr<ActorMovementController> movement_controller_ptr();
 
-  std::shared_ptr<PlayerConfig> config();
+  std::shared_ptr<PlayerConfig const> config() const;
 
   std::shared_ptr<Songbook> songbook() const;
 
@@ -628,9 +628,11 @@ private:
   explicit Player(Root& root);
   [[nodiscard]] std::expected<std::optional<String>, StarException> process_radio_message(Json const& config, float delay);
   void enqueue_radio_message(RadioMessage&& message);
-  [[nodiscard]] std::expected<void, StarException> initialize(std::shared_ptr<PlayerConfig> config, Uuid uuid);
+  [[nodiscard]] std::expected<void, StarException> initialize(std::shared_ptr<PlayerConfig const> config, Uuid uuid);
   [[nodiscard]] std::expected<void, StarException> net_load(ByteArray const& store, NetCompatibilityRules rules);
   [[nodiscard]] std::expected<void, StarException> install_humanoid();
+  [[nodiscard]] std::expected<ActorMovementParameters, StarException> decode_humanoid_movement_parameters() const;
+  [[nodiscard]] std::expected<void, StarException> reset_humanoid_movement_parameters() const;
   using GenericScriptComponent = LuaActorScript;
 
   // handle input and other events (master only) that happen BEFORE movement/tech controller updates
@@ -662,7 +664,7 @@ private:
   NetworkedAnimator::DynamicTarget m_humanoid_dynamic_target;
 
   std::optional<std::reference_wrapper<Input>> m_input;
-  std::shared_ptr<PlayerConfig> m_config;
+  std::shared_ptr<PlayerConfig const> m_config;
 
   NetElementTopGroup m_net_group;
 
@@ -707,13 +709,9 @@ private:
   std::shared_ptr<NetworkedAnimator> m_effects_animator;
   NetworkedAnimator::DynamicTarget m_effects_animator_dynamic_target;
 
-  float m_emote_cooldown;
-  Vec2F m_blink_interval;
-
   HashSet<MoveControlType> m_pending_moves;
   Vec2F m_move_vector;
   bool m_shifting;
-  ActorMovementParameters m_zero_g_movement_parameters;
 
   List<DamageSource> m_damage_sources;
 
@@ -740,21 +738,11 @@ private:
   std::shared_ptr<TechController> m_tech_controller;
   std::shared_ptr<StatusController> m_status_controller;
 
-  float m_food_low_threshold;
-  List<PersistentStatusEffect> m_food_low_status_effects;
-  List<PersistentStatusEffect> m_food_empty_status_effects;
-
-  List<PersistentStatusEffect> m_in_cinematic_status_effects;
-
   HumanoidIdentity m_identity;
   bool m_identity_updated;
 
   bool m_is_admin;
   float m_interact_radius; // hand interact radius
-  Vec2F m_walk_into_interact_bias; // offset on position to find an interactable
-  // when not pointing at
-  // an interactable with the mouse
-
   List<RpcPromise<InteractAction>> m_pending_interact_actions;
 
   List<Particle> m_callback_particles;

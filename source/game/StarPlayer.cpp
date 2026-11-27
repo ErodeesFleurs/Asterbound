@@ -290,7 +290,7 @@ std::expected<EnumMap<Player::State>, StarException> const Player::state_names =
   {Player::State::Lounge, "lounge"}
 });
 
-std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root, std::shared_ptr<PlayerConfig> config) {
+std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root, std::shared_ptr<PlayerConfig const> config) {
   return create(root, std::move(config), Uuid(root.random()));
 }
 
@@ -303,7 +303,7 @@ Player::~Player() {
     m_quest_manager->detachPlayer();
 }
 
-std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root, std::shared_ptr<PlayerConfig> config, Uuid uuid) {
+std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root, std::shared_ptr<PlayerConfig const> config, Uuid uuid) {
   auto player = std::shared_ptr<Player>(new Player(root));
   auto initialized = player->initialize(std::move(config), std::move(uuid));
   if (!initialized)
@@ -311,7 +311,7 @@ std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root,
   return player;
 }
 
-std::expected<void, StarException> Player::initialize(std::shared_ptr<PlayerConfig> config, Uuid uuid) {
+std::expected<void, StarException> Player::initialize(std::shared_ptr<PlayerConfig const> config, Uuid uuid) {
   auto assets_result = root().assets();
   if (!assets_result)
     return std::unexpected(std::move(assets_result.error()));
@@ -359,25 +359,21 @@ std::expected<void, StarException> Player::initialize(std::shared_ptr<PlayerConf
     m_generic_script_contexts.set(p.first, script_component);
   }
 
-  // all of these are defaults and won't include the correct humanoid config for the species
+  // Disk and network loads replace this later. Default initialization can
+  // fail or advance Root's RNG when the humanoid animation has flicker.
   if (auto result = install_humanoid(); !result)
     return std::unexpected(std::move(result.error()));
-  auto movement_parameters_result = ActorMovementParameters::create(json_merge(humanoid()->default_movement_parameters(), humanoid()->player_movement_parameters().value_or(m_config->movement_parameters)));
-  if (!movement_parameters_result)
-    return std::unexpected(std::move(movement_parameters_result.error()));
-  auto movement_parameters = std::move(*movement_parameters_result);
-  if (!movement_parameters.physics_effect_categories)
-    movement_parameters.physics_effect_categories = StringSet({"player"});
-  auto movement_controller_result = ActorMovementController::create(root(), movement_parameters);
+  auto movement_parameters = decode_humanoid_movement_parameters();
+  if (!movement_parameters)
+    return std::unexpected(std::move(movement_parameters.error()));
+  // Only initial controller creation injects the player physics category.
+  if (!movement_parameters->physics_effect_categories)
+    movement_parameters->physics_effect_categories = StringSet({"player"});
+  auto movement_controller_result = ActorMovementController::create(root(), *movement_parameters);
   if (!movement_controller_result)
     return std::unexpected(std::move(movement_controller_result.error()));
   auto movement_controller = std::move(*movement_controller_result);
   m_movement_controller = std::move(movement_controller);
-  auto zero_g_movement_parameters_result = ActorMovementParameters::create(m_config->zero_g_movement_parameters);
-  if (!zero_g_movement_parameters_result)
-    return std::unexpected(std::move(zero_g_movement_parameters_result.error()));
-  auto zero_g_movement_parameters = std::move(*zero_g_movement_parameters_result);
-  m_zero_g_movement_parameters = std::move(zero_g_movement_parameters);
 
   auto tech_controller_result = TechController::create(root());
   if (!tech_controller_result)
@@ -443,51 +439,14 @@ std::expected<void, StarException> Player::initialize(std::shared_ptr<PlayerConf
   auto emitter = std::move(*emitter_result);
   m_effect_emitter = std::move(emitter);
 
-  auto interact_radius_json_result = assets->json("/player.config:interactRadius");
-  if (!interact_radius_json_result)
-    return std::unexpected(std::move(interact_radius_json_result.error()));
-  auto interact_radius_json = std::move(*interact_radius_json_result);
-  auto interact_radius_result = interact_radius_json.to_float();
-  if (!interact_radius_result)
-    return std::unexpected(std::move(interact_radius_result.error()));
-  auto interact_radius = std::move(*interact_radius_result);
-  m_interact_radius = interact_radius;
-
-  auto walk_into_interact_bias_json_result = assets->json("/player.config:walkIntoInteractBias");
-  if (!walk_into_interact_bias_json_result)
-    return std::unexpected(std::move(walk_into_interact_bias_json_result.error()));
-  auto walk_into_interact_bias_json = std::move(*walk_into_interact_bias_json_result);
-  auto walk_into_interact_bias_result = json_to_vec2f(walk_into_interact_bias_json);
-  if (!walk_into_interact_bias_result)
-    return std::unexpected(std::move(walk_into_interact_bias_result.error()));
-  auto walk_into_interact_bias = std::move(*walk_into_interact_bias_result);
-  m_walk_into_interact_bias = walk_into_interact_bias;
+  m_interact_radius = m_config->interact_radius;
 
   if (m_landing_volume <= 1)
     m_landing_volume = 6;
 
   m_is_admin = false;
 
-  auto emote_cooldown_json_result = assets->json("/player.config:emoteCooldown");
-  if (!emote_cooldown_json_result)
-    return std::unexpected(std::move(emote_cooldown_json_result.error()));
-  auto emote_cooldown_json = std::move(*emote_cooldown_json_result);
-  auto emote_cooldown_result = emote_cooldown_json.to_float();
-  if (!emote_cooldown_result)
-    return std::unexpected(std::move(emote_cooldown_result.error()));
-  auto emote_cooldown = std::move(*emote_cooldown_result);
-  m_emote_cooldown = emote_cooldown;
-  auto blink_interval_json_result = assets->json("/player.config:blinkInterval");
-  if (!blink_interval_json_result)
-    return std::unexpected(std::move(blink_interval_json_result.error()));
-  auto blink_interval_json = std::move(*blink_interval_json_result);
-  auto blink_interval_result = json_to_vec2f(blink_interval_json);
-  if (!blink_interval_result)
-    return std::unexpected(std::move(blink_interval_result.error()));
-  auto blink_interval = std::move(*blink_interval_result);
-  m_blink_interval = blink_interval;
-
-  m_emote_cooldown_timer = GameTimer(m_emote_cooldown);
+  m_emote_cooldown_timer = GameTimer(m_config->emote_cooldown);
   m_blink_cooldown_timer = GameTimer(0);
 
   m_chat_message_changed = false;
@@ -504,74 +463,10 @@ std::expected<void, StarException> Player::initialize(std::shared_ptr<PlayerConf
   m_last_damaged_other_timer = 0;
   m_last_damaged_target = null_entity_id;
 
-  auto age_items_every_json_result = assets->json("/player.config:ageItemsEvery");
-  if (!age_items_every_json_result)
-    return std::unexpected(std::move(age_items_every_json_result.error()));
-  auto age_items_every_json = std::move(*age_items_every_json_result);
-  auto age_items_every_result = age_items_every_json.to_float();
-  if (!age_items_every_result)
-    return std::unexpected(std::move(age_items_every_result.error()));
-  auto age_items_every = std::move(*age_items_every_result);
-  m_age_items_timer = GameTimer(age_items_every);
+  m_age_items_timer = GameTimer(m_config->age_items_every);
 
   if (auto result = refresh_equipment(); !result)
     return std::unexpected(std::move(result.error()));
-
-  auto food_low_threshold_json_result = assets->json("/player.config:foodLowThreshold");
-  if (!food_low_threshold_json_result)
-    return std::unexpected(std::move(food_low_threshold_json_result.error()));
-  auto food_low_threshold_json = std::move(*food_low_threshold_json_result);
-  auto food_low_threshold_result = food_low_threshold_json.to_float();
-  if (!food_low_threshold_result)
-    return std::unexpected(std::move(food_low_threshold_result.error()));
-  auto food_low_threshold = std::move(*food_low_threshold_result);
-  m_food_low_threshold = food_low_threshold;
-  auto food_low_status_effects_json_result = assets->json("/player.config:foodLowStatusEffects");
-  if (!food_low_status_effects_json_result)
-    return std::unexpected(std::move(food_low_status_effects_json_result.error()));
-  auto food_low_status_effects_json = std::move(*food_low_status_effects_json_result);
-  auto food_low_status_effects_array_result = food_low_status_effects_json.to_array();
-  if (!food_low_status_effects_array_result)
-    return std::unexpected(std::move(food_low_status_effects_array_result.error()));
-  auto food_low_status_effects_array = std::move(*food_low_status_effects_array_result);
-  for (auto const& entry : food_low_status_effects_array) {
-    auto effect_result = jsonToPersistentStatusEffect(entry);
-    if (!effect_result)
-      return std::unexpected(std::move(effect_result.error()));
-    auto effect = std::move(*effect_result);
-    m_food_low_status_effects.push_back(std::move(effect));
-  }
-  auto food_empty_status_effects_json_result = assets->json("/player.config:foodEmptyStatusEffects");
-  if (!food_empty_status_effects_json_result)
-    return std::unexpected(std::move(food_empty_status_effects_json_result.error()));
-  auto food_empty_status_effects_json = std::move(*food_empty_status_effects_json_result);
-  auto food_empty_status_effects_array_result = food_empty_status_effects_json.to_array();
-  if (!food_empty_status_effects_array_result)
-    return std::unexpected(std::move(food_empty_status_effects_array_result.error()));
-  auto food_empty_status_effects_array = std::move(*food_empty_status_effects_array_result);
-  for (auto const& entry : food_empty_status_effects_array) {
-    auto effect_result = jsonToPersistentStatusEffect(entry);
-    if (!effect_result)
-      return std::unexpected(std::move(effect_result.error()));
-    auto effect = std::move(*effect_result);
-    m_food_empty_status_effects.push_back(std::move(effect));
-  }
-
-  auto in_cinematic_status_effects_json_result = assets->json("/player.config:inCinematicStatusEffects");
-  if (!in_cinematic_status_effects_json_result)
-    return std::unexpected(std::move(in_cinematic_status_effects_json_result.error()));
-  auto in_cinematic_status_effects_json = std::move(*in_cinematic_status_effects_json_result);
-  auto in_cinematic_status_effects_array_result = in_cinematic_status_effects_json.to_array();
-  if (!in_cinematic_status_effects_array_result)
-    return std::unexpected(std::move(in_cinematic_status_effects_array_result.error()));
-  auto in_cinematic_status_effects_array = std::move(*in_cinematic_status_effects_array_result);
-  for (auto const& entry : in_cinematic_status_effects_array) {
-    auto effect_result = jsonToPersistentStatusEffect(entry);
-    if (!effect_result)
-      return std::unexpected(std::move(effect_result.error()));
-    auto effect = std::move(*effect_result);
-    m_in_cinematic_status_effects.push_back(std::move(effect));
-  }
 
   if (auto result = synchronize_equipment_status_effects(*m_armor, *m_tools, *m_status_controller); !result)
     return std::unexpected(std::move(result.error()));
@@ -699,7 +594,7 @@ std::expected<void, StarException> Player::initialize(std::shared_ptr<PlayerConf
   return {};
 }
 
-std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root_owner, std::shared_ptr<PlayerConfig> config, ByteArray const& net_store, NetCompatibilityRules rules) {
+std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root_owner, std::shared_ptr<PlayerConfig const> config, ByteArray const& net_store, NetCompatibilityRules rules) {
   auto player = create(root_owner, std::move(config));
   if (!player)
     return std::unexpected(std::move(player.error()));
@@ -729,11 +624,7 @@ std::expected<void, StarException> Player::net_load(ByteArray const& net_store, 
   }
   if (auto result = install_humanoid(); !result)
     return std::unexpected(std::move(result.error()));
-  auto movement_parameters_result = ActorMovementParameters::create(json_merge(humanoid()->default_movement_parameters(), humanoid()->player_movement_parameters().value_or(m_config->movement_parameters)));
-  if (!movement_parameters_result)
-    return std::unexpected(std::move(movement_parameters_result.error()));
-  auto movement_parameters = std::move(*movement_parameters_result);
-  if (auto result = m_movement_controller->reset_base_parameters(movement_parameters); !result)
+  if (auto result = reset_humanoid_movement_parameters(); !result)
     return std::unexpected(std::move(result.error()));
   m_death_particle_burst.set(humanoid()->default_death_particles());
   return {};
@@ -751,8 +642,22 @@ std::expected<void, StarException> Player::install_humanoid() {
   return {};
 }
 
+std::expected<ActorMovementParameters, StarException> Player::decode_humanoid_movement_parameters() const {
+  auto current_humanoid = humanoid();
+  auto const& overrides = current_humanoid->player_movement_parameters();
+  return ActorMovementParameters::create(json_merge(current_humanoid->default_movement_parameters(),
+      overrides ? *overrides : m_config->movement_parameters));
+}
 
-std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root_owner, std::shared_ptr<PlayerConfig> config, Json const& disk_store) {
+std::expected<void, StarException> Player::reset_humanoid_movement_parameters() const {
+  auto parameters = decode_humanoid_movement_parameters();
+  if (!parameters)
+    return std::unexpected(std::move(parameters.error()));
+  return m_movement_controller->reset_base_parameters(*parameters);
+}
+
+
+std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root_owner, std::shared_ptr<PlayerConfig const> config, Json const& disk_store) {
   auto player = create(root_owner, std::move(config));
   if (!player)
     return std::unexpected(std::move(player.error()));
@@ -917,11 +822,7 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
   m_humanoid_parameters = std::move(parameters);
   if (auto result = install_humanoid(); !result)
     return std::unexpected(std::move(result.error()));
-  auto movement_parameters_result = ActorMovementParameters::create(json_merge(humanoid()->default_movement_parameters(), humanoid()->player_movement_parameters().value_or(m_config->movement_parameters)));
-  if (!movement_parameters_result)
-    return std::unexpected(std::move(movement_parameters_result.error()));
-  auto movement_parameters = std::move(*movement_parameters_result);
-  if (auto result = m_movement_controller->reset_base_parameters(movement_parameters); !result)
+  if (auto result = reset_humanoid_movement_parameters(); !result)
     return std::unexpected(std::move(result.error()));
   m_effects_animator->set_global_tag("effectDirectives", species_def->effectDirectives());
   m_death_particle_burst.set(humanoid()->default_death_particles());
@@ -1964,7 +1865,8 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
     }
 
     if (m_blink_cooldown_timer.tick(dt)) {
-      auto blink_interval_result = root().random().uniform_float(m_blink_interval[0], m_blink_interval[1]);
+      auto const& range = m_config->blink_interval;
+      auto blink_interval_result = root().random().uniform_float(range[0], range[1]);
       if (!blink_interval_result)
         return std::unexpected(std::move(blink_interval_result.error()));
       auto blink_interval = std::move(*blink_interval_result);
@@ -1977,7 +1879,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
     m_last_damaged_other_timer += dt;
 
     if (m_movement_controller->zero_g())
-      m_movement_controller->control_parameters(m_zero_g_movement_parameters);
+      m_movement_controller->control_parameters(m_config->zero_g_movement_parameters);
 
     if (is_teleporting()) {
       m_teleport_timer -= dt;
@@ -2140,15 +2042,15 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
         }
 
       if (!m_status_controller->resourcePositive("food")) {
-        if (auto result = m_status_controller->setPersistentEffects("hunger", m_food_empty_status_effects); !result)
+        if (auto result = m_status_controller->setPersistentEffects("hunger", m_config->food_empty_status_effects); !result)
           return std::unexpected(std::move(result.error()));
       } else {
         auto food_result = m_status_controller->resourcePercentage("food");
         if (!food_result)
           return std::unexpected(std::move(food_result.error()));
         auto food = std::move(*food_result);
-        if (food.value_or(0.0f) <= m_food_low_threshold) {
-          if (auto result = m_status_controller->setPersistentEffects("hunger", m_food_low_status_effects); !result)
+        if (food.value_or(0.0f) <= m_config->food_low_threshold) {
+          if (auto result = m_status_controller->setPersistentEffects("hunger", m_config->food_low_status_effects); !result)
             return std::unexpected(std::move(result.error()));
         } else {
           if (auto result = m_status_controller->setPersistentEffects("hunger", {}); !result)
@@ -2932,14 +2834,8 @@ std::expected<void, StarException> Player::refresh_humanoid() const {
     auto changed_result = m_armor->setup_humanoid(*humanoid(), force_nude());
     if (!changed_result)
       return std::unexpected(std::move(changed_result.error()));
-    auto changed = std::move(*changed_result);
-    if (changed) {
-      auto parameters_result = ActorMovementParameters::create(json_merge(humanoid()->default_movement_parameters(), humanoid()->player_movement_parameters().value_or(m_config->movement_parameters)));
-      if (!parameters_result)
-        return std::unexpected(std::move(parameters_result.error()));
-      auto parameters = std::move(*parameters_result);
-      return m_movement_controller->reset_base_parameters(parameters);
-    }
+    if (*changed_result)
+      return reset_humanoid_movement_parameters();
     return {};
   }();
   if (!refreshed && isMaster())
@@ -3074,7 +2970,7 @@ std::expected<std::shared_ptr<InteractiveEntity>, StarException> Player::best_in
     return std::unexpected(std::move(entity_result.error()));
   auto entity = std::move(*entity_result);
   if (!entity && include_nearby) {
-    Vec2F bias = m_walk_into_interact_bias;
+    Vec2F bias = m_config->walk_into_interact_bias;
     if (facing_direction() == Direction::Left)
       bias[0] *= -1;
     auto nearby_result = current_world.getInteractiveInRange(position() + bias, position(), m_interact_radius);
@@ -4471,7 +4367,7 @@ void Player::add_emote(HumanoidEmote const& emote, std::optional<float> emote_co
     Star::star_assert_failed((!isSlave()));
   }
   m_emote_state = emote;
-  m_emote_cooldown_timer = GameTimer(emote_cooldown.value_or(m_emote_cooldown));
+  m_emote_cooldown_timer = GameTimer(emote_cooldown.value_or(m_config->emote_cooldown));
 }
 std::expected<void, StarException> Player::set_dance(std::optional<String> const& dance_name) {
   if constexpr (Star::debug_enabled)
@@ -4572,7 +4468,7 @@ std::shared_ptr<ActorMovementController> Player::movement_controller_ptr() {
   return m_movement_controller;
 }
 
-std::shared_ptr<PlayerConfig> Player::config() {
+std::shared_ptr<PlayerConfig const> Player::config() const {
   return m_config;
 }
 
@@ -4929,7 +4825,7 @@ std::expected<void, StarException> Player::set_pending_cinematic(Json const& cin
 std::expected<void, StarException> Player::set_in_cinematic(bool in_cinematic) {
   if (in_cinematic)
     {
-      if (auto result = m_status_controller->setPersistentEffects("cinematic", m_in_cinematic_status_effects); !result)
+      if (auto result = m_status_controller->setPersistentEffects("cinematic", m_config->in_cinematic_status_effects); !result)
         return std::unexpected(std::move(result.error()));
     }
   else
@@ -5110,11 +5006,7 @@ std::expected<void, StarException> Player::refresh_humanoid_parameters() {
     return std::unexpected(std::move(result.error()));
   if (auto result = m_armor->setup_humanoid(*humanoid(), force_nude()); !result)
     return std::unexpected(std::move(result.error()));
-  auto parameters_result = ActorMovementParameters::create(json_merge(humanoid()->default_movement_parameters(), humanoid()->player_movement_parameters().value_or(m_config->movement_parameters)));
-  if (!parameters_result)
-    return std::unexpected(std::move(parameters_result.error()));
-  auto parameters = std::move(*parameters_result);
-  if (auto result = m_movement_controller->reset_base_parameters(parameters); !result)
+  if (auto result = reset_humanoid_movement_parameters(); !result)
     return std::unexpected(std::move(result.error()));
   if (inWorld()) {
     if (isMaster()) {

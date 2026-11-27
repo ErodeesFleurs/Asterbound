@@ -2254,7 +2254,7 @@ bool check_route_result(std::expected<T, StarException> const& result,
 }
 
 std::expected<EntityId, StarException> add_route_replica(Root& root, WorldServer& world, ConnectionId owner) {
-  auto factory = root.playerFactory();
+  auto factory = root.player_factory();
   if (!factory)
     return std::unexpected(std::move(factory.error()));
   auto player = (*factory)->create();

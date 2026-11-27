@@ -28,7 +28,7 @@ using namespace Star;
 namespace {
 
 std::expected<std::shared_ptr<Player>, StarException> create_player(Root& root, String const& name) {
-  auto factory = root.playerFactory();
+  auto factory = root.player_factory();
   if (!factory)
     return std::unexpected(std::move(factory.error()));
   auto player = (*factory)->create();
@@ -40,6 +40,132 @@ std::expected<std::shared_ptr<Player>, StarException> create_player(Root& root, 
     return std::unexpected(std::move(finalized.error()));
   return std::move(*player);
 }
+
+const GameTestRegistration factory_defaults("PlayerFactory", "PreservesOrderedDescriptorsAndLegacyNullRules", [](GameTest& fixture) {
+  auto assets = fixture.root().assets();
+  if (!fixture.check(bool(assets), "load player assets")) return;
+  auto raw = (*assets)->json("/player.config");
+  if (!fixture.check(bool(raw), "read complete player configuration")) return;
+  auto parse = [&](String field, Json value) -> std::expected<std::shared_ptr<PlayerConfig const>, StarException> {
+    auto patched = raw->set(std::move(field), std::move(value));
+    if (!patched)
+      return std::unexpected(std::move(patched.error()));
+    return PlayerConfig::create(fixture.root(), *patched);
+  };
+  Json descriptors = JsonArray{JsonArray{"dirtmaterial", 2, JsonObject{{"grade", "a"}}},
+      "copperore", JsonArray{"dirtmaterial", 3, JsonObject{{"grade", "b"}}}};
+  auto items = parse("defaultItems", descriptors);
+  auto blueprints = parse("defaultBlueprints", JsonObject{{"tier1", descriptors}});
+  if (!fixture.check(items && blueprints, "decode modded starting items and blueprints")) return;
+  auto const& ordered = (*items)->default_items;
+  if (!fixture.check(ordered == (*blueprints)->default_blueprints && ordered.size() == 3
+      && ordered[0].name() == "dirtmaterial" && ordered[1].name() == "copperore" && ordered[2].name() == "dirtmaterial"
+      && ordered[0].count() == 2 && ordered[2].count() == 3 && ordered[2].parameters().get_string("grade") == String("b"),
+      "duplicate names keep their source order, counts and parameters")) return;
+  auto no_items = parse("defaultItems", Json());
+  auto no_blueprints = parse("defaultBlueprints", JsonObject{{"tier1", Json()}});
+  fixture.check(no_items && (*no_items)->default_items.empty() && no_blueprints && (*no_blueprints)->default_blueprints.empty()
+      && !parse("defaultBlueprints", Json()) && !parse("defaultItems", JsonObject{}),
+      "null lists use their empty defaults; a null blueprint container or a non-array item list is invalid");
+});
+
+const GameTestRegistration factory_repair("PlayerFactory", "RepairsOnlyChangedSavesAndReportsTheLastFailure", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create repair fixture directory")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove repair fixture"); });
+  auto overlay = File::relative_to(*directory, "assets");
+  if (!fixture.check(bool(File::create_directory(overlay)), "create repair fixture assets")) return;
+  auto write_asset = [&](String const& name, String const& text) {
+    return File::write_file(text, File::relative_to(overlay, name));
+  };
+  if (!fixture.check(bool(write_asset("_metadata", R"({
+    "name":"factory_repair_fixture","errorHandlers":{"player":["/first-repair.lua","/second-repair.lua"]}
+  })")) && write_asset("first-repair.lua", R"(
+    function error(store, message)
+      assert(message:find("description", 1, true), "wrong initial failure")
+      if store.probe == "unchanged" then return store end
+      if store.probe == "broken-handler" then assert(false, "fixture handler refused") end
+      store.description = "repaired"
+      store.modeType = nil
+      return store
+    end
+  )") && write_asset("second-repair.lua", R"(
+    function error(store, message)
+      assert(message:find("modeType", 1, true), "handler did not receive the retry failure")
+      if store.probe == "exhausted" then return store end
+      store.modeType = "casual"
+      return store
+    end
+  )"), "install two ordered player repair handlers")) return;
+  auto settings = fixture.rootSettings();
+  settings.assetSources.push_back(overlay);
+  settings.storageDirectory = File::relative_to(*directory, "storage");
+  settings.runtimeConfigFile = {};
+  settings.logDirectory = {};
+  settings.logFile = {};
+  settings.includeUGC = false;
+  auto root = Root::create(std::move(settings));
+  if (!fixture.check(bool(root), "open isolated repair root")) return;
+  auto player = create_player(**root, "Recovered explorer");
+  if (!fixture.check(bool(player), "create player to serialize")) return;
+  auto saved = (*player)->disk_store();
+  auto factory = (*root)->player_factory();
+  if (!fixture.check(saved && factory, "obtain canonical player save and factory")) return;
+  auto damaged = saved->erase("description");
+  if (!fixture.check(bool(damaged), "remove required field")) return;
+  auto attempt = [&](String mode) -> std::expected<std::shared_ptr<Player>, StarException> {
+    auto store = damaged->set("probe", std::move(mode));
+    if (!store)
+      return std::unexpected(std::move(store.error()));
+    return (*factory)->disk_load_player(*store);
+  };
+  auto recovered = attempt("repair");
+  if (!fixture.check(bool(recovered), recovered ? "repair save" : recovered.error().what())) return;
+  auto uuid = (*player)->uuid();
+  if (!fixture.check(uuid && (*recovered)->uuid() == *uuid && (*recovered)->name() == String("Recovered explorer"),
+      "repaired player retains the original identity")) return;
+  for (auto const& [mode, diagnostic] : std::array<std::pair<std::string_view, std::string_view>, 3>{{
+      {"unchanged", "description"}, {"exhausted", "modeType"}, {"broken-handler", "fixture handler refused"}}}) {
+    auto result = attempt(mode);
+    fixture.check(!result && std::string_view(result.error().what()).contains(diagnostic),
+        result ? "invalid save unexpectedly accepted" : result.error().what());
+  }
+});
+
+const GameTestRegistration factory_snapshot("PlayerFactory", "RetainsSettingsAcrossReloadWithoutSharingMutablePlayerState", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create config snapshot directory")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove configuration fixture"); });
+  auto overlay = File::relative_to(*directory, "assets");
+  if (!fixture.check(bool(File::create_directory(overlay)), "create configuration overlay")) return;
+  auto patch = File::relative_to(overlay, "player.config.patch");
+  auto set_radius = [&](unsigned radius) {
+    return File::write_file(String(Star::format(R"([{{"op":"replace","path":"/interactRadius","value":{}}}])", radius)), patch);
+  };
+  if (!fixture.check(bool(set_radius(11)), "write original radius")) return;
+  auto settings = fixture.rootSettings();
+  settings.assetSources.push_back(overlay);
+  settings.storageDirectory = File::relative_to(*directory, "storage");
+  settings.runtimeConfigFile = {};
+  settings.logDirectory = {};
+  settings.logFile = {};
+  settings.includeUGC = false;
+  auto root = Root::create(std::move(settings));
+  if (!fixture.check(bool(root), "open isolated snapshot root")) return;
+  auto first = (*root)->player_factory();
+  if (!fixture.check(bool(first), "load original config")) return;
+  auto player = (*first)->create();
+  if (!fixture.check(player && (*player)->interact_radius() == 11.f, "instantiate original settings")) return;
+  (*player)->set_interact_radius(13.f);
+  if (!fixture.check(bool(set_radius(23)) && (*root)->reload(), "publish replacement assets")) return;
+  auto second = (*root)->player_factory();
+  if (!fixture.check(bool(second), "load replacement config")) return;
+  auto from_old = (*first)->create();
+  auto from_new = (*second)->create();
+  fixture.check(from_old && from_new && (*from_old)->interact_radius() == 11.f
+      && (*from_new)->interact_radius() == 23.f && (*player)->interact_radius() == 13.f,
+      "retained factory uses its own generation; runtime overrides stay with their player");
+});
 
 std::expected<Json, StarException> read_metadata(String const& directory) {
   auto contents = File::read_file_string(File::relative_to(directory, "metadata"));

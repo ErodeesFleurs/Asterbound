@@ -19,7 +19,7 @@ using namespace Star;
 enum class storage_operation { metadata, order };
 
 std::expected<std::shared_ptr<Player>, StarException> create_benchmark_player(Root& root, String const& name) {
-  auto factory = root.playerFactory();
+  auto factory = root.player_factory();
   if (!factory)
     return std::unexpected(std::move(factory.error()));
   auto player = (*factory)->create();

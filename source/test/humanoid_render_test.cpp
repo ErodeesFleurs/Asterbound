@@ -144,7 +144,7 @@ struct PlayerWorldContext {
       return std::unexpected(std::move(created.error()));
     world = std::move(*created);
     world->setSpawningEnabled(false);
-    auto acquired = root.playerFactory();
+    auto acquired = root.player_factory();
     if (!acquired)
       return std::unexpected(std::move(acquired.error()));
     factory = std::move(*acquired);

@@ -1878,7 +1878,7 @@ void exercise_stale_character_selection(GameTest& fixture, Application const& ap
   ASSERT_TRUE((*context)->renderInit(application.renderer()));
   auto storage = PlayerStorage::create(root, File::relative_to(*directory, "player"));
   ASSERT_TRUE(storage) << storage.error().what();
-  auto factory = root.playerFactory();
+  auto factory = root.player_factory();
   ASSERT_TRUE(factory);
   auto removed = (*factory)->create();
   auto remaining = (*factory)->create();
@@ -5050,7 +5050,7 @@ const GameTestRegistration
     ASSERT_TRUE(context) << context.error().what();
     auto luaRoot = LuaRoot::create(root);
     ASSERT_TRUE(luaRoot) << luaRoot.error().what();
-    auto factory = root.playerFactory();
+    auto factory = root.player_factory();
     ASSERT_TRUE(factory) << factory.error().what();
     auto player = (*factory)->create();
     ASSERT_TRUE(player) << player.error().what();
@@ -5414,7 +5414,7 @@ const GameTestRegistration questTrackerPresentation(
     ASSERT_TRUE(context) << context.error().what();
     auto luaRoot = LuaRoot::create(root);
     ASSERT_TRUE(luaRoot) << luaRoot.error().what();
-    auto factory = root.playerFactory();
+    auto factory = root.player_factory();
     ASSERT_TRUE(factory) << factory.error().what();
     auto player = (*factory)->create();
     ASSERT_TRUE(player) << player.error().what();
@@ -5799,7 +5799,7 @@ const GameTestRegistration questLogPresentation(
     ASSERT_TRUE(context) << context.error().what();
     auto luaRoot = LuaRoot::create(root);
     ASSERT_TRUE(luaRoot) << luaRoot.error().what();
-    auto factory = root.playerFactory();
+    auto factory = root.player_factory();
     ASSERT_TRUE(factory) << factory.error().what();
     auto player = (*factory)->create();
     ASSERT_TRUE(player) << player.error().what();
@@ -6238,7 +6238,7 @@ const GameTestRegistration
                                     JsonArray{JsonObject{{"type", "key"}, {"value", "Esc"}, {"mods", JsonArray{}}}}}}));
     auto context = GuiContext::create(root, {}, {});
     ASSERT_TRUE(context);
-    auto factory = root.playerFactory();
+    auto factory = root.player_factory();
     ASSERT_TRUE(factory);
     auto player = (*factory)->create();
     ASSERT_TRUE(player);
@@ -6673,7 +6673,7 @@ const GameTestRegistration
     auto luaRoot = LuaRoot::create(root);
     ASSERT_TRUE(luaRoot);
     ASSERT_TRUE(pane->set_lua_root(*luaRoot));
-    auto factory = root.playerFactory();
+    auto factory = root.player_factory();
     ASSERT_TRUE(factory);
     auto player = (*factory)->create();
     ASSERT_TRUE(player);

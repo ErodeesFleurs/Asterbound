@@ -4,37 +4,15 @@ import star.format;
 import star.json;
 import star.net_compatibility;
 import star.byte_array;
-import star.data_stream;
-import star.bi_map;
-import star.game_types;
 import star.string;
-import star.random;
-import star.periodic_function;
-import star.ordered_map;
 import star.vector;
-import star.audio;
-import star.thread;
 import star.list;
-import star.map;
-import star.set;
-import star.color;
 import star.rect;
-import star.image_processing;
-import star.hash;
-import star.string_view;
-import star.directives;
-import star.asset_path;
 
-
+import star.actor_movement_controller;
 import star.item_descriptor;
-import star.drawable;
-import star.animated_part_set;
-import star.mixer;
-import star.light_source;
-import star.networked_animator;
 import star.humanoid;
-import star.animation;
-import star.particle;
+import star.status_types;
 
 import star.entity_splash;
 
@@ -77,7 +55,7 @@ public:
   PlayerConfig(ConstructionKey, Humanoid::HumanoidTiming&& timing, DeploymentConfig&& deployment)
     : humanoid_timing(std::move(timing)), deployment_config(std::move(deployment)) {}
 
-  [[nodiscard]] static std::expected<std::shared_ptr<PlayerConfig>, StarException> create(Root& root, JsonObject const& cfg);
+  [[nodiscard]] static std::expected<std::shared_ptr<PlayerConfig const>, StarException> create(Root& root, Json const& json);
 
   HumanoidIdentity default_identity;
   Humanoid::HumanoidTiming humanoid_timing;
@@ -88,7 +66,7 @@ public:
   RectF meta_bound_box;
 
   Json movement_parameters;
-  Json zero_g_movement_parameters;
+  ActorMovementParameters zero_g_movement_parameters;
   Json status_controller_settings;
 
   float footstep_timing;
@@ -114,20 +92,33 @@ public:
   DeploymentConfig const deployment_config;
 
   StringMap<String> generic_script_contexts;
+
+  float interact_radius;
+  Vec2F walk_into_interact_bias;
+  float emote_cooldown;
+  Vec2F blink_interval;
+  float age_items_every;
+  float food_low_threshold;
+  List<PersistentStatusEffect> food_low_status_effects;
+  List<PersistentStatusEffect> food_empty_status_effects;
+  List<PersistentStatusEffect> in_cinematic_status_effects;
 };
 
 class PlayerFactory {
+  struct ConstructionKey { explicit ConstructionKey() = default; };
+
 public:
   [[nodiscard]] static std::expected<std::shared_ptr<PlayerFactory>, StarException> create(Root& root);
+  PlayerFactory(ConstructionKey, Root& root, std::shared_ptr<PlayerConfig const> config,
+                std::shared_ptr<Rebuilder> rebuilder);
 
   [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> create() const;
-  [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> diskLoadPlayer(Json const& diskStore) const;
+  [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> disk_load_player(Json const& disk_store) const;
   [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> net_load_player(ByteArray const& net_store, NetCompatibilityRules rules = {}) const;
 
 private:
-  explicit PlayerFactory(Root& root);
   Root& m_root;
-  std::shared_ptr<PlayerConfig> m_config;
+  std::shared_ptr<PlayerConfig const> m_config;
 
   std::shared_ptr<Rebuilder> m_rebuilder;
 };

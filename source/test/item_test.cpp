@@ -1369,7 +1369,7 @@ namespace {
 
 const GameTestRegistration filtered_lua_consumption("ItemTest", "FilteredLuaConsumptionTargetsLiveStacks", [](GameTest& fixture) {
   auto& root = fixture.root();
-  auto factory = root.playerFactory();
+  auto factory = root.player_factory();
   if (!fixture.check(bool(factory), "load player factory")) return;
   auto player = (*factory)->create();
   if (!fixture.check(bool(player), "create player")) return;
@@ -1465,7 +1465,7 @@ const GameTestRegistration object_placement_transaction("ItemTest", "ObjectPlace
   (*world)->setTileProtectionEnabled(false);
   ASSERT_TRUE((*world)->generateRegion(RectI(1008, 1008, 1040, 1040)));
 
-  auto factory = (*root)->playerFactory();
+  auto factory = (*root)->player_factory();
   ASSERT_TRUE(factory);
   auto player = (*factory)->create();
   ASSERT_TRUE(player);
@@ -1682,7 +1682,7 @@ const GameTestRegistration crafting_batch_accounting("ItemTest", "CraftingBatchA
   ASSERT_TRUE(statistics);
   auto db = root.itemDatabase();
   ASSERT_TRUE(db);
-  auto factory = root.playerFactory();
+  auto factory = root.player_factory();
   ASSERT_TRUE(factory);
   auto made = (*factory)->create();
   ASSERT_TRUE(made);
@@ -2196,7 +2196,7 @@ const GameTestRegistration inventory_delta_visibility(
   auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
   ASSERT_TRUE(world);
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-  auto factory = root.playerFactory();
+  auto factory = root.player_factory();
   ASSERT_TRUE(factory);
   auto player = (*factory)->create();
   ASSERT_TRUE(player);
@@ -2614,7 +2614,7 @@ const GameTestRegistration
     ASSERT_TRUE(world) << world.error().what();
     auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
     (*world)->setSpawningEnabled(false);
-    auto factory = root.playerFactory();
+    auto factory = root.player_factory();
     ASSERT_TRUE(factory);
     auto made = (*factory)->create();
     ASSERT_TRUE(made);
@@ -2811,7 +2811,7 @@ void with_scripted_item_owner(GameTest& fixture, String const& script, std::invo
   ASSERT_TRUE(world) << world.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
   (*world)->setSpawningEnabled(false);
-  auto factory = root.playerFactory();
+  auto factory = root.player_factory();
   ASSERT_TRUE(factory);
   auto made = (*factory)->create();
   ASSERT_TRUE(made);
@@ -3035,7 +3035,7 @@ const GameTestRegistration collection_resolution("CollectionTest", "UnlockRetryL
   auto created = Root::create(std::move(settings));
   ASSERT_TRUE(created);
   auto& root = **created;
-  auto factory = root.playerFactory();
+  auto factory = root.player_factory();
   ASSERT_TRUE(factory);
   auto player = (*factory)->create();
   ASSERT_TRUE(player);
@@ -3114,7 +3114,7 @@ const GameTestRegistration codex_item_messages(
     auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
     ASSERT_TRUE(world);
     auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-    auto factory = root.playerFactory();
+    auto factory = root.player_factory();
     ASSERT_TRUE(factory);
     auto created_player = (*factory)->create();
     ASSERT_TRUE(created_player);
@@ -3211,7 +3211,7 @@ const GameTestRegistration blueprint_learning(
     settings.includeUGC = false;
     auto root = Root::create(std::move(settings));
     ASSERT_TRUE(root) << root.error().what();
-    auto factory = (*root)->playerFactory();
+    auto factory = (*root)->player_factory();
     ASSERT_TRUE(factory) << factory.error().what();
     auto created = (*factory)->create();
     ASSERT_TRUE(created) << created.error().what();

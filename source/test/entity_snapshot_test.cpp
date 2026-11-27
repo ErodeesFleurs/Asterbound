@@ -162,7 +162,7 @@ const GameTestRegistration replicaPlayerSnapshot("EntitySnapshot", "RemotePlayer
   SnapshotWorld setup;
   auto initialized = setup.init(fixture.root());
   ASSERT_TRUE(initialized) << initialized.error().what();
-  auto factory = fixture.root().playerFactory();
+  auto factory = fixture.root().player_factory();
   ASSERT_TRUE(factory) << factory.error().what();
   auto player = (*factory)->create();
   ASSERT_TRUE(player) << player.error().what();
