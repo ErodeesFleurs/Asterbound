@@ -104,12 +104,19 @@ import star.mixer;
 #include "StarTestDisplay.hpp"
 import star.ai_database;
 import star.ai_interface;
+import star.container_interface;
+import star.container_object;
 import star.crafting_interface;
 import star.merchant_interface;
 import star.world_client;
 import star.interaction_types;
 import star.teleport_dialog;
 import star.world_painter;
+import star.item_bag;
+import star.item_drop;
+import star.item_grid_widget;
+import star.object;
+import star.object_database;
 import star.item_descriptor;
 import star.player_blueprints;
 import star.player_inventory;
@@ -1011,6 +1018,261 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
 const GameTestRegistration teleport_replacement("TeleportDialog", "RejectedRequestKeepsOldPaneAndNextActionOpens", [](GameTest& fixture) {
   run_surface_scenario(fixture, exercise_teleport_replacement);
 });
+
+void exercise_character_focus_handoff(GameTest& fixture, Application const& application) {
+  auto& root = fixture.root();
+  auto configuration = root.configuration();
+  ASSERT_TRUE(configuration);
+  ASSERT_TRUE((*configuration)->set("bindings", JsonObject{}));
+  ASSERT_TRUE((*configuration)->set("fullscreenResolution", JsonArray{800, 600}));
+  ASSERT_TRUE((*configuration)->set("fullscreen", false));
+  ASSERT_TRUE((*configuration)->set("borderless", false));
+  ASSERT_TRUE((*configuration)->set("speechBubbles", true));
+  ASSERT_TRUE((*configuration)->set("interactiveHighlight", true));
+  ASSERT_TRUE((*configuration)->set("monochromeLighting", false));
+  auto input = Input::create(root);
+  auto voice = Voice::create(root, application.appController());
+  auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2), application.appController());
+  ASSERT_TRUE(input && voice && context);
+  (*context)->bindInput(**input);
+  (*context)->bindVoice(**voice);
+  ASSERT_TRUE((*context)->renderInit(application.renderer()));
+
+  auto universe = TestUniverse::create(root, {800, 600});
+  ASSERT_TRUE(universe) << universe.error().what();
+  auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+  auto client = (*universe)->client();
+  auto primary = client->mainPlayer();
+  primary->log().set_intro_complete(true);
+  auto primaryId = primary->uuid();
+  ASSERT_TRUE(primaryId) << primaryId.error().what();
+  auto warped = (*universe)->warpPlayer(ClientShipWorldId(*primaryId));
+  ASSERT_TRUE(warped) << warped.error().what();
+  auto world = client->worldClient();
+  ASSERT_TRUE(world && world->inWorld());
+
+  auto items = root.itemDatabase();
+  auto objects = root.object_database();
+  auto factory = root.player_factory();
+  auto assets = root.assets();
+  ASSERT_TRUE(items && objects && factory && assets);
+  auto secondarySave = (*factory)->create();
+  ASSERT_TRUE(secondarySave) << secondarySave.error().what();
+  ASSERT_TRUE((*secondarySave)->set_name("Second UI pilot"));
+  ASSERT_TRUE((*secondarySave)->finalize_creation());
+  (*secondarySave)->log().set_intro_complete(true);
+  auto secondaryId = (*secondarySave)->uuid();
+  ASSERT_TRUE(secondaryId) << secondaryId.error().what();
+  auto drag = ItemDescriptor::create("bandage", 3, JsonObject{{"handoffProbe", "old"}});
+  auto stock = ItemDescriptor::create("bandage", 7, JsonObject{{"handoffProbe", "new"}});
+  ASSERT_TRUE(drag && stock);
+  String const bagName = "mainBag";
+  auto bagSlot = BagSlot{bagName, 0};
+  auto secondaryItem = (*items)->item(*stock);
+  ASSERT_TRUE(secondaryItem) << secondaryItem.error().what();
+  ASSERT_EQ((*secondarySave)->inventory()->set_item(bagSlot, *secondaryItem), true);
+  ASSERT_TRUE(client->player_storage()->save_player(**secondarySave));
+  using Operation = UniverseClient::CharacterOperation;
+  auto add = client->request_character(Operation::Add, *secondaryId);
+  ASSERT_TRUE((*universe)->update());
+  ASSERT_EQ(add.status(), RpcPromiseStatus::Succeeded);
+  ASSERT_EQ(client->secondary_players().size(), 1u);
+  auto secondary = client->secondary_players().front();
+  ASSERT_NE(primary, secondary);
+  ASSERT_TRUE(secondary->inWorld());
+  ASSERT_TRUE(secondary->inventory()->select_action_bar_location(std::monostate{}));
+  auto oldSelection = primary->inventory()->selected_action_bar_location();
+
+  auto painter = WorldPainter::create(root);
+  auto cinema = Cinematic::create(**context);
+  ASSERT_TRUE(painter && cinema);
+  (*painter)->camera().setScreenSize(application.renderer()->screenSize());
+  auto camera = LuaBindings::makeCameraCallbacks(root, (*painter)->camera());
+  ASSERT_TRUE(camera) << camera.error().what();
+  ASSERT_TRUE(client->setLuaCallbacks("camera", *camera));
+  auto interface = MainInterface::create(**context, client, *painter, *cinema);
+  ASSERT_TRUE(interface) << interface.error().what();
+  auto& ui = **interface;
+  auto& panes = ui.paneManager();
+  // Use the real UniverseClient request and MainInterface reset hooks. The
+  // SDL fixture owns the surface, not ClientApplication's input/camera caches.
+  auto uiPlayer = primary;
+  client->playerReloadPreCallback() = [&](bool reset) {
+    return reset ? ui.prepare_player_reload() : std::expected<void, StarException>{};
+  };
+  client->playerReloadCallback() = [&](bool reset) {
+    auto player = client->mainPlayer();
+    bool replaced = player != uiPlayer;
+    uiPlayer = std::move(player);
+    return ui.finish_player_reload(reset, replaced);
+  };
+  auto clearCallbacks = make_scope_exit([&] {
+    client->playerReloadPreCallback() = {};
+    client->playerReloadCallback() = {};
+  });
+
+  ASSERT_TRUE(ui.handle_interact_action({InteractActionType::ShowPopup, primary->entityId(),
+      JsonObject{{"message", "Only the first pilot should see this"}, {"sound", ""}}}));
+  ASSERT_TRUE(ui.update(1.0f / 60));
+  auto popup = ui.findRegisteredPane("popup");
+  auto actionBar = ui.findRegisteredPane("ActionBar");
+  ASSERT_TRUE(popup && *popup && panes.isDisplayed(*popup));
+  ASSERT_TRUE(actionBar && *actionBar && panes.isDisplayed(*actionBar));
+
+  auto mainGridName = (*assets)->json("/interface/windowconfig/playerinventory.config:bagConfig.mainBag.itemGrid")
+      .and_then([](Json const& name) { return name.to_string(); });
+  auto hitBox = (*assets)->json("/interface.config:itemDraggableArea").and_then(json_to_recti);
+  ASSERT_TRUE(mainGridName && hitBox);
+  auto clickFirstSlot = [&](ItemGridWidget& grid, MouseButton button) -> std::expected<bool, StarException> {
+    auto slot = grid.itemWidgetAt(std::size_t{0});
+    if (!slot)
+      return std::unexpected(StarException("Expected a visible first item slot"));
+    auto point = (Vec2F(slot->screenPosition() + hitBox->center()) + Vec2F(0.25f, 0.25f)) * (*context)->interfaceScale();
+    return grid.sendEvent(MouseButtonDownEvent{button, point});
+  };
+  auto oldInventory = panes.registeredPane(MainInterfacePanes::Inventory);
+  ASSERT_TRUE(oldInventory && *oldInventory);
+  auto draggedItem = (*items)->item(*drag);
+  ASSERT_TRUE(draggedItem) << draggedItem.error().what();
+  ASSERT_EQ(primary->inventory()->set_item(bagSlot, *draggedItem), true);
+  ASSERT_EQ(panes.displayRegisteredPane(MainInterfacePanes::Inventory), true);
+  auto oldGrid = (*oldInventory)->requireChild<ItemGridWidget>(*mainGridName);
+  ASSERT_TRUE(oldGrid) << oldGrid.error().what();
+  ASSERT_EQ(clickFirstSlot(**oldGrid, MouseButton::Left), true);
+  ASSERT_EQ(primary->inventory()->swap_slot_item(), *draggedItem);
+
+  auto object = (*objects)->create_object("woodenchest", JsonObject{{"clientEntityMode", "ClientMasterAllowed"},
+      {"scripts", JsonArray{}}, {"initialItems", Json()}, {"treasurePools", Json()}});
+  ASSERT_TRUE(object) << object.error().what();
+  auto chest = as<ContainerObject>(*object);
+  ASSERT_TRUE(chest);
+  ASSERT_TRUE(chest->set_tile_position(Vec2I::floor(primary->position()) + Vec2I(1, 0)));
+  ASSERT_TRUE(world->addEntity(chest));
+  ASSERT_TRUE(chest->isMaster());
+  auto chestStock = (*items)->item(drag->with_count(2));
+  ASSERT_TRUE(chestStock) << chestStock.error().what();
+  auto stocked = chest->putItems(0, *chestStock);
+  ASSERT_TRUE(stocked) << stocked.error().what();
+  ASSERT_TRUE(ui.handle_interact_action({InteractActionType::OpenContainer, chest->entityId(), Json()}));
+  auto chestPane = as<ContainerPane>(panes.topPane({PaneLayer::Window}));
+  ASSERT_TRUE(chestPane);
+  auto chestGrid = chestPane->requireChild<ItemGridWidget>("itemGrid");
+  ASSERT_TRUE(chestGrid) << chestGrid.error().what();
+  ASSERT_EQ(clickFirstSlot(**chestGrid, MouseButton::Right), true);
+
+  auto finishControl = [&](RpcPromise<Json> const& request) -> std::expected<void, StarException> {
+    // Pump the network fence without delivering MainInterface's container reply.
+    for (unsigned tick = 0; tick != 120; ++tick) {
+      if (auto updated = (*universe)->update(); !updated)
+        return updated;
+      auto finished = request.finished();
+      if (!finished)
+        return std::unexpected(std::move(finished.error()));
+      if (*finished)
+        return {};
+    }
+    return std::unexpected(StarException("Timed out waiting for character control"));
+  };
+
+  // The real local chest already fulfilled the take; its result still belongs
+  // to the original player's UI and has not been delivered by MainInterface.
+  auto early = client->request_character(Operation::Control, *secondaryId);
+  auto earlyFinished = finishControl(early);
+  ASSERT_TRUE(earlyFinished) << earlyFinished.error().what();
+  ASSERT_EQ(early.status(), RpcPromiseStatus::Failed);
+  auto reason = early.error();
+  ASSERT_TRUE(reason && *reason);
+  EXPECT_NE((**reason).utf8().find("container transaction is pending"), std::string_view::npos);
+  EXPECT_EQ(client->mainPlayer(), primary);
+  EXPECT_TRUE(panes.isDisplayed(chestPane));
+  EXPECT_TRUE(panes.isDisplayed(*popup));
+
+  auto drained = ui.update(1.0f / 60);
+  ASSERT_TRUE(drained) << drained.error().what();
+  ASSERT_TRUE(primary->inventory()->swap_slot_item());
+  EXPECT_EQ(primary->inventory()->swap_slot_item()->count(), 4u);
+
+  auto primaryInventory = primary->inventory();
+  auto blockerDescriptor = ItemDescriptor::create("bandage", 1, JsonObject{{"handoffProbe", "blocker"}});
+  ASSERT_TRUE(blockerDescriptor) << blockerDescriptor.error().what();
+  auto blocker = (*items)->item(*blockerDescriptor);
+  ASSERT_TRUE(blocker) << blocker.error().what();
+  auto bagDefinitions = (*assets)->json("/player.config:inventory.itemBags").and_then(
+      [](Json const& value) { return value.to_object(); });
+  ASSERT_TRUE(bagDefinitions) << bagDefinitions.error().what();
+  for (auto const& [name, definition] : *bagDefinitions) {
+    auto allowed = primaryInventory->item_allowed_in_bag(*draggedItem, name);
+    ASSERT_TRUE(allowed) << allowed.error().what();
+    if (!*allowed)
+      continue;
+    auto bag = primaryInventory->bag_contents(name);
+    ASSERT_TRUE(bag);
+    for (std::size_t i = 0; i != bag->size(); ++i) {
+      auto existing = bag->at(i);
+      ASSERT_TRUE(existing) << existing.error().what();
+      if (*existing)
+        continue;
+      auto stack = (*blocker)->clone();
+      ASSERT_TRUE(stack) << stack.error().what();
+      ASSERT_EQ(primaryInventory->set_item(BagSlot{name, static_cast<std::uint8_t>(i)}, *stack), true);
+    }
+  }
+  auto full = client->request_character(Operation::Control, *secondaryId);
+  auto fullFinished = finishControl(full);
+  ASSERT_TRUE(fullFinished) << fullFinished.error().what();
+  ASSERT_EQ(full.status(), RpcPromiseStatus::Failed);
+  auto fullReason = full.error();
+  ASSERT_TRUE(fullReason && *fullReason);
+  EXPECT_NE((**fullReason).utf8().find("item held by the cursor"), std::string_view::npos);
+  EXPECT_EQ(client->mainPlayer(), primary);
+  ASSERT_TRUE(primaryInventory->swap_slot_item());
+  EXPECT_EQ(primaryInventory->swap_slot_item()->count(), 4u);
+  EXPECT_TRUE(panes.isDisplayed(*oldInventory));
+  EXPECT_TRUE(panes.isDisplayed(chestPane));
+  auto drops = world->query<ItemDrop>(RectF::with_center(primary->position(), Vec2F::filled(16.0f)));
+  ASSERT_TRUE(drops) << drops.error().what();
+  EXPECT_FALSE(std::ranges::any_of(*drops, [&](auto const& drop) { return drop->item()->matches(*drag, true); }));
+  ASSERT_EQ(primaryInventory->set_item(bagSlot, {}), true);
+
+  auto control = client->request_character(Operation::Control, *secondaryId);
+  auto controlFinished = finishControl(control);
+  ASSERT_TRUE(controlFinished) << controlFinished.error().what();
+  ASSERT_EQ(control.status(), RpcPromiseStatus::Succeeded);
+  EXPECT_EQ(client->mainPlayer(), secondary);
+  EXPECT_TRUE(primary->inWorld());
+  EXPECT_FALSE(primary->inventory()->swap_slot_item());
+  EXPECT_EQ(primary->inventory()->has_count_of_item(*drag, true), 4u);
+  EXPECT_FALSE(secondary->inventory()->swap_slot_item());
+  EXPECT_EQ(secondary->inventory()->has_count_of_item(*drag, true), 0u);
+  EXPECT_FALSE(panes.isDisplayed(chestPane));
+  EXPECT_FALSE(panes.isDisplayed(*oldInventory));
+  EXPECT_FALSE(panes.isDisplayed(*popup));
+  auto retired = ui.findRegisteredPane("popup");
+  ASSERT_TRUE(retired) << retired.error().what();
+  EXPECT_FALSE(*retired);
+
+  auto retained = ui.findRegisteredPane("ActionBar");
+  ASSERT_TRUE(retained && *retained);
+  EXPECT_EQ(*retained, *actionBar);
+  EXPECT_TRUE(panes.isDisplayed(*retained));
+  auto selected = ui.callPane("ActionBar", "essentialClick", {"essentialBar1"});
+  ASSERT_TRUE(selected) << selected.error().what();
+  EXPECT_EQ(secondary->inventory()->selected_action_bar_location(), SelectedActionBarLocation(EssentialItem::BeamAxe));
+  EXPECT_EQ(primary->inventory()->selected_action_bar_location(), oldSelection);
+
+  auto rebound = panes.registeredPane(MainInterfacePanes::Inventory);
+  ASSERT_TRUE(rebound && *rebound);
+  EXPECT_NE(*rebound, *oldInventory);
+  auto secondaryGrid = (*rebound)->requireChild<ItemGridWidget>(*mainGridName);
+  ASSERT_TRUE(secondaryGrid) << secondaryGrid.error().what();
+  EXPECT_EQ((*secondaryGrid)->bag(), secondary->inventory()->bag_contents(bagName));
+  auto visibleStock = (*secondaryGrid)->itemAt(std::size_t{0});
+  ASSERT_TRUE(visibleStock && *visibleStock);
+  EXPECT_EQ((*visibleStock)->descriptor(), *stock);
+}
+
+const GameTestRegistration character_focus_handoff("CharacterControl", "FocusHandoffRetiresOldUiAndReturnsContainerReply",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_character_focus_handoff); });
 
 void exercise_inventory_pet_panel(GameTest& fixture, Application const& application) {
   auto directory = File::temporary_directory(fixture.root().random());

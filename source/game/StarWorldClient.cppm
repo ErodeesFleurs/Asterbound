@@ -225,6 +225,10 @@ public:
   [[nodiscard]] std::expected<TileModificationList, StarException> validTileModifications(TileModificationList const& modificationList, bool allowEntityOverlap) const override;
   [[nodiscard]] std::expected<TileModificationList, StarException> applyTileModifications(TileModificationList const& modificationList, bool allowEntityOverlap) override;
   [[nodiscard]] std::expected<TileModificationList, StarException> replaceTiles(TileModificationList const& modificationList, TileDamage const& tileDamage, bool applyDamage = false) override;
+  [[nodiscard]] std::expected<TileModificationList, StarException> apply_tile_modifications(TileModificationList const& modifications,
+      bool allow_overlap, EntityId owner, Item const& consumed);
+  [[nodiscard]] std::expected<TileModificationList, StarException> replace_tiles(TileModificationList const& modifications,
+      TileDamage const& damage, bool apply_damage, EntityId owner, Item const& consumed);
   [[nodiscard]] std::expected<bool, StarException> damageWouldDestroy(Vec2I const& pos, TileLayer layer, TileDamage const& tileDamage) const override;
   std::shared_ptr<Entity> entity(EntityId entityId) const override;
   [[nodiscard]] std::expected<void, StarException> addEntity(std::shared_ptr<Entity> const& entity, EntityId entityId = null_entity_id) override;
@@ -282,6 +286,14 @@ public:
 
   bool inSpace() const;
   bool flying() const;
+
+  // Changes focus without respawning either player.
+  void set_main_player(std::shared_ptr<Player> player);
+  // Hold new item requests until the previous replies have arrived.
+  [[nodiscard]] bool main_player_handoff_pending() const;
+  [[nodiscard]] bool prepare_main_player_handoff();
+  void cancel_main_player_handoff();
+  [[nodiscard]] std::expected<void, StarException> add_secondary_player(std::shared_ptr<Player> const& player);
 
   bool mainPlayerDead() const;
   [[nodiscard]] std::expected<void, StarException> reviveMainPlayer();
@@ -362,7 +374,8 @@ public:
 
   DungeonId dungeonId(Vec2I const& pos) const;
 
-  [[nodiscard]] std::expected<void, StarException> collectLiquid(List<Vec2I> const& tile_positions, LiquidId liquid_id);
+  [[nodiscard]] std::expected<bool, StarException> collectLiquid(List<Vec2I> const& tile_positions,
+      LiquidId liquid_id, std::optional<EntityId> collector = {});
 
   [[nodiscard]] std::expected<bool, StarException> waitForLighting(std::optional<std::reference_wrapper<WorldRenderData>> renderData = std::nullopt);
 
@@ -456,7 +469,26 @@ private:
   [[nodiscard]] std::expected<void, StarException> initWorld(WorldStartPacket const& packet);
   [[nodiscard]] std::expected<void, StarException> initializeWorld(WorldStartPacket const& packet);
   [[nodiscard]] std::expected<void, StarException> clearWorld();
-  [[nodiscard]] std::expected<void, StarException> tryGiveMainPlayerItem(std::shared_ptr<Item> item, bool silent = false);
+  void sync_main_player_id();
+  bool secondary_respawn_allowed() const;
+  [[nodiscard]] std::expected<void, StarException> apply_world_tech(Player& player) const;
+  [[nodiscard]] std::expected<void, StarException> spawn_player(std::shared_ptr<Player> const& player, Vec2F const& foot_position);
+  [[nodiscard]] std::expected<void, StarException> revive_secondary_players();
+  [[nodiscard]] std::expected<void, StarException> give_player_item(Player& player, std::shared_ptr<Item> item, bool silent = false);
+
+  using TileEditKey = std::pair<Vec2I, std::size_t>;
+  struct TileEditBatch {
+    std::uint64_t sequence;
+    std::shared_ptr<Player> owner;
+    ItemDescriptor refund;
+  };
+  [[nodiscard]] TileEditKey tile_edit_key(Vec2I const& position, TileModification const& modification) const;
+  [[nodiscard]] std::expected<TileModificationList, StarException> apply_tile_edits(TileModificationList const& modifications,
+      bool allow_overlap, std::shared_ptr<Player> const& owner, std::optional<std::reference_wrapper<Item const>> consumed);
+  [[nodiscard]] std::expected<TileModificationList, StarException> replace_tile_edits(TileModificationList const& modifications,
+      TileDamage const& damage, bool apply_damage, std::shared_ptr<Player> const& owner, std::optional<std::reference_wrapper<Item const>> consumed);
+  void queue_ping(bool measure_latency);
+  void receive_pong(std::int64_t timestamp);
 
   [[nodiscard]] std::expected<void, StarException> notifyEntityCreate(std::shared_ptr<Entity> const& entity);
 
@@ -540,6 +572,7 @@ private:
   CollisionGenerator m_collision_generator;
 
   std::shared_ptr<WorldClientState> m_clientState;
+  bool m_main_player_state_pending = false;
   std::optional<ConnectionId> m_clientId;
 
   std::shared_ptr<Player> m_mainPlayer;
@@ -589,6 +622,18 @@ private:
 
   List<std::shared_ptr<Packet>> m_outgoingPackets;
   std::optional<std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>> m_pingTime;
+  struct ItemRequestFence {
+    std::int64_t token;
+    std::uint64_t sequence;
+    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> sent_at;
+    bool latency_probe;
+  };
+  std::optional<ItemRequestFence> m_item_request_fence;
+  std::int64_t m_next_item_fence_token = -1;
+  std::uint64_t m_item_request_sequence = 0;
+  std::uint64_t m_acknowledged_item_requests = 0;
+  bool m_draining_item_requests = false;
+  HashMap<TileEditKey, std::shared_ptr<TileEditBatch const>> m_pending_tile_edits;
   std::chrono::milliseconds m_latency;
 
   Set<EntityId> m_requestedDrops;

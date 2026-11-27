@@ -254,6 +254,7 @@ set (star_game_tests_SOURCES
       celestial_cache_test.cpp
       celestial_persistence_test.cpp
       celestial_value_test.cpp
+      character_session_test.cpp
       chat_routing_test.cpp
       chat_wire_test.cpp
       context_client_test.cpp

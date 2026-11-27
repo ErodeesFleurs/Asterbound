@@ -47,6 +47,7 @@ public:
   std::shared_ptr<ContainerEntity> const& openContainer() const;
 
   [[nodiscard]] std::expected<List<ContainerResult>, StarException> pullContainerResults();
+  bool has_pending_results() const noexcept { return !m_pendingResults.empty(); }
 
   [[nodiscard]] std::expected<void, StarException> swapInContainer(std::size_t slot, std::shared_ptr<Item> const& items);
   [[nodiscard]] std::expected<void, StarException> addToContainer(std::shared_ptr<Item> const& items);

@@ -582,6 +582,7 @@ std::expected<void, StarException> MaterialItem::fire(FireMode mode, bool shifti
   auto item_owner = owner();
   if (!item_owner)
     return std::unexpected(std::move(item_owner.error()));
+  auto client_world = as_ref<WorldClient>(item_world->get());
   auto geo = item_world->get().geometry();
   auto aim = item_owner->get().aim_position();
   if (!aim)
@@ -661,7 +662,9 @@ std::expected<void, StarException> MaterialItem::fire(FireMode mode, bool shifti
     // Make sure not to make any more modifications than we have consumables.
     if (modifications.size() > count())
       modifications.resize(count());
-    auto failed = item_world->get().applyTileModifications(modifications, collision_kind <= CollisionKind::Platform);
+    auto failed = client_world
+        ? client_world->get().apply_tile_modifications(modifications, collision_kind <= CollisionKind::Platform, item_owner->get().entityId(), *this)
+        : item_world->get().applyTileModifications(modifications, collision_kind <= CollisionKind::Platform);
     if (!failed)
       return std::unexpected(std::move(failed.error()));
     if (failed->size() < modifications.size()) {
@@ -778,7 +781,10 @@ std::expected<std::size_t, StarException> MaterialItem::block_swap(float radius,
   }
   
   std::size_t success = 0;
-  auto failed = item_world->get().replaceTiles(to_swap, damage, true);
+  auto client_world = as_ref<WorldClient>(item_world->get());
+  auto failed = client_world
+      ? client_world->get().replace_tiles(to_swap, damage, true, player->get().entityId(), *this)
+      : item_world->get().replaceTiles(to_swap, damage, true);
   if (!failed)
     return std::unexpected(std::move(failed.error()));
 

@@ -219,6 +219,11 @@ public:
   [[nodiscard]] std::expected<bool, StarException> switchPlayer(std::size_t index);
   [[nodiscard]] std::expected<bool, StarException> switchPlayer(String const& name);
 
+  enum class CharacterOperation { Add, Control, Remove, Replace };
+  [[nodiscard]] std::expected<JsonArray, StarException> characters() const;
+  RpcPromise<Json> request_character(CharacterOperation operation, Uuid uuid, std::stop_token lifetime = {});
+  std::span<std::shared_ptr<Player> const> secondary_players() const noexcept;
+
   using Callback = std::function<void()>;
   using ReloadPlayerCallback = std::function<std::expected<void, StarException>(bool)>;
   ReloadPlayerCallback& playerReloadPreCallback();
@@ -265,6 +270,22 @@ private:
   [[nodiscard]] std::expected<void, StarException> handlePackets(List<std::shared_ptr<Packet>> const& packets);
   [[nodiscard]] std::expected<void, StarException> persist_context_updates(ClientContext& client_context);
   [[nodiscard]] std::expected<void, StarException> reset();
+  [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> active_character(Uuid const& uuid) const;
+  [[nodiscard]] std::expected<Json, StarException> character_state(std::shared_ptr<Player> const& player, bool loaded) const;
+  [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> add_character(Uuid const& uuid);
+  [[nodiscard]] std::expected<void, StarException> remove_character(std::shared_ptr<Player> const& player, bool replacing = false);
+  [[nodiscard]] std::expected<void, StarException> control_character(std::shared_ptr<Player> const& player, bool replace);
+  [[nodiscard]] std::expected<Json, StarException> execute_character_request(CharacterOperation operation, Uuid const& uuid);
+  [[nodiscard]] std::expected<void, StarException> process_character_requests();
+  [[nodiscard]] std::expected<void, StarException> save_characters();
+
+  struct CharacterRequest {
+    CharacterOperation operation;
+    Uuid uuid;
+    std::stop_token lifetime;
+    std::uint64_t world_generation;
+    RpcPromiseKeeper<Json> keeper;
+  };
   
   Root& m_root;
 
@@ -273,6 +294,15 @@ private:
   std::shared_ptr<PlayerStorage> m_player_storage;
   std::shared_ptr<Statistics> m_statistics;
   std::shared_ptr<Player> m_mainPlayer;
+  List<std::shared_ptr<Player>> m_secondary_players;
+  List<std::shared_ptr<Player>> m_unsaved_characters;
+  List<CharacterRequest> m_character_requests;
+  std::uint64_t m_character_world_generation = 0;
+  bool m_changing_character = false;
+  bool m_retiring_session = false;
+  bool m_warp_request_pending = false;
+  bool m_warp_result_received = false;
+  std::uint64_t m_warp_request_world_generation = 0;
   
   String m_customWorldStorageDirectory;
 

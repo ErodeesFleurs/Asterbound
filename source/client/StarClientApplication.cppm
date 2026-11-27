@@ -106,6 +106,8 @@ private:
   [[nodiscard]] std::expected<void, StarException> teardownTransition(MainAppState oldState, MainAppState newState);
   [[nodiscard]] std::expected<void, StarException> prepareTitleServices();
   void installPlayerReloadCallbacks();
+  void clear_local_input();
+  void reset_player_camera();
   [[nodiscard]] std::expected<void, StarException> prepareTitleForm();
   [[nodiscard]] std::expected<void, StarException> startSession(MainAppState newState);
   // False means setError completed recovery to the title, not a ready session.

@@ -97,7 +97,6 @@ import star.world_camera;
 import star.world_painter;
 import star.container_entity;
 import star.container_interactor;
-import star.inventory;
 import star.main_interface;
 import star.main_mixer;
 import star.widget_parsing;
@@ -731,6 +730,10 @@ std::expected<void, StarException> ClientApplication::windowChanged(WindowMode w
 }
 
 void ClientApplication::window_focus_lost() {
+  clear_local_input();
+}
+
+void ClientApplication::clear_local_input() {
   m_heldKeyEvents.clear();
   m_edgeKeyEvents.clear();
   m_controllerLeftStick = {};
@@ -810,11 +813,11 @@ std::expected<void, StarException> ClientApplication::update() {
   restorePresentedCamera();
   // Input between logic ticks must keep using the transform actually shown,
   // even when a low render cap allows several updates before the next present.
-  struct DisplayCameraScope {
-    std::shared_ptr<WorldPainter> painter;
-    WorldCamera displayed;
-    ~DisplayCameraScope() { painter->camera().restoreRenderTransform(displayed); }
-  } displayCamera{m_worldPainter, m_worldPainter->camera()};
+  auto displayCamera = make_scope_exit([this] {
+    // A handoff may have invalidated the snapshot during this update.
+    if (m_inputCamera)
+      m_worldPainter->camera().restoreRenderTransform(m_inputCamera->camera);
+  });
   auto configuration = m_root->configuration();
   if (!configuration)
     return std::unexpected(std::move(configuration.error()));
@@ -1520,32 +1523,56 @@ std::expected<void, StarException> ClientApplication::prepareTitleServices() {
 }
 
 void ClientApplication::installPlayerReloadCallbacks() {
-  auto heldScriptPanes = std::make_shared<List<MainInterface::ScriptPaneInfo>>();
-  m_universeClient->playerReloadPreCallback() =
-    [app = std::ref(*this), heldScriptPanes](bool resetInterface) -> std::expected<void, StarException> {
-    if (!resetInterface)
+  m_universeClient->playerReloadPreCallback() = [this](bool reset_interfaces) -> std::expected<void, StarException> {
+    if (!reset_interfaces || !m_mainInterface)
       return {};
-    return app.get().m_mainInterface->takeScriptPanes(*heldScriptPanes);
-  };
-  m_universeClient->playerReloadCallback() =
-    [app = std::ref(*this), heldScriptPanes](bool resetInterface) -> std::expected<void, StarException> {
-    auto inventory =
-      app.get().m_mainInterface->paneManager().registeredPane<InventoryPane>(MainInterfacePanes::Inventory);
-    if (!inventory)
-      return std::unexpected(std::move(inventory.error()));
-    if (*inventory) {
-      auto cleared = (*inventory)->clearChangedSlots();
-      if (!cleared)
-        return cleared;
-    }
-    if (resetInterface) {
-      auto revived = app.get().m_mainInterface->reviveScriptPanes(*heldScriptPanes);
-      if (!revived)
-        return revived;
-      heldScriptPanes->clear();
-    }
+    if (auto prepared = m_mainInterface->prepare_player_reload(); !prepared)
+      return std::unexpected(std::move(prepared.error()));
+    if (auto cinematic = m_player->set_in_cinematic(false); !cinematic)
+      return std::unexpected(std::move(cinematic.error()));
+    m_player->clear_local_controls();
+    m_player->set_wire_connector(std::nullopt);
+    m_player->set_input(std::nullopt);
+    clear_local_input();
+    m_guiContext->setShiftHeld(false);
     return {};
   };
+  m_universeClient->playerReloadCallback() = [this](bool reset_interfaces) -> std::expected<void, StarException> {
+    if (!m_mainInterface)
+      return {};
+    bool player_replaced = false;
+    if (reset_interfaces) {
+      auto player = m_universeClient->mainPlayer();
+      player_replaced = player != m_player;
+      if (player_replaced) {
+        // This also releases the rejected target when UniverseClient restores
+        // the old player after a failed post callback.
+        m_player->set_input(std::nullopt);
+        m_player->set_wire_connector(std::nullopt);
+        m_player = std::move(player);
+        m_player->clear_local_controls();
+        m_cinematicOverlay->stop();
+      }
+      m_player->set_input(optional_ref(m_input));
+      m_cinematicOverlay->setPlayer(m_player);
+      reset_player_camera();
+    }
+    return m_mainInterface->finish_player_reload(reset_interfaces, player_replaced);
+  };
+}
+
+void ClientApplication::reset_player_camera() {
+  m_inputCamera.reset();
+  m_preparedCamera.reset();
+  m_presentedPlayer.reset();
+  m_cameraXOffset = m_cameraYOffset = m_cameraOffsetDownTime = 0.0f;
+  m_snapBackCameraOffset = false;
+  m_cameraZoomDirection = 0;
+  m_cameraPositionSmoother = m_player->position();
+  m_cameraSmoothDelta = {};
+  if (auto world = m_universeClient->worldClient(); world && world->inWorld() && !m_mainInterface->fixedCamera())
+    m_worldPainter->setCameraPosition(world->geometry(), m_cameraPositionSmoother);
+  m_worldPainter->camera().resetPresentation();
 }
 
 std::expected<void, StarException> ClientApplication::prepareTitleForm() {
@@ -1634,6 +1661,11 @@ std::expected<bool, StarException> ClientApplication::activateSessionPlayer() {
   m_mainMixer->set_universe_client(m_universeClient);
   if (auto activated = m_universeClient->setMainPlayer(m_player); !activated)
     return std::unexpected(std::move(activated.error()));
+  auto active_player = m_universeClient->mainPlayer();
+  if (m_player != active_player)
+    m_player->set_input(std::nullopt);
+  m_player = std::move(active_player);
+  m_player->set_input(optional_ref(m_input));
   m_cinematicOverlay->setPlayer(m_player);
   m_timeSinceJoin = static_cast<std::int64_t>(Time::milliseconds_since_epoch()) / 1000;
   return true;

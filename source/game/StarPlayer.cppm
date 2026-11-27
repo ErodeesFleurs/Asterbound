@@ -255,6 +255,8 @@ public:
   void set_interact_radius(float interact_radius);
   void queue_interact_action(RpcPromise<InteractAction> action);
   [[nodiscard]] std::expected<List<InteractAction>, StarException> pull_interact_actions();
+  // Drain gameplay actions for an in-world secondary without opening the controlled player's UI.
+  [[nodiscard]] std::expected<void, StarException> process_secondary_interactions();
 
   std::uint64_t currency(String const& currency_type) const;
 
@@ -395,6 +397,7 @@ public:
   // Triggered whenever the use key is pressed
   void begin_trigger();
   void end_trigger();
+  void clear_local_controls();
 
   std::shared_ptr<Item> primary_hand_item() const;
   std::shared_ptr<Item> alt_hand_item() const;
@@ -686,7 +689,7 @@ private:
   std::unique_ptr<PlayerDeployment> m_deployment;
   PlayerLog m_log;
 
-  std::optional<std::reference_wrapper<UniverseClient>> m_client; // required for celestial callbacks in scripts
+  std::optional<std::reference_wrapper<UniverseClient>> m_client; // local client services for player scripts
   StringMap<std::shared_ptr<Player::GenericScriptComponent>> m_generic_script_contexts;
   JsonObject m_generic_properties;
 
@@ -714,7 +717,8 @@ private:
   std::shared_ptr<NetworkedAnimator> m_effects_animator;
   NetworkedAnimator::DynamicTarget m_effects_animator_dynamic_target;
 
-  HashSet<MoveControlType> m_pending_moves;
+  std::uint8_t m_pending_moves = 0;
+  HashSet<MoveControlType> m_tick_moves; // consumed input still needed by tools this tick
   Vec2F m_move_vector;
   bool m_shifting;
 

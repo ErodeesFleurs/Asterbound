@@ -171,6 +171,7 @@ import star.lua_actor_movement_component;
 import star.lua_animation_component;
 import star.radio_message_database;
 import star.player;
+import star.player_inventory;
 import star.player_log;
 import star.aggressive_entity;
 import star.scripted_entity;
@@ -554,31 +555,144 @@ bool WorldClient::flying() const {
   return m_sky->flying();
 }
 
+void WorldClient::set_main_player(std::shared_ptr<Player> player) {
+  if (m_mainPlayer != player) {
+    m_mainPlayer = std::move(player);
+    m_requestedDrops.clear();
+    stop_alt_music(0.0f);
+    if (inWorld() && m_mainPlayer)
+      centerClientWindowOnPlayer();
+  }
+  sync_main_player_id();
+}
+
+bool WorldClient::main_player_handoff_pending() const {
+  return m_draining_item_requests || m_acknowledged_item_requests != m_item_request_sequence;
+}
+
+bool WorldClient::prepare_main_player_handoff() {
+  m_draining_item_requests = true;
+  if (m_acknowledged_item_requests == m_item_request_sequence)
+    return true;
+  queue_ping(false);
+  return false;
+}
+
+void WorldClient::cancel_main_player_handoff() {
+  m_draining_item_requests = false;
+}
+
+void WorldClient::sync_main_player_id() {
+  auto id = m_mainPlayer && m_mainPlayer->inWorld() ? m_mainPlayer->entityId() : null_entity_id;
+  if (m_clientState->playerId() != id) {
+    m_clientState->setPlayer(id);
+    m_main_player_state_pending = true;
+  }
+}
+
 bool WorldClient::mainPlayerDead() const {
-  if (inWorld() && !m_headless)
-    return !m_entityMap->get<Player>(m_mainPlayer->entityId());
-  else
-    return false;
+  return inWorld() && !m_headless && m_mainPlayer && entity(m_mainPlayer->entityId()) != m_mainPlayer;
 }
 
 std::expected<void, StarException> WorldClient::reviveMainPlayer() {
-  if (inWorld() && !m_headless && mainPlayerDead()) {
-    auto revived = m_mainPlayer->revive(m_playerStart);
-    if (!revived)
-      return std::unexpected(std::move(revived.error()));
-    auto entityId = m_entityMap->reserve_entity_id();
-    if (!entityId)
-      return std::unexpected(std::move(entityId.error()));
-    auto initialized = m_mainPlayer->init(*this, *entityId, EntityMode::Master);
-    if (!initialized)
-      return std::unexpected(std::move(initialized.error()));
-    auto added = m_entityMap->add_entity(m_mainPlayer);
-    if (!added) {
-      auto cleared = m_mainPlayer->uninit();
-      if (!cleared)
-        return std::unexpected(added.error().with_context(Star::format("Error uninitializing revived player: {}", cleared.error().what())));
+  if (!inWorld() || m_headless)
+    return {};
+  if (mainPlayerDead() && !m_mainPlayer->is_perma_dead()) {
+    if (auto spawned = spawn_player(m_mainPlayer, m_playerStart); !spawned)
+      return spawned;
+    sync_main_player_id();
+  }
+  return revive_secondary_players();
+}
+
+bool WorldClient::secondary_respawn_allowed() const {
+  // Own ship is a connection identity, not the currently focused player's UUID.
+  return m_respawnInWorld || m_universe.get().playerOnOwnShip();
+}
+
+std::expected<void, StarException> WorldClient::apply_world_tech(Player& player) const {
+  if (auto parameters = m_worldTemplate->worldParameters())
+    return player.override_tech(parameters->overrideTech);
+  return player.override_tech({});
+}
+
+std::expected<void, StarException> WorldClient::spawn_player(
+    std::shared_ptr<Player> const& player, Vec2F const& foot_position) {
+  if (player->inWorld())
+    return std::unexpected(WorldClientException("Cannot spawn a player that is already initialized"));
+  auto id = m_entityMap->reserve_entity_id();
+  if (!id)
+    return std::unexpected(std::move(id.error()));
+
+  bool const was_dead = player->is_dead();
+  std::uint64_t revive_cost = 0;
+  auto reject = [&](StarException error) -> std::expected<void, StarException> {
+    if (player->inWorld()) {
+      if (auto cleared = player->uninit(); !cleared)
+        error = error.with_related(cleared.error(), "Uninitializing rejected player");
     }
-    return added;
+    // Revival may already have restored health before a later step failed.
+    if (was_dead && !player->is_dead()) {
+      if (auto restored = player->kill(); !restored)
+        error = error.with_related(restored.error(), "Restoring rejected player's dead state");
+    }
+    if (revive_cost != 0) {
+      if (auto refunded = player->inventory()->add_currency("money", revive_cost); !refunded)
+        error = error.with_related(refunded.error(), "Refunding rejected player's revival cost");
+    }
+    return std::unexpected(std::move(error));
+  };
+
+  if (was_dead) {
+    auto const previous_balance = player->currency("money");
+    if (auto revived = player->revive(foot_position); !revived)
+      return reject(std::move(revived.error()));
+    revive_cost = previous_balance - std::min(previous_balance, player->currency("money"));
+  } else if (auto moved = player->move_to(foot_position); !moved) {
+    return std::unexpected(std::move(moved.error()));
+  }
+  if (auto initialized = player->init(*this, *id, EntityMode::Master); !initialized)
+    return reject(std::move(initialized.error()));
+  if (auto added = m_entityMap->add_entity(player); !added)
+    return reject(std::move(added.error()));
+
+  // The normal master sync publishes the create packet and subsequent deltas.
+  return {};
+}
+
+std::expected<void, StarException> WorldClient::add_secondary_player(std::shared_ptr<Player> const& player) {
+  if (!inWorld() || m_headless || !player || player == m_mainPlayer || player->inWorld())
+    return std::unexpected(WorldClientException("Cannot add a secondary player to this world"));
+  if (player->is_perma_dead())
+    return {};
+  if (auto configured = apply_world_tech(*player); !configured)
+    return configured;
+  if (player->is_dead()) {
+    if (!secondary_respawn_allowed())
+      return {};
+    return spawn_player(player, m_playerStart);
+  }
+  if (!m_mainPlayer || !m_mainPlayer->inWorld())
+    return spawn_player(player, m_playerStart);
+  auto offset = m_mainPlayer->feet_offset();
+  if (!offset)
+    return std::unexpected(std::move(offset.error()));
+  return spawn_player(player, m_mainPlayer->position() + *offset);
+}
+
+std::expected<void, StarException> WorldClient::revive_secondary_players() {
+  bool allowed = false;
+  for (auto const& player : m_universe.get().secondary_players()) {
+    if (player->inWorld() || !player->is_dead() || player->mode_config().permadeath)
+      continue;
+    if (!allowed) {
+      // The context identifying the new ship can arrive after WorldStart.
+      if (!secondary_respawn_allowed())
+        return {};
+      allowed = true;
+    }
+    if (auto spawned = spawn_player(player, m_playerStart); !spawned)
+      return spawned;
   }
   return {};
 }
@@ -651,14 +765,15 @@ std::expected<void, StarException> WorldClient::removeEntity(EntityId entityId, 
     m_samples.append_range(std::move(render_callback.audios));
   }
 
-  if (auto version = m_masterEntitiesNetVersion.try_extract_value(entity->entityId())) {
+  if (auto version = m_masterEntitiesNetVersion.find_ref(entityId)) {
     auto netRules = m_clientState->netCompatibilityRules();
-    auto state = entity->write_net_state(*version, netRules);
+    auto state = entity->write_net_state(version->get(), netRules);
     if (!state)
       return std::unexpected(std::move(state.error()));
     ByteArray finalNetState = std::move(state->first);
     m_outgoingPackets.push_back(
       std::make_shared<EntityDestroyPacket>(entity->entityId(), std::move(finalNetState), andDie));
+    m_masterEntitiesNetVersion.erase(entityId);
   }
 
   m_entityMap->remove_entity(entityId);
@@ -883,28 +998,66 @@ std::expected<TileModificationList, StarException> WorldClient::validTileModific
   return std::move(split->first);
 }
 
-std::expected<TileModificationList, StarException> WorldClient::applyTileModifications(TileModificationList const& modificationList, bool allowEntityOverlap) {
-  if (!inWorld()) {
-    return TileModificationList{};
-  }
+WorldClient::TileEditKey WorldClient::tile_edit_key(Vec2I const& position, TileModification const& modification) const {
+  auto layer = std::visit([](auto const& edit) -> std::size_t {
+    if constexpr (requires { edit.layer; })
+      return edit.layer == TileLayer::Foreground ? 0 : 1;
+    else
+      return 0;
+  }, modification);
+  return {m_geometry.xwrap(position), 2 * modification.index() + layer};
+}
+
+std::expected<TileModificationList, StarException> WorldClient::applyTileModifications(
+    TileModificationList const& modificationList, bool allowEntityOverlap) {
+  return apply_tile_edits(modificationList, allowEntityOverlap, m_mainPlayer, {});
+}
+
+std::expected<TileModificationList, StarException> WorldClient::apply_tile_modifications(
+    TileModificationList const& modifications, bool allow_overlap, EntityId owner, Item const& consumed) {
+  auto player = as<Player>(entity(owner));
+  if (!player || !player->isMaster())
+    return modifications;
+  return apply_tile_edits(modifications, allow_overlap, player, std::cref(consumed));
+}
+
+std::expected<TileModificationList, StarException> WorldClient::apply_tile_edits(
+    TileModificationList const& modificationList, bool allowEntityOverlap, std::shared_ptr<Player> const& owner,
+    std::optional<std::reference_wrapper<Item const>> consumed) {
+  if (!inWorld() || m_draining_item_requests)
+    return modificationList;
   // thanks to new prediction: do each one by one so that previous modifications affect placeability
   TileModificationList success, failures, temp;
   std::reference_wrapper<TileModificationList const> list = modificationList;
+  std::shared_ptr<TileEditBatch const> batch;
+  auto reject = [&](StarException error) -> std::expected<TileModificationList, StarException> {
+    if (batch)
+      for (auto const& [position, modification] : success)
+        m_pending_tile_edits.erase(tile_edit_key(position, modification));
+    return std::unexpected(std::move(error));
+  };
   
   while (true) {
     bool yay = false;
     for (std::size_t i = 0; i != list.get().size(); ++i) {
       auto const& pair = list.get()[i];
-      if (!isTileProtected(pair.first)) {
+      auto key = tile_edit_key(pair.first, pair.second);
+      // A wire rejection has no request ID. Keep at most one outstanding
+      // edit per field so it always refers to a single request.
+      if (!m_pending_tile_edits.contains(key) && !isTileProtected(pair.first)) {
         auto result = WorldImpl::validateTileModification(this->root(), m_entityMap, pair.first, pair.second, allowEntityOverlap, m_tileGetterFunction);
         
-        if (!result) {
-          return std::unexpected(std::move(result.error()));
-        }
+        if (!result)
+          return reject(std::move(result.error()));
         if (result->first) {
-          auto predicted = inform_tile_prediction(m_geometry.xwrap(pair.first), pair.second);
-          if (!predicted) {
-            return std::unexpected(std::move(predicted.error()));
+          auto predicted = inform_tile_prediction(key.first, pair.second);
+          if (!predicted)
+            return reject(std::move(predicted.error()));
+          if (!m_headless) {
+            if (!batch)
+              batch = std::make_shared<TileEditBatch>(TileEditBatch{m_item_request_sequence + 1, owner,
+                  consumed ? consumed->get().descriptor().with_count(1) : ItemDescriptor{}});
+            m_pending_tile_edits.emplace(key, batch);
           }
           success.push_back(pair);
           yay = true;
@@ -924,36 +1077,69 @@ std::expected<TileModificationList, StarException> WorldClient::applyTileModific
   
   if (!success.empty()) {
     m_outgoingPackets.push_back(std::make_shared<ModifyTileListPacket>(std::move(success), true));
+    if (batch)
+      m_item_request_sequence = batch->sequence;
   }
   
   return failures;
 }
 
-std::expected<TileModificationList, StarException> WorldClient::replaceTiles(TileModificationList const& modificationList, TileDamage const& tileDamage, bool applyDamage) {
-  if (!inWorld())
-    return TileModificationList{};
-  
+std::expected<TileModificationList, StarException> WorldClient::replaceTiles(
+    TileModificationList const& modificationList, TileDamage const& tileDamage, bool applyDamage) {
+  return replace_tile_edits(modificationList, tileDamage, applyDamage, m_mainPlayer, {});
+}
+
+std::expected<TileModificationList, StarException> WorldClient::replace_tiles(TileModificationList const& modifications,
+    TileDamage const& damage, bool apply_damage, EntityId owner, Item const& consumed) {
+  auto player = as<Player>(entity(owner));
+  if (!player || !player->isMaster())
+    return modifications;
+  return replace_tile_edits(modifications, damage, apply_damage, player, std::cref(consumed));
+}
+
+std::expected<TileModificationList, StarException> WorldClient::replace_tile_edits(
+    TileModificationList const& modificationList, TileDamage const& tileDamage, bool applyDamage,
+    std::shared_ptr<Player> const& owner, std::optional<std::reference_wrapper<Item const>> consumed) {
+  if (!inWorld() || m_draining_item_requests)
+    return modificationList;
   // Tell client it can't send a replace packet
   auto netRules = m_clientState->netCompatibilityRules();
   if (netRules.version() <= 3)
     return modificationList;
   
   TileModificationList success, failures;
+  std::shared_ptr<TileEditBatch const> batch;
   for (auto pair : modificationList) {
     bool valid = false;
-    if (!isTileProtected(pair.first)) {
+    auto key = tile_edit_key(pair.first, pair.second);
+    if (!m_pending_tile_edits.contains(key) && !isTileProtected(pair.first)) {
       auto replacement = WorldImpl::validateTileReplacement(this->root(), pair.second);
-      if (!replacement)
+      if (!replacement) {
+        if (batch)
+          for (auto const& [position, modification] : success)
+            m_pending_tile_edits.erase(tile_edit_key(position, modification));
         return std::unexpected(std::move(replacement.error()));
+      }
       valid = *replacement;
     }
-    if (valid)
-      success.push_back(pair);
-    else
-      failures.push_back(pair);
+    if (valid) {
+      if (!m_headless) {
+        if (!batch)
+          batch = std::make_shared<TileEditBatch>(TileEditBatch{m_item_request_sequence + 1, owner,
+              consumed ? consumed->get().descriptor().with_count(1) : ItemDescriptor{}});
+        m_pending_tile_edits.emplace(key, batch);
+      }
+      success.push_back(std::move(pair));
+    } else {
+      failures.push_back(std::move(pair));
+    }
   }
 
-  m_outgoingPackets.push_back(std::make_shared<ReplaceTileListPacket>(std::move(success), tileDamage, applyDamage));
+  if (!success.empty()) {
+    m_outgoingPackets.push_back(std::make_shared<ReplaceTileListPacket>(std::move(success), tileDamage, applyDamage));
+    if (batch)
+      m_item_request_sequence = batch->sequence;
+  }
 
   return failures;
 }
@@ -1744,11 +1930,10 @@ std::expected<void, StarException> WorldClient::handleIncomingPackets(List<std::
         m_damagedBlocks.add(tileDamageUpdate->position);
       }
     } else if (auto tileModificationFailure = as<TileModificationFailurePacket>(packet)) {
-      // TODO: Right now we assume that every tile modification was caused by a
-      // player, but this may not be true in the future.  In the future, there
-      // may be context hints with tile modifications to figure out what to do
-      // with failures.
+      // The corresponding request owns the refund even if the local player
+      // is dead or another character is due to take control.
       for (auto& modification : tileModificationFailure->modifications) {
+        auto request = m_pending_tile_edits.try_extract_value(tile_edit_key(modification.first, modification.second));
         auto prediction = m_predicted_tiles.find(m_geometry.xwrap(modification.first));
         if (prediction != m_predicted_tiles.end()) {
           auto& p = prediction->second;
@@ -1790,29 +1975,28 @@ std::expected<void, StarException> WorldClient::handleIncomingPackets(List<std::
           }
         }
         
-        if (!m_headless) {
-          if (std::holds_alternative<PlaceMaterial>(modification.second)) {
-            auto result116 = material_database->material_item_drop(std::get<PlaceMaterial>(modification.second).material);
-            if (!result116)
-              return std::unexpected(std::move(result116.error()));
-            auto stack = (std::move(*result116));
-            auto result117 = itemDatabase->item(stack);
-            if (!result117)
-              return std::unexpected(std::move(result117.error()));
-            auto result118 = tryGiveMainPlayerItem((std::move(*result117)), true);
-            if (!result118)
-              return std::unexpected(std::move(result118.error()));
-          } else if (std::holds_alternative<PlaceMod>(modification.second)) {
-            auto result119 = material_database->mod_item_drop(std::get<PlaceMod>(modification.second).mod);
-            if (!result119)
-              return std::unexpected(std::move(result119.error()));
-            auto stack = (std::move(*result119));
-            auto result120 = itemDatabase->item(stack);
-            if (!result120)
-              return std::unexpected(std::move(result120.error()));
-            auto result121 = tryGiveMainPlayerItem((std::move(*result120)), true);
-            if (!result121)
-              return std::unexpected(std::move(result121.error()));
+        if (request && (*request)->owner) {
+          auto const& batch = **request;
+          auto refund = batch.refund;
+          if (!refund) {
+            if (auto material = std::get_if<PlaceMaterial>(&modification.second)) {
+              auto drop = material_database->material_item_drop(material->material);
+              if (!drop)
+                return std::unexpected(std::move(drop.error()));
+              refund = std::move(*drop);
+            } else if (auto mod = std::get_if<PlaceMod>(&modification.second)) {
+              auto drop = material_database->mod_item_drop(mod->mod);
+              if (!drop)
+                return std::unexpected(std::move(drop.error()));
+              refund = std::move(*drop);
+            }
+          }
+          if (refund) {
+            auto item = itemDatabase->item(refund);
+            if (!item)
+              return std::unexpected(std::move(item.error()));
+            if (auto given = give_player_item(*batch.owner, std::move(*item), true); !given)
+              return given;
           }
         }
       }
@@ -1834,7 +2018,7 @@ std::expected<void, StarException> WorldClient::handleIncomingPackets(List<std::
         auto result122 = itemDatabase->item(giveItem->item);
         if (!result122)
           return std::unexpected(std::move(result122.error()));
-        auto result123 = tryGiveMainPlayerItem((std::move(*result122)));
+        auto result123 = give_player_item(*m_mainPlayer, std::move(*result122));
         if (!result123)
           return std::unexpected(std::move(result123.error()));
       }
@@ -2011,14 +2195,7 @@ std::expected<void, StarException> WorldClient::handleIncomingPackets(List<std::
       if (!result149)
         return std::unexpected(std::move(result149.error()));
     } else if (auto pongPacket = as<PongPacket>(packet)) {
-      if (pongPacket->time) {
-        m_latency = std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() + std::chrono::microseconds(500)) - std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>(std::chrono::milliseconds(pongPacket->time));
-      } else if (m_pingTime) {
-        auto result150 = take_optional(m_pingTime);
-        if (!result150)
-          return std::unexpected(std::move(result150.error()));
-        m_latency = std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() + std::chrono::microseconds(500)) - (std::move(*result150));
-      }
+      receive_pong(pongPacket->time);
     } else {
       auto result151 =
         this->root().logger().error("Improper packet type {} received by client", static_cast<int>(packet->type()));
@@ -2058,6 +2235,10 @@ std::expected<void, StarException> WorldClient::update(float dt) {
   m_expiry_timer.tick(dt);
   if (!inWorld()) {
     return {};
+  }
+  if (!m_headless) {
+    if (auto revived = revive_secondary_players(); !revived)
+      return revived;
   }
   m_presentationTimestep = dt;
   m_world_dim_timer.tick(dt);
@@ -2193,7 +2374,6 @@ std::expected<void, StarException> WorldClient::update(float dt) {
   
   RectI particleRegion;
   if (!m_headless) {
-    m_clientState->setPlayer(m_mainPlayer->entityId());
     m_sky->setAltitude(m_clientState->windowCenter()[1]);
     auto clientWindow = m_clientState->window();
     auto result161 = m_clientConfig.get_int("particleRegionPadding");
@@ -2260,7 +2440,9 @@ std::expected<void, StarException> WorldClient::update(float dt) {
       return std::unexpected(std::move(weather_domain.error()));
     bool const weather_in_domain = weather_domain->get() == m_weather_domain;
     m_parallax_wind_time.update(parallax_epoch, weather_in_domain ? m_weather->wind() : 0.0f);
-    if (!m_mainPlayer->is_dead()) {
+    // Drop requests and item grants are connection-scoped; the server picks
+    // up on behalf of its current main player. Publish a focus change first.
+    if (!m_mainPlayer->is_dead() && !m_main_player_state_pending && !m_draining_item_requests) {
       // Clear m_requestedDrops every so often in case of entity id reuse or
       // desyncs etc
       {
@@ -2298,6 +2480,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
         m_requestedDrops.add(id);
         m_startupHiddenEntities.erase(id);
         m_outgoingPackets.push_back(std::make_shared<RequestDropPacket>(id));
+        ++m_item_request_sequence;
       }
     } else {
       m_requestedDrops.clear();
@@ -2454,6 +2637,8 @@ std::expected<void, StarException> WorldClient::update(float dt) {
     if (!result189)
       return std::unexpected(std::move(result189.error()));
   }
+  if (!m_headless)
+    sync_main_player_id();
   if (!m_entity_message_promises.empty()) {
     auto world = m_entityMap;
     auto drained = m_entity_message_promises.drain([&self = *this](Uuid const& uuid, std::expected<Json, String> reply) {
@@ -2470,10 +2655,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
   if (!result194)
     return std::unexpected(std::move(result194.error()));
   
-  if ((!m_clientState->netCompatibilityRules().is_legacy() && m_currentStep % 3 == 0) || !m_pingTime.has_value()) {
-    m_pingTime = std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() + std::chrono::microseconds(500));
-    m_outgoingPackets.push_back(std::make_shared<PingPacket>(m_pingTime->time_since_epoch().count()));
-  }
+  queue_ping(true);
   
   this->root().logMap().set(Star::format("client_{}_ping",m_subWorldId), m_latency.count());
   
@@ -2678,9 +2860,11 @@ DungeonId WorldClient::dungeonId(Vec2I const& pos) const {
   return m_tileArray->tile(pos).dungeonId;
 }
 
-std::expected<void, StarException> WorldClient::collectLiquid(List<Vec2I> const& tile_positions, LiquidId liquid_id) {
-  if (!inWorld())
-    return {};
+std::expected<bool, StarException> WorldClient::collectLiquid(List<Vec2I> const& tile_positions,
+    LiquidId liquid_id, std::optional<EntityId> collector) {
+  // The protocol sends an anonymous GiveItem result to the connection.
+  if (!inWorld() || m_draining_item_requests || (collector && *collector != m_clientState->playerId()))
+    return false;
 
   auto assets = root().assets();
   if (!assets)
@@ -2730,7 +2914,9 @@ std::expected<void, StarException> WorldClient::collectLiquid(List<Vec2I> const&
   }
 
   m_outgoingPackets.push_back(std::make_shared<CollectLiquidPacket>(tile_positions, liquid_id));
-  return {};
+  if (!m_headless)
+    ++m_item_request_sequence;
+  return true;
 }
 
 std::expected<bool, StarException> WorldClient::waitForLighting(std::optional<std::reference_wrapper<WorldRenderData>> renderData) {
@@ -2791,11 +2977,12 @@ std::expected<void, StarException> WorldClient::queueUpdatePackets(bool sendEnti
     auto result205 = m_clientConfig.get_int("worldClientStateUpdateDelta");
     if (!result205)
       return std::unexpected(std::move(result205.error()));
-    if (m_currentStep % (std::move(*result205)) == 0) {
+    if (m_main_player_state_pending || m_currentStep % *result205 == 0) {
       auto result206 = m_clientState->writeDelta();
       if (!result206)
         return std::unexpected(std::move(result206.error()));
       m_outgoingPackets.push_back(std::make_shared<WorldClientStateUpdatePacket>((std::move(*result206))));
+      m_main_player_state_pending = false;
     }
   }
   
@@ -3360,33 +3547,28 @@ std::expected<void, StarException> WorldClient::initializeWorld(WorldStartPacket
     
     m_inWorld = true;
     if (!m_headless) {
+      if (auto configured = apply_world_tech(*m_mainPlayer); !configured)
+        return configured;
       if (!m_mainPlayer->is_dead()) {
-        auto result273 = m_entityMap->reserve_entity_id();
-        if (!result273)
-          return std::unexpected(std::move(result273.error()));
-        auto result274 = m_mainPlayer->init(*this, (std::move(*result273)), EntityMode::Master);
-        if (!result274)
-          return std::unexpected(std::move(result274.error()));
-        auto result275 = m_entityMap->add_entity(m_mainPlayer);
-        if (!result275) {
-          auto cleared = m_mainPlayer->uninit();
-          if (!cleared)
-            return std::unexpected(result275.error().with_context(Star::format("Error uninitializing rejected entity: {}", cleared.error().what())));
-          return std::unexpected(std::move(result275.error()));
+        if (auto spawned = spawn_player(m_mainPlayer, startPacket.player_start); !spawned)
+          return spawned;
+      } else if (auto moved = m_mainPlayer->move_to(startPacket.player_start); !moved) {
+        return moved;
+      }
+      sync_main_player_id();
+
+      for (auto const& player : m_universe.get().secondary_players()) {
+        if (player->is_perma_dead())
+          continue;
+        if (auto configured = apply_world_tech(*player); !configured)
+          return configured;
+        if (!player->is_dead()) {
+          if (auto spawned = spawn_player(player, startPacket.player_start); !spawned)
+            return spawned;
         }
       }
-      auto result276 = m_mainPlayer->move_to(startPacket.player_start);
-      if (!result276)
-        return std::unexpected(std::move(result276.error()));
-      if (const auto& parameters = m_worldTemplate->worldParameters()) {
-        auto result277 = m_mainPlayer->override_tech(parameters->overrideTech);
-        if (!result277)
-          return std::unexpected(std::move(result277.error()));
-      } else {
-        auto result278 = m_mainPlayer->override_tech({});
-        if (!result278)
-          return std::unexpected(std::move(result278.error()));
-      }
+      if (auto revived = revive_secondary_players(); !revived)
+        return revived;
       
       // Auto reposition the client window on the player when the main player
       // changes position.
@@ -3516,6 +3698,10 @@ std::expected<void, StarException> WorldClient::clearWorld() {
   m_outgoingPackets.clear();
 
   m_pingTime.reset();
+  m_item_request_fence.reset();
+  m_item_request_sequence = m_acknowledged_item_requests = 0;
+  m_draining_item_requests = false;
+  m_pending_tile_edits.clear();
 
   m_entityMap.reset();
   m_worldTemplate.reset();
@@ -3539,8 +3725,13 @@ std::expected<void, StarException> WorldClient::clearWorld() {
     remember(m_weather->clear());
   m_parallax_fade_timer.set_done();
 
-  if (m_clientState)
+  if (m_clientState) {
+    m_clientState->setPlayer(null_entity_id);
+    m_clientState->setClientPresenceEntities({});
     m_clientState->reset();
+  }
+  m_main_player_state_pending = false;
+  m_requestedDrops.clear();
   m_ambient_sounds.cancel_all();
   m_music_track.cancel_all();
   m_music_track.set_volume(1, 0, 0);
@@ -3572,21 +3763,61 @@ std::expected<void, StarException> WorldClient::clearWorld() {
   return {};
 }
 
-std::expected<void, StarException> WorldClient::tryGiveMainPlayerItem(std::shared_ptr<Item> item, bool silent) {
-  {
-    auto result290 = m_mainPlayer->pickup_items(item, silent);
-    if (!result290)
-      return std::unexpected(std::move(result290.error()));
-    if (auto spill = (std::move(*result290))) {
-      auto result291 = ItemDrop::create_randomized_drop(this->root(), spill->descriptor(), m_mainPlayer->position());
-      if (!result291)
-        return std::unexpected(std::move(result291.error()));
-      auto result292 = addEntity((std::move(*result291)), null_entity_id);
-      if (!result292)
-        return std::unexpected(std::move(result292.error()));
-    }
+void WorldClient::queue_ping(bool measure_latency) {
+  bool const legacy = m_clientState->netCompatibilityRules().is_legacy();
+  bool const probe = measure_latency && ((!legacy && m_currentStep % 3 == 0) || !m_pingTime);
+  bool const fence = !m_item_request_fence && m_acknowledged_item_requests != m_item_request_sequence;
+  // Legacy Pong has no token, so never have two legacy pings in flight.
+  if ((!probe && !fence) || (legacy && m_pingTime))
+    return;
+  auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() + std::chrono::microseconds(500));
+  auto token = fence && !legacy ? m_next_item_fence_token-- : now.time_since_epoch().count();
+  if (probe || legacy)
+    m_pingTime = now;
+  if (fence)
+    m_item_request_fence = ItemRequestFence{token, m_item_request_sequence, now, probe || legacy};
+  m_outgoingPackets.push_back(std::make_shared<PingPacket>(token));
+}
+
+void WorldClient::receive_pong(std::int64_t timestamp) {
+  bool const legacy = m_clientState->netCompatibilityRules().is_legacy();
+  auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() + std::chrono::microseconds(500));
+  bool confirmed = false;
+  if (legacy) {
+    if (!m_pingTime || (timestamp != 0 && timestamp != m_pingTime->time_since_epoch().count()))
+      return;
+    m_latency = now - *m_pingTime;
+    m_pingTime.reset();
+    confirmed = m_item_request_fence.has_value();
+  } else if (m_item_request_fence && timestamp == m_item_request_fence->token) {
+    if (m_item_request_fence->latency_probe)
+      m_latency = now - m_item_request_fence->sent_at;
+    confirmed = true;
+  } else if (timestamp > 0) {
+    m_latency = now.time_since_epoch() - std::chrono::milliseconds(timestamp);
   }
-  return {};
+
+  if (confirmed) {
+    // The server enqueues item grants and tile failures before replying to
+    // the following Ping on this same ordered world packet stream.
+    m_acknowledged_item_requests = m_item_request_fence->sequence;
+    m_item_request_fence.reset();
+    Star::erase_if(m_pending_tile_edits, [&](auto const& edit) {
+      return edit.second->sequence <= m_acknowledged_item_requests;
+    });
+  }
+}
+
+std::expected<void, StarException> WorldClient::give_player_item(Player& player, std::shared_ptr<Item> item, bool silent) {
+  auto remainder = player.pickup_items(item, silent);
+  if (!remainder)
+    return std::unexpected(std::move(remainder.error()));
+  if (!*remainder)
+    return {};
+  auto drop = ItemDrop::create_randomized_drop(root(), (*remainder)->descriptor(), player.position());
+  if (!drop)
+    return std::unexpected(std::move(drop.error()));
+  return addEntity(*drop, null_entity_id);
 }
 
 std::expected<void, StarException> WorldClient::notifyEntityCreate(std::shared_ptr<Entity> const& entity) {

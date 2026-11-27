@@ -203,6 +203,14 @@ std::expected<void, StarException> SystemWorldClient::synchronize_map() {
   return m_universe_map->filter_mapped_objects(system, [this](Uuid const& uuid) { return m_objects.contains(uuid); });
 }
 
+std::expected<void, StarException> SystemWorldClient::set_universe_map(std::shared_ptr<PlayerUniverseMap> universe_map) {
+  auto previous = std::exchange(m_universe_map, std::move(universe_map));
+  auto synchronized = synchronize_map();
+  if (!synchronized)
+    m_universe_map = std::move(previous);
+  return synchronized;
+}
+
 List<std::shared_ptr<SystemObject>> SystemWorldClient::objects() const {
   return m_objects.values();
 }

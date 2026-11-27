@@ -86,6 +86,7 @@ import star.root;
 
 export module star.liquid_item;
 import star.liquids_database;
+import star.world_client;
 
 export namespace Star {
 
@@ -250,14 +251,16 @@ std::expected<void, StarException> LiquidItem::fire(FireMode mode, bool shifting
   auto itemWorld = world();
   if (!itemWorld)
     return std::unexpected(std::move(itemWorld.error()));
-  auto failed = itemWorld->get().applyTileModifications(modifications, false);
+  auto clientWorld = as_ref<WorldClient>(itemWorld->get());
+  auto failed = clientWorld ? clientWorld->get().apply_tile_modifications(modifications, false, itemOwner->get().entityId(), *this)
+                            : itemWorld->get().applyTileModifications(modifications, false);
   if (!failed)
     return std::unexpected(std::move(failed.error()));
   if (failed->size() < modifications.size()) {
+    consume(modifications.size() - failed->size());
     auto fired = FireableItem::fire(mode, shifting, edgeTriggered);
     if (!fired)
       return std::unexpected(std::move(fired.error()));
-    consume(modifications.size() - failed->size());
   }
   return {};
 }

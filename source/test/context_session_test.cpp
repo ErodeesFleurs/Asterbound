@@ -15,6 +15,7 @@ import star.map;
 import star.net_compatibility;
 import star.net_packets;
 import star.player;
+import star.player_factory;
 import star.player_storage;
 import star.player_universe_map;
 import star.root;
@@ -160,5 +161,49 @@ const GameTestRegistration sub_world_handles("ContextSession", "NullAndClearEras
   EXPECT_FALSE(context.sub_world(18));
   EXPECT_TRUE(context.sub_worlds().empty());
   EXPECT_TRUE((*thread)->close());
+});
+
+const GameTestRegistration unanimated_character_warp("CharacterSession", "UnanimatedWarpRejectsStaleCharacterRequests", [](GameTest& fixture) {
+  auto universe = TestUniverse::create(fixture.root(), {100, 100});
+  ASSERT_TRUE(universe) << universe.error().what();
+  auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+  auto client = (*universe)->client();
+  auto original = client->mainPlayer();
+  auto until = [&](auto ready) -> std::expected<void, StarException> {
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (!ready()) {
+      if (std::chrono::steady_clock::now() >= deadline)
+        return std::unexpected(StarException("Timed out waiting for the character warp"));
+      if (auto tick = (*universe)->update(); !tick)
+        return tick;
+    }
+    return {};
+  };
+  ASSERT_TRUE(until([&] { return original->inWorld() && !original->is_teleporting(); }));
+  auto uuid = Uuid(fixture.root().random());
+  auto save = original->disk_store().and_then([&](Json const& data) { return data.set("uuid", uuid.hex()); });
+  ASSERT_TRUE(save) << save.error().what();
+  auto factory = fixture.root().player_factory();
+  ASSERT_TRUE(factory) << factory.error().what();
+  auto other = (*factory)->disk_load_player(*save);
+  ASSERT_TRUE(other) << other.error().what();
+  ASSERT_TRUE(client->player_storage()->save_player(**other));
+  auto add = client->request_character(UniverseClient::CharacterOperation::Add, uuid);
+  ASSERT_TRUE(until([&] { return add.finished() == true; }));
+  ASSERT_EQ(add.succeeded(), true);
+
+  auto destination = WorldId(InstanceWorldId("outpost"));
+  ASSERT_TRUE(client->warpPlayer(WarpToWorld(destination), false));
+  auto stale = client->request_character(UniverseClient::CharacterOperation::Control, uuid);
+  ASSERT_TRUE(until([&] { return stale.finished() == true; }));
+  EXPECT_EQ(stale.succeeded(), false);
+  EXPECT_EQ(client->mainPlayer(), original);
+  ASSERT_TRUE(until([&] {
+    return client->player_world() == destination && original->inWorld() && !original->is_teleporting();
+  }));
+  auto retry = client->request_character(UniverseClient::CharacterOperation::Control, uuid);
+  ASSERT_TRUE(until([&] { return retry.finished() == true; }));
+  EXPECT_EQ(retry.succeeded(), true);
+  EXPECT_EQ(client->mainPlayer()->uuid(), uuid);
 });
 }

@@ -490,6 +490,11 @@ void TeamClient::forceUpdate() {
   m_fullStatusRequired = true;
 }
 
+void TeamClient::set_main_player(std::shared_ptr<Player> player) {
+  m_mainPlayer = std::move(player);
+  forceUpdate();
+}
+
 std::expected<void, StarException> TeamClient::invoke_remote(String const& method, Json const& args,
     std::function<std::expected<void, StarException>(Json const&)> responseFunction) {
   auto promise = m_client_context->rpc_interface()->invoke_remote(method, args);

@@ -208,6 +208,7 @@ import star.inspection_tool;
 import star.songbook_lua_bindings;
 import star.scripted_animator_lua_bindings;
 import star.celestial_lua_bindings;
+import star.universe_client_lua_bindings;
 import star.status_controller_lua_bindings;
 import star.dance_database;
 import star.collection_database;
@@ -975,6 +976,13 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
         if (auto result = p.second->add_callbacks("celestial", std::move(celestial_callbacks)); !result)
           return std::unexpected(std::move(result.error()));
       }
+      if (auto client = universe_client(); client && world.isClient()) {
+        auto callbacks = LuaBindings::make_client_character_callbacks(client->get());
+        if (!callbacks)
+          return std::unexpected(std::move(callbacks.error()));
+        if (auto result = p.second->add_callbacks("client", std::move(*callbacks)); !result)
+          return std::unexpected(std::move(result.error()));
+      }
       if (auto result = p.second->init(world); !result)
         return std::unexpected(std::move(result.error()));
     }
@@ -1044,13 +1052,15 @@ std::expected<void, StarException> Player::uninit() {
     remember(m_deployment->uninit());
     for (auto&& p : m_generic_script_contexts) {
       remember(p.second->uninit());
-      for (auto group : std::array<std::string_view, 7>{"animator", "entity", "player", "mcontroller", "status", "songbook", "world"})
+      for (auto group : std::array<std::string_view, 8>{"animator", "entity", "player", "mcontroller", "status", "songbook", "world", "client"})
         remember(p.second->remove_callbacks(group));
       if (m_client)
         remember(p.second->remove_callbacks("celestial"));
     }
   }
   if (auto world = maybeWorld(); world && world->get().isClient()) {
+    if (isMaster())
+      clear_local_controls();
     remember(recover_lua_script_error(m_scripted_animator.uninit()));
     remember(m_scripted_animator.remove_callbacks("animationConfig"));
     remember(m_scripted_animator.remove_callbacks("entity"));
@@ -1550,24 +1560,28 @@ void Player::set_move_vector(Vec2F const& vec) {
   m_move_vector = vec;
 }
 
+static constexpr std::uint8_t move_control_bit(MoveControlType move) {
+  return static_cast<std::uint8_t>(1u << std::to_underlying(move));
+}
+
 void Player::move_left() {
-  m_pending_moves.add(MoveControlType::Left);
+  m_pending_moves |= move_control_bit(MoveControlType::Left);
 }
 
 void Player::move_right() {
-  m_pending_moves.add(MoveControlType::Right);
+  m_pending_moves |= move_control_bit(MoveControlType::Right);
 }
 
 void Player::move_up() {
-  m_pending_moves.add(MoveControlType::Up);
+  m_pending_moves |= move_control_bit(MoveControlType::Up);
 }
 
 void Player::move_down() {
-  m_pending_moves.add(MoveControlType::Down);
+  m_pending_moves |= move_control_bit(MoveControlType::Down);
 }
 
 void Player::jump() {
-  m_pending_moves.add(MoveControlType::Jump);
+  m_pending_moves |= move_control_bit(MoveControlType::Jump);
 }
 
 std::expected<void, StarException> Player::drop_item() {
@@ -1825,6 +1839,11 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
     return std::unexpected(std::move(current_world_result.error()));
   auto& current_world = current_world_result->get();
   m_movement_controller->set_timestep(dt);
+
+  // Player scripts run after movement but before the tool tick. Preserve
+  // current input for tools, and keep newly issued moves for the next tick.
+  for (auto moves = std::exchange(m_pending_moves, 0); moves != 0; moves &= moves - 1)
+    m_tick_moves.add(static_cast<MoveControlType>(std::countr_zero(moves)));
 
   if (isMaster()) {
     // Requests from postUpdate, messages before this tick, or a prior world
@@ -2162,7 +2181,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
 
   m_tools->suppressItems(suppressed_items);
   {
-    auto result = m_tools->tick(dt, m_shifting, m_pending_moves);
+    auto result = m_tools->tick(dt, m_shifting, m_tick_moves);
     // Take ownership before a later equipment refresh can detach either tool.
     if (isMaster()) {
       for (auto const& tool : {m_tools->primaryHandItem(), m_tools->altHandItem()})
@@ -2371,7 +2390,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
     }
   }
 
-  m_pending_moves.clear();
+  m_tick_moves.clear();
 
   if (is_client)
     root().spatialLogger().log_poly("world", m_movement_controller->collision_body(),
@@ -3126,6 +3145,21 @@ void Player::end_trigger() {
   m_use_down = false;
 }
 
+void Player::clear_local_controls() {
+  end_primary_fire();
+  end_alt_fire();
+  end_trigger();
+  m_use_edge_pending = false;
+  m_use_edge_ready = false;
+  m_tech_controller->resetMoves();
+  m_pending_moves = 0;
+  m_tick_moves.clear();
+  m_move_vector = {};
+  m_shifting = false;
+  m_pending_interact_actions.clear();
+  m_pending_warp.reset();
+}
+
 std::expected<float, StarException> Player::tool_radius() const {
   auto radius_result = m_tools->toolRadius();
   if (!radius_result)
@@ -3182,6 +3216,62 @@ std::expected<List<InteractAction>, StarException> Player::pull_interact_actions
     queue.erase(queue.begin() + write, queue.begin() + count);
   }
   return actions;
+}
+
+std::expected<void, StarException> Player::process_secondary_interactions() {
+  if (m_pending_interact_actions.empty())
+    return {};
+  auto actions = pull_interact_actions();
+  if (!actions)
+    return std::unexpected(std::move(actions.error()));
+
+  auto dispatch = [this](InteractAction const& action) -> std::expected<void, StarException> {
+    switch (action.type) {
+      case InteractActionType::None:
+        return {};
+      case InteractActionType::SitDown: {
+        auto index = action.data.to_uint();
+        if (!index)
+          return std::unexpected(std::move(index.error()));
+        auto lounged = lounge(action.entity_id, *index);
+        if (!lounged)
+          return std::unexpected(std::move(lounged.error()));
+        return {};
+      }
+      case InteractActionType::Message: {
+        auto type = action.data.get_string("messageType");
+        if (!type)
+          return std::unexpected(std::move(type.error()));
+        auto arguments = action.data.get_array("messageArgs");
+        if (!arguments)
+          return std::unexpected(std::move(arguments.error()));
+        auto owner = connection_for_entity(action.entity_id);
+        if (!owner)
+          return root().logger().warn("Ignoring interaction message from unowned entity {}", action.entity_id);
+        auto received = receive_message(*owner, *type, *arguments);
+        if (!received)
+          return std::unexpected(std::move(received.error()));
+        return {};
+      }
+      default:
+        return root().logger().warn("Rejecting interaction action {} for secondary player {}: no secondary UI",
+            std::to_underlying(action.type), entityId());
+    }
+  };
+  // The queue has been consumed; a failing action must not drop the rest of
+  // this batch or replay an earlier action that may already have side effects.
+  std::optional<StarException> error;
+  for (auto const& action : *actions) {
+    if (auto result = dispatch(action); !result) {
+      if (error)
+        error = error->with_related(result.error(), "Additional error applying secondary interaction");
+      else
+        error = std::move(result.error());
+    }
+  }
+  if (error)
+    return std::unexpected(std::move(*error));
+  return {};
 }
 
 std::uint64_t Player::currency(String const& currency_type) const {
@@ -3341,7 +3431,7 @@ std::expected<void, StarException> Player::process_controls() {
 
   bool use_move_vector = m_move_vector.x() != 0.0f;
   if (use_move_vector) {
-    for (auto move : m_pending_moves) {
+    for (auto move : m_tick_moves) {
       if (move == MoveControlType::Left || move == MoveControlType::Right) {
         use_move_vector = false;
         break;
@@ -3350,7 +3440,7 @@ std::expected<void, StarException> Player::process_controls() {
   }
 
   if (use_move_vector) {
-    m_pending_moves.insert(m_move_vector.x() < 0.0f ? MoveControlType::Left : MoveControlType::Right);
+    m_tick_moves.insert(m_move_vector.x() < 0.0f ? MoveControlType::Left : MoveControlType::Right);
     m_movement_controller->set_move_speed_multiplier(std::clamp(std::abs(m_move_vector.x()), 0.0f, 1.0f));
   }
   else
@@ -3384,7 +3474,7 @@ std::expected<void, StarException> Player::process_controls() {
     if (!anchor_state)
       return std::unexpected(PlayerException("Player lounge anchor has no anchor state"));
     if (auto loungeable_entity = current_world.get<LoungeableEntity>(anchor_state->entityId)) {
-      for (auto move : m_pending_moves) {
+      for (auto move : m_tick_moves) {
         if (move == MoveControlType::Up)
           {
             if (auto result = loungeable_entity->loungeControl(anchor_state->positionIndex, LoungeControl::Up); !result)
@@ -3437,7 +3527,7 @@ std::expected<void, StarException> Player::process_controls() {
   m_tech_controller->setShouldRun(run);
 
   if (move) {
-    for (auto move : m_pending_moves) {
+    for (auto move : m_tick_moves) {
       switch (move) {
         case MoveControlType::Right:
           m_tech_controller->moveRight();
@@ -3458,7 +3548,7 @@ std::expected<void, StarException> Player::process_controls() {
     }
   }
 
-  if (m_state == State::Lounge && !m_pending_moves.empty() && move)
+  if (m_state == State::Lounge && !m_tick_moves.empty() && move)
     {
       if (auto result = stop_lounging(); !result)
         return std::unexpected(std::move(result.error()));

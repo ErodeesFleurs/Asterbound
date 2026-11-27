@@ -952,17 +952,19 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
         if (!bucket_size)
           return std::unexpected(std::move(bucket_size.error()));
         if (totalLiquid >= *bucket_size) {
-          if (auto clientWorld = as_ref<WorldClient>(worldp)) {
-            auto collected = clientWorld->get().collectLiquid(drainTiles, targetLiquid);
+          auto clientWorld = as_ref<WorldClient>(worldp);
+          if (clientWorld) {
+            auto collected = clientWorld->get().collectLiquid(drainTiles, targetLiquid, ownerp.entityId());
             if (!collected)
               return std::unexpected(std::move(collected.error()));
+            used = *collected;
           }
-          auto sound = (*assets)->json("/items/defaultParameters.config:liquidBlockSound").and_then([](Json const& value) { return value.to_string(); });
-          if (!sound)
-            return std::unexpected(std::move(sound.error()));
-          blockSound = std::move(*sound);
-
-          used = true;
+          if (used) {
+            auto sound = (*assets)->json("/items/defaultParameters.config:liquidBlockSound").and_then([](Json const& value) { return value.to_string(); });
+            if (!sound)
+              return std::unexpected(std::move(sound.error()));
+            blockSound = std::move(*sound);
+          }
         }
       }
     }

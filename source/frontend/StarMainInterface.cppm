@@ -217,27 +217,29 @@ public:
 
   std::shared_ptr<ClientCommandProcessor> commandProcessor() const;
 
-  struct ScriptPaneInfo {
-    std::shared_ptr<ScriptPane> scriptPane;
-    Json config;
-    EntityId sourceEntityId;
-    bool visible;
-    Vec2I position;
-  };
-
-  [[nodiscard]] std::expected<void, StarException> takeScriptPanes(List<ScriptPaneInfo>& out);
-  [[nodiscard]] std::expected<void, StarException> reviveScriptPanes(List<ScriptPaneInfo>& panes);
+  [[nodiscard]] std::expected<void, StarException> prepare_player_reload();
+  [[nodiscard]] std::expected<void, StarException> finish_player_reload(bool reset_interfaces, bool player_replaced);
 private:
-  MainInterface(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, WorldPainter& painter, std::shared_ptr<Cinematic> cinematicOverlay);
-  [[nodiscard]] std::expected<void, StarException> initialize(std::shared_ptr<WorldPainter> painter);
+  MainInterface(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, std::shared_ptr<WorldPainter> painter, std::shared_ptr<Cinematic> cinematicOverlay);
+  [[nodiscard]] std::expected<void, StarException> initialize();
   [[nodiscard]] std::expected<void, StarException> initMainBarPanes();
-  [[nodiscard]] std::expected<void, StarException> initScriptAndHudPanes(std::shared_ptr<WorldPainter> painter);
+  [[nodiscard]] std::expected<void, StarException> bind_player_panes();
   [[nodiscard]] std::expected<void, StarException> initUiController();
   [[nodiscard]] std::expected<void, StarException> synchronizeUiSession();
   [[nodiscard]] std::expected<void, StarException> initCharacterSwap();
   [[nodiscard]] std::expected<void, StarException> initWorldOverlays();
   [[nodiscard]] std::expected<void, StarException> handleInventoryDismissed();
   [[nodiscard]] std::expected<void, StarException> initHttpTrustDialog();
+
+  struct ScriptPaneInfo {
+    std::optional<MainInterfacePanes> registered_id;
+    Json config;
+    EntityId source_entity_id;
+    bool visible;
+    Vec2I position;
+  };
+  [[nodiscard]] std::expected<void, StarException> take_script_panes();
+  [[nodiscard]] std::expected<void, StarException> revive_script_panes();
 
   float interfaceScale() const;
   [[nodiscard]] std::expected<unsigned, StarException> windowHeight() const;
@@ -258,8 +260,7 @@ private:
   RunningState m_state{Running};
 
   std::shared_ptr<UniverseClient> m_client;
-  // ClientApplication retains the painter; the escapable WirePane separately shares it.
-  std::reference_wrapper<WorldPainter> m_worldPainter;
+  std::shared_ptr<WorldPainter> m_worldPainter;
   std::shared_ptr<Cinematic> m_cinematicOverlay;
 
   MainInterfacePaneManager m_paneManager;
@@ -279,6 +280,9 @@ private:
   std::shared_ptr<ScriptPane> m_mmUpgrade;
   std::shared_ptr<ScriptPane> m_collections;
   Map<EntityId, std::shared_ptr<Pane>> m_interactionScriptPanes;
+  List<ScriptPaneInfo> m_reload_script_panes;
+  std::optional<Vec2I> m_reload_inventory_position;
+  bool m_preparing_player_reload = false;
 
   StringMap<std::shared_ptr<CanvasWidget>> m_canvases;
 

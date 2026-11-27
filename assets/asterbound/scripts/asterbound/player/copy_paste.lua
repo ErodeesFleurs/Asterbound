@@ -62,6 +62,7 @@ local function pasteItem()
 end
 
 function module.update()
+  if entity.id() ~= world.mainPlayer() then return end
   if input.bindDown("opensb", "editingCopyItemJson") then
     copyItem()
   end

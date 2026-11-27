@@ -100,6 +100,7 @@ public:
   void moveRight();
   void jump();
   void special(int specialKey);
+  void resetMoves();
 
   void setAimPosition(Vec2F const& aimPosition);
 
@@ -188,7 +189,6 @@ private:
 
   [[nodiscard]] std::expected<void, StarException> initialize_modules();
 
-  void resetMoves();
   [[nodiscard]] std::expected<void, StarException> updateAnimators(float dt);
 
   [[nodiscard]] std::expected<LuaCallbacks, StarException> make_tech_callbacks(TechModule& tech_module);

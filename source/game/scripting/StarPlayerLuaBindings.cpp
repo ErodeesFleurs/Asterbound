@@ -277,6 +277,12 @@ struct LuaConverter<TechLuaList> {
   }
 };
 
+static bool control_name_matches(std::string_view value, std::string_view lower_name) {
+  return std::ranges::equal(value, lower_name, {}, [](char byte) {
+    return byte >= 'A' && byte <= 'Z' ? static_cast<char>(byte + ('a' - 'A')) : byte;
+  });
+}
+
 std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Root& root, Player& player) {
   LuaCallbacks callbacks;
 
@@ -929,6 +935,86 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
 
   if (auto registered = callbacks.register_callback("aimPosition", [&player]() -> std::expected<Vec2F, StarException> {
     return player.aim_position();
+  }); !registered)
+    return std::unexpected(std::move(registered.error()));
+
+  if (auto registered = callbacks.register_callback("controlAimPosition", [&player](Vec2F const& position) {
+    player.aim(position);
+  }); !registered)
+    return std::unexpected(std::move(registered.error()));
+
+  if (auto registered = callbacks.register_callback("controlShifting", [&player](std::optional<bool> shifting) {
+    player.set_shifting(shifting.value_or(false));
+  }); !registered)
+    return std::unexpected(std::move(registered.error()));
+
+  if (auto registered = callbacks.register_callback("controlTrigger", [&player](std::optional<bool> pressed) {
+    if (pressed.value_or(false))
+      player.begin_trigger();
+    else
+      player.end_trigger();
+  }); !registered)
+    return std::unexpected(std::move(registered.error()));
+
+  if (auto registered = callbacks.register_callback("controlFire", [&player](std::optional<String> const& mode) -> std::expected<void, StarException> {
+    if (!mode) {
+      player.end_primary_fire();
+      player.end_alt_fire();
+      return {};
+    }
+    auto name = mode->utf8();
+    if (control_name_matches(name, "primary") || control_name_matches(name, "beginprimary"))
+      player.begin_primary_fire();
+    else if (control_name_matches(name, "endprimary"))
+      player.end_primary_fire();
+    else if (control_name_matches(name, "alt") || control_name_matches(name, "beginalt"))
+      player.begin_alt_fire();
+    else if (control_name_matches(name, "endalt"))
+      player.end_alt_fire();
+    else
+      return std::unexpected(LuaException::format("Unknown player fire control '{}'", *mode));
+    return {};
+  }); !registered)
+    return std::unexpected(std::move(registered.error()));
+
+  if (auto registered = callbacks.register_callback("controlAction", [&player](std::optional<String> const& action) -> std::expected<void, StarException> {
+    if (!action)
+      return {};
+    constexpr std::pair<std::string_view, void (Player::*)()> actions[] = {
+      {"left", &Player::move_left},
+      {"right", &Player::move_right},
+      {"up", &Player::move_up},
+      {"down", &Player::move_down},
+      {"jump", &Player::jump},
+      {"begintrigger", &Player::begin_trigger},
+      {"endtrigger", &Player::end_trigger},
+      {"beginprimaryfire", &Player::begin_primary_fire},
+      {"endprimaryfire", &Player::end_primary_fire},
+      {"beginaltfire", &Player::begin_alt_fire},
+      {"endaltfire", &Player::end_alt_fire},
+    };
+    auto name = action->utf8();
+    for (auto const& [key, invoke] : actions) {
+      if (control_name_matches(name, key)) {
+        (player.*invoke)();
+        return {};
+      }
+    }
+    if (control_name_matches(name, "shift"))
+      player.set_shifting(true);
+    else if (control_name_matches(name, "unshift"))
+      player.set_shifting(false);
+    else if (control_name_matches(name, "special1"))
+      return player.special(1);
+    else if (control_name_matches(name, "special2"))
+      return player.special(2);
+    else if (control_name_matches(name, "special3"))
+      return player.special(3);
+    else if (control_name_matches(name, "dropitem"))
+      return player.drop_item();
+    else
+      return std::unexpected(LuaException::format("Unknown player control action '{}'", *action));
+    return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 

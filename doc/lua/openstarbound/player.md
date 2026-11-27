@@ -48,6 +48,61 @@ Returns the player's description.
 
 Sets the player's description. The new description will not be networked until the player warps or respawns.
 
+## Scripted input
+
+These functions issue ordinary gameplay controls to the player bound to this
+script, not necessarily the one receiving keyboard and mouse input. A generic
+player script can compare `player.id()` with the controlled `entityId` from
+[`client.characters()`](client.md#clientcharacters). To control another local
+character, send an entity message to its own script and handle it there.
+Physical input still goes to the controlled character and can overwrite
+scripted input on that character.
+
+#### `void` player.controlAimPosition(`Vec2F` position)
+
+Sets the aim point in world coordinates, including the aim used by held tools
+and tech. It does not move the mouse cursor.
+
+#### `void` player.controlShifting([`Bool` shifting])
+
+Sets the held walk/shift input. Pass `false` or omit the argument to release it.
+
+#### `void` player.controlTrigger([`Bool` pressed])
+
+Presses the ordinary use/interact input when `true`; `false` or an omitted
+argument releases it. Holding `true` across updates does not repeat the press:
+release it before requesting another interaction.
+
+For a secondary character, completed seating and interaction-message actions
+apply to that character; an action that would open a UI is rejected and logged,
+not forwarded to the controlled character or saved for a later handoff.
+
+#### `void` player.controlFire([`String` mode])
+
+`"primary"` or `"beginPrimary"` presses primary fire; `"endPrimary"` releases
+it. `"alt"` or `"beginAlt"` presses alternate fire; `"endAlt"` releases it.
+Omitting the argument releases both. Names are case-insensitive; unknown names
+raise an error. A press remains held until released or reset by the host.
+Items and tech keep their ordinary firing, release, and tool-suppression rules.
+
+#### `void` player.controlAction([`String` action])
+
+| Action | Effect |
+| --- | --- |
+| `"left"`, `"right"`, `"up"`, `"down"`, `"jump"` | Queue one ordinary movement input. Renew it for each simulation tick that should receive it. |
+| `"beginTrigger"`, `"endTrigger"` | Press or release interact. |
+| `"beginPrimaryFire"`, `"endPrimaryFire"`, `"beginAltFire"`, `"endAltFire"` | Press or release the specified fire input. |
+| `"shift"`, `"unshift"` | Hold or release walk/shift. |
+| `"special1"`, `"special2"`, `"special3"` | Issue the corresponding tech or mounted special action. |
+| `"dropItem"` | Use the ordinary held-item drop action. |
+
+Names are case-insensitive; unknown names raise an error. Omitting the action
+does nothing. Movement requested in a generic script's `update` runs at the
+next movement update. For continuous movement from that hook, call
+`script.setUpdateDelta(1)` and reissue the action. These are transient controls,
+not saved properties. Switching the controlled character clears held and queued
+input for the outgoing and incoming characters.
+
 ---
 
 #### `void` player.controlMovementState(`Maybe<String>` state)

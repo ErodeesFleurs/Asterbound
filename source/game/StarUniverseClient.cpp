@@ -223,6 +223,24 @@ Root& UniverseClient::root() const {
 std::expected<void, StarException> UniverseClient::setMainPlayer(std::shared_ptr<Player> player) {
   if (isConnected())
     return std::unexpected(StarException("Cannot call UniverseClient::setMainPlayer while connected"));
+  if (!m_unsaved_characters.empty()) {
+    if (player) {
+      auto selected_id = player->uuid();
+      if (!selected_id)
+        return std::unexpected(std::move(selected_id.error()));
+      for (auto const& retained : m_unsaved_characters) {
+        auto retained_id = retained->uuid();
+        if (!retained_id)
+          return std::unexpected(std::move(retained_id.error()));
+        if (*retained_id == *selected_id) {
+          player = retained;
+          break;
+        }
+      }
+    }
+    if (auto saved = save_characters(); !saved)
+      return std::unexpected(std::move(saved.error()));
+  }
   if (m_mainPlayer) {
     auto saved = m_player_storage->save_player(*m_mainPlayer);
     if (!saved)
@@ -261,12 +279,14 @@ std::expected<std::optional<String>, StarException> UniverseClient::connect(Univ
     if (!assetsResult)
       return std::unexpected(std::move(assetsResult.error()));
     auto assets = std::move(*assetsResult);
+    auto initial_input = m_mainPlayer ? m_mainPlayer->input() : std::nullopt;
     auto operation1 = reset();
     if (!operation1)
       return std::unexpected(std::move(operation1.error()));
     m_disconnectReason.reset();
     if (!m_mainPlayer)
       return std::unexpected(StarException("Cannot call UniverseClient::connect with no main player"));
+    m_mainPlayer->set_input(initial_input);
     auto timeoutJsonResult = assets->json("/client.config:serverConnectTimeout");
     if (!timeoutJsonResult)
       return std::unexpected(std::move(timeoutJsonResult.error()));
@@ -410,6 +430,7 @@ std::expected<std::optional<String>, StarException> UniverseClient::connect(Univ
       m_teamClient = std::make_shared<TeamClient>(m_root, m_mainPlayer, m_client_context);
       m_mainPlayer->set_client_context(m_client_context);
       m_mainPlayer->set_statistics(m_statistics);
+      m_mainPlayer->set_universe_client(std::ref(*this));
       auto worldResult = WorldClient::create(m_root, m_mainPlayer, m_luaRoot, *this);
       if (!worldResult)
         return std::unexpected(std::move(worldResult.error()));
@@ -580,6 +601,9 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
     if (!operation44)
       return std::unexpected(std::move(operation44.error()));
     m_warp_delay.reset();
+    m_warp_request_pending = true;
+    m_warp_result_received = false;
+    m_warp_request_world_generation = m_character_world_generation;
     if (m_warping) {
       auto minimumJsonResult = assets->json("/client.config:playerWarpCinemaMinimumTime");
       if (!minimumJsonResult)
@@ -801,10 +825,9 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
   if (!operation64)
     return std::unexpected(std::move(operation64.error()));
   if (std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() + std::chrono::microseconds(500)) >= m_storageTriggerDeadline) {
+    if (auto saved = save_characters(); !saved)
+      return std::unexpected(std::move(saved.error()));
     if (m_mainPlayer) {
-      auto operation65 = m_player_storage->save_player(*m_mainPlayer);
-      if (!operation65)
-        return std::unexpected(std::move(operation65.error()));
       auto originalResult = playerIsOriginal();
       if (!originalResult)
         return std::unexpected(std::move(originalResult.error()));
@@ -912,7 +935,7 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
       return std::unexpected(std::move(type_name.error()));
     m_root.logMap().set("net_worst_outgoing", Star::format("^cyan;{}^reset; ({:4.3f} kB/s)", *type_name, float(stats->worst_packet_size) / 1000.f));
   }
-  return {};
+  return process_character_requests();
 }
 
 std::optional<BeamUpRule> UniverseClient::beamUpRule() const {
@@ -987,7 +1010,7 @@ std::expected<bool, StarException> UniverseClient::canTeleport() const {
 }
 
 std::expected<void, StarException> UniverseClient::warpPlayer(WarpAction const& warpAction, bool animate, String const& animationType, bool deploy) {
-  if (m_warping || m_respawning)
+  if (m_warping || m_warp_request_pending || m_respawning || m_changing_character)
     return {};
   auto operation21 = m_mainPlayer->stop_lounging();
   if (!operation21)
@@ -1181,6 +1204,11 @@ std::expected<void, StarException> UniverseClient::startLuaScripts() {
       auto operation27 = script->add_thread_callbacks("universe", std::move(callbacks));
       if (!operation27)
         return std::unexpected(std::move(operation27.error()));
+      auto character_callbacks = LuaBindings::make_client_character_callbacks(*this);
+      if (!character_callbacks)
+        return std::unexpected(std::move(character_callbacks.error()));
+      if (auto added = script->add_callbacks("client", std::move(*character_callbacks)); !added)
+        return std::unexpected(std::move(added.error()));
       m_scriptContexts.set(p.first, script);
       auto operation28 = recover_lua_script_error(script->init());
       if (!operation28)
@@ -1218,8 +1246,356 @@ std::shared_ptr<LuaRoot> UniverseClient::luaRoot() {
   return m_luaRoot;
 }
 
-std::expected<bool, StarException> UniverseClient::reloadPlayer(Json const& data, Uuid const&, bool resetInterfaces, bool showIndicator) {
+std::span<std::shared_ptr<Player> const> UniverseClient::secondary_players() const noexcept {
+  return m_secondary_players;
+}
+
+std::expected<std::shared_ptr<Player>, StarException> UniverseClient::active_character(Uuid const& uuid) const {
+  if (m_mainPlayer) {
+    auto id = m_mainPlayer->uuid();
+    if (!id)
+      return std::unexpected(std::move(id.error()));
+    if (*id == uuid)
+      return m_mainPlayer;
+  }
+  for (auto const& player : m_secondary_players) {
+    auto id = player->uuid();
+    if (!id)
+      return std::unexpected(std::move(id.error()));
+    if (*id == uuid)
+      return player;
+  }
+  return std::shared_ptr<Player>{};
+}
+
+std::expected<Json, StarException> UniverseClient::character_state(std::shared_ptr<Player> const& player, bool loaded) const {
+  auto id = player->uuid();
+  if (!id)
+    return std::unexpected(std::move(id.error()));
+  JsonObject state{{"uuid", id->hex()}, {"loaded", loaded}, {"inWorld", loaded && player->inWorld()},
+      {"controlled", loaded && player == m_mainPlayer}, {"dead", player->is_dead()}};
+  if (loaded && player->inWorld())
+    state["entityId"] = player->entityId();
+  return state;
+}
+
+std::expected<JsonArray, StarException> UniverseClient::characters() const {
+  JsonArray result;
+  auto const count = m_player_storage->player_count();
+  result.reserve(count);
+  for (std::size_t i = 0; i != count; ++i) {
+    auto id = m_player_storage->player_uuid_at(i);
+    if (!id)
+      continue;
+    auto saved = m_player_storage->get_player_data(*id);
+    if (!saved)
+      return std::unexpected(std::move(saved.error()));
+    auto identity = saved->get("identity");
+    if (!identity)
+      return std::unexpected(std::move(identity.error()));
+    auto name = identity->get_string("name", "Humanoid");
+    if (!name)
+      return std::unexpected(std::move(name.error()));
+    auto species = identity->get_string("species", "human");
+    if (!species)
+      return std::unexpected(std::move(species.error()));
+    JsonObject entry{{"uuid", id->hex()}, {"name", std::move(*name)}, {"species", std::move(*species)},
+        {"loaded", false}, {"inWorld", false}, {"controlled", false}};
+    if (isConnected()) {
+      auto active = active_character(*id);
+      if (!active)
+        return std::unexpected(std::move(active.error()));
+      if (*active) {
+        auto state = character_state(*active, true);
+        if (!state)
+          return std::unexpected(std::move(state.error()));
+        auto object = state->to_object();
+        if (!object)
+          return std::unexpected(std::move(object.error()));
+        for (auto&& [key, value] : *object)
+          entry[key] = std::move(value);
+        auto active_name = (*active)->name();
+        if (!active_name)
+          return std::unexpected(std::move(active_name.error()));
+        entry["name"] = std::move(*active_name);
+        entry["species"] = (*active)->species();
+      }
+    }
+    result.emplace_back(std::move(entry));
+  }
+  return result;
+}
+
+RpcPromise<Json> UniverseClient::request_character(CharacterOperation operation, Uuid uuid, std::stop_token lifetime) {
+  if (m_retiring_session || !isConnected() || !m_worldClient || !m_worldClient->inWorld())
+    return RpcPromise<Json>::make_failed("Character operations require an active client world");
+  if (lifetime.stop_requested())
+    return RpcPromise<Json>::make_failed("Character request scope has ended");
+  auto [promise, keeper] = RpcPromise<Json>::make_pair();
+  m_character_requests.push_back({operation, std::move(uuid), lifetime, m_character_world_generation, std::move(keeper)});
+  return promise;
+}
+
+std::expected<std::shared_ptr<Player>, StarException> UniverseClient::add_character(Uuid const& uuid) {
+  auto active = active_character(uuid);
+  if (!active)
+    return std::unexpected(std::move(active.error()));
+  if (*active)
+    return std::unexpected(StarException("Character is already loaded"));
+  auto loaded = m_player_storage->load_player(uuid);
+  if (!loaded)
+    return std::unexpected(std::move(loaded.error()));
+  auto player = std::move(*loaded);
+  if (!player)
+    return std::unexpected(StarException("Character save is unavailable"));
+  if (player->is_perma_dead())
+    return std::unexpected(StarException("Cannot load a permanently dead character"));
+  if (auto backed_up = m_player_storage->backup_cycle(uuid); !backed_up)
+    return std::unexpected(std::move(backed_up.error()));
+  player->set_client_context(m_client_context);
+  player->set_statistics(m_statistics);
+  player->set_universe_client(std::ref(*this));
+  player->set_admin(m_client_context->is_admin());
+  player->setTeam(m_client_context->team());
+  player->set_input(std::nullopt);
+  if (auto added = m_worldClient->add_secondary_player(player); !added) {
+    player->set_client_context({});
+    player->set_statistics({});
+    player->set_universe_client(std::nullopt);
+    return std::unexpected(std::move(added.error()));
+  }
+  m_secondary_players.push_back(player);
+  return player;
+}
+
+std::expected<void, StarException> UniverseClient::remove_character(std::shared_ptr<Player> const& player, bool replacing) {
+  if (player == m_mainPlayer && !replacing)
+    return std::unexpected(StarException("Cannot remove the controlled character"));
+  if (auto saved = m_player_storage->save_player(*player); !saved)
+    return std::unexpected(std::move(saved.error()));
+  player->clear_local_controls();
+  if (player->inWorld()) {
+    if (auto removed = m_worldClient->removeEntity(player->entityId(), false); !removed)
+      return std::unexpected(std::move(removed.error()));
+  }
+  // Teardown scripts may change storage. Keep ownership until that final state is durable.
+  if (auto saved = m_player_storage->save_player(*player); !saved)
+    return std::unexpected(std::move(saved.error()));
+  player->set_input(std::nullopt);
+  player->set_client_context({});
+  player->set_statistics({});
+  player->set_universe_client(std::nullopt);
+  if (auto entry = std::ranges::find(m_secondary_players, player); entry != m_secondary_players.end())
+    m_secondary_players.erase(entry);
+  return {};
+}
+
+std::expected<void, StarException> UniverseClient::control_character(std::shared_ptr<Player> const& player, bool replace) {
+  if (player == m_mainPlayer)
+    return {};
+  if (player->is_dead() || !player->inWorld())
+    return std::unexpected(StarException("Character must be alive and in the current world to take control"));
+  auto previous = m_mainPlayer;
+  auto const previous_entity = previous->entityId();
+  if (std::ranges::find(m_secondary_players, player) == m_secondary_players.end())
+    return std::unexpected(StarException("Character is not loaded"));
+  if (auto saved = m_player_storage->save_player(*previous); !saved)
+    return std::unexpected(std::move(saved.error()));
+  if (auto saved = m_player_storage->save_player(*player); !saved)
+    return std::unexpected(std::move(saved.error()));
+  if (m_playerReloadPreCallback) {
+    if (auto prepared = m_playerReloadPreCallback(true); !prepared)
+      return std::unexpected(std::move(prepared.error()));
+  }
+  auto restore_previous = [&](StarException error) -> std::expected<void, StarException> {
+    // Recovery cannot depend on the storage write which may just have failed.
+    previous->set_client_context(m_client_context);
+    previous->set_statistics(m_statistics);
+    previous->set_universe_client(std::ref(*this));
+    if (auto slot = std::ranges::find(m_secondary_players, previous); slot != m_secondary_players.end())
+      *slot = player;
+    else if (std::ranges::find(m_secondary_players, player) == m_secondary_players.end())
+      m_secondary_players.push_back(player);
+    m_mainPlayer = previous;
+    m_worldClient->set_main_player(previous);
+    m_teamClient->set_main_player(previous);
+    if (replace && !previous->inWorld()) {
+      if (auto restored = m_worldClient->addEntity(previous, previous_entity); !restored)
+        error = error.with_context(Star::format("Error restoring replaced character: {}", restored.error().what()));
+      m_worldClient->set_main_player(previous);
+    }
+    if (auto mapped = m_systemWorldClient->set_universe_map(previous->universe_map()); !mapped)
+      error = error.with_context(Star::format("Error restoring character map: {}", mapped.error().what()));
+    if (m_playerReloadCallback) {
+      if (auto restored = m_playerReloadCallback(true); !restored)
+        error = error.with_context(Star::format("Error restoring character interface: {}", restored.error().what()));
+    }
+    return std::unexpected(std::move(error));
+  };
+  // The UI settles cursor/sell items before either inventory can change owners.
+  if (auto saved = m_player_storage->save_player(*previous); !saved)
+    return restore_previous(std::move(saved.error()));
+  if (auto mapped = m_systemWorldClient->set_universe_map(player->universe_map()); !mapped)
+    return restore_previous(std::move(mapped.error()));
+  if (replace) {
+    // Persist teardown changes before publishing a different controlled player.
+    if (auto removed = remove_character(previous, true); !removed)
+      return restore_previous(std::move(removed.error()));
+    m_secondary_players.erase(std::ranges::find(m_secondary_players, player));
+  } else {
+    *std::ranges::find(m_secondary_players, player) = previous;
+  }
+  previous->clear_local_controls();
+  previous->set_input(std::nullopt);
+  player->clear_local_controls();
+  m_mainPlayer = player;
+  m_worldClient->set_main_player(player);
+  m_teamClient->set_main_player(player);
+  if (m_playerReloadCallback) {
+    if (auto rebound = m_playerReloadCallback(true); !rebound)
+      return restore_previous(std::move(rebound.error()));
+  }
+  return {};
+}
+
+std::expected<Json, StarException> UniverseClient::execute_character_request(CharacterOperation operation, Uuid const& uuid) {
+  if (!isConnected() || !m_worldClient || !m_worldClient->inWorld() || !m_mainPlayer)
+    return std::unexpected(StarException("Client world is unavailable"));
+  if (m_changing_character || m_respawning || m_respawnWarped || m_warping || m_warp_request_pending
+      || !std::holds_alternative<std::monostate>(m_pendingWarp) || m_mainPlayer->is_dead() || m_mainPlayer->is_teleporting())
+    return std::unexpected(StarException("Cannot change characters during respawn, teleport or another character change"));
+  m_changing_character = true;
+  auto completed = make_scope_exit([&] { m_changing_character = false; });
+  auto active = active_character(uuid);
+  if (!active)
+    return std::unexpected(std::move(active.error()));
+  auto player = std::move(*active);
+  switch (operation) {
+    case CharacterOperation::Add: {
+      auto added = add_character(uuid);
+      if (!added)
+        return std::unexpected(std::move(added.error()));
+      return character_state(*added, true);
+    }
+    case CharacterOperation::Control:
+      if (!player)
+        return std::unexpected(StarException("Character is not loaded"));
+      if (auto controlled = control_character(player, false); !controlled)
+        return std::unexpected(std::move(controlled.error()));
+      return character_state(player, true);
+    case CharacterOperation::Remove:
+      if (!player)
+        return std::unexpected(StarException("Character is not loaded"));
+      if (auto removed = remove_character(player, false); !removed)
+        return std::unexpected(std::move(removed.error()));
+      return character_state(player, false);
+    case CharacterOperation::Replace: {
+      if (player == m_mainPlayer)
+        return character_state(player, true);
+      if (player)
+        return std::unexpected(StarException("Character is already loaded; use controlCharacter"));
+      auto added = add_character(uuid);
+      if (!added)
+        return std::unexpected(std::move(added.error()));
+      player = std::move(*added);
+      if (auto controlled = control_character(player, true); !controlled) {
+        auto error = std::move(controlled.error());
+        if (player != m_mainPlayer) {
+          if (auto removed = remove_character(player, false); !removed)
+            error = error.with_context(Star::format("Error removing replacement character: {}", removed.error().what()));
+        }
+        return std::unexpected(std::move(error));
+      }
+      return character_state(player, true);
+    }
+  }
+  return std::unexpected(StarException("Unknown character operation"));
+}
+
+std::expected<void, StarException> UniverseClient::process_character_requests() {
+  for (auto const& player : m_secondary_players) {
+    if (player->inWorld()) {
+      if (auto processed = player->process_secondary_interactions(); !processed)
+        return std::unexpected(std::move(processed.error()));
+    }
+  }
+  // Requests queued by init/uninit hooks belong to the next safe boundary.
+  auto requests = std::exchange(m_character_requests, {});
+  for (std::size_t i = 0; i != requests.size(); ++i) {
+    auto& request = requests[i];
+    bool const handoff = request.operation != CharacterOperation::Add;
+    if (request.lifetime.stop_requested()) {
+      if (handoff && m_worldClient)
+        m_worldClient->cancel_main_player_handoff();
+      auto cancelled = request.keeper.cancel("Character request scope has ended");
+      if (!cancelled)
+        return std::unexpected(std::move(cancelled.error()));
+      continue;
+    }
+    if (request.world_generation != m_character_world_generation) {
+      if (handoff && m_worldClient)
+        m_worldClient->cancel_main_player_handoff();
+      if (auto failed = request.keeper.fail("Character request belongs to a retired world"); !failed)
+        return std::unexpected(std::move(failed.error()));
+      continue;
+    }
+    if (handoff && m_worldClient && m_worldClient->inWorld() && !m_warp_request_pending
+        && !m_warping && std::holds_alternative<std::monostate>(m_pendingWarp)
+        && !m_worldClient->prepare_main_player_handoff()) {
+      // Anonymous legacy replies must finish under their original recipient.
+      requests.erase(requests.begin(), requests.begin() + i);
+      requests.append_range(std::move(m_character_requests));
+      m_character_requests = std::move(requests);
+      return {};
+    }
+    auto result = execute_character_request(request.operation, request.uuid);
+    if (handoff && m_worldClient)
+      m_worldClient->cancel_main_player_handoff();
+    auto replied = result ? request.keeper.fulfill(std::move(*result))
+                          : request.keeper.fail(String(std::string_view(result.error().what())));
+    if (!replied)
+      return std::unexpected(std::move(replied.error()));
+  }
+  return {};
+}
+
+std::expected<void, StarException> UniverseClient::save_characters() {
+  if (m_mainPlayer) {
+    if (auto saved = m_player_storage->save_player(*m_mainPlayer); !saved)
+      return std::unexpected(std::move(saved.error()));
+  }
+  for (auto const& player : m_secondary_players) {
+    if (auto saved = m_player_storage->save_player(*player); !saved)
+      return std::unexpected(std::move(saved.error()));
+  }
+  while (!m_unsaved_characters.empty()) {
+    if (auto saved = m_player_storage->save_player(*m_unsaved_characters.back()); !saved)
+      return std::unexpected(std::move(saved.error()));
+    m_unsaved_characters.pop_back();
+  }
+  return {};
+}
+
+std::expected<bool, StarException> UniverseClient::reloadPlayer(Json const& data, Uuid const& uuid, bool resetInterfaces, bool showIndicator) {
+  if (m_changing_character)
+    return std::unexpected(StarException("Another character change is in progress"));
+  if (m_warp_request_pending || m_warping || !std::holds_alternative<std::monostate>(m_pendingWarp))
+    return std::unexpected(StarException("Cannot reload a character during teleport"));
   auto player = mainPlayer();
+  if (!player)
+    return std::unexpected(StarException("No controlled character"));
+  auto active = active_character(uuid);
+  if (!active)
+    return std::unexpected(std::move(active.error()));
+  if (*active && *active != player)
+    return std::unexpected(StarException("Cannot replace the controlled character with a loaded secondary"));
+  auto saved_uuid = data.get_string("uuid").and_then([](String const& value) { return Uuid::from_hex(value.utf8()); });
+  if (!saved_uuid)
+    return std::unexpected(std::move(saved_uuid.error()));
+  if (*saved_uuid != uuid)
+    return std::unexpected(StarException("Character data does not match the requested UUID"));
+  m_changing_character = true;
+  auto changing = make_scope_exit([&] { m_changing_character = false; });
   bool playerInWorld = player->inWorld();
   auto world = optional_ref(m_worldClient);
   if (playerInWorld) {
@@ -1231,19 +1607,9 @@ std::expected<bool, StarException> UniverseClient::reloadPlayer(Json const& data
   }
   if (!world)
     return std::unexpected(StarException("Cannot reload player without a client world"));
-  EntityId entityId = player->entityId();
-  if (!playerInWorld && world->get().inWorld()) {
-    auto spaceResult = connection_entity_space(world->get().connection());
-    if (!spaceResult)
-      return std::unexpected(std::move(spaceResult.error()));
-    auto space = std::move(*spaceResult);
-    entityId = space.first;
-  }
-  if (m_playerReloadPreCallback) {
-    auto operation39 = m_playerReloadPreCallback(resetInterfaces);
-    if (!operation39)
-      return std::unexpected(std::move(operation39.error()));
-  }
+  if (world->get().inWorld() && world->get().main_player_handoff_pending())
+    return std::unexpected(StarException("World item transactions are pending; retry the character change after they finish"));
+  EntityId const entityId = playerInWorld ? player->entityId() : null_entity_id;
   std::shared_ptr<Projectile> indicator;
   if (playerInWorld && showIndicator) {
     auto databaseResult = m_root.projectileDatabase();
@@ -1274,19 +1640,28 @@ std::expected<bool, StarException> UniverseClient::reloadPlayer(Json const& data
         error.emplace(std::move(result.error()));
     }
   };
+  bool reload_started = false;
   auto loaded = [&]() -> std::expected<void, StarException> {
-    if (playerInWorld) {
-      auto operation41 = world->get().removeEntity(player->entityId(), false);
-      if (!operation41)
-        return std::unexpected(std::move(operation41.error()));
-    } else {
-      m_respawning = false;
-      m_respawn_timer.reset();
+    if (m_playerReloadPreCallback) {
+      if (auto prepared = m_playerReloadPreCallback(resetInterfaces); !prepared)
+        return std::unexpected(std::move(prepared.error()));
     }
+    reload_started = true;
     auto original_data_result = m_player_storage->save_player(*player);
     if (!original_data_result)
       return std::unexpected(std::move(original_data_result.error()));
     auto original_data = std::move(*original_data_result);
+    if (playerInWorld) {
+      if (auto removed = world->get().removeEntity(player->entityId(), false); !removed)
+        return std::unexpected(std::move(removed.error()));
+      auto teardown_data = m_player_storage->save_player(*player);
+      if (!teardown_data)
+        return std::unexpected(std::move(teardown_data.error()));
+      original_data = std::move(*teardown_data);
+    } else {
+      m_respawning = false;
+      m_respawn_timer.reset();
+    }
     auto changed = [&]() -> std::expected<void, StarException> {
       auto movement_result = original_data.get("movementController");
       if (!movement_result)
@@ -1306,12 +1681,12 @@ std::expected<bool, StarException> UniverseClient::reloadPlayer(Json const& data
     return changed;
   }();
   remember(std::move(loaded));
-  if (world->get().inWorld() && !world->get().entity(entityId))
+  if (world->get().inWorld() && !player->inWorld())
     remember(world->get().addEntity(player, entityId));
   if (indicator && indicator->inWorld())
     remember(world->get().removeEntity(indicator->entityId(), false));
   remember(m_systemWorldClient->synchronize_map());
-  if (m_playerReloadCallback)
+  if (reload_started && m_playerReloadCallback)
     remember(m_playerReloadCallback(resetInterfaces));
   if (error)
     return std::unexpected(std::move(*error));
@@ -1635,6 +2010,15 @@ std::expected<void, StarException> UniverseClient::handlePackets(List<std::share
           return std::unexpected(std::move(decoded.error()));
         if (auto saved = persist_context_updates(*m_client_context); !saved)
           return std::unexpected(std::move(saved.error()));
+        for (auto const& player : m_secondary_players) {
+          player->set_admin(m_client_context->is_admin());
+          player->setTeam(m_client_context->team());
+          auto id = player->uuid();
+          if (!id)
+            return std::unexpected(std::move(id.error()));
+          if (*id == m_client_context->player_uuid())
+            player->set_ship_upgrades(m_client_context->ship_upgrades());
+        }
         auto originalResult = playerIsOriginal();
         if (!originalResult)
           return std::unexpected(std::move(originalResult.error()));
@@ -1687,6 +2071,9 @@ std::expected<void, StarException> UniverseClient::handlePackets(List<std::share
           }
         }
         m_warping.reset();
+        m_warp_result_received = warp->success;
+        m_warp_request_pending = warp->success && (!m_worldClient->inWorld()
+            || m_character_world_generation == m_warp_request_world_generation);
         if (!warp->success) {
           auto operation78 = m_mainPlayer->teleport_abort();
           if (!operation78)
@@ -1859,9 +2246,13 @@ std::expected<void, StarException> UniverseClient::handlePackets(List<std::share
           return std::unexpected(std::move(systemHandledResult.error()));
         auto systemHandled = std::move(*systemHandledResult);
         if (!systemHandled) {
+          if (packet->type() == PacketType::WorldStart || packet->type() == PacketType::WorldStop)
+            ++m_character_world_generation;
           auto operation100 = m_worldClient->handleIncomingPackets({packet});
           if (!operation100)
             return std::unexpected(std::move(operation100.error()));
+          if (packet->type() == PacketType::WorldStart && m_warp_result_received)
+            m_warp_request_pending = false;
         }
       }
       return false;
@@ -1906,6 +2297,8 @@ std::expected<void, StarException> UniverseClient::persist_context_updates(Clien
 }
 
 std::expected<void, StarException> UniverseClient::reset() {
+  m_retiring_session = true;
+  auto retired = make_scope_exit([&] { m_retiring_session = false; });
   std::optional<StarException> error;
   auto remember = [&](auto result) {
     if (!result) {
@@ -1915,6 +2308,10 @@ std::expected<void, StarException> UniverseClient::reset() {
         error.emplace(std::move(result.error()));
     }
   };
+  ++m_character_world_generation;
+  auto pending_characters = std::exchange(m_character_requests, {});
+  for (auto& request : pending_characters)
+    remember(request.keeper.cancel("Client disconnected"));
   remember(stopLua());
   for (auto const& p : m_subWorldThreads) {
     remember(p.second->stop());
@@ -1929,8 +2326,23 @@ std::expected<void, StarException> UniverseClient::reset() {
   m_systemWorldClient.reset();
   m_universeClock.reset();
   m_celestial_database.reset();
+  auto retire_character = [&](std::shared_ptr<Player> const& player) {
+    player->set_input(std::nullopt);
+    player->clear_local_controls();
+    player->set_client_context({});
+    player->set_statistics({});
+    player->set_universe_client(std::nullopt);
+    if (auto saved = m_player_storage->save_player(*player); !saved) {
+      if (std::ranges::find(m_unsaved_characters, player) == m_unsaved_characters.end())
+        m_unsaved_characters.push_back(player);
+      remember(std::move(saved));
+    }
+  };
   if (m_mainPlayer)
-    m_mainPlayer->set_client_context({});
+    retire_character(m_mainPlayer);
+  for (auto const& player : m_secondary_players)
+    retire_character(player);
+  m_secondary_players.clear();
   // A failed save must not expose the retired session as the active player context.
   if (m_client_context)
     m_unsaved_context = std::move(m_client_context);
@@ -1942,6 +2354,8 @@ std::expected<void, StarException> UniverseClient::reset() {
   }
   m_teamClient.reset();
   m_warping.reset();
+  m_warp_request_pending = false;
+  m_warp_result_received = false;
   m_respawning = m_respawnWarped = false;
   auto timers = [&]() -> std::expected<void, StarException> {
     auto assetsResult = m_root.assets();
@@ -1969,8 +2383,14 @@ std::expected<void, StarException> UniverseClient::reset() {
     return {};
   }();
   remember(std::move(timers));
-  if (m_mainPlayer)
-    remember(m_player_storage->save_player(*m_mainPlayer));
+  while (!m_unsaved_characters.empty()) {
+    auto saved = m_player_storage->save_player(*m_unsaved_characters.back());
+    if (!saved) {
+      remember(std::move(saved));
+      break;
+    }
+    m_unsaved_characters.pop_back();
+  }
   if (m_connection)
     m_connection->close();
   m_connection.reset();

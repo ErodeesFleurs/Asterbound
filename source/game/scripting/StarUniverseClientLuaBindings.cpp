@@ -134,6 +134,48 @@ import star.root;
 
 namespace Star {
 
+std::expected<LuaCallbacks, StarException> LuaBindings::make_client_character_callbacks(
+    UniverseClient& universe, std::stop_token lifetime) {
+  LuaCallbacks callbacks;
+  if (auto registered = callbacks.register_callback("characters",
+        [&universe, lifetime](LuaEngine& engine) -> std::expected<JsonArray, StarException> {
+          if (lifetime.stop_requested() || engine.promise_lifetime().stop_requested())
+            return std::unexpected(LuaException("Client character bindings are detached"));
+          return universe.characters();
+        }); !registered)
+    return std::unexpected(std::move(registered.error()));
+
+  using Operation = UniverseClient::CharacterOperation;
+  constexpr std::pair<std::string_view, Operation> operations[] = {
+    {"addCharacter", Operation::Add},
+    {"controlCharacter", Operation::Control},
+    {"removeCharacter", Operation::Remove},
+    {"replaceCharacter", Operation::Replace},
+  };
+  for (auto const& [name, operation] : operations) {
+    if (auto registered = callbacks.register_callback(String(name),
+          [&universe, lifetime, operation](LuaEngine& engine, String const& uuid) -> std::expected<RpcPromise<Json>, StarException> {
+            auto const& script_lifetime = engine.promise_lifetime();
+            if (lifetime.stop_requested() || script_lifetime.stop_requested())
+              return std::unexpected(LuaException("Client character bindings are detached"));
+
+            auto hex = uuid.utf8();
+            // The legacy UUID decoder does not validate every hex digit.
+            if (hex.size() != uuid_size * 2 || !std::ranges::all_of(hex, [](char digit) {
+                  return (digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f') || (digit >= 'A' && digit <= 'F');
+                }))
+              return std::unexpected(LuaException("Expected a 32-digit hexadecimal character UUID"));
+            auto parsed = Uuid::from_hex(hex);
+            if (!parsed)
+              return std::unexpected(std::move(parsed.error()));
+            // Requests belong to the invoking script, not the UI service owner.
+            return universe.request_character(operation, *parsed, script_lifetime.stop_possible() ? script_lifetime : lifetime);
+          }); !registered)
+      return std::unexpected(std::move(registered.error()));
+  }
+  return callbacks;
+}
+
 std::expected<LuaCallbacks, StarException> LuaBindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& universe) {
   LuaCallbacks callbacks;
   

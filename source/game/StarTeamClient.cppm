@@ -71,6 +71,7 @@ public:
   [[nodiscard]] std::expected<void, StarException> statusUpdate();
 
   void forceUpdate();
+  void set_main_player(std::shared_ptr<Player> player);
 
   List<Member> const& members() const;
   JsonArray memberStatus() const;

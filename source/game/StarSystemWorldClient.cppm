@@ -108,6 +108,7 @@ public:
 
   [[nodiscard]] std::expected<void, StarException> update(float dt);
   [[nodiscard]] std::expected<void, StarException> synchronize_map();
+  [[nodiscard]] std::expected<void, StarException> set_universe_map(std::shared_ptr<PlayerUniverseMap> universe_map);
 
   List<std::shared_ptr<SystemObject>> objects() const override;
   List<Uuid> objectKeys() const override;
