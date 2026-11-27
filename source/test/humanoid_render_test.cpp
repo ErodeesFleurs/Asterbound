@@ -53,6 +53,7 @@ import star.object_database;
 import star.physics_entity;
 import star.player;
 import star.player_companions;
+import star.player_deployment;
 import star.player_inventory;
 import star.inventory_types;
 import star.poly;
@@ -202,11 +203,14 @@ std::expected<std::unique_ptr<Root>, StarException> human_animation_root(GameTes
 }// namespace
 
 namespace {
-std::expected<std::unique_ptr<Root>, StarException> headless_player_root(GameTest& fixture, String const& directory) {
+std::expected<std::unique_ptr<Root>, StarException> headless_player_root(GameTest& fixture, String const& directory, JsonArray patches = {}) {
   auto overlay = File::relative_to(directory, "assets");
   // Standalone WorldServer fixtures have no client-only input callbacks.
-  auto patch = File::write_file(String(R"([{"op":"replace","path":"/genericScriptContexts","value":{}}])"),
-      File::relative_to(overlay, "player.config.patch"));
+  patches.push_back(JsonObject{{"op", "replace"}, {"path", "/genericScriptContexts"}, {"value", JsonObject{}}});
+  auto encoded = Json(std::move(patches)).print_json();
+  if (!encoded)
+    return std::unexpected(std::move(encoded.error()));
+  auto patch = File::write_file(*encoded, File::relative_to(overlay, "player.config.patch"));
   if (!patch)
     return std::unexpected(std::move(patch.error()));
   // Skip the vanilla tutorial, which automatically seats the player at a nearby object.
@@ -226,6 +230,153 @@ std::expected<std::unique_ptr<Root>, StarException> headless_player_root(GameTes
   settings.includeUGC = false;
   return Root::create(std::move(settings));
 }
+
+const GameTestRegistration deployment_config_limits("PlayerDeployment", "RejectsUnrepresentableScriptPeriods", [](GameTest& fixture) {
+  auto parse = [](Json delta) { return DeploymentConfig::parse(JsonObject{{"scriptDelta", std::move(delta)}}); };
+  auto zero = parse(0);
+  auto max = parse(std::uint64_t(std::numeric_limits<unsigned>::max()));
+  auto defaults = DeploymentConfig::parse(JsonObject{});
+  fixture.check(zero && zero->update_delta() == 0 && max && max->update_delta() == std::numeric_limits<unsigned>::max(),
+      "zero and the full unsigned period remain representable");
+  fixture.check(defaults && defaults->update_delta() == 10 && defaults->scripts().empty(), "legacy absent fields");
+  fixture.check(!parse(-1) && !parse(1.5) && !parse(std::uint64_t(std::numeric_limits<unsigned>::max()) + 1),
+      "invalid periods are not silently truncated or wrapped");
+});
+
+const GameTestRegistration deployment_lifecycle("PlayerDeployment", "RetriesAdmissionAndRetiresAnimationOutput", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create private deployment directory")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove deployment directory"); });
+  auto overlay = File::relative_to(*directory, "assets");
+  if (!fixture.check(bool(File::create_directory(overlay)), "create deployment overlay")) return;
+  auto script = File::relative_to(overlay, "deployment-test.lua");
+  if (!fixture.check(bool(File::write_file(String(R"LUA(
+    function init()
+      arrived = player.isDeployed()
+    end
+    function canDeploy()
+      return arrived and config.getParameter("probe")
+    end
+    function update(dt)
+      if storage.dt == nil then
+        storage.dt = dt
+        script.setUpdateDelta(99)
+      end
+    end
+    function teleportOut()
+      localAnimator.addJsonDrawable({line={{0,0},{1,1}}, width=1})
+      localAnimator.addLightSource({position={1,2}, color={255,255,255}})
+      for i = 1, 3 do
+        localAnimator.spawnParticle({type="text", text=tostring(i)}, {i,0})
+        localAnimator.playAudio("/sfx/interface/voice_on.ogg", i)
+      end
+    end
+  )LUA"), script)), "write real deployment script")) return;
+  Json raw = JsonObject{{"scripts", JsonArray{"/deployment-test.lua"}}, {"scriptDelta", 2}, {"probe", true}};
+  auto root = headless_player_root(fixture, *directory, {JsonObject{{"op", "add"}, {"path", "/deploymentConfig"}, {"value", raw}}});
+  if (!fixture.check(bool(root), "open deployment root")) return;
+  PlayerWorldContext setup;
+  auto entered = setup.init(**root);
+  if (!fixture.check(bool(entered), entered ? "initialize master player" : entered.error().what())) return;
+  auto& player = *setup.player;
+  auto backing = File::ephemeral_file((*root)->random());
+  if (!fixture.check(bool(backing), "create destination world storage")) return;
+  auto other_world = WorldServer::create(**root, Vec2U(512, 512), *backing);
+  if (!fixture.check(bool(other_world), "create distinct destination world")) return;
+  auto close_other = make_scope_exit([&] { fixture.check(bool((*other_world)->close()), "close inactive world"); });
+  auto change_world = [&] {
+    if (!player.uninit())
+      return false;
+    setup.initialized = false;
+    setup.world.swap(*other_world);
+    setup.initialized = bool(player.init(*setup.world, 100, EntityMode::Master));
+    return setup.initialized;
+  };
+  if (!fixture.check(player.can_deploy() == false && player.teleport_out("default", true) && player.is_deploying(),
+      "outgoing deployment is pending, not already arrived")) return;
+  if (!fixture.check(change_world(), "transfer master player to the destination world")) return;
+  if (!fixture.check(player.is_deployed() && !player.is_deploying() && player.can_deploy() == true,
+      "Lua init observes the arrived state and retains access to custom config keys")) return;
+
+  auto config = DeploymentConfig::parse(raw);
+  if (!fixture.check(bool(config), "parse deployment config")) return;
+  PlayerDeployment deployment(**root, *config);
+  deployment.set_deploying(true);
+  auto world_lua = setup.world->luaRoot();
+  if (!fixture.check(bool(world_lua->shutdown()), "stop private world Lua root")) return;
+  auto admitted = deployment.init(player, *setup.world);
+  if (!fixture.check(bool(world_lua->restart()), "repair private world Lua root")) return;
+  if (!fixture.check(!admitted && deployment.is_deploying() && !deployment.is_deployed(), "native init failure preserves pending arrival")) return;
+  if (!fixture.check(bool(deployment.init(player, *setup.world)) && deployment.is_deployed() && !deployment.is_deploying(),
+      "same instance admits the pending deployment on retry")) return;
+  auto shutdown = make_scope_exit([&] { fixture.check(bool(deployment.uninit()), "retire deployment script"); });
+
+  struct Sink final : NullRenderCallback {
+    unsigned drawables = 0;
+    unsigned lights = 0;
+    bool reject_particle = true;
+    bool reject_audio = true;
+    std::function<std::expected<void, StarException>()> on_particle;
+    StringList particles;
+    List<int> sounds;
+    List<Vec2F> positions;
+    std::expected<void, StarException> add_drawable(Drawable, EntityRenderLayer) override { ++drawables; return {}; }
+    std::expected<void, StarException> add_light_source(LightSource) override { ++lights; return {}; }
+    std::expected<void, StarException> add_particle(Particle&& particle) override {
+      if (auto action = std::exchange(on_particle, {}))
+        if (auto result = action(); !result)
+          return result;
+      if (particle.string == "2" && std::exchange(reject_particle, false))
+        return std::unexpected(StarException("rejected before particle acceptance"));
+      particles.push_back(std::move(particle.string));
+      return {};
+    }
+    std::expected<void, StarException> add_audio(std::shared_ptr<AudioInstance> audio) override {
+      sounds.push_back(audio->loops());
+      positions.push_back(audio->position().value_or(Vec2F{}));
+      if (audio->loops() == 2 && std::exchange(reject_audio, false))
+        return std::unexpected(StarException("reported after audio acceptance"));
+      return {};
+    }
+  } sink;
+  Vec2F position{12, 34};
+  if (!fixture.check(bool(deployment.teleport_out()) && deployment.render(sink, position) && deployment.render_light_sources(sink)
+        && sink.drawables == 1 && sink.lights == 1, "script produced persistent geometry and light")) return;
+  if (!fixture.check(!deployment.collect_render_events(sink, position) && sink.particles == StringList{"1"} && sink.sounds.empty(),
+      "particle rejection retains rejected item and does not begin audio dispatch")) return;
+  if (!fixture.check(!deployment.collect_render_events(sink, position) && sink.particles == StringList{"1","2","3"}
+        && sink.sounds == List<int>{1,2}, "retry completes particles then stops after attempted audio")) return;
+  if (!fixture.check(bool(deployment.collect_render_events(sink, position)) && sink.sounds == List<int>{1,2,3}
+        && sink.positions == List<Vec2F>{position,position,position}, "only unattempted audio retries at absolute player position")) return;
+  auto check_period = [&] {
+    for (unsigned i = 0; i != 3; ++i)
+      if (!deployment.update(.25f))
+        return false;
+    auto save = deployment.disk_store();
+    return save && save->query_float("scriptStorage.dt") == .5f;
+  };
+  if (!fixture.check(check_period(), "first update receives configured period before Lua changes it")) return;
+  if (!fixture.check(bool(deployment.teleport_out()) && deployment.uninit(), "retire context with queued output")) return;
+  if (!fixture.check(change_world(), "return player to original world")) return;
+  if (!fixture.check(bool(deployment.disk_load(JsonObject{})) && deployment.init(player, *setup.world), "enter clean successor context")) return;
+  if (!fixture.check(check_period() && deployment.render(sink, position) && deployment.render_light_sources(sink)
+        && deployment.collect_render_events(sink, position) && sink.drawables == 1 && sink.lights == 1
+        && sink.particles == StringList{"1","2","3"} && sink.sounds == List<int>{1,2,3},
+      "successor resets script-modified period and receives no retired particles, sounds, geometry or lights")) return;
+  sink.particles.clear();
+  sink.sounds.clear();
+  sink.on_particle = [&]() -> std::expected<void, StarException> {
+    if (auto stopped = deployment.uninit(); !stopped)
+      return stopped;
+    if (auto started = deployment.init(player, *setup.world); !started)
+      return started;
+    return deployment.teleport_out();
+  };
+  if (!fixture.check(bool(deployment.teleport_out()) && deployment.collect_render_events(sink, position)
+        && sink.particles == StringList{"1"} && sink.sounds.empty(), "in-flight particle survives reentrant retirement; old suffix stops")) return;
+  fixture.check(bool(deployment.collect_render_events(sink, position)) && sink.particles == StringList{"1","1","2","3"}
+        && sink.sounds == List<int>{1,2,3}, "successor's reentrantly queued output survives retirement of the old batch");
+});
 
 const GameTestRegistration companion_load("PlayerCompanions", "LiveScriptAndCategoriesCommitTogether", [](GameTest& fixture) {
   auto directory = File::temporary_directory(fixture.root().random());

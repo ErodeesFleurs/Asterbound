@@ -31,6 +31,7 @@ import star.logging;
 import star.listener;
 import std;
 import star.format;
+import star.math_common;
 
 import star.lua_root;
 import star.animation;
@@ -100,6 +101,27 @@ import star.net_compatibility;
 import star.byte_array;
 namespace Star {
 
+std::expected<DeploymentConfig, StarException> DeploymentConfig::parse(Json raw_config) {
+  auto script_paths = raw_config.find("scripts");
+  if (!script_paths)
+    return std::unexpected(std::move(script_paths.error()).with_context("Reading deploymentConfig.scripts"));
+  StringList scripts;
+  if (*script_paths) {
+    auto parsed = json_to_string_list((**script_paths).get());
+    if (!parsed)
+      return std::unexpected(std::move(parsed.error()).with_context("Reading deploymentConfig.scripts"));
+    scripts = std::move(*parsed);
+  }
+
+  auto delta = raw_config.get_double("scriptDelta", 10);
+  if (!delta)
+    return std::unexpected(std::move(delta.error()).with_context("Reading deploymentConfig.scriptDelta"));
+  if (!is_finite(*delta) || *delta < 0 || *delta > std::numeric_limits<unsigned>::max() || std::trunc(*delta) != *delta)
+    return std::unexpected(JsonException::format("deploymentConfig.scriptDelta must be an integer from 0 to {}", std::numeric_limits<unsigned>::max()));
+
+  return DeploymentConfig(std::move(raw_config), std::move(scripts), static_cast<unsigned>(*delta));
+}
+
 std::expected<std::shared_ptr<PlayerConfig>, StarException> PlayerConfig::create(Root& root, JsonObject const& cfg) {
   Json json(cfg);
   auto timing_config = json.get("humanoidTiming", {});
@@ -108,7 +130,13 @@ std::expected<std::shared_ptr<PlayerConfig>, StarException> PlayerConfig::create
   auto timing = Humanoid::HumanoidTiming::create(root, *timing_config);
   if (!timing)
     return std::unexpected(std::move(timing.error()));
-  auto config = std::shared_ptr<PlayerConfig>(new PlayerConfig(std::move(*timing)));
+  auto deployment_raw = json.get("deploymentConfig");
+  if (!deployment_raw)
+    return std::unexpected(std::move(deployment_raw.error()));
+  auto deployment = DeploymentConfig::parse(std::move(*deployment_raw));
+  if (!deployment)
+    return std::unexpected(std::move(deployment.error()));
+  auto config = std::make_shared<PlayerConfig>(ConstructionKey{}, std::move(*timing), std::move(*deployment));
   auto identity_config = json.get("defaultHumanoidIdentity", {});
   if (!identity_config)
     return std::unexpected(std::move(identity_config.error()));
@@ -148,8 +176,7 @@ std::expected<std::shared_ptr<PlayerConfig>, StarException> PlayerConfig::create
       std::pair{std::string_view{"movementParameters"}, std::ref(config->movement_parameters)},
       std::pair{std::string_view{"zeroGMovementParameters"}, std::ref(config->zero_g_movement_parameters)},
       std::pair{std::string_view{"statusControllerSettings"}, std::ref(config->status_controller_settings)},
-      std::pair{std::string_view{"companionsConfig"}, std::ref(config->companions_config)},
-      std::pair{std::string_view{"deploymentConfig"}, std::ref(config->deployment_config)}}) {
+      std::pair{std::string_view{"companionsConfig"}, std::ref(config->companions_config)}}) {
     auto value = json.get(field.first);
     if (!value)
       return std::unexpected(std::move(value.error()));
@@ -221,15 +248,16 @@ std::expected<std::shared_ptr<PlayerFactory>, StarException> PlayerFactory::crea
   auto assets = root.assets();
   if (!assets)
     return std::unexpected(std::move(assets.error()));
-  auto configJson = (*assets)->json("/player.config");
-  if (!configJson)
-    return std::unexpected(std::move(configJson.error()));
-  auto object = configJson->to_object();
+  String const config_path = "/player.config";
+  auto config_json = (*assets)->json(config_path);
+  if (!config_json)
+    return std::unexpected(std::move(config_json.error()));
+  auto object = config_json->to_object();
   if (!object)
     return std::unexpected(std::move(object.error()));
   auto config = PlayerConfig::create(root, *object);
   if (!config)
-    return std::unexpected(std::move(config.error()));
+    return std::unexpected((*assets)->with_asset_context(std::move(config.error()), config_path, "Loading player configuration"));
   factory->m_config = std::move(*config);
   return factory;
 }

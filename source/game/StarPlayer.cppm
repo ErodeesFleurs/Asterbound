@@ -676,7 +676,7 @@ private:
   std::shared_ptr<PlayerCodexes> m_codexes;
   std::shared_ptr<PlayerTech> m_techs;
   std::shared_ptr<PlayerCompanions> m_companions;
-  std::shared_ptr<PlayerDeployment> m_deployment;
+  std::unique_ptr<PlayerDeployment> m_deployment;
   std::shared_ptr<PlayerLog> m_log;
 
   std::optional<std::reference_wrapper<UniverseClient>> m_client; // required for celestial callbacks in scripts

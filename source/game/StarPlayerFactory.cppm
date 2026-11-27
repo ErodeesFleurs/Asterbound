@@ -50,9 +50,33 @@ struct PlayerExceptionTag {
 };
 using PlayerException = StarError<PlayerExceptionTag, StarException>;
 
+class DeploymentConfig {
+public:
+  [[nodiscard]] static std::expected<DeploymentConfig, StarException> parse(Json raw_config);
+
+  [[nodiscard]] Json const& raw_config() const noexcept { return m_raw_config; }
+  [[nodiscard]] StringList const& scripts() const noexcept { return m_scripts; }
+  [[nodiscard]] unsigned update_delta() const noexcept { return m_update_delta; }
+
+private:
+  DeploymentConfig(Json&& raw_config, StringList&& scripts, unsigned update_delta)
+    : m_raw_config(std::move(raw_config)), m_scripts(std::move(scripts)), m_update_delta(update_delta) {}
+
+  Json m_raw_config;
+  StringList m_scripts;
+  unsigned m_update_delta;
+};
+
 // The player has a large number of shared config states, so this is a shared
 // config object to hold them.
 struct PlayerConfig {
+private:
+  struct ConstructionKey { explicit ConstructionKey() = default; };
+
+public:
+  PlayerConfig(ConstructionKey, Humanoid::HumanoidTiming&& timing, DeploymentConfig&& deployment)
+    : humanoid_timing(std::move(timing)), deployment_config(std::move(deployment)) {}
+
   [[nodiscard]] static std::expected<std::shared_ptr<PlayerConfig>, StarException> create(Root& root, JsonObject const& cfg);
 
   HumanoidIdentity default_identity;
@@ -87,11 +111,9 @@ struct PlayerConfig {
 
   Json companions_config;
 
-  Json deployment_config;
+  DeploymentConfig const deployment_config;
 
   StringMap<String> generic_script_contexts;
-private:
-  explicit PlayerConfig(Humanoid::HumanoidTiming timing) : humanoid_timing(std::move(timing)) {}
 };
 
 class PlayerFactory {
@@ -118,6 +140,7 @@ export namespace Star {
   using ::Star::Rebuilder;
   using ::Star::Player;
   using ::Star::PlayerConfig;
+  using ::Star::DeploymentConfig;
   using ::Star::PlayerFactory;
   using ::Star::PlayerExceptionTag;
   using ::Star::PlayerException;

@@ -383,6 +383,18 @@ creating a save key; explicitly writing an empty category does create one.
 If a companion or portrait cannot be decoded during load, both the current
 roster and its script storage remain unchanged.
 
+Deployment tracks the request for the next arrival separately from the current
+world's deployed state. The deployment script sees the arrival state in `init`;
+a native initialization failure leaves the request available for retry. Each
+world starts with the configured script period, even if Lua changed it in the
+previous world.
+
+Deployment drawables and lights last for the script context; particle and
+audio events do not cross context shutdown either. On a failed render-event
+submission, a rejected particle is retryable. An attempted audio submission
+is not replayed: the sink may already have started playback. Unattempted
+events are retained in both cases.
+
 ### Shutdown order
 
 Shutdown stops audio callbacks and client services first, releases SDK/GL owners

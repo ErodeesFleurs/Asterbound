@@ -389,7 +389,7 @@ std::expected<void, StarException> Player::initialize(std::shared_ptr<PlayerConf
     return std::unexpected(std::move(status_controller_result.error()));
   auto status_controller = std::move(*status_controller_result);
   m_status_controller = std::move(status_controller);
-  m_deployment = std::make_shared<PlayerDeployment>(root(), m_config->deployment_config);
+  m_deployment = std::make_unique<PlayerDeployment>(root(), m_config->deployment_config);
 
   auto inventory_result = PlayerInventory::create(root());
   if (!inventory_result)
@@ -908,7 +908,7 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
   if (!deployment_result)
     return std::unexpected(std::move(deployment_result.error()));
   auto deployment = std::move(*deployment_result);
-  if (auto result = m_deployment->diskLoad(deployment); !result)
+  if (auto result = m_deployment->disk_load(deployment); !result)
     return std::unexpected(std::move(result.error()));
   auto parameters_result = disk_store.get_object("humanoidParameters", JsonObject());
   if (!parameters_result)
@@ -2619,7 +2619,7 @@ std::expected<void, StarException> Player::collect_render_events(RenderCallback&
   if (auto result = m_songbook->collectRenderEvents(render_callback); !result)
     return std::unexpected(std::move(result.error()));
   if (isMaster())
-    return m_deployment->collectRenderEvents(render_callback, position());
+    return m_deployment->collect_render_events(render_callback, position());
   return {};
 }
 
@@ -4073,20 +4073,20 @@ bool Player::is_teleporting_out() const {
 }
 
 std::expected<bool, StarException> Player::can_deploy() {
-  return m_deployment->canDeploy();
+  return m_deployment->can_deploy();
 }
 
 void Player::deploy_abort(String const& animation_type) {
   m_teleport_animation_type = animation_type;
-  m_deployment->setDeploying(false);
+  m_deployment->set_deploying(false);
 }
 
 bool Player::is_deploying() const {
-  return m_deployment->isDeploying();
+  return m_deployment->is_deploying();
 }
 
 bool Player::is_deployed() const {
-  return m_deployment->isDeployed();
+  return m_deployment->is_deployed();
 }
 
 std::expected<void, StarException> Player::set_busy_state(PlayerBusyState busy_state) {
@@ -4109,9 +4109,9 @@ std::expected<void, StarException> Player::teleport_out(String const& animation_
     if (auto result = m_effects_animator->set_state("teleport", m_teleport_animation_type + "Out"); !result)
       return std::unexpected(std::move(result.error()));
   }
-  m_deployment->setDeploying(deploy);
+  m_deployment->set_deploying(deploy);
   {
-    if (auto result = m_deployment->teleportOut(); !result)
+    if (auto result = m_deployment->teleport_out(); !result)
       return std::unexpected(std::move(result.error()));
   }
   m_teleport_timer = deploy ? m_config->deploy_out_time : m_config->teleport_out_time;
@@ -4123,7 +4123,7 @@ std::expected<void, StarException> Player::teleport_in() {
   m_state = State::TeleportIn;
   if (auto result = m_effects_animator->set_state("teleport", m_teleport_animation_type + "In"); !result)
     return std::unexpected(std::move(result.error()));
-  m_teleport_timer = m_deployment->isDeployed() ? m_config->deploy_in_time : m_config->teleport_in_time;
+  m_teleport_timer = m_deployment->is_deployed() ? m_config->deploy_in_time : m_config->teleport_in_time;
   auto assets_result = root().assets();
   if (!assets_result)
     return std::unexpected(std::move(assets_result.error()));
@@ -4154,7 +4154,7 @@ std::expected<void, StarException> Player::teleport_abort() {
     if (auto result = m_effects_animator->set_state("teleport", "abort"); !result)
       return std::unexpected(std::move(result.error()));
   }
-  m_deployment->setDeploying(m_deployment->isDeployed());
+  m_deployment->set_deploying(m_deployment->is_deployed());
   m_teleport_timer = m_config->teleport_in_time;
   return {};
 }
@@ -4643,7 +4643,7 @@ std::expected<Json, StarException> Player::disk_store() {
   if (!companions_result)
     return std::unexpected(std::move(companions_result.error()));
   auto companions = std::move(*companions_result);
-  auto deployment_result = m_deployment->diskStore();
+  auto deployment_result = m_deployment->disk_store();
   if (!deployment_result)
     return std::unexpected(std::move(deployment_result.error()));
   auto deployment = std::move(*deployment_result);
