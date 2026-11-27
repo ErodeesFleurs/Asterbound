@@ -398,7 +398,6 @@ std::expected<void, StarException> Player::initialize(std::shared_ptr<PlayerConf
   m_universe_map = std::make_shared<PlayerUniverseMap>();
   m_codexes = std::make_shared<PlayerCodexes>(root());
   m_techs = std::make_shared<PlayerTech>(root());
-  m_log = std::make_shared<PlayerLog>();
 
   if (auto result = set_mode_type(PlayerMode::Casual); !result)
     return std::unexpected(std::move(result.error()));
@@ -776,15 +775,11 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
   auto status_controller = std::move(*status_controller_result);
   if (auto result = m_status_controller->diskLoad(status_controller); !result)
     return std::unexpected(std::move(result.error()));
-  auto log_json_result = disk_store.get("log");
-  if (!log_json_result)
-    return std::unexpected(std::move(log_json_result.error()));
-  auto log_json = std::move(*log_json_result);
-  auto log_result = PlayerLog::create(log_json);
-  if (!log_result)
-    return std::unexpected(std::move(log_result.error()));
-  auto log = std::move(*log_result);
-  m_log = std::make_shared<PlayerLog>(std::move(log));
+  auto loaded_log = disk_store.get("log").and_then(PlayerLog::create);
+  if (!loaded_log)
+    return std::unexpected(std::move(loaded_log.error()));
+  m_log = std::move(*loaded_log);
+  m_inspection_delivery.clear();
   auto species_database_result = root().speciesDatabase();
   if (!species_database_result)
     return std::unexpected(std::move(species_database_result.error()));
@@ -924,6 +919,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
   m_movement_controller->set_network_moving_direction({});
   if (auto result = Entity::init(world, entity_id, mode); !result)
     return std::unexpected(std::move(result.error()));
+  m_inspection_delivery.clear();
   if (auto result = m_tools->init(*this); !result)
     return std::unexpected(std::move(result.error()));
   m_movement_controller->init(world);
@@ -1039,6 +1035,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
 }
 
 std::expected<void, StarException> Player::uninit() {
+  m_inspection_delivery.clear();
   for (auto const& audio : m_hidden_loop_audios)
     audio->stop();
   m_hidden_loop_audios.clear();
@@ -1343,7 +1340,7 @@ std::expected<void, StarException> Player::destroy(std::optional<std::reference_
     }
   }
   if (isMaster()) {
-    m_log->addDeathCount(1);
+    m_log.record_death();
     auto current_world_result = world();
     if (!current_world_result)
       return std::unexpected(std::move(current_world_result.error()));
@@ -1842,6 +1839,10 @@ MessageResponseResult Player::receive_message(ConnectionId from_connection, Stri
 }
 
 std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
+  // Scan callbacks are synchronous. A nested tick must not run ahead of the
+  // in-flight delivery or its continuation after a world transition.
+  if (m_inspection_delivery.delivering())
+    return {};
   auto current_world_result = world();
   if (!current_world_result)
     return std::unexpected(std::move(current_world_result.error()));
@@ -2093,7 +2094,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
       }
     }
 
-    m_log->addPlayTime(root().timing().time_step);
+    m_log.add_play_time(root().timing().time_step);
 
     if (m_age_items_timer.wrap_tick(dt)) {
       auto item_database_result = root().itemDatabase();
@@ -2108,28 +2109,27 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
         return std::unexpected(std::move(result.error()));
     }
 
-    for (auto& tool : {m_tools->primaryHandItem(), m_tools->altHandItem()}) {
-      if (auto inspection_tool = as<InspectionTool>(tool)) {
-        for (auto& ir : inspection_tool->pullInspectionResults()) {
-          if (ir.objectName) {
-            if (!ir.entityId)
-              return std::unexpected(PlayerException("Scanned object has no entity id"));
-            if (auto result = m_quest_manager->receive_message("objectScanned", true, {*ir.objectName, *ir.entityId}); !result)
-              return std::unexpected(std::move(result.error()));
-            m_log->addScannedObject(*ir.objectName);
-          }
-
-          if (auto chat = add_chat_message(ir.message, JsonObject{
+    auto scans = m_inspection_delivery.deliver(
+        [&](InspectionTool::ScanEvent const& event) -> std::expected<void, StarException> {
+          auto dispatched = m_quest_manager->receive_message("objectScanned", true, {event.object_name, event.entity_id});
+          if (!dispatched)
+            return std::unexpected(std::move(dispatched.error()));
+          return {};
+        },
+        [&](String const& name) { m_log.add_scanned_object(name); },
+        [&](String const& message) {
+          return add_chat_message(message, JsonObject{
             {"message", JsonObject{
               {"context", JsonObject{{"mode", "RadioMessage"}}},
               {"fromConnection", current_world.connection()},
-              {"text", ir.message}
+              {"text", message}
             }}
-          }); !chat)
-            return std::unexpected(std::move(chat.error()));
-        }
-      }
-    }
+          });
+        });
+    if (!scans)
+      return std::unexpected(std::move(scans.error()));
+    if (!*scans)
+      return {};
 
     auto interesting_objects = m_quest_manager->interesting_objects();
     if (!interesting_objects)
@@ -2185,7 +2185,14 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
 
   m_tools->suppressItems(suppressed_items);
   {
-    if (auto result = m_tools->tick(dt, m_shifting, m_pending_moves); !result)
+    auto result = m_tools->tick(dt, m_shifting, m_pending_moves);
+    // Take ownership before a later equipment refresh can detach either tool.
+    if (isMaster()) {
+      for (auto const& tool : {m_tools->primaryHandItem(), m_tools->altHandItem()})
+        if (auto scanner = as<InspectionTool>(tool))
+          m_inspection_delivery.append(scanner->take_inspection_results());
+    }
+    if (!result)
       return std::unexpected(std::move(result.error()));
   }
 
@@ -2899,7 +2906,7 @@ bool Player::blueprint_known(ItemDescriptor const& descriptor) const {
 }
 
 std::expected<bool, StarException> Player::add_collectable(String const& collection_name, String const& collectable_name) {
-  if (m_log->has_collectable(collection_name, collectable_name))
+  if (m_log.has_collectable(collection_name, collectable_name))
     return false;
   auto database = root().collection_database();
   if (!database) return std::unexpected(std::move(database.error()));
@@ -2914,7 +2921,7 @@ std::expected<bool, StarException> Player::add_collectable(String const& collect
       .and_then([&](String const& text) { return text.replace("<collectable>", entry->title); })
       .and_then([&](String const& text) { return text.replace("<collection>", collection->title); });
   if (!message) return std::unexpected(std::move(message.error()));
-  if (!m_log->add_collectable(collection_name, collectable_name))
+  if (!m_log.add_collectable(collection_name, collectable_name))
     return false;
   if (auto queued = queue_ui_message(*message); !queued) return std::unexpected(std::move(queued.error()));
   return true;
@@ -2954,7 +2961,11 @@ std::shared_ptr<PlayerCompanions> Player::companions() const {
   return m_companions;
 }
 
-std::shared_ptr<PlayerLog> Player::log() const {
+PlayerLog& Player::log() & {
+  return m_log;
+}
+
+PlayerLog const& Player::log() const& {
   return m_log;
 }
 
@@ -4351,14 +4362,14 @@ std::expected<void, StarException> Player::add_chat_message(String const& messag
   if constexpr (Star::debug_enabled) {
     Star::star_assert_failed((!isSlave()));
   }
-  m_chat_message = message;
-  m_chat_message_updated = true;
-  m_chat_message_changed = true;
   auto mouth_result = mouth_position();
   if (!mouth_result)
     return std::unexpected(std::move(mouth_result.error()));
   auto mouth = std::move(*mouth_result);
   m_pending_chat_actions.push_back(SayChatAction{entityId(), message, mouth, config});
+  m_chat_message = message;
+  m_chat_message_updated = true;
+  m_chat_message_changed = true;
   return {};
 }
 
@@ -4550,7 +4561,7 @@ std::expected<Json, StarException> Player::disk_store() {
     {"techs", std::move(techs)}, {"identity", std::move(identity)}, {"team", std::move(team)},
     {"inventory", std::move(inventory)}, {"movementController", std::move(movement)},
     {"techController", std::move(tech_controller)}, {"statusController", std::move(status_controller)},
-    {"log", m_log->toJson()}, {"aiState", m_ai_state.to_json()}, {"quests", std::move(quests)},
+    {"log", m_log.to_json()}, {"aiState", m_ai_state.to_json()}, {"quests", std::move(quests)},
     {"companions", std::move(companions)}, {"deployment", std::move(deployment)},
     {"genericProperties", m_generic_properties}, {"genericScriptStorage", std::move(storage)}, {"humanoidParameters", m_humanoid_parameters}
   };
@@ -4708,7 +4719,7 @@ std::expected<std::optional<RadioMessage>, StarException> Player::pull_pending_r
     return std::optional<RadioMessage>{};
   auto& first = m_pending_radio_messages.front();
   if (first.unique)
-    m_log->add_radio_message(first.message_id);
+    m_log.add_radio_message(first.message_id);
   std::expected<std::optional<RadioMessage>, StarException> message(std::in_place, std::in_place, std::move(first));
   m_pending_radio_messages.pop_front();
   return message;
@@ -4766,7 +4777,7 @@ std::expected<std::optional<String>, StarException> Player::process_radio_messag
       message.portrait_image = std::move(*portrait);
     }
   }
-  if (m_log->has_radio_message(message.message_id))
+  if (m_log.has_radio_message(message.message_id))
     return {};
   // A mission accepts one request per world, including when the first is delayed.
   if (message.type == RadioMessageType::Mission && !m_mission_radio_messages.add(message.message_id))
@@ -4800,22 +4811,20 @@ void Player::enqueue_radio_message(RadioMessage&& message) {
 
 std::expected<std::optional<Json>, StarException> Player::pull_pending_cinematic() {
   if (m_pending_cinematic && m_pending_cinematic->is_type(Json::Type::String)) {
-    auto name_result = m_pending_cinematic->to_string();
-    if (!name_result)
-      return std::unexpected(std::move(name_result.error()));
-    auto name = std::move(*name_result);
-    m_log->addCinematic(name);
+    auto name = m_pending_cinematic->string_ptr();
+    if (!name)
+      return std::unexpected(std::move(name.error()));
+    m_log.add_cinematic(**name);
   }
   return std::exchange(m_pending_cinematic, {});
 }
 
 std::expected<void, StarException> Player::set_pending_cinematic(Json const& cinematic, bool unique) {
   if (unique && cinematic.is_type(Json::Type::String)) {
-    auto name_result = cinematic.to_string();
-    if (!name_result)
-      return std::unexpected(std::move(name_result.error()));
-    auto name = std::move(*name_result);
-    if (m_log->cinematics().contains(name))
+    auto name = cinematic.string_ptr();
+    if (!name)
+      return std::unexpected(std::move(name.error()));
+    if (m_log.has_cinematic(**name))
       return {};
   }
   m_pending_cinematic = cinematic;
@@ -4885,7 +4894,7 @@ std::expected<EntityHighlightEffect, StarException> Player::inspection_highlight
   auto name = std::move(*name_result);
   if (!name)
     return result;
-  auto level_result = tool->inspectionHighlightLevel(inspectable_entity);
+  auto level_result = tool->inspection_highlight_level(inspectable_entity);
   if (!level_result)
     return std::unexpected(std::move(level_result.error()));
   auto level = std::move(*level_result);
@@ -4893,7 +4902,7 @@ std::expected<EntityHighlightEffect, StarException> Player::inspection_highlight
   if (result.level > 0) {
     if (m_interesting_objects.contains(*name))
       result.type = EntityHighlightEffectType::Interesting;
-    else if (m_log->scannedObjects().contains(*name))
+    else if (m_log.has_scanned_object(*name))
       result.type = EntityHighlightEffectType::Inspected;
     else
       result.type = EntityHighlightEffectType::Inspectable;

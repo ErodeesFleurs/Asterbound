@@ -1112,7 +1112,8 @@ std::expected<CraftingPane::RecipeListing, StarException> CraftingPane::determin
     auto print_factor = m_settings.get_float("printCostFactor", 1.0);
     if (!print_factor)
       return std::unexpected(std::move(print_factor.error()));
-    auto names = admin ? (*objects)->all_objects() : StringList::from(m_player->log()->scannedObjects());
+    // Item construction can reenter the UI. Keep this refresh's names owned.
+    auto const names = admin ? (*objects)->all_objects() : m_player->log().scanned_object_names();
     for (auto const& name : names) {
       if (!(*objects)->is_object(name))
         continue;

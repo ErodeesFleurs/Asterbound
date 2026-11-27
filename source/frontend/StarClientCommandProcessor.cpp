@@ -234,16 +234,16 @@ std::expected<CaseInsensitiveStringMap<ClientCommandProcessor::BuiltinCommand>, 
     {"monochromeLighting", invoke_builtin<&ClientCommandProcessor::monochromeLighting>},
     {"radioMessage", invoke_builtin<&ClientCommandProcessor::radio_message>},
     {"clearRadioMessages", invoke_builtin<&ClientCommandProcessor::clear_radio_messages>},
-    {"clearCinematics", invoke_builtin<&ClientCommandProcessor::clearCinematics>},
+    {"clearCinematics", invoke_builtin<&ClientCommandProcessor::clear_cinematics>},
     {"startQuest", invoke_builtin<&ClientCommandProcessor::startQuest>},
     {"completeQuest", invoke_builtin<&ClientCommandProcessor::completeQuest>},
     {"failQuest", invoke_builtin<&ClientCommandProcessor::failQuest>},
     {"previewNewQuest", invoke_builtin<&ClientCommandProcessor::previewNewQuest>},
     {"previewQuestComplete", invoke_builtin<&ClientCommandProcessor::previewQuestComplete>},
     {"previewQuestFailed", invoke_builtin<&ClientCommandProcessor::previewQuestFailed>},
-    {"clearScannedObjects", invoke_builtin<&ClientCommandProcessor::clearScannedObjects>},
-    {"played", invoke_builtin<&ClientCommandProcessor::playTime>},
-    {"deaths", invoke_builtin<&ClientCommandProcessor::deathCount>},
+    {"clearScannedObjects", invoke_builtin<&ClientCommandProcessor::clear_scanned_objects>},
+    {"played", invoke_builtin<&ClientCommandProcessor::play_time>},
+    {"deaths", invoke_builtin<&ClientCommandProcessor::death_count>},
     {"cinema", invoke_builtin<&ClientCommandProcessor::cinema>},
     {"suicide", invoke_builtin<&ClientCommandProcessor::suicide>},
     {"naked", invoke_builtin<&ClientCommandProcessor::naked>},
@@ -553,15 +553,15 @@ std::expected<String, StarException> ClientCommandProcessor::clear_radio_message
   auto allowed = adminCommandAllowed();
   if (!allowed) return std::unexpected(std::move(allowed.error()));
   if (!*allowed) return "You must be an admin to use this command.";
-  m_universeClient->mainPlayer()->log()->clear_radio_messages();
+  m_universeClient->mainPlayer()->log().clear_radio_messages();
   return "Player radio message records cleared!";
 }
 
-std::expected<String, StarException> ClientCommandProcessor::clearCinematics() {
+std::expected<String, StarException> ClientCommandProcessor::clear_cinematics() {
   auto allowed = adminCommandAllowed();
   if (!allowed) return std::unexpected(std::move(allowed.error()));
   if (!*allowed) return "You must be an admin to use this command.";
-  m_universeClient->mainPlayer()->log()->clearCinematics();
+  m_universeClient->mainPlayer()->log().clear_cinematics();
   return "Player cinematic records cleared!";
 }
 
@@ -641,20 +641,20 @@ std::expected<String, StarException> ClientCommandProcessor::previewQuestFailed(
   return previewQuestDialog(*arguments, "failed");
 }
 
-std::expected<String, StarException> ClientCommandProcessor::clearScannedObjects() {
+std::expected<String, StarException> ClientCommandProcessor::clear_scanned_objects() {
   auto allowed = adminCommandAllowed();
   if (!allowed) return std::unexpected(std::move(allowed.error()));
   if (!*allowed) return "You must be an admin to use this command.";
-  m_universeClient->mainPlayer()->log()->clearScannedObjects();
+  m_universeClient->mainPlayer()->log().clear_scanned_objects();
   return "Player scanned objects cleared!";
 }
 
-std::expected<String, StarException> ClientCommandProcessor::playTime() {
-  return Star::format("Total play time: {}", Time::print_duration(m_universeClient->mainPlayer()->log()->playTime()));
+std::expected<String, StarException> ClientCommandProcessor::play_time() {
+  return Star::format("Total play time: {}", Time::print_duration(m_universeClient->mainPlayer()->log().play_time()));
 }
 
-std::expected<String, StarException> ClientCommandProcessor::deathCount() {
-  auto deaths = m_universeClient->mainPlayer()->log()->deathCount();
+std::expected<String, StarException> ClientCommandProcessor::death_count() {
+  auto deaths = m_universeClient->mainPlayer()->log().death_count();
   return deaths ? Star::format("Total deaths: {}", deaths) : "Total deaths: 0. Well done!";
 }
 

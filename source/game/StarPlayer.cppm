@@ -71,6 +71,7 @@ import star.portrait_entity;
 import star.damage_bar_entity;
 import star.nametag_entity;
 import star.inspectable_entity;
+import star.inspection_tool;
 import star.inventory_types;
 import star.movement_controller;
 import star.platformer_astar_types;
@@ -83,6 +84,7 @@ import star.ai_types;
 import star.entity_rendering_types;
 import star.entity_rendering;
 import star.player_types;
+import star.player_log;
 import star.lua_components;
 import star.lua_actor_movement_component;
 import star.lua_animation_component;
@@ -109,7 +111,6 @@ class PlayerBlueprints;
 class PlayerTech;
 class PlayerCompanions;
 class PlayerDeployment;
-class PlayerLog;
 class TechController;
 class ClientContext;
 class Statistics;
@@ -353,7 +354,9 @@ public:
 
   std::shared_ptr<PlayerCompanions> companions() const;
 
-  std::shared_ptr<PlayerLog> log() const;
+  PlayerLog& log() &;
+  PlayerLog const& log() const&;
+  PlayerLog const& log() const&& = delete;
 
   [[nodiscard]] std::expected<std::shared_ptr<InteractiveEntity>, StarException> best_interaction_entity(bool include_nearby);
 
@@ -679,7 +682,7 @@ private:
   std::shared_ptr<PlayerTech> m_techs;
   std::shared_ptr<PlayerCompanions> m_companions;
   std::unique_ptr<PlayerDeployment> m_deployment;
-  std::shared_ptr<PlayerLog> m_log;
+  PlayerLog m_log;
 
   std::optional<std::reference_wrapper<UniverseClient>> m_client; // required for celestial callbacks in scripts
   StringMap<std::shared_ptr<Player::GenericScriptComponent>> m_generic_script_contexts;
@@ -779,6 +782,7 @@ private:
   int m_hit_damage_notification_limit;
 
   StringSet m_interesting_objects;
+  InspectionDelivery m_inspection_delivery;
 
   NetElementUInt m_state_net_state;
   NetElementBool m_shifting_net_state;

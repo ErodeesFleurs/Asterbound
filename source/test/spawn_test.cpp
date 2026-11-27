@@ -273,7 +273,7 @@ const GameTestRegistration client_liquid_prediction("SpawnTest", "LiquidCollecti
   auto universe = TestUniverse::create(**root, {100, 100});
   if (!check_result(universe, "start isolated test universe")) return;
   auto close = make_scope_exit([&] { check_result((*universe)->close(), "close isolated test universe"); });
-  (*universe)->client()->mainPlayer()->log()->setIntroComplete(true);
+  (*universe)->client()->mainPlayer()->log().set_intro_complete(true);
   if (!check_result((*universe)->warpPlayer(InstanceWorldId("outpost")), "warp to outpost")) return;
   auto world = (*universe)->worldClient();
   if (!fixture.check(bool(world), "get loaded client world")) return;
@@ -470,7 +470,7 @@ const GameTestRegistration presentation_removal_lifecycle(
     ASSERT_TRUE(universe) << universe.error().what();
     // This fixture travels straight to the outpost; the unclothed test player
     // never enters the tutorial where the starter clothes would be assigned.
-    (*universe)->client()->mainPlayer()->log()->setIntroComplete(true);
+    (*universe)->client()->mainPlayer()->log().set_intro_complete(true);
     ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
     auto ready = (*universe)->waitForWorldReady();
     ASSERT_TRUE(ready) << ready.error().what();
@@ -742,7 +742,7 @@ const GameTestRegistration detached_plant_impact("PlantDrop", "FinalSparseImpact
   Root& root = **created_root;
   auto universe = TestUniverse::create(root, Vec2U(100, 100));
   ASSERT_TRUE(universe) << universe.error().what();
-  (*universe)->client()->mainPlayer()->log()->setIntroComplete(true);
+  (*universe)->client()->mainPlayer()->log().set_intro_complete(true);
   ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
   ASSERT_TRUE((*universe)->waitForWorldReady());
   auto world = (*universe)->worldClient();

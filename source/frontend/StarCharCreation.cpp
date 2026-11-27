@@ -232,7 +232,7 @@ std::expected<void, StarException> CharCreationPane::init(
     if (!skipIntro)
       return std::unexpected(std::move(skipIntro.error()));
     if ((*skipIntro)->isChecked())
-      m_previewPlayer->log()->setIntroComplete(true);
+      m_previewPlayer->log().set_intro_complete(true);
     if (auto result = requestCloseFunc(m_previewPlayer); !result)
       return std::unexpected(std::move(result.error()));
     if (auto result = createPlayer(); !result)

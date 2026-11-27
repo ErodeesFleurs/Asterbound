@@ -1660,16 +1660,16 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("playTime", [&player]() -> std::expected<double, StarException> {
-    return player.log()->playTime();
+    return player.log().play_time();
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("introComplete", [&player]() -> std::expected<bool, StarException> {
-    return player.log()->introComplete();
+    return player.log().intro_complete();
   }); !registered)
     return std::unexpected(std::move(registered.error()));
   if (auto registered = callbacks.register_callback("setIntroComplete", [&player](bool complete) -> std::expected<void, StarException> {
-    player.log()->setIntroComplete(complete);
+    player.log().set_intro_complete(complete);
     return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
@@ -1813,8 +1813,8 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
-  if (auto registered = callbacks.register_callback("collectables", [&player](String const& collection) -> std::expected<StringSet, StarException> {
-    return player.log()->collectables(collection);
+  if (auto registered = callbacks.register_callback("collectables", [&player](String const& collection) -> std::expected<StringList, StarException> {
+    return player.log().collectables(collection);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
@@ -1830,12 +1830,12 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("addScannedObject", [&player](String const& object_name) -> std::expected<bool, StarException> {
-    return player.log()->addScannedObject(object_name);
+    return player.log().add_scanned_object(object_name);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("removeScannedObject", [&player](String const& object_name) -> std::expected<void, StarException> {
-    player.log()->removeScannedObject(object_name);
+    player.log().remove_scanned_object(object_name);
     return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));

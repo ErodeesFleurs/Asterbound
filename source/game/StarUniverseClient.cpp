@@ -365,7 +365,7 @@ std::expected<std::optional<String>, StarException> UniverseClient::connect(Univ
       return std::unexpected(std::move(shipDataResult.error()));
     auto shipData = std::move(*shipDataResult);
     auto request = std::make_shared<ClientConnectPacket>(assets->digest(), allowAssetsMismatch, uuid, name,
-        m_mainPlayer->ship_species(), std::move(shipData), m_mainPlayer->ship_upgrades(), m_mainPlayer->log()->introComplete(), account);
+        m_mainPlayer->ship_species(), std::move(shipData), m_mainPlayer->ship_upgrades(), m_mainPlayer->log().intro_complete(), account);
     if (!legacyServer)
       request->info = JsonObject{{"brand", "Asterbound"}, {"openProtocolVersion", open_protocol_version}};
     auto operation8 = connection.pushSingle(std::move(request));

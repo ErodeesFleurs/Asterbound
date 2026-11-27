@@ -10,44 +10,42 @@ namespace Star {
 
 class PlayerLog {
 public:
-  PlayerLog();
   [[nodiscard]] static std::expected<PlayerLog, StarException> create(Json const& json);
 
-  Json toJson() const;
+  Json to_json() const;
 
-  int deathCount() const;
-  void addDeathCount(int deaths);
+  std::int64_t death_count() const;
+  void record_death();
 
-  double playTime() const;
-  void addPlayTime(double elapsedTime);
+  double play_time() const;
+  void add_play_time(double elapsed_time);
 
-  bool introComplete() const;
-  void setIntroComplete(bool complete);
+  bool intro_complete() const;
+  void set_intro_complete(bool complete);
 
-  StringSet scannedObjects() const;
-  bool addScannedObject(String const& objectName);
-  void removeScannedObject(String const& objectName);
-  void clearScannedObjects();
+  bool has_scanned_object(String const& name) const;
+  StringList scanned_object_names() const;
+  bool add_scanned_object(String const& name);
+  void remove_scanned_object(String const& name);
+  void clear_scanned_objects();
 
   bool has_radio_message(String const& message_name) const;
-  bool add_radio_message(String const& message_name);
+  void add_radio_message(String const& message_name);
   void clear_radio_messages();
 
-  StringSet cinematics() const;
-  bool addCinematic(String const& cinematic);
-  void clearCinematics();
+  bool has_cinematic(String const& name) const;
+  void add_cinematic(String const& name);
+  void clear_cinematics();
 
-  StringList collections() const;
-  StringSet collectables(String const& collection) const;
+  StringList collectables(String const& collection) const;
   bool has_collectable(String const& collection, String const& id) const;
   bool add_collectable(String const& collection, String const& collectable);
-  void clear_collectables(String const& collection);
 
 private:
-  int m_deathCount;
-  double m_playTime;
-  bool m_introComplete;
-  StringSet m_scannedObjects;
+  std::int64_t m_death_count = 0;
+  double m_play_time = 0;
+  bool m_intro_complete = false;
+  StringSet m_scanned_objects;
   StringSet m_radio_messages;
   StringSet m_cinematics;
   StringMap<StringSet> m_collections;

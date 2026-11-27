@@ -17,11 +17,15 @@ import star.item_descriptor;
 import star.item_recipe;
 import star.json;
 import star.list;
+import star.lua;
+import star.lua_root;
 import star.player;
 import star.player_blueprints;
 import star.player_codexes;
 import star.player_factory;
 import star.player_inventory;
+import star.player_log;
+import star.player_lua_bindings;
 import star.player_storage;
 import star.root;
 import star.string;
@@ -45,6 +49,79 @@ std::expected<std::shared_ptr<Player>, StarException> create_player(Root& root, 
     return std::unexpected(std::move(finalized.error()));
   return std::move(*player);
 }
+
+const GameTestRegistration log_deaths("PlayerLog", "ExactLegacyDeathCountsRoundTripAndSaturate", [](GameTest& fixture) {
+  Json base = PlayerLog{}.to_json();
+  auto decode = [&](Json count) {
+    return base.set("deathCount", std::move(count)).and_then(PlayerLog::create);
+  };
+  constexpr auto maximum = std::numeric_limits<std::int64_t>::max();
+  for (auto count : {std::int64_t{0}, std::int64_t{2147483648}, std::int64_t{9007199254740993}, maximum - 1, maximum}) {
+    auto log = decode(count);
+    if (!fixture.check(log && log->death_count() == count, "preserve exact integer without passing through double")) return;
+    log->record_death();
+    auto saved = log->to_json().get_int("deathCount");
+    if (!fixture.check(saved && *saved == (count == maximum ? maximum : count + 1), "increment and saturate on disk")) return;
+  }
+  auto integral = decode(4294967296.0);
+  fixture.check(integral && integral->death_count() == 4294967296LL, "retain whole-valued legacy floats");
+  fixture.check(!decode(-1), "reject negative integer");
+  fixture.check(!decode(-0.5), "reject negative fraction");
+  fixture.check(!decode(1.5), "reject positive fraction");
+  fixture.check(!decode(0x1p63), "reject the first double above INT64_MAX");
+  fixture.check(!decode("1"), "reject string counts");
+  // Construct nonfinite wire values from runtime bits under Release fast-math.
+  for (std::uint64_t bits : {0x7ff0000000000000ULL, 0x7ff8000000000000ULL}) {
+    volatile std::uint64_t runtime_bits = bits;
+    Json nonfinite(std::bit_cast<double>(std::uint64_t(runtime_bits)));
+    auto stored = nonfinite.to_double();
+    if (!fixture.check(stored && std::bit_cast<std::uint64_t>(*stored) == bits, "retain nonfinite test input bits")) return;
+    fixture.check(!decode(std::move(nonfinite)), "reject nonfinite death count");
+  }
+});
+
+const GameTestRegistration log_publication("PlayerLog", "ReloadKeepsLiveLogAndCinematicsRecordAtPull", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto player = create_player(root, "Log reader");
+  if (!fixture.check(bool(player), "create log reader")) return;
+  auto& live = (*player)->log();
+  auto lua = LuaRoot::create(root);
+  if (!fixture.check(bool(lua), "initialize Lua root")) return;
+  auto context = (*lua)->create_context(StringList{});
+  auto callbacks = LuaBindings::make_player_callbacks(root, **player);
+  if (!fixture.check(context && callbacks && context->set_callbacks("player", *callbacks), "bind player Lua API")) return;
+  auto learned = context->eval<bool>(R"(player.setIntroComplete(true)
+    return player.addScannedObject("old") and not player.addScannedObject("old") and player.introComplete())");
+  if (!fixture.check(learned && *learned && live.has_scanned_object("old"), "Lua mutates the same log")) return;
+  auto saved = (*player)->disk_store();
+  if (!fixture.check(bool(saved), "save player")) return;
+  auto with_log = [&](Json collections) {
+    return saved->set("log", JsonObject{{"deathCount", 12}, {"playTime", 4.5}, {"introComplete", false},
+        {"scannedObjects", JsonArray{"new"}}, {"radioMessages", JsonArray{"news"}},
+        {"cinematics", JsonArray{"seen"}}, {"collections", std::move(collections)}});
+  };
+  auto invalid = with_log(JsonObject{{"group", JsonArray{"ok", false}}});
+  if (!fixture.check(invalid && !(*player)->disk_load(*invalid) && live.has_scanned_object("old")
+      && !live.has_scanned_object("new") && live.intro_complete(), "late log error leaves prior fields intact")) return;
+  auto valid = with_log(JsonObject{{"group", JsonArray{"entry"}}});
+  if (!fixture.check(valid && (*player)->disk_load(*valid) && live.has_scanned_object("new")
+      && !live.has_scanned_object("old") && live.has_collectable("group", "entry") && live.has_radio_message("news"),
+      "successful reload replaces contents observed by existing borrowers")) return;
+  auto after = context->eval<bool>(R"(player.removeScannedObject("new")
+    return not player.introComplete() and player.playTime() == 4.5 and player.collectables("group")[1] == "entry")");
+  if (!fixture.check(after && *after && !live.has_scanned_object("new"), "existing Lua bindings see reloaded fields")) return;
+
+  Json const scene("new-scene");
+  Json const inline_scene = JsonObject{{"panels", JsonArray{}}};
+  if (!fixture.check((*player)->set_pending_cinematic(scene, true) && !live.has_cinematic("new-scene")
+      && (*player)->set_pending_cinematic("seen", true), "queueing a seen name leaves pending scene alone")) return;
+  auto first = (*player)->pull_pending_cinematic();
+  if (!fixture.check(first && *first && **first == scene && live.has_cinematic("new-scene"), "record the name on pull")) return;
+  if (!fixture.check((*player)->set_pending_cinematic(inline_scene, true) && (*player)->set_pending_cinematic(scene, true),
+      "duplicate cannot overwrite a pending inline scene")) return;
+  auto second = (*player)->pull_pending_cinematic();
+  fixture.check(second && *second && **second == inline_scene, "inline scenes do not require a log key");
+});
 
 const GameTestRegistration descriptor_stack_aliases("PlayerInventory", "DescriptorDebitsCountPhysicalStacksAndProtectEssentialAliases", [](GameTest& fixture) {
   auto made = PlayerInventory::create(fixture.root());

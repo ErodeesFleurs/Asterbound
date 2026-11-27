@@ -3296,7 +3296,7 @@ const GameTestRegistration collection_resolution("CollectionTest", "UnlockRetryL
   (*player)->pull_queued_messages();
   EXPECT_FALSE((*player)->add_collectable("probeitems", "missing"));
   EXPECT_FALSE((*player)->add_collectable("probeitems", "tool"));
-  EXPECT_FALSE((*player)->log()->has_collectable("probeitems", "tool"));
+  EXPECT_FALSE((*player)->log().has_collectable("probeitems", "tool"));
   EXPECT_TRUE((*player)->pull_queued_messages().empty());
   ASSERT_TRUE(put("player.config.patch", R"([{"op":"replace","path":"/collectableUnlock","value":"<collectable> in <collection>"}])"));
   auto assets = root.assets();

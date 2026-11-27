@@ -114,6 +114,8 @@ public:
   std::expected<float, StarException> to_float() const;
   std::expected<bool, StarException> to_bool() const;
   std::expected<std::int64_t, StarException> to_int() const;
+  // Unlike to_int(), never truncates a fractional value.
+  std::optional<std::int64_t> exact_int() const;
   std::expected<std::uint64_t, StarException> to_uint() const;
   std::expected<String, StarException> to_string() const;
   std::expected<JsonArray, StarException> to_array() const;

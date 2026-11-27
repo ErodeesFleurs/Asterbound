@@ -319,6 +319,14 @@ std::expected<bool, StarException> Json::to_bool() const {
   return std::get<bool>(m_data);
 }
 
+std::optional<std::int64_t> Json::exact_int() const {
+  if (type() == Type::Int)
+    return std::get<std::int64_t>(m_data);
+  if (type() == Type::Float)
+    return exact_json_integer(std::get<double>(m_data));
+  return {};
+}
+
 std::expected<std::int64_t, StarException> Json::to_int() const {
   if (type() == Type::Float) {
     auto value = std::get<double>(m_data);

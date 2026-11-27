@@ -1600,7 +1600,7 @@ std::expected<void, StarException> ClientApplication::startSession(MainAppState 
   if (auto loaded = m_cinematicOverlay->loadOptional(std::move(loading)); !loaded)
     return loaded;
   Json pendingIntro;
-  if (!m_player->log()->introComplete()) {
+  if (!m_player->log().intro_complete()) {
     auto intro = (*assets)->json("/client.config:introCinematic").and_then([](Json j) { return j.to_string(); });
     if (intro)
       pendingIntro = Json(intro->replace_tags(StringMap<String>{{"species", m_player->species()}}));

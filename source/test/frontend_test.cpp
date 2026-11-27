@@ -943,7 +943,7 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
   ASSERT_TRUE(universe) << universe.error().what();
   auto client = (*universe)->client();
   auto player = client->mainPlayer();
-  player->log()->setIntroComplete(true);
+  player->log().set_intro_complete(true);
   ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
   auto allowed = client->canTeleport();
   ASSERT_TRUE(allowed) << allowed.error().what();
@@ -1050,7 +1050,7 @@ void exercise_inventory_pet_panel(GameTest& fixture, Application const& applicat
   ASSERT_TRUE(universe) << universe.error().what();
   auto const& client = (*universe)->client();
   auto player = client->mainPlayer();
-  player->log()->setIntroComplete(true);
+  player->log().set_intro_complete(true);
   auto player_id = player->uuid();
   ASSERT_TRUE(player_id);
   auto warped = (*universe)->warpPlayer(ClientShipWorldId(*player_id));
@@ -1210,7 +1210,7 @@ void exercise_crafting(GameTest& fixture, Application const& application) {
   auto const& client = (*universe)->client();
   auto player = client->mainPlayer();
   // This test player has no starter outfit for the tutorial to reclaim on exit.
-  player->log()->setIntroComplete(true);
+  player->log().set_intro_complete(true);
   ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
   auto item = ItemDescriptor::create("perfectlygenericitem", 1);
   ASSERT_TRUE(item);
@@ -1295,7 +1295,7 @@ void exercise_crafting_inventory_refresh(GameTest& fixture, Application const& a
   auto close = make_scope_exit([&] { succeeded((*universe)->close(), "close test universe"); });
   auto const& client = (*universe)->client();
   auto player = client->mainPlayer();
-  player->log()->setIntroComplete(true);
+  player->log().set_intro_complete(true);
   if (!succeeded((*universe)->warpPlayer(InstanceWorldId("outpost")), "enter test world"))
     return;
   player->set_admin(false);
@@ -1430,7 +1430,7 @@ void exercise_crafting_blueprint_reload(GameTest& fixture, Application const& ap
   auto close = make_scope_exit([&] { succeeded((*universe)->close(), "close test universe"); });
   auto const& client = (*universe)->client();
   auto player = client->mainPlayer();
-  player->log()->setIntroComplete(true);
+  player->log().set_intro_complete(true);
   if (!succeeded((*universe)->warpPlayer(InstanceWorldId("outpost")), "enter test world"))
     return;
   player->set_admin(false);
@@ -1533,6 +1533,187 @@ void exercise_crafting_blueprint_reload(GameTest& fixture, Application const& ap
 const GameTestRegistration crafting_blueprint_reload("CraftingPane", "LivePaneUsesReloadedBlueprintLibrary",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_crafting_blueprint_reload); });
 
+void exercise_printer_scan_refresh(GameTest& fixture, Application const& application) {
+  auto succeeded = [&]<typename Result>(Result const& result, std::string_view operation,
+      std::source_location at = std::source_location::current())
+      requires requires { bool(result); { result.error().what() } -> std::convertible_to<std::string_view>; } {
+    return fixture.check(bool(result), result ? operation : Star::format("{}: {}", operation, result.error().what()), at);
+  };
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!succeeded(directory, "create temporary printer test directory"))
+    return;
+  auto cleanup = make_scope_exit([&] { succeeded(File::remove_all(*directory), "remove printer test directory"); });
+  auto overlay = File::relative_to(*directory, "assets");
+  if (!succeeded(File::create_directory(overlay), "create printer asset overlay"))
+    return;
+
+  String const prefix = "printerrefreshprobe";
+  String const first = prefix + "a", second = prefix + "b", replacement = prefix + "c";
+  String const unprintable = prefix + "excluded", missing = prefix + "missing";
+  for (auto const& name : {first, second, replacement, unprintable}) {
+    JsonObject object{{"objectName", name}, {"shortdescription", name}, {"inventoryIcon", "/assetmissing.png"},
+        {"rarity", "common"}, {"price", 1}, {"printable", name != unprintable},
+        {"orientations", JsonArray{JsonObject{{"image", "/assetmissing.png"}, {"spaces", JsonArray{JsonArray{0, 0}}}}}}};
+    if (name == first || name == second)
+      object["builder"] = "/printerRefreshProbe.lua";
+    auto encoded = Json(std::move(object)).print_json();
+    if (!succeeded(encoded, "encode printer probe object")
+        || !succeeded(File::write_file(*encoded, File::relative_to(overlay, name + ".object")), "write printer probe object"))
+      return;
+  }
+  if (!succeeded(File::write_file(String(R"LUA(
+    function build(directory, config, parameters)
+      sb.logInfo("asterbound printer refresh builder")
+      return config, parameters
+    end
+  )LUA"), File::relative_to(overlay, "printerRefreshProbe.lua")), "write printer probe builder"))
+    return;
+
+  auto owned_root = createPrivateOverlayRoot(fixture.rootSettings(), *directory, overlay, "printer-test.config");
+  if (!succeeded(owned_root, "open isolated printer test root"))
+    return;
+  auto& root = **owned_root;
+  auto configuration = root.configuration();
+  if (!succeeded(configuration, "load printer test configuration")
+      || !succeeded((*configuration)->set("bindings", JsonObject{}), "initialize input bindings")
+      || !succeeded((*configuration)->set_path("crafting.filterHaveMaterials", false), "disable the materials filter"))
+    return;
+  auto input = Input::create(root);
+  if (!succeeded(input, "create native input"))
+    return;
+  auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2), application.appController());
+  if (!succeeded(context, "create printer GUI context"))
+    return;
+  (*context)->bindInput(**input);
+  if (!succeeded((*context)->renderInit(application.renderer()), "initialize the native renderer"))
+    return;
+
+  auto factory = root.player_factory();
+  if (!succeeded(factory, "load player factory"))
+    return;
+  auto player = (*factory)->create();
+  if (!succeeded(player, "create native printer test player")
+      || !succeeded((*player)->finalize_creation(), "initialize player inventory"))
+    return;
+  (*player)->set_admin(false);
+  auto& log = (*player)->log();
+  if (!fixture.check(log.add_scanned_object(unprintable), "register an unprintable scan")
+      || !fixture.check(log.add_scanned_object(missing), "register a scan for a missing object"))
+    return;
+
+  // The printer has no source entity, so this pane needs no running world.
+  Json settings = JsonObject{{"printer", true}, {"requiresBlueprint", false}};
+  auto created = CraftingPane::create(**context, {}, *player, settings);
+  if (!succeeded(created, "construct native printer pane"))
+    return;
+  auto& pane = **created;
+  if (!succeeded(pane.displayed(), "display native printer pane"))
+    return;
+  auto dismiss = make_scope_exit([&] { succeeded(pane.dismissed(), "dismiss printer pane"); });
+  auto list = pane.requireChild<ListWidget>("scrollArea.itemList");
+  auto filter = pane.requireChild<TextBoxWidget>("filter");
+  if (!succeeded(list, "find the printer recipe list") || !succeeded(filter, "find the printer search box"))
+    return;
+  (*filter)->setOverfillMode(true);
+  if (!fixture.check((*list)->listSize() == 0, "unprintable and missing scans create no rows"))
+    return;
+
+  auto expect_rows = [&](StringList const& names, std::string_view stage) {
+    if (!fixture.check((*list)->listSize() == names.size(),
+            Star::format("{}: expected {} rows, got {}", stage, names.size(), (*list)->listSize())))
+      return false;
+    bool matched = true;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+      auto row = (*list)->itemAt(i);
+      auto icon = row->requireChild<ItemSlotWidget>("itemIcon");
+      auto label = row->requireChild<LabelWidget>("itemName");
+      if (!succeeded(icon, "find the printer row item icon") || !succeeded(label, "find the printer row label"))
+        return false;
+      auto const& item = (*icon)->item();
+      if (!fixture.check(bool(item), "the printer row icon has an item"))
+        return false;
+      matched &= fixture.check(item->descriptor().name() == names[i],
+          Star::format("{}: expected row {} item {}, got {}", stage, i, names[i], item->descriptor().name()));
+      matched &= fixture.check((*label)->text() == names[i],
+          Star::format("{}: expected row {} label {}, got {}", stage, i, names[i], (*label)->text()));
+    }
+    return matched;
+  };
+  auto search = [&](String const& text) -> std::expected<void, StarException> {
+    auto result = (*filter)->setText(text);
+    if (!result)
+      return std::unexpected(std::move(result.error()));
+    if (!*result)
+      return std::unexpected(StarException("Printer search rejected the probe text"));
+    return {};
+  };
+  auto refresh = [&](String const& text, std::string_view operation) {
+    return succeeded(search(text), operation);
+  };
+
+  if (!fixture.check(log.add_scanned_object(first), "register the first printable scan")
+      || !fixture.check(log.add_scanned_object(second), "register the second printable scan"))
+    return;
+  auto names_before = log.scanned_object_names();
+  auto spaced_prefix = prefix + " ";
+  bool reentered = false;
+  {
+    // Both initial items use the same builder, so the first build mutates the
+    // live log before enumeration can visit the second, regardless of order.
+    class BuilderSink final : public LogSink {
+    public:
+      explicit BuilderSink(std::function<std::expected<void, StarException>()> callback)
+        : m_callback(std::move(callback)) {}
+
+      std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+        if (message == "asterbound printer refresh builder" && std::this_thread::get_id() == m_thread)
+          return m_callback();
+        return {};
+      }
+
+    private:
+      std::function<std::expected<void, StarException>()> m_callback;
+      std::thread::id const m_thread = std::this_thread::get_id();
+    };
+    auto sink = std::make_shared<BuilderSink>([&]() -> std::expected<void, StarException> {
+      if (std::exchange(reentered, true))
+        return {};
+      log.clear_scanned_objects();
+      if (!log.add_scanned_object(replacement))
+        return std::unexpected(StarException("Printer probe failed to replace the scan list"));
+      return search(spaced_prefix); // Ask for a second refresh from inside the first.
+    });
+    root.logger().add_sink(sink);
+    auto remove_sink = make_scope_exit([&] { root.logger().remove_sink(sink); });
+    if (!refresh(prefix, "refresh while the item builder replaces the scans"))
+      return;
+  }
+  if (!fixture.check(reentered, "item construction reentered the printer UI"))
+    return;
+  fixture.check(log.scanned_object_names() == StringList{replacement}, "the live log contains the replacement scan");
+  fixture.check(StringSet::from(std::move(names_before)) == StringSet{first, second, unprintable, missing},
+      "the pre-refresh scan snapshot owns its names after replacement");
+  if (!expect_rows({first, second}, "in-flight refresh retains captured scans")
+      || !refresh(prefix, "refresh after scan replacement")
+      || !expect_rows({replacement}, "next refresh replaces both stale rows"))
+    return;
+  log.clear_scanned_objects();
+  if (!refresh(spaced_prefix, "refresh after clearing scans") || !expect_rows({}, "clearing scans removes the replacement row"))
+    return;
+
+  (*player)->set_admin(true);
+  if (!refresh(prefix, "refresh in administrator mode")
+      || !expect_rows({first, second, replacement}, "administrator lists all matching printable objects"))
+    return;
+  fixture.check(log.scanned_object_names().empty(), "administrator enumeration leaves scans empty");
+  (*player)->set_admin(false);
+  if (refresh(spaced_prefix, "refresh after leaving administrator mode"))
+    expect_rows({}, "ordinary player sees no rows with an empty scan log");
+}
+
+const GameTestRegistration crafting_printer_scan_refresh("CraftingPane", "PrinterRefreshUsesOwnedScanNames",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_printer_scan_refresh); });
+
 void exercise_merchant_purchase(GameTest& fixture, Application const& application) {
   auto directory = File::temporary_directory(fixture.root().random());
   ASSERT_TRUE(directory) << directory.error().what();
@@ -1575,7 +1756,7 @@ void exercise_merchant_purchase(GameTest& fixture, Application const& applicatio
   ASSERT_TRUE(universe) << universe.error().what();
   auto const& client = (*universe)->client();
   auto player = client->mainPlayer();
-  player->log()->setIntroComplete(true);
+  player->log().set_intro_complete(true);
   ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
   auto inventory = player->inventory();
   ASSERT_TRUE(inventory->add_currency("money", std::numeric_limits<std::uint64_t>::max()));

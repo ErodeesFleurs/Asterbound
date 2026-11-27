@@ -1143,7 +1143,7 @@ const GameTestRegistration missing_death_burst("WorldClientTest", "MissingPlayer
   ASSERT_EQ(player->humanoid()->default_death_particles(), burst);
   ASSERT_FALSE(player->humanoid()->particles(burst));
 
-  auto const deaths = player->log()->deathCount();
+  auto const deaths = player->log().death_count();
   auto const id = player->entityId();
   std::shared_ptr<EntityCreatePacket> birth;
   for (auto const& packet : world->getOutgoingPackets())
@@ -1153,7 +1153,7 @@ const GameTestRegistration missing_death_burst("WorldClientTest", "MissingPlayer
   ASSERT_TRUE(world->removeEntity(id, true));
   EXPECT_FALSE(world->entity(id));
   EXPECT_FALSE(player->inWorld());
-  EXPECT_EQ(player->log()->deathCount(), deaths + 1);
+  EXPECT_EQ(player->log().death_count(), deaths + 1);
   EXPECT_FALSE(player->inventory()->swap_slot_item());
   std::shared_ptr<EntityDestroyPacket> death;
   bool sent_drop = false;
@@ -1226,7 +1226,7 @@ const GameTestRegistration vanished_warp_target("UniverseServerTest", "ReturnsAf
   auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
   auto client = (*universe)->client();
   auto player = client->mainPlayer();
-  player->log()->setIntroComplete(true);
+  player->log().set_intro_complete(true);
   WorldId const original = InstanceWorldId("outpost");
   ASSERT_TRUE((*universe)->warpPlayer(original));
   ASSERT_EQ((*universe)->currentPlayerWorld(), original);
@@ -1278,7 +1278,7 @@ const GameTestRegistration prediction_liquid_update("WorldClientTest", "LiquidPa
   auto universe = TestUniverse::create(root, {100, 100});
   ASSERT_TRUE(universe) << universe.error().what();
   auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
-  (*universe)->client()->mainPlayer()->log()->setIntroComplete(true);
+  (*universe)->client()->mainPlayer()->log().set_intro_complete(true);
   ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
   auto world = (*universe)->worldClient();
   ASSERT_TRUE(world);
@@ -4510,7 +4510,7 @@ const GameTestRegistration hud_radio_dequeue("HudDomainTest", "RadioUniqueAccoun
   auto unique = message("hud-domain-unique", true);
   ASSERT_TRUE(player.queue_radio_message(unique));
   ASSERT_TRUE(player.queue_radio_message(unique));
-  EXPECT_FALSE(player.log()->has_radio_message("hud-domain-unique"));
+  EXPECT_FALSE(player.log().has_radio_message("hud-domain-unique"));
   ASSERT_TRUE(player.queue_radio_message(message("hud-domain-normal", false)));
   ASSERT_TRUE(player.queue_radio_message(message("hud-domain-important-a", true, true)));
   ASSERT_TRUE(player.queue_radio_message(message("hud-domain-important-b", true, true)));
@@ -4518,12 +4518,12 @@ const GameTestRegistration hud_radio_dequeue("HudDomainTest", "RadioUniqueAccoun
   EXPECT_FALSE(player.interrupt_radio_message());
   for (auto const& id : {String("hud-domain-important-b"), String("hud-domain-important-a"),
       String("hud-domain-unique"), String("hud-domain-normal")}) {
-    EXPECT_FALSE(player.log()->has_radio_message(id));
+    EXPECT_FALSE(player.log().has_radio_message(id));
     auto next = player.pull_pending_radio_message();
     ASSERT_TRUE(next) << next.error().what();
     ASSERT_TRUE(*next);
     EXPECT_EQ((**next).message_id, id);
-    EXPECT_EQ(player.log()->has_radio_message(id), id != "hud-domain-normal");
+    EXPECT_EQ(player.log().has_radio_message(id), id != "hud-domain-normal");
   }
   auto empty = player.pull_pending_radio_message();
   ASSERT_TRUE(empty);
@@ -4537,7 +4537,7 @@ const GameTestRegistration hud_radio_dequeue("HudDomainTest", "RadioUniqueAccoun
     auto next = player.pull_pending_radio_message();
     ASSERT_TRUE(next && *next);
     EXPECT_EQ((**next).message_id, String("hud-domain-normal"));
-    EXPECT_FALSE(player.log()->has_radio_message("hud-domain-normal"));
+    EXPECT_FALSE(player.log().has_radio_message("hud-domain-normal"));
   }
   // The consumed unique set is player-owned, not a shared queue/database cache.
   auto other = (*factory)->create();
@@ -4604,7 +4604,7 @@ const GameTestRegistration hud_radio_delayed("HudDomainTest", "RadioDelayedDispa
   expect_messages({});
   ASSERT_TRUE(world->update(dt));
   expect_messages({"radio-mission"});
-  EXPECT_FALSE(player->log()->has_radio_message("radio-mission"));
+  EXPECT_FALSE(player->log().has_radio_message("radio-mission"));
   ASSERT_TRUE(player->queue_radio_message(mission));
   expect_messages({});
   ASSERT_TRUE(world->update(dt));

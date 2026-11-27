@@ -1,3 +1,4 @@
+#include "gtest/gtest-spi.h"
 #include "gtest/gtest.h"
 
 import std;
@@ -14,6 +15,7 @@ import star.byte_array;
 import star.assets;
 import star.casting;
 import star.client_context;
+import star.chat_action;
 import star.damage;
 import star.drawable;
 import star.file;
@@ -38,11 +40,13 @@ import star.inspectable_entity;
 import star.interactive_entity;
 import star.image;
 import star.image_metadata_database;
+import star.inspection_tool;
 import star.item;
 import star.item_database;
 import star.item_descriptor;
 import star.json;
 import star.line;
+import star.logging;
 import star.matrix3;
 import star.networked_animator;
 import star.lua;
@@ -55,6 +59,7 @@ import star.player;
 import star.player_companions;
 import star.player_deployment;
 import star.player_inventory;
+import star.player_log;
 import star.inventory_types;
 import star.poly;
 import star.player_factory;
@@ -74,6 +79,7 @@ import star.tool_user;
 import star.type_identity;
 import star.uuid;
 import star.vector;
+import star.world_geometry;
 import star.world_server;
 import star.world_tiles;
 
@@ -762,6 +768,223 @@ const GameTestRegistration quest_focus("PlayerQuestFocus", "RetainsPublishesAndS
   auto replacement = manager->getQuest("zz-focus-driver");
   if (!fixture.check(replacement && (*replacement)->templateId() == "zz-focus-replacement", "Lua replaced the active quest")) return;
   check_tick("replaceQuest", {false, true, true});
+});
+
+const GameTestRegistration scan_batch("PlayerScanDelivery", "QuestFailureRetainsBatchAfterUnequip", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create private scan fixture directory")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove private scan fixture"); });
+  auto overlay = File::relative_to(*directory, "assets");
+  if (!fixture.check(bool(File::create_directory(overlay)), "create scan asset overlay")) return;
+  if (!fixture.check(bool(File::write_file(String(R"LUA(
+    function init()
+      message.setHandler("objectScanned", function(messageName, isLocal, name, id)
+        assert(messageName == "objectScanned" and isLocal)
+        if id == player.getProperty("zzScanFail") then sb.logInfo("scan delivery midpoint") end
+        local seen = player.getProperty("zzScanSeen", jarray())
+        seen[#seen + 1] = {name, id}
+        player.setProperty("zzScanSeen", seen)
+      end)
+    end
+  )LUA"), File::relative_to(overlay, "zz-scan.lua"))), "write scan quest handler")) return;
+  if (!fixture.check(bool(File::write_file(String(R"({"id":"zz-scan","script":"/zz-scan.lua","showAcceptDialog":false})"),
+      File::relative_to(overlay, "zz-scan.questtemplate"))), "write scan quest template")) return;
+  auto root = headless_player_root(fixture, *directory);
+  if (!fixture.check(bool(root), root ? "create private asset root" : root.error().what())) return;
+  PlayerWorldContext setup;
+  auto initialized = setup.init(**root, Vec2F(1024, 1024));
+  if (!fixture.check(bool(initialized), initialized ? "initialize scan world" : initialized.error().what())) return;
+  auto& player = *setup.player;
+  auto& world = *setup.world;
+  ActorMovementParameters movement;
+  movement.gravity_enabled = false;
+  movement.collision_enabled = false;
+  if (!fixture.check(bool(player.movement_controller().update_base_parameters(movement)), "configure stationary scanner owner")) return;
+
+  auto item_database = (*root)->itemDatabase();
+  auto descriptor = ItemDescriptor::create("scanmode", 1, JsonObject{
+      {"allowScanning", true}, {"requireLineOfSight", false}, {"inspectionAngles", JsonArray{3.2, 3.3}},
+      {"inspectionRanges", JsonArray{24, 32}}, {"minimumInspectionLevel", 0.5}});
+  if (!fixture.check(item_database && descriptor, "resolve scan tool descriptor")) return;
+  auto item = (*item_database)->item(*descriptor);
+  if (!fixture.check(item && *item, "create scan tool")) return;
+  auto scanner = as<InspectionTool>(*item);
+  if (!fixture.check(bool(scanner), "item is an inspection tool")) return;
+  auto inventory = player.inventory();
+  inventory->set_essential_item(EssentialItem::InspectionTool, std::move(*item));
+  if (!fixture.check(bool(inventory->select_action_bar_location(EssentialItem::InspectionTool)), "select scanner")) return;
+  player.aim({1030, 1024});
+
+  auto object_database = (*root)->object_database();
+  if (!fixture.check(bool(object_database), "load scan probe object assets")) return;
+  StringList const names{"shared-scan-name", "middle-scan-name", "shared-scan-name"};
+  StringList const messages{"first scan", "middle scan", "tail scan"};
+  std::array<EntityId, 3> ids{};
+  std::array<Vec2F, 3> aims{};
+  auto remove_probes = make_scope_exit([&] {
+    for (auto id : ids)
+      if (id != null_entity_id)
+        fixture.check(bool(world.removeEntity(id, false)), "remove scan probe");
+  });
+  Vec2I const first_probe(1027, 1024);
+  if (!fixture.check(bool(world.generateRegion(RectI::with_size(first_probe - Vec2I(4, 4), {17, 8}))),
+      "generate scan probe region")) return;
+  for (int x = -2; x <= 9; ++x) {
+    auto floor = world.modifyServerTile(first_probe + Vec2I(x, -1));
+    if (!fixture.check(floor && *floor, "load support tile under scan probe")) return;
+    (*floor)->get().foreground = structure_material_id;
+    (*floor)->get().update_collision(CollisionKind::Block);
+  }
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    auto probe = (*object_database)->create_object("woodenchair",
+        JsonObject{{"inspectionLogName", names[i]}, {"inspectionDescription", messages[i]}});
+    if (!fixture.check(probe && *probe, "create scan probe")
+        || !fixture.check(bool((*probe)->set_tile_position(first_probe + Vec2I(3 * static_cast<int>(i), 0))), "position scan probe")
+        || !fixture.check(bool(world.addEntity(*probe)), "insert scan probe")) return;
+    ids[i] = (*probe)->entityId();
+    if (!fixture.check(!(*probe)->spaces().empty(), "scan probe has an occupied tile to aim at")) return;
+    aims[i] = center_of_tile((*probe)->tile_position() + (*probe)->spaces()[0]);
+  }
+
+  auto arc = QuestArcDescriptor::fromJson(**root, JsonObject{{"quests", JsonArray{JsonObject{
+      {"questId", "zz-scan"}, {"templateId", "zz-scan"}, {"parameters", JsonObject{}}}}}});
+  if (!fixture.check(bool(arc), arc ? "decode scan quest arc" : arc.error().what())) return;
+  auto offer = [&]() -> std::expected<void, StarException> {
+    auto quest = Quest::create(**root, *arc, 0, player);
+    if (!quest)
+      return std::unexpected(std::move(quest.error()));
+    return player.quest_manager()->offer(*quest);
+  };
+  auto offered = offer();
+  if (!fixture.check(bool(offered), offered ? "offer scan quest" : offered.error().what())) return;
+  player.set_generic_property("zzScanFail", ids[1]);
+  std::uint64_t step = 0;
+  auto tick = [&] { return player.update(1.0f / 60, ++step); };
+  auto warm = tick();
+  if (!fixture.check(bool(warm), warm ? "tick to equip scanner" : warm.error().what())
+      || !fixture.check(player.inspecting() && scanner->initialized(), "scanner is attached to player")) return;
+  for (auto const& aim : aims) {
+    player.aim(aim);
+    auto fire = scanner->update(1.0f / 60, FireMode::Primary, false, {});
+    if (!fixture.check(bool(fire), fire ? "fire at scan probe" : fire.error().what())
+        || !fixture.check(bool(scanner->update(1.0f / 60, FireMode::None, false, {})), "release scanner fire edge")) return;
+  }
+  auto staged = tick();
+  if (!fixture.check(bool(staged), staged ? "stage three scans in player tick" : staged.error().what())
+      || !fixture.check(player.pull_pending_chat_actions().empty(), "staging does not immediately publish chat")) return;
+
+  // The player, not the item, owns the suffix when a native error escapes Lua.
+  if (!fixture.check(bool(inventory->select_action_bar_location({})), "holster scanner before delivery")) return;
+  class ScanLogSink final : public LogSink {
+  public:
+    ScanLogSink() { set_level(LogLevel::Info); }
+    std::expected<void, StarException> log(std::string_view message, LogLevel level) override {
+      if (level == LogLevel::Info && message.contains("scan delivery midpoint"))
+        return std::unexpected(StarException("scan quest sink unavailable"));
+      return {};
+    }
+  };
+  auto failed = [&] {
+    auto sink = std::make_shared<ScanLogSink>();
+    auto& logger = (*root)->logger();
+    logger.add_sink(sink);
+    auto remove_sink = make_scope_exit([&] { logger.remove_sink(sink); });
+    testing::TestPartResultArray errors;
+    testing::ScopedFakeTestPartResultReporter suppress_expected_errors(
+        testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &errors);
+    return tick();
+  }();
+  if (!fixture.check(!failed, "tick must surface the middle quest delivery failure")) return;
+  fixture.check(std::string_view(failed.error().what()).contains("scan quest sink unavailable"), failed.error().what());
+  fixture.check(!player.inspecting(), "player no longer holds an inspection tool");
+  fixture.check(!scanner->initialized(), "scanner has been detached");
+  fixture.check(player.log().has_scanned_object(names[0]), "first scan reached the log");
+  fixture.check(!player.log().has_scanned_object(names[1]), "unacknowledged middle scan is not yet logged");
+  fixture.check(player.get_generic_property("zzScanSeen") == Json(JsonArray{JsonArray{names[0], ids[0]}}),
+      "only the first quest event completed");
+  auto check_chat = [&](StringList const& expected) {
+    auto actions = player.pull_pending_chat_actions();
+    if (!fixture.check(actions.size() == expected.size(), "chat published exactly the expected batch segment")) return;
+    for (std::size_t i = 0; i < actions.size(); ++i) {
+      if (!fixture.check(std::holds_alternative<SayChatAction>(actions[i]), "scan output is a say action")) return;
+      auto const& say = std::get<SayChatAction>(actions[i]);
+      fixture.check(say.text == expected[i], "chat preserves scan order and message text");
+      fixture.check(say.entity == player.entityId(), "scan speaker is the player");
+      fixture.check(say.config == JsonObject{{"message", JsonObject{{"context", JsonObject{{"mode", "RadioMessage"}}},
+          {"fromConnection", world.connection()}, {"text", expected[i]}}}}, "scan preserves legacy chat payload");
+    }
+  };
+  check_chat({messages[0]});
+
+  // A failed Lua session is retired. A replacement quest receives the retry.
+  offered = offer();
+  if (!fixture.check(bool(offered), offered ? "replace retired scan quest" : offered.error().what())) return;
+  auto retried = tick();
+  if (!fixture.check(bool(retried), retried ? "retry scan delivery" : retried.error().what())) return;
+  fixture.check(player.get_generic_property("zzScanSeen") == Json(JsonArray{
+      JsonArray{names[0], ids[0]}, JsonArray{names[1], ids[1]}, JsonArray{names[2], ids[2]}}),
+      "middle and duplicate-name tail events complete without replaying the first");
+  fixture.check(player.log().has_scanned_object(names[1]), "acknowledged middle scan reached the log");
+  check_chat({messages[1], messages[2]});
+  auto idle = tick();
+  if (!fixture.check(bool(idle), idle ? "tick after draining scans" : idle.error().what())) return;
+  check_chat({});
+});
+
+const GameTestRegistration scan_chat_retry("PlayerScanDelivery", "ChatFailureRetriesOnlyUnacknowledgedStages", [](GameTest& fixture) {
+  using ScanEvent = InspectionTool::ScanEvent;
+  InspectionDelivery delivery;
+  delivery.append({{"first", ScanEvent{"shared", 1}}, {"middle", ScanEvent{"shared", 2}}, {"tail", std::nullopt}});
+  List<EntityId> events;
+  StringList recorded;
+  StringList attempted_chat;
+  StringList published_chat;
+  auto dispatch = [&](ScanEvent const& event) -> std::expected<void, StarException> {
+    events.push_back(event.entity_id);
+    return {};
+  };
+  auto record = [&](String const& name) { recorded.push_back(name); };
+  bool fail_chat = true;
+  auto chat = [&](String const& message) -> std::expected<void, StarException> {
+    attempted_chat.push_back(message);
+    if (message == "middle" && std::exchange(fail_chat, false)) {
+      auto nested = delivery.deliver(dispatch, record, [](String const&) -> std::expected<void, StarException> {
+        return std::unexpected(StarException("recursive delivery must not run"));
+      });
+      fixture.check(nested == true, "nested delivery leaves the in-flight result alone");
+      return std::unexpected(StarException("chat publication failed"));
+    }
+    published_chat.push_back(message);
+    return {};
+  };
+
+  auto failed = delivery.deliver(dispatch, record, chat);
+  if (!fixture.check(!failed, "delivery must surface the middle chat failure")) return;
+  fixture.check(std::string_view(failed.error().what()).contains("chat publication failed"), failed.error().what());
+  fixture.check(events == List<EntityId>{1, 2}, "two distinct same-name scans reach the quest before chat fails");
+  fixture.check(recorded == StringList{"shared", "shared"}, "both quest acknowledgements reached the log consumer");
+  fixture.check(published_chat == StringList{"first"}, "only the first chat completed");
+
+  fixture.check(delivery.deliver(dispatch, record, chat) == true, "retry finishes the retained suffix");
+  fixture.check(events == List<EntityId>{1, 2}, "retry sends neither acknowledged quest events nor a chat-only event");
+  fixture.check(recorded == StringList{"shared", "shared"}, "retry does not repeat acknowledged log commits");
+  fixture.check(attempted_chat == StringList{"first", "middle", "middle", "tail"}, "retry starts at failed chat and preserves FIFO");
+  fixture.check(published_chat == StringList{"first", "middle", "tail"}, "each chat publishes exactly once");
+  fixture.check(delivery.deliver(dispatch, record, chat) == true, "empty delivery succeeds");
+  fixture.check(published_chat.size() == 3, "drained batch does not publish again");
+
+  delivery.append({{"old world", ScanEvent{"retired", 2}}, {"old suffix"}});
+  auto retire = [&](ScanEvent const&) -> std::expected<void, StarException> {
+    delivery.clear();
+    delivery.append({{"new world", ScanEvent{"fresh", 2}}});
+    return {};
+  };
+  fixture.check(delivery.deliver(retire, record, chat) == false, "retiring the world terminates in-flight delivery");
+  fixture.check(recorded.size() == 2, "retired event never reaches the log");
+  fixture.check(published_chat.size() == 3, "retired batch never publishes chat");
+  fixture.check(delivery.deliver(dispatch, record, chat) == true, "new world can deliver on the same queue");
+  fixture.check(recorded == StringList{"shared", "shared", "fresh"}, "new world gets only its own log entry");
+  fixture.check(published_chat == StringList{"first", "middle", "tail", "new world"}, "new world gets only its own chat");
 });
 }
 

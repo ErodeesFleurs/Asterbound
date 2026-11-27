@@ -100,11 +100,17 @@ public:
   }
   std::string_view dynamic_type_name() const noexcept override { return Star::type_name<InspectionTool>(); }
 
+  struct ScanEvent {
+    String object_name;
+    EntityId entity_id;
+  };
+
   struct InspectionResult {
     String message;
-    std::optional<String> objectName = {};
-    std::optional<EntityId> entityId = {};
+    std::optional<ScanEvent> event = {};
   };
+
+  InspectionTool(InspectionTool const& other);
 
   [[nodiscard]]
   static std::expected<std::shared_ptr<InspectionTool>, StarException> create(Root& root, Json const& config, String const& directory, Json const& parameters = JsonObject());
@@ -113,7 +119,11 @@ public:
   std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
   [[nodiscard]]
-  std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting, HashSet<MoveControlType> const& moves) override;
+  std::expected<void, StarException> init(ToolUserEntity& owner, ToolHand hand) override;
+  [[nodiscard]]
+  std::expected<void, StarException> uninit() override;
+  [[nodiscard]]
+  std::expected<void, StarException> update(float dt, FireMode fire_mode, bool shifting, HashSet<MoveControlType> const& moves) override;
 
   [[nodiscard]]
   std::expected<List<Drawable>, StarException> drawables() const override;
@@ -122,9 +132,9 @@ public:
   std::expected<void, StarException> append_light_sources(List<LightSource>& lights) const;
 
   [[nodiscard]]
-  std::expected<float, StarException> inspectionHighlightLevel(std::shared_ptr<InspectableEntity> const& inspectableEntity) const;
+  std::expected<float, StarException> inspection_highlight_level(std::shared_ptr<InspectableEntity> const& inspectable) const;
 
-  List<InspectionResult> pullInspectionResults();
+  List<InspectionResult> take_inspection_results();
 
 private:
   explicit InspectionTool(Root& root) : Item(root) {}
@@ -132,34 +142,110 @@ private:
   std::expected<InspectionResult, StarException> inspect(Vec2F const& position);
 
   [[nodiscard]]
-  std::expected<float, StarException> inspectionLevel(std::shared_ptr<InspectableEntity> const& inspectableEntity) const;
+  std::expected<float, StarException> inspection_level(std::shared_ptr<InspectableEntity> const& inspectable) const;
   [[nodiscard]]
-  std::expected<float, StarException> pointInspectionLevel(Vec2F const& position) const;
+  std::expected<float, StarException> point_inspection_level(Vec2F const& position) const;
   [[nodiscard]]
-  std::expected<bool, StarException> hasLineOfSight(Vec2I const& targetPosition, Set<Vec2I> const& targetSpaces = {}) const;
+  std::expected<bool, StarException> has_line_of_sight(Vec2I const& position, Set<Vec2I> const& target_spaces = {}) const;
 
   [[nodiscard]]
-  std::expected<String, StarException> inspectionFailureText(String const& failureType, String const& species) const;
+  std::expected<String, StarException> inspection_failure_text(String const& failure_type, String const& species) const;
 
-  float m_currentAngle;
-  Vec2F m_currentPosition;
+  void reset_attachment();
+
+  float m_current_angle = 0;
+  Vec2F m_current_position;
 
   String m_image;
   HandheldLight m_light;
 
-  bool m_showHighlights;
-  bool m_allowScanning;
-  bool m_requireLineOfSight;
+  bool m_show_highlights;
+  bool m_allow_scanning;
+  bool m_require_line_of_sight;
 
-  Vec2F m_inspectionAngles;
-  Vec2F m_inspectionRanges;
-  float m_ambientInspectionRadius;
-  std::size_t m_fullInspectionSpaces;
-  float m_minimumInspectionLevel;
-  std::optional<HashSet<EntityType>> m_inspectableTypeFilter;
+  Vec2F m_inspection_angles;
+  Vec2F m_inspection_ranges;
+  float m_ambient_inspection_radius;
+  std::size_t m_full_inspection_spaces;
+  float m_minimum_inspection_level;
+  std::optional<HashSet<EntityType>> m_inspectable_type_filter;
 
-  FireMode m_lastFireMode;
-  List<InspectionResult> m_inspectionResults;
+  FireMode m_last_fire_mode = FireMode::None;
+  List<InspectionResult> m_inspection_results;
+  std::uint64_t m_attachment_generation = 0;
+};
+
+// Owns scan output independently of the equipped tool. The event (including
+// the log commit) and the chat action have separate acknowledgement points.
+class InspectionDelivery {
+public:
+  void append(List<InspectionTool::InspectionResult> results) {
+    if (results.empty())
+      return;
+    if (m_results.empty())
+      m_results = std::move(results);
+    else
+      m_results.append_range(std::move(results));
+  }
+
+  void clear() {
+    m_results.clear();
+    m_next = 0;
+    ++m_generation;
+  }
+
+  bool delivering() const { return m_delivering; }
+
+  // Returns false if a callback retired this world/character's queue.
+  template <typename Dispatch, typename Record, typename Chat>
+    requires std::same_as<std::invoke_result_t<Dispatch&, InspectionTool::ScanEvent const&>, std::expected<void, StarException>>
+          && std::same_as<std::invoke_result_t<Record&, String const&>, void>
+          && std::same_as<std::invoke_result_t<Chat&, String const&>, std::expected<void, StarException>>
+  [[nodiscard]] std::expected<bool, StarException> deliver(Dispatch&& dispatch, Record&& record, Chat&& chat) {
+    if (m_delivering || m_results.empty())
+      return true;
+    m_delivering = true;
+    auto release = make_scope_exit([&] { m_delivering = false; });
+    auto const generation = m_generation;
+    auto const end = m_results.size();
+    while (m_next < end) {
+      // No references into the queue cross a callback that can append or clear it.
+      auto result = std::move(m_results[m_next]);
+      if (result.event) {
+        auto delivered = std::invoke(dispatch, std::as_const(*result.event));
+        if (m_generation != generation)
+          return false;
+        if (!delivered) {
+          m_results[m_next] = std::move(result);
+          return std::unexpected(std::move(delivered.error()));
+        }
+        std::invoke(record, std::as_const(result.event->object_name));
+        if (m_generation != generation)
+          return false;
+        result.event.reset();
+      }
+
+      auto published = std::invoke(chat, std::as_const(result.message));
+      if (m_generation != generation)
+        return false;
+      if (!published) {
+        m_results[m_next] = std::move(result);
+        return std::unexpected(std::move(published.error()));
+      }
+      ++m_next;
+    }
+    if (m_next == m_results.size()) {
+      m_results.clear();
+      m_next = 0;
+    }
+    return true;
+  }
+
+private:
+  List<InspectionTool::InspectionResult> m_results;
+  std::size_t m_next = 0;
+  std::uint64_t m_generation = 0;
+  bool m_delivering = false;
 };
 
 }
@@ -180,17 +266,17 @@ std::expected<std::shared_ptr<InspectionTool>, StarException> InspectionTool::cr
   if (!light)
     return std::unexpected(std::move(light.error()));
   item->m_light = *light;
-  for (auto const& [key, target] : {std::pair{std::string_view("showHighlights"), std::ref(item->m_showHighlights)}, std::pair{std::string_view("allowScanning"), std::ref(item->m_allowScanning)}}) {
+  for (auto const& [key, target] : {std::pair{std::string_view("showHighlights"), std::ref(item->m_show_highlights)}, std::pair{std::string_view("allowScanning"), std::ref(item->m_allow_scanning)}}) {
     auto value = item->instance_value(key).and_then([](Json const& value) { return value.to_bool(); });
     if (!value)
       return std::unexpected(std::move(value.error()));
     target.get() = *value;
   }
-  auto lineOfSight = item->instance_value("requireLineOfSight", true);
-  if (!lineOfSight)
-    return std::unexpected(std::move(lineOfSight.error()));
-  item->m_requireLineOfSight = *lineOfSight == Json(true);
-  for (auto const& [key, target] : {std::pair{std::string_view("inspectionAngles"), std::ref(item->m_inspectionAngles)}, std::pair{std::string_view("inspectionRanges"), std::ref(item->m_inspectionRanges)}}) {
+  auto line_of_sight = item->instance_value("requireLineOfSight", true);
+  if (!line_of_sight)
+    return std::unexpected(std::move(line_of_sight.error()));
+  item->m_require_line_of_sight = *line_of_sight == Json(true);
+  for (auto const& [key, target] : {std::pair{std::string_view("inspectionAngles"), std::ref(item->m_inspection_angles)}, std::pair{std::string_view("inspectionRanges"), std::ref(item->m_inspection_ranges)}}) {
     auto value = item->instance_value(key).and_then(json_to_vec2f);
     if (!value)
       return std::unexpected(std::move(value.error()));
@@ -199,15 +285,15 @@ std::expected<std::shared_ptr<InspectionTool>, StarException> InspectionTool::cr
   auto ambient = item->instance_value("ambientInspectionRadius").and_then([](Json const& value) { return value.to_float(); });
   if (!ambient)
     return std::unexpected(std::move(ambient.error()));
-  item->m_ambientInspectionRadius = *ambient;
+  item->m_ambient_inspection_radius = *ambient;
   auto spaces = item->instance_value("fullInspectionSpaces").and_then([](Json const& value) { return value.to_uint(); });
   if (!spaces)
     return std::unexpected(std::move(spaces.error()));
-  item->m_fullInspectionSpaces = *spaces;
+  item->m_full_inspection_spaces = *spaces;
   auto minimum = item->instance_value("minimumInspectionLevel").and_then([](Json const& value) { return value.to_float(); });
   if (!minimum)
     return std::unexpected(std::move(minimum.error()));
-  item->m_minimumInspectionLevel = *minimum;
+  item->m_minimum_inspection_level = *minimum;
   auto filter = item->instance_value("inspectableTypeFilter");
   if (!filter)
     return std::unexpected(std::move(filter.error()));
@@ -215,7 +301,7 @@ std::expected<std::shared_ptr<InspectionTool>, StarException> InspectionTool::cr
     auto values = filter->to_array();
     if (!values)
       return std::unexpected(std::move(values.error()));
-    item->m_inspectableTypeFilter.emplace();
+    item->m_inspectable_type_filter.emplace();
     for (auto const& value : *values) {
       if (!value.is_type(Json::Type::String))
         continue;
@@ -228,31 +314,67 @@ std::expected<std::shared_ptr<InspectionTool>, StarException> InspectionTool::cr
       if (!type)
         return std::unexpected(std::move(type.error()));
       if (*type)
-        item->m_inspectableTypeFilter->add((*type)->get());
+        item->m_inspectable_type_filter->add((*type)->get());
     }
   }
-  item->m_lastFireMode = FireMode::None;
   return item;
 }
+
+InspectionTool::InspectionTool(InspectionTool const& other)
+  : Item(other),
+    m_image(other.m_image),
+    m_light(other.m_light),
+    m_show_highlights(other.m_show_highlights),
+    m_allow_scanning(other.m_allow_scanning),
+    m_require_line_of_sight(other.m_require_line_of_sight),
+    m_inspection_angles(other.m_inspection_angles),
+    m_inspection_ranges(other.m_inspection_ranges),
+    m_ambient_inspection_radius(other.m_ambient_inspection_radius),
+    m_full_inspection_spaces(other.m_full_inspection_spaces),
+    m_minimum_inspection_level(other.m_minimum_inspection_level),
+    m_inspectable_type_filter(other.m_inspectable_type_filter) {}
 
 std::expected<std::shared_ptr<Item>, StarException> InspectionTool::clone() const {
   return std::make_shared<InspectionTool>(*this);
 }
 
+std::expected<void, StarException> InspectionTool::init(ToolUserEntity& owner, ToolHand hand) {
+  reset_attachment();
+  return ToolUserItem::init(owner, hand);
+}
+
+std::expected<void, StarException> InspectionTool::uninit() {
+  reset_attachment();
+  return ToolUserItem::uninit();
+}
+
+void InspectionTool::reset_attachment() {
+  m_current_angle = 0;
+  m_current_position = {};
+  m_last_fire_mode = FireMode::None;
+  m_inspection_results.clear();
+  ++m_attachment_generation;
+}
+
 std::expected<void, StarException> InspectionTool::update(float, FireMode fire_mode, bool, HashSet<MoveControlType> const&) {
+  auto const generation = m_attachment_generation;
   auto pose = aimed_hand(m_light.light_offset);
+  if (m_attachment_generation != generation)
+    return {};
   if (!pose)
     return std::unexpected(std::move(pose.error()));
-  m_currentAngle = pose->angle;
-  m_currentPosition = pose->position;
-  root().spatialLogger().log_point("world", m_currentPosition, {0, 0, 255, 255});
-  if (fire_mode != m_lastFireMode && fire_mode != FireMode::None) {
+  m_current_angle = pose->angle;
+  m_current_position = pose->position;
+  root().spatialLogger().log_point("world", m_current_position, {0, 0, 255, 255});
+  if (fire_mode != m_last_fire_mode && fire_mode != FireMode::None) {
     auto result = inspect(pose->aim_position);
+    if (m_attachment_generation != generation)
+      return {};
     if (!result)
       return std::unexpected(std::move(result.error()));
-    m_inspectionResults.push_back(std::move(*result));
+    m_inspection_results.push_back(std::move(*result));
   }
-  m_lastFireMode = fire_mode;
+  m_last_fire_mode = fire_mode;
   return {};
 }
 
@@ -270,114 +392,111 @@ std::expected<void, StarException> InspectionTool::append_light_sources(List<Lig
   return append_handheld_light(lights, m_light);
 }
 
-std::expected<float, StarException> InspectionTool::inspectionHighlightLevel(std::shared_ptr<InspectableEntity> const& inspectable) const {
-  if (m_showHighlights)
-    return inspectionLevel(inspectable);
+std::expected<float, StarException> InspectionTool::inspection_highlight_level(std::shared_ptr<InspectableEntity> const& inspectable) const {
+  if (m_show_highlights)
+    return inspection_level(inspectable);
   return 0;
 }
 
-List<InspectionTool::InspectionResult> InspectionTool::pullInspectionResults() {
-  return std::exchange(m_inspectionResults, {});
+List<InspectionTool::InspectionResult> InspectionTool::take_inspection_results() {
+  return std::exchange(m_inspection_results, {});
 }
 
-std::expected<float, StarException> InspectionTool::inspectionLevel(std::shared_ptr<InspectableEntity> const& inspectable) const {
+std::expected<float, StarException> InspectionTool::inspection_level(std::shared_ptr<InspectableEntity> const& inspectable) const {
   if (!initialized() || !inspectable->inspectable())
     return 0;
 
-  if (m_inspectableTypeFilter && !m_inspectableTypeFilter->contains(inspectable->entity_type()))
+  if (m_inspectable_type_filter && !m_inspectable_type_filter->contains(inspectable->entity_type()))
     return 0;
 
-  if (auto tileEntity = as<TileEntity>(inspectable)) {
-    float totalLevel = 0;
+  if (auto tile_entity = as<TileEntity>(inspectable)) {
+    float total_level = 0;
 
     // convert spaces to a set of world positions
-    Set<Vec2I> spaceSet;
-    for (auto space : tileEntity->spaces())
-      spaceSet.add(tileEntity->tile_position() + space);
+    Set<Vec2I> space_set;
+    for (auto space : tile_entity->spaces())
+      space_set.add(tile_entity->tile_position() + space);
 
-    for (auto space : spaceSet) {
-      auto pointLevel = pointInspectionLevel(center_of_tile(space));
-      if (!pointLevel)
-        return std::unexpected(std::move(pointLevel.error()));
-      if (*pointLevel > 0) {
-        auto lineOfSight = hasLineOfSight(space, spaceSet);
-        if (!lineOfSight)
-          return std::unexpected(std::move(lineOfSight.error()));
-        if (*lineOfSight)
-          totalLevel += *pointLevel;
+    for (auto space : space_set) {
+      auto point_level = point_inspection_level(center_of_tile(space));
+      if (!point_level)
+        return std::unexpected(std::move(point_level.error()));
+      if (*point_level > 0) {
+        auto line_of_sight = has_line_of_sight(space, space_set);
+        if (!line_of_sight)
+          return std::unexpected(std::move(line_of_sight.error()));
+        if (*line_of_sight)
+          total_level += *point_level;
       }
     }
-    return std::clamp(totalLevel / std::min(spaceSet.size(), m_fullInspectionSpaces), 0.0f, 1.0f);
+    return std::clamp(total_level / std::min(space_set.size(), m_full_inspection_spaces), 0.0f, 1.0f);
   }
   else
-    return pointInspectionLevel(inspectable->position());
+    return point_inspection_level(inspectable->position());
 }
 
-std::expected<float, StarException> InspectionTool::pointInspectionLevel(Vec2F const& position) const {
-  auto itemWorld = world();
-  if (!itemWorld)
-    return std::unexpected(std::move(itemWorld.error()));
-  Vec2F gdiff = itemWorld->get().geometry().diff(position, m_currentPosition);
+std::expected<float, StarException> InspectionTool::point_inspection_level(Vec2F const& position) const {
+  auto item_world = world();
+  if (!item_world)
+    return std::unexpected(std::move(item_world.error()));
+  Vec2F gdiff = item_world->get().geometry().diff(position, m_current_position);
   float gdist = gdiff.magnitude();
-  float angleFactor = (std::abs(angle_difference(gdiff.angle(), m_currentAngle)) - m_inspectionAngles[0]) / (m_inspectionAngles[1] - m_inspectionAngles[0]);
-  float distFactor = (gdist - m_inspectionRanges[0]) / (m_inspectionRanges[1] - m_inspectionRanges[0]);
-  float ambientFactor = gdist / m_ambientInspectionRadius;
-  return 1 - std::clamp(std::max(distFactor, std::min(ambientFactor, angleFactor)), 0.0f, 1.0f);
+  float angle_factor = (std::abs(angle_difference(gdiff.angle(), m_current_angle)) - m_inspection_angles[0]) / (m_inspection_angles[1] - m_inspection_angles[0]);
+  float dist_factor = (gdist - m_inspection_ranges[0]) / (m_inspection_ranges[1] - m_inspection_ranges[0]);
+  float ambient_factor = gdist / m_ambient_inspection_radius;
+  return 1 - std::clamp(std::max(dist_factor, std::min(ambient_factor, angle_factor)), 0.0f, 1.0f);
 }
 
-std::expected<bool, StarException> InspectionTool::hasLineOfSight(Vec2I const& position, Set<Vec2I> const& targetSpaces) const {
-  if (!m_requireLineOfSight)
+std::expected<bool, StarException> InspectionTool::has_line_of_sight(Vec2I const& position, Set<Vec2I> const& target_spaces) const {
+  if (!m_require_line_of_sight)
     return true;
-  auto itemWorld = world();
-  if (!itemWorld)
-    return std::unexpected(std::move(itemWorld.error()));
-  auto collisions = itemWorld->get().collidingTilesAlongLine(center_of_tile(m_currentPosition), center_of_tile(position));
+  auto item_world = world();
+  if (!item_world)
+    return std::unexpected(std::move(item_world.error()));
+  auto collisions = item_world->get().collidingTilesAlongLine(center_of_tile(m_current_position), center_of_tile(position));
   if (!collisions)
     return std::unexpected(std::move(collisions.error()));
   for (auto collision : *collisions) {
-    if (collision != position && !targetSpaces.contains(collision))
+    if (collision != position && !target_spaces.contains(collision))
       return false;
   }
   return true;
 }
 
 std::expected<InspectionTool::InspectionResult, StarException> InspectionTool::inspect(Vec2F const& position) {
-  auto assets = root().assets();
-  if (!assets)
-    return std::unexpected(std::move(assets.error()));
-  auto itemOwner = owner();
-  if (!itemOwner)
-    return std::unexpected(std::move(itemOwner.error()));
-  auto species = itemOwner->get().species();
+  auto item_owner = owner();
+  if (!item_owner)
+    return std::unexpected(std::move(item_owner.error()));
+  auto species = item_owner->get().species();
   auto check = [&](std::shared_ptr<InspectableEntity> const& entity) -> std::expected<std::optional<InspectionResult>, StarException> {
-    if (m_inspectableTypeFilter && !m_inspectableTypeFilter->contains(entity->entity_type()))
+    if (m_inspectable_type_filter && !m_inspectable_type_filter->contains(entity->entity_type()))
       return {};
     if (entity->inspectable()) {
-      auto level = inspectionLevel(entity);
+      auto level = inspection_level(entity);
       if (!level)
         return std::unexpected(std::move(level.error()));
-      if (*level >= m_minimumInspectionLevel) {
+      if (*level >= m_minimum_inspection_level) {
         auto description = entity->inspection_description(species);
         if (!description)
           return std::unexpected(std::move(description.error()));
-        if (m_allowScanning) {
-          auto logName = entity->inspection_log_name();
-          if (!logName)
-            return std::unexpected(std::move(logName.error()));
-          return InspectionResult{.message = description->value_or(String{}),
-                                  .objectName = std::move(*logName),
-                                  .entityId = entity->entityId()};
+        InspectionResult result{.message = std::move(*description).value_or(String{})};
+        if (m_allow_scanning) {
+          auto log_name = entity->inspection_log_name();
+          if (!log_name)
+            return std::unexpected(std::move(log_name.error()));
+          if (*log_name)
+            result.event.emplace(ScanEvent{std::move(**log_name), entity->entityId()});
         }
-        return InspectionResult{.message = description->value_or(String{}), .objectName = {}, .entityId = {}};
+        return result;
       }
     }
     return {};
   };
-  auto itemWorld = world();
-  if (!itemWorld)
-    return std::unexpected(std::move(itemWorld.error()));
-  WorldGeometry geometry = itemWorld->get().geometry();
-  auto candidates = itemWorld->get().query<InspectableEntity>(RectF::with_center(position, Vec2F()), [&](std::shared_ptr<InspectableEntity> const& entity) -> std::expected<bool, StarException> {
+  auto item_world = world();
+  if (!item_world)
+    return std::unexpected(std::move(item_world.error()));
+  WorldGeometry geometry = item_world->get().geometry();
+  auto candidates = item_world->get().query<InspectableEntity>(RectF::with_center(position, Vec2F()), [&](std::shared_ptr<InspectableEntity> const& entity) -> std::expected<bool, StarException> {
     if (entity->entity_type() == EntityType::Object)
       return false;
     auto contained = geometry.rect_contains(entity->meta_bound_box().translated(entity->position()), position);
@@ -385,12 +504,12 @@ std::expected<InspectionTool::InspectionResult, StarException> InspectionTool::i
       return std::unexpected(std::move(contained.error()));
     if (!*contained)
       return false;
-    auto hitPoly = entity->hit_poly();
-    if (!hitPoly)
-      return std::unexpected(std::move(hitPoly.error()));
-    if (!*hitPoly)
+    auto hit_poly = entity->hit_poly();
+    if (!hit_poly)
+      return std::unexpected(std::move(hit_poly.error()));
+    if (!*hit_poly)
       return false;
-    return geometry.poly_contains(**hitPoly, position);
+    return geometry.poly_contains(**hit_poly, position);
   });
   if (!candidates)
     return std::unexpected(std::move(candidates.error()));
@@ -401,70 +520,61 @@ std::expected<InspectionTool::InspectionResult, StarException> InspectionTool::i
     if (*result)
       return std::move(**result);
   }
-  auto atTile = itemWorld->get().atTile<InspectableEntity>(Vec2I::floor(position));
-  if (!atTile)
-    return std::unexpected(std::move(atTile.error()));
-  for (auto const& entity : *atTile) {
+  auto at_tile = item_world->get().atTile<InspectableEntity>(Vec2I::floor(position));
+  if (!at_tile)
+    return std::unexpected(std::move(at_tile.error()));
+  for (auto const& entity : *at_tile) {
     auto result = check(entity);
     if (!result)
       return std::unexpected(std::move(result.error()));
     if (*result)
       return std::move(**result);
   }
-  auto lineOfSight = hasLineOfSight(Vec2I::floor(position));
-  if (!lineOfSight)
-    return std::unexpected(std::move(lineOfSight.error()));
-  bool outOfRange = !*lineOfSight;
-  if (!outOfRange) {
-    auto level = pointInspectionLevel(center_of_tile(position));
+  auto line_of_sight = has_line_of_sight(Vec2I::floor(position));
+  if (!line_of_sight)
+    return std::unexpected(std::move(line_of_sight.error()));
+  bool out_of_range = !*line_of_sight;
+  if (!out_of_range) {
+    auto level = point_inspection_level(center_of_tile(position));
     if (!level)
       return std::unexpected(std::move(level.error()));
-    outOfRange = *level < m_minimumInspectionLevel;
+    out_of_range = *level < m_minimum_inspection_level;
   }
-  if (outOfRange)
-    return inspectionFailureText("outOfRangeText", species).transform([](String message) {
-      return InspectionResult{.message = std::move(message), .objectName = {}};
-    });
-  MaterialId fgMaterial = itemWorld->get().material(Vec2I::floor(position), TileLayer::Foreground);
-  MaterialId fgMod = itemWorld->get().mod(Vec2I(position.floor()), TileLayer::Foreground);
+  auto message_result = [](String message) { return InspectionResult{.message = std::move(message)}; };
+  if (out_of_range)
+    return inspection_failure_text("outOfRangeText", species).transform(message_result);
+  MaterialId fg_material = item_world->get().material(Vec2I::floor(position), TileLayer::Foreground);
+  MaterialId fg_mod = item_world->get().mod(Vec2I(position.floor()), TileLayer::Foreground);
   auto material_database = root().material_database();
   if (!material_database)
     return std::unexpected(std::move(material_database.error()));
-  if (is_real_material(fgMaterial)) {
-    auto description = is_real_mod(fgMod) ? (*material_database)->mod_description(fgMod, species) : (*material_database)->material_description(fgMaterial, species);
-    return std::move(description).transform([](String message) {
-      return InspectionResult{.message = std::move(message), .objectName = {}};
-    });
+  if (is_real_material(fg_material)) {
+    auto description = is_real_mod(fg_mod) ? (*material_database)->mod_description(fg_mod, species) : (*material_database)->material_description(fg_material, species);
+    return std::move(description).transform(message_result);
   }
-  auto liquid_level = itemWorld->get().liquidLevel(Vec2I::floor(position));
+  auto liquid_level = item_world->get().liquidLevel(Vec2I::floor(position));
   auto liquids_database = root().liquids_database();
   if (!liquids_database)
     return std::unexpected(std::move(liquids_database.error()));
   if (liquid_level.liquid != empty_liquid_id)
-    return (*liquids_database)->liquid_description(liquid_level.liquid, species).transform([](String message) {
-      return InspectionResult{.message = std::move(message), .objectName = {}};
-    });
-  MaterialId bgMaterial = itemWorld->get().material(Vec2I::floor(position), TileLayer::Background);
-  MaterialId bgMod = itemWorld->get().mod(Vec2I(position.floor()), TileLayer::Background);
-  if (is_real_material(bgMaterial)) {
-    auto description = is_real_mod(bgMod) ? (*material_database)->mod_description(bgMod, species) : (*material_database)->material_description(bgMaterial, species);
-    return std::move(description).transform([](String message) {
-      return InspectionResult{.message = std::move(message), .objectName = {}};
-    });
+    return (*liquids_database)->liquid_description(liquid_level.liquid, species).transform(message_result);
+  MaterialId bg_material = item_world->get().material(Vec2I::floor(position), TileLayer::Background);
+  MaterialId bg_mod = item_world->get().mod(Vec2I(position.floor()), TileLayer::Background);
+  if (is_real_material(bg_material)) {
+    auto description = is_real_mod(bg_mod) ? (*material_database)->mod_description(bg_mod, species) : (*material_database)->material_description(bg_material, species);
+    return std::move(description).transform(message_result);
   }
-  return inspectionFailureText("nothingThereText", species).transform([](String message) {
-    return InspectionResult{.message = std::move(message), .objectName = {}};
-  });
+  return inspection_failure_text("nothingThereText", species).transform(message_result);
 }
 
-std::expected<String, StarException> InspectionTool::inspectionFailureText(String const& failureType, String const& species) const {
-  auto nothingThere = instance_value(failureType);
-  if (!nothingThere)
-    return std::unexpected(std::move(nothingThere.error()));
-  auto contains = nothingThere->contains(species);
+std::expected<String, StarException> InspectionTool::inspection_failure_text(String const& failure_type, String const& species) const {
+  auto failure_text = instance_value(failure_type);
+  if (!failure_text)
+    return std::unexpected(std::move(failure_text.error()));
+  auto contains = failure_text->contains(species);
   if (!contains)
     return std::unexpected(std::move(contains.error()));
-  auto options = nothingThere->get_array(*contains ? species : String("default"));
+  auto options = failure_text->get_array(*contains ? species : String("default"));
   if (!options)
     return std::unexpected(std::move(options.error()));
   auto option = options->wrap(root().random().next_u64());

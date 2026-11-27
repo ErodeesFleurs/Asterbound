@@ -540,7 +540,7 @@ std::expected<void, StarException> TeamClient::writePlayerData(JsonObject& reque
   request["world"] = *world;
 
   WarpMode mode = WarpMode::None;
-  if (player->log()->introComplete()) {
+  if (player->log().intro_complete()) {
     if (std::holds_alternative<CelestialWorldId>(m_client_context->player_world_id()))
       mode = WarpMode::BeamOnly;
     else
