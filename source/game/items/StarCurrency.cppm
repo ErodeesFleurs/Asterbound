@@ -34,7 +34,9 @@ export module star.currency_item;
 export namespace Star {
 
 class CurrencyItem : public Item {
+  struct ConstructionKey { explicit ConstructionKey() = default; };
 public:
+  CurrencyItem(ConstructionKey, Root& root) : Item(root) {}
   void query_type(TypeQuery& query) const noexcept override { query_type_of<CurrencyItem, Item>(*this, query); }
   std::string_view dynamic_type_name() const noexcept override { return Star::type_name<CurrencyItem>(); }
 
@@ -47,16 +49,15 @@ public:
   [[nodiscard]]
   std::expected<String, StarException> pickup_sound() const override;
 
-  String currencyType();
+  String const& currency_type() const;
 
   // Value of a single instance of this currency
-  std::uint64_t currencyValue();
+  std::uint64_t currency_value() const;
 
-  // Total value of all currencies (so currencyValue * count)
-  std::uint64_t totalValue();
+  // Saturated value of the whole stack, before applying a wallet's limit.
+  std::uint64_t total_value() const;
 
 private:
-  explicit CurrencyItem(Root& root) : Item(root) {}
   String m_currency;
   std::uint64_t m_value;
 };
@@ -66,7 +67,7 @@ private:
 namespace Star {
 
 std::expected<std::shared_ptr<CurrencyItem>, StarException> CurrencyItem::create(Root& root, Json const& config, String const& directory) {
-  auto item = std::shared_ptr<CurrencyItem>(new CurrencyItem(root));
+  auto item = std::make_shared<CurrencyItem>(ConstructionKey{}, root);
   auto initialized = item->initialize(config, directory);
   if (!initialized)
     return std::unexpected(std::move(initialized.error()));
@@ -86,29 +87,29 @@ std::expected<std::shared_ptr<Item>, StarException> CurrencyItem::clone() const 
 }
 
 std::expected<String, StarException> CurrencyItem::pickup_sound() const {
-  auto smallLimitValue = instance_value("smallStackLimit", 100);
-  if (!smallLimitValue)
-    return std::unexpected(std::move(smallLimitValue.error()));
-  auto smallLimit = smallLimitValue->to_uint();
-  if (!smallLimit)
-    return std::unexpected(std::move(smallLimit.error()));
-  String soundsKey;
-  if (count() <= *smallLimit) {
-    soundsKey = "pickupSoundsSmall";
+  auto small_limit_value = instance_value("smallStackLimit", 100);
+  if (!small_limit_value)
+    return std::unexpected(std::move(small_limit_value.error()));
+  auto small_limit = small_limit_value->to_uint();
+  if (!small_limit)
+    return std::unexpected(std::move(small_limit.error()));
+  String sounds_key;
+  if (count() <= *small_limit) {
+    sounds_key = "pickupSoundsSmall";
   } else {
-    auto mediumLimitValue = instance_value("mediumStackLimit", 10000);
-    if (!mediumLimitValue)
-      return std::unexpected(std::move(mediumLimitValue.error()));
-    auto mediumLimit = mediumLimitValue->to_uint();
-    if (!mediumLimit)
-      return std::unexpected(std::move(mediumLimit.error()));
-    soundsKey = count() <= *mediumLimit ? std::string_view("pickupSoundsMedium") : std::string_view("pickupSoundsLarge");
+    auto medium_limit_value = instance_value("mediumStackLimit", 10000);
+    if (!medium_limit_value)
+      return std::unexpected(std::move(medium_limit_value.error()));
+    auto medium_limit = medium_limit_value->to_uint();
+    if (!medium_limit)
+      return std::unexpected(std::move(medium_limit.error()));
+    sounds_key = count() <= *medium_limit ? std::string_view("pickupSoundsMedium") : std::string_view("pickupSoundsLarge");
   }
-  auto soundsValue = instance_value(soundsKey, {});
-  if (!soundsValue)
-    return std::unexpected(std::move(soundsValue.error()));
-  if (!soundsValue->is_null()) {
-    auto sounds = json_to_string_set(*soundsValue);
+  auto sounds_value = instance_value(sounds_key, {});
+  if (!sounds_value)
+    return std::unexpected(std::move(sounds_value.error()));
+  if (!sounds_value->is_null()) {
+    auto sounds = json_to_string_set(*sounds_value);
     if (!sounds)
       return std::unexpected(std::move(sounds.error()));
     auto sound = root().random().sample_ref(*sounds);
@@ -119,16 +120,17 @@ std::expected<String, StarException> CurrencyItem::pickup_sound() const {
   return Item::pickup_sound();
 }
 
-String CurrencyItem::currencyType() {
+String const& CurrencyItem::currency_type() const {
   return m_currency;
 }
 
-std::uint64_t CurrencyItem::currencyValue() {
+std::uint64_t CurrencyItem::currency_value() const {
   return m_value;
 }
 
-std::uint64_t CurrencyItem::totalValue() {
-  return m_value * count();
+std::uint64_t CurrencyItem::total_value() const {
+  constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+  return m_value && count() > maximum / m_value ? maximum : m_value * count();
 }
 
 }

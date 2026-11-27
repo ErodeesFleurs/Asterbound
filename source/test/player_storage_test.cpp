@@ -10,13 +10,18 @@ import star.configuration;
 import star.file;
 import star.format;
 import star.game_test;
+import star.inventory_types;
+import star.item;
+import star.item_database;
 import star.item_descriptor;
+import star.item_recipe;
 import star.json;
 import star.list;
 import star.player;
 import star.player_blueprints;
 import star.player_codexes;
 import star.player_factory;
+import star.player_inventory;
 import star.player_storage;
 import star.root;
 import star.string;
@@ -40,6 +45,94 @@ std::expected<std::shared_ptr<Player>, StarException> create_player(Root& root, 
     return std::unexpected(std::move(finalized.error()));
   return std::move(*player);
 }
+
+const GameTestRegistration descriptor_stack_aliases("PlayerInventory", "DescriptorDebitsCountPhysicalStacksAndProtectEssentialAliases", [](GameTest& fixture) {
+  auto made = PlayerInventory::create(fixture.root());
+  auto database = fixture.root().itemDatabase();
+  auto five = ItemDescriptor::create("plantfibre", 5, JsonObject{{"grade", "usable"}});
+  auto protected_id = ItemDescriptor::create("plantfibre", 3, JsonObject{{"grade", "protected"}});
+  if (!fixture.check(made && database && five && protected_id, "create inventory and descriptors")) return;
+  auto& inventory = **made;
+  auto shared = (*database)->item(*five);
+  auto loose = (*database)->item(five->with_count(2));
+  auto protected_stack = (*database)->item(*protected_id);
+  if (!fixture.check(shared && *shared && loose && *loose && protected_stack && *protected_stack, "build three genuine stacks")) return;
+  auto bagged = inventory.add_to_bags(*shared);
+  auto protected_bagged = inventory.add_to_bags(*protected_stack);
+  if (!fixture.check(bagged && !*bagged && protected_bagged && !*protected_bagged
+      && inventory.set_item(SwapSlot{}, *shared) == true && inventory.set_item(TrashSlot{}, *loose) == true,
+      "alias one stack across the bag and cursor and leave a distinct trash stack")) return;
+  inventory.set_essential_item(EssentialItem::BeamAxe, *protected_stack);
+  if (!fixture.check(!inventory.consume_items(*protected_id, true) && (*protected_stack)->count() == 3,
+      "descriptor debit cannot drain a stack held in an essential slot")) return;
+
+  auto stock = inventory.available_items();
+  auto summary = inventory.item_summary();
+  if (!fixture.check(stock && summary && summary->value(five->name(), 0) == 7
+      && ItemDatabase::get_count_of_item(*stock, *five, true) == 7
+      && ItemDatabase::get_count_of_item(*stock, *protected_id, true) == 0
+      && inventory.has_count_of_item(*five) == 7 && inventory.has_count_of_item(*protected_id, true) == 0,
+      "all summaries count each spendable stack once and protect essential aliases")) return;
+
+  auto const eight = five->with_count(8);
+  auto refused = inventory.take_items(eight, false, true);
+  if (!fixture.check(refused && refused->is_null() && !inventory.has_item(eight, true)
+      && !inventory.consume_items(eight, true) && (*shared)->count() == 5 && (*loose)->count() == 2,
+      "full requests cannot spend an alias twice or mutate a prefix")) return;
+
+  auto six = inventory.take_items(five->with_count(6), true, true);
+  if (!fixture.check(six && six->count() == 6 && (*shared)->empty() && (*loose)->count() == 1
+      && !inventory.swap_slot_item() && shared->use_count() == 1,
+      "bags debit first and exhaustion clears every manageable alias")) return;
+  auto partial = inventory.take_items(eight, true, true);
+  auto absent = inventory.take_items(eight, true, true);
+  fixture.check(partial && partial->count() == 1 && absent && absent->is_null()
+      && (*loose)->empty() && (*protected_stack)->count() == 3
+      && inventory.essential_item(EssentialItem::BeamAxe) == *protected_stack,
+      "partial requests report exactly the committed units and never consume the protected stack");
+});
+
+const GameTestRegistration recipe_stack_aliases("PlayerInventory", "RecipeDebitsCommitCurrencyAndPhysicalStacksTogether", [](GameTest& fixture) {
+  auto made = PlayerInventory::create(fixture.root());
+  auto database = fixture.root().itemDatabase();
+  auto first = ItemDescriptor::create("plantfibre", 5, JsonObject{{"grade", "first"}});
+  auto second = ItemDescriptor::create("plantfibre", 3, JsonObject{{"grade", "second"}});
+  if (!fixture.check(made && database && first && second, "create recipe inventory and descriptors")) return;
+  auto& inventory = **made;
+  auto aliased = (*database)->item(*first);
+  auto other = (*database)->item(*second);
+  if (!fixture.check(aliased && *aliased && other && *other, "build two exact ingredient stacks")) return;
+  auto bagged = inventory.add_to_bags(*aliased);
+  if (!fixture.check(bagged && !*bagged && inventory.set_item(SwapSlot{}, *aliased) == true
+      && inventory.set_item(TrashSlot{}, *other) == true && inventory.add_currency("money", 5),
+      "fund the recipe and alias one ingredient across two slots")) return;
+  auto const initial_currencies = inventory.available_currencies();
+  auto unchanged = [&] {
+    return (*aliased)->count() == 5 && (*other)->count() == 3 && inventory.available_currencies() == initial_currencies;
+  };
+
+  ItemRecipe recipe;
+  recipe.output = first->singular();
+  recipe.match_input_parameters = true;
+  recipe.currency_inputs["money"] = 2;
+  recipe.inputs = {first->with_count(2), second->with_count(4)};
+  auto missing_exact = inventory.consume_recipe(recipe, 1);
+  if (!fixture.check(missing_exact && !*missing_exact && unchanged(), "short later ingredient leaves every debit untouched")) return;
+
+  recipe.inputs = {first->with_count(3), second->with_count(1), first->with_count(3)};
+  auto duplicate_input = inventory.consume_recipe(recipe, 1);
+  if (!fixture.check(duplicate_input && !*duplicate_input && unchanged(), "repeated input cannot spend the same physical units twice")) return;
+
+  recipe.inputs.back() = first->with_count(1);
+  recipe.currency_inputs["inventory_fixture_missing_currency"] = 1;
+  auto missing_currency = inventory.consume_recipe(recipe, 1);
+  if (!fixture.check(missing_currency && !*missing_currency && unchanged(), "missing currency neither inserts a key nor spends items")) return;
+  recipe.currency_inputs.erase("inventory_fixture_missing_currency");
+  auto committed = inventory.consume_recipe(recipe, 1);
+  fixture.check(committed && *committed && inventory.currency("money") == 3
+      && (*aliased)->count() == 1 && (*other)->count() == 2,
+      "successful batch spends currency and each exact ingredient together");
+});
 
 const GameTestRegistration factory_defaults("PlayerFactory", "PreservesOrderedDescriptorsAndLegacyNullRules", [](GameTest& fixture) {
   auto assets = fixture.root().assets();

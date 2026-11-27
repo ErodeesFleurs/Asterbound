@@ -119,6 +119,7 @@ import star.byte_array;
 import star.buffer;
 import star.data_stream_extra;
 import star.encode;
+import star.net_element_top;
 
 import star.dance_database;
 import star.versioning_database;
@@ -1134,7 +1135,7 @@ const GameTestRegistration missing_death_burst("WorldClientTest", "MissingPlayer
   ASSERT_TRUE(descriptor);
   auto item = (*items)->item(*descriptor);
   ASSERT_TRUE(item && *item);
-  ASSERT_TRUE(player->inventory()->setSwapSlotItem(*item));
+  ASSERT_TRUE(player->inventory()->set_swap_slot_item(*item));
   String const burst = "unconfigured-test-death-burst";
   ASSERT_TRUE(player->set_humanoid_parameter("deathParticles", Json(burst)));
   ASSERT_TRUE(player->refresh_humanoid_parameters());
@@ -1153,7 +1154,7 @@ const GameTestRegistration missing_death_burst("WorldClientTest", "MissingPlayer
   EXPECT_FALSE(world->entity(id));
   EXPECT_FALSE(player->inWorld());
   EXPECT_EQ(player->log()->deathCount(), deaths + 1);
-  EXPECT_FALSE(player->inventory()->swapSlotItem());
+  EXPECT_FALSE(player->inventory()->swap_slot_item());
   std::shared_ptr<EntityDestroyPacket> death;
   bool sent_drop = false;
   for (auto const& packet : world->getOutgoingPackets()) {
@@ -4132,10 +4133,10 @@ std::expected<BagSlot, StarException> hudItemBagSlot(Root& root, PlayerInventory
   auto names = bags->keys();
   names.sort();
   for (auto const& name : names) {
-    auto bag = inventory.bagContents(name);
+    auto bag = inventory.bag_contents(name);
     if (!bag || bag->size() < 2)
       continue;
-    auto allowed = inventory.itemAllowedInBag(item, name);
+    auto allowed = inventory.item_allowed_in_bag(item, name);
     if (!allowed) return std::unexpected(std::move(allowed.error()));
     if (*allowed)
       // An empty earlier slot must not steal the cursor's native return slot.
@@ -4178,20 +4179,20 @@ const GameTestRegistration hudInventoryLinks("HudDomainTest", "InventoryLinksPre
   ASSERT_TRUE(twoSlot) << twoSlot.error().what();
   if (*oneSlot == *twoSlot)
     --twoSlot->index;
-  ASSERT_EQ(inventory.setItem(*oneSlot, *oneHanded), true);
-  ASSERT_EQ(inventory.setItem(*twoSlot, *twoHanded), true);
+  ASSERT_EQ(inventory.set_item(*oneSlot, *oneHanded), true);
+  ASSERT_EQ(inventory.set_item(*twoSlot, *twoHanded), true);
   ASSERT_TRUE(inventory.set_custom_bar_secondary_slot(1, InventorySlot(*oneSlot)));
-  ASSERT_TRUE(inventory.shiftSwap(*oneSlot));
+  ASSERT_TRUE(inventory.shift_swap(*oneSlot));
   expectSlot(inventory.custom_bar_secondary_slot(1),
       std::optional<InventorySlot>(InventorySlot(SwapSlot())));
   ASSERT_TRUE(inventory.link_custom_bar_swap(0, false));
-  EXPECT_FALSE(inventory.swapSlotItem());
-  expectItem(inventory.itemsAt(*oneSlot), oneDescriptor);
+  EXPECT_FALSE(inventory.swap_slot_item());
+  expectItem(inventory.items_at(*oneSlot), oneDescriptor);
   expectSlot(inventory.custom_bar_secondary_slot(0), std::optional<InventorySlot>(InventorySlot(*oneSlot)));
   expectSlot(inventory.custom_bar_secondary_slot(1), std::optional<InventorySlot>(InventorySlot(*oneSlot)));
 
   ASSERT_TRUE(inventory.set_custom_bar_primary_slot(1, InventorySlot(*twoSlot)));
-  ASSERT_TRUE(inventory.shiftSwap(*twoSlot));
+  ASSERT_TRUE(inventory.shift_swap(*twoSlot));
   auto beforeInvalid = inventory.store();
   ASSERT_TRUE(beforeInvalid) << beforeInvalid.error().what();
   for (bool primary : {false, true}) {
@@ -4204,8 +4205,8 @@ const GameTestRegistration hudInventoryLinks("HudDomainTest", "InventoryLinksPre
   // Dropping onto the right half redirects a two-handed tool to primary,
   // returns it to its exact bag slot, and retargets all existing cursor links.
   ASSERT_TRUE(inventory.link_custom_bar_swap(0, false));
-  EXPECT_FALSE(inventory.swapSlotItem());
-  expectItem(inventory.itemsAt(*twoSlot), twoDescriptor);
+  EXPECT_FALSE(inventory.swap_slot_item());
+  expectItem(inventory.items_at(*twoSlot), twoDescriptor);
   expectSlot(inventory.custom_bar_primary_slot(0), std::optional<InventorySlot>(InventorySlot(*twoSlot)));
   expectSlot(inventory.custom_bar_primary_slot(1), std::optional<InventorySlot>(InventorySlot(*twoSlot)));
   expectSlot(inventory.custom_bar_secondary_slot(0), std::optional<InventorySlot>(InventorySlot(*oneSlot)));
@@ -4215,13 +4216,13 @@ const GameTestRegistration hudInventoryLinks("HudDomainTest", "InventoryLinksPre
   ASSERT_TRUE(inventory.clear_custom_bar_link(0, false));
   expectSlot(inventory.custom_bar_primary_slot(0), std::optional<InventorySlot>{});
   expectItem(inventory.secondary_held_item(), oneDescriptor);
-  expectItem(inventory.itemsAt(*twoSlot), twoDescriptor);
+  expectItem(inventory.items_at(*twoSlot), twoDescriptor);
   expectSlot(inventory.custom_bar_primary_slot(1), std::optional<InventorySlot>(InventorySlot(*twoSlot)));
   ASSERT_TRUE(inventory.clear_custom_bar_link(0, false));
   expectSlot(inventory.custom_bar_secondary_slot(0), std::optional<InventorySlot>{});
-  expectItem(inventory.itemsAt(*oneSlot), oneDescriptor);
+  expectItem(inventory.items_at(*oneSlot), oneDescriptor);
   expectSlot(inventory.custom_bar_secondary_slot(1), std::optional<InventorySlot>(InventorySlot(*oneSlot)));
-  auto items = inventory.allItems();
+  auto items = inventory.all_items();
   ASSERT_TRUE(items) << items.error().what();
   EXPECT_EQ(items->size(), 2u);
   // Empty-cursor clicks select a valid cell, but cannot install an invalid
@@ -4237,6 +4238,167 @@ const GameTestRegistration hudInventoryLinks("HudDomainTest", "InventoryLinksPre
     ASSERT_TRUE(afterEmptyInvalid) << afterEmptyInvalid.error().what();
     EXPECT_EQ(*afterEmptyInvalid, *beforeEmptyInvalid);
   }
+});
+
+auto inventory_transaction_probe(Root& root) {
+  Json layout = JsonObject{{"customBarGroups", 2}, {"customBarIndexes", 2}, {"itemBags", JsonObject{
+    {"active", JsonObject{{"size", 1}}}, {"omitted", JsonObject{{"size", 1}}}}}};
+  return NetElementTop<PlayerInventory>::create(root, std::move(layout), JsonObject{});
+}
+
+const GameTestRegistration inventory_disk_retry("PlayerInventoryTest", "LateDiskFailureKeepsLiveBagsAndOverflow", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto inventory = inventory_transaction_probe(root);
+  auto versioning = root.versioningDatabase();
+  auto item = ItemDescriptor::create("perfectlygenericitem", 1);
+  if (!GameTest::check(inventory && versioning && item, "create a live inventory and versioned item descriptor")) return;
+
+  auto old_item = item->with_count(2).disk_store(**versioning);
+  auto new_item = item->with_count(3).disk_store(**versioning);
+  auto pending_item = item->with_count(4).disk_store(**versioning);
+  auto next_overflow = item->with_count(5).disk_store(**versioning);
+  auto empty = (*inventory)->store();
+  if (!GameTest::check(old_item && new_item && pending_item && next_overflow && empty, "encode real item saves and a blank inventory")) return;
+  auto initial = empty->set("itemBags", JsonObject{
+    {"active", JsonArray{*old_item}}, {"omitted", JsonArray{*old_item}}, {"retired", JsonArray{*pending_item}}});
+  if (!GameTest::check(initial && (*inventory)->load(*initial), "seed the live inventory and overflow from a removed bag")) return;
+  auto active = (*inventory)->bag_contents("active");
+  auto omitted = (*inventory)->bag_contents("omitted");
+  if (!GameTest::check(active && omitted, "borrow both live bag objects")) return;
+  auto live_item = active->at(0);
+  auto retained = omitted->at(0);
+  auto before = (*inventory)->store();
+  if (!GameTest::check(live_item && *live_item && retained && *retained && before, "record the current inventory and both item identities")) return;
+
+  auto revised = before->set("itemBags", JsonObject{{"active", JsonArray{*new_item}}, {"retired", JsonArray{*next_overflow}}})
+    .and_then([&](Json const& save) { return save.set("swapSlot", *new_item); })
+    .and_then([](Json const& save) { return save.set("currencies", JsonObject{{"legacy-token", 17}}); })
+    .and_then([](Json const& save) { return save.set("customBarGroup", 1); })
+    .and_then([](Json const& save) { return save.set("selectedActionBar", 1); })
+    .and_then([&](Json const& save) { return save.set("inspectionTool", *new_item); })
+    .and_then([](Json const& save) { return save.set("equipmentVisibilityMask", 0); });
+  auto broken = revised.and_then([](Json const& save) { return save.set("inspectionTool", Json("not a versioned item record")); });
+  if (!GameTest::check(revised && broken, "construct good and corrupt replacements with different preceding fields")) return;
+  if (!GameTest::check(!(*inventory)->load(*broken), "reject corruption of the last essential-item record")) return;
+  GameTest::check((*inventory)->store() == *before && active->at(0) == *live_item && omitted->at(0) == *retained
+      && (*inventory)->bag_contents("active") == active && (*inventory)->bag_contents("omitted") == omitted,
+      "failed replacement does not publish any field or replace bag or stack identities");
+  auto overflow = (*inventory)->pull_overflow();
+  GameTest::check(overflow.size() == 1 && overflow.front() && overflow.front()->count() == 4,
+      "failed replacement does not lose the previous overflow");
+
+  if (!GameTest::check((*inventory)->load(*revised).has_value(), "retry the corrected replacement")) return;
+  auto replacement = active->at(0);
+  auto inspection_tool = (*inventory)->essential_item(EssentialItem::InspectionTool);
+  auto swap = (*inventory)->swap_slot_item();
+  GameTest::check(replacement && *replacement && *replacement != *live_item && (*replacement)->count() == 3
+      && (*inventory)->bag_contents("active") == active && (*inventory)->bag_contents("omitted") == omitted
+      && omitted->at(0) == *retained, "retry updates the exposed active bag in place and preserves a missing legacy bag");
+  GameTest::check(swap && swap->count() == 3 && inspection_tool && inspection_tool->count() == 3
+      && (*inventory)->currency("legacy-token") == 17 && (*inventory)->custom_bar_group() == 1
+      && (*inventory)->selected_action_bar_location() == SelectedActionBarLocation(CustomBarIndex{1})
+      && !(*inventory)->equipment_visibility(EquipmentSlot::Head), "retry publishes the new slots, balance, selection, and visibility");
+  overflow = (*inventory)->pull_overflow();
+  GameTest::check(overflow.size() == 1 && overflow.front() && overflow.front()->count() == 5,
+      "retry publishes only the replacement overflow");
+});
+
+const GameTestRegistration inventory_network_retry("PlayerInventoryTest", "NetworkItemRetriesAfterBuilderFailure", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!GameTest::check(directory.has_value(), "create a private fixture directory")) return;
+  auto cleanup = make_scope_exit([&] { GameTest::check(bool(File::remove_all(*directory)), "remove the private fixture directory"); });
+  auto settings = isolation_settings(fixture.rootSettings(), *directory, "inventory-net-retry");
+  if (!GameTest::check(settings.has_value(), "configure the isolated fixture root")) return;
+  auto overlay = File::relative_to(*directory, "assets");
+  settings->assetDirectories.clear();
+  settings->assetSources = {overlay}; // No perfectlygenericitem fallback: construction errors reach the receiver.
+  if (!GameTest::check(bool(File::create_directory(File::relative_to(overlay, "items"))), "create item defaults directory")) return;
+  auto written = writeIsolationModules(overlay, {
+    {"preload.config", "[]"},
+    {"codex.config", "{}"},
+    {"items/defaultParameters.config", R"({"defaultMaxStack":10,"missingIcon":[],"defaultPrice":0,"defaultTimeToLive":10,"pickupSounds":[]})"},
+    {"inventory-net-retry.item", R"({"itemName":"inventory-net-retry","rarity":"common","builder":"/inventory-net-retry.lua"})"},
+    {"inventory-net-retry.lua", R"LUA(
+      function build(_, config, parameters)
+        if root.getConfiguration("inventoryNetRetryBlocked") then
+          error("inventory item construction is blocked")
+        end
+        if parameters.reenter then
+          sb.logInfo("inventory network item construction reentry")
+        end
+        return config, parameters
+      end
+    )LUA"}
+  });
+  if (!GameTest::check(written.has_value(), "write actual item defaults, config, and Lua builder")) return;
+  auto root = Root::create(std::move(*settings));
+  if (!GameTest::check(root.has_value(), "create the isolated root")) return;
+  auto config = (*root)->configuration();
+  auto database = (*root)->itemDatabase();
+  auto sender = inventory_transaction_probe(**root);
+  auto receiver = inventory_transaction_probe(**root);
+  if (!GameTest::check(config && database && sender && receiver && (*config)->set("inventoryNetRetryBlocked", false),
+      "create send and receive inventories using the fixture item catalog")) return;
+
+  constexpr auto tool = EssentialItem::WireTool;
+  auto original = (*database)->from_json("inventory-net-retry");
+  if (!GameTest::check(original && *original, "create the original authored item")) return;
+  auto baseline = (*sender)->write_net_state();
+  if (!GameTest::check(baseline && (*receiver)->read_net_state(baseline->first) && (*receiver)->enable_net_interpolation(),
+      "synchronize the initial state and enable interpolation")) return;
+  (*sender)->set_essential_item(tool, *original);
+  auto delta = (*sender)->write_net_state(baseline->second);
+  if (!GameTest::check(delta && !delta->first.empty() && (*config)->set("inventoryNetRetryBlocked", true),
+      "publish the authored item while making construction on receive fail")) return;
+  if (!GameTest::check((*receiver)->read_net_state(delta->first, 1.0f) && !(*receiver)->essential_item(tool),
+      "a queued descriptor is not visible before the interpolation deadline")) return;
+  if (!GameTest::check(!(*receiver)->tick_net_interpolation(1.0f) && !(*receiver)->essential_item(tool),
+      "the due descriptor really fails before publishing an item")) return;
+  GameTest::check(!(*receiver)->tick_net_interpolation(0.0f) && !(*receiver)->essential_item(tool),
+      "the failed descriptor remains pending and fails again without another packet");
+  if (!GameTest::check((*config)->set("inventoryNetRetryBlocked", false) && (*receiver)->tick_net_interpolation(0.0f),
+      "repair the builder's configuration and retry without resending")) return;
+  auto replica = (*receiver)->essential_item(tool);
+  if (!GameTest::check(replica && replica->descriptor() == (*original)->descriptor(), "retry publishes the authored item")) return;
+  GameTest::check((*receiver)->tick_net_interpolation(0.0f) && (*receiver)->essential_item(tool) == replica,
+      "acknowledged descriptor is not rebuilt");
+
+  auto intermediate = (*database)->from_json(JsonObject{{"name", "inventory-net-retry"}, {"parameters", JsonObject{{"reenter", true}}}});
+  if (!GameTest::check(intermediate && *intermediate, "create a replacement that logs during construction")) return;
+  (*sender)->set_essential_item(tool, *intermediate);
+  auto older = (*sender)->write_net_state(delta->second);
+  if (!GameTest::check(older && !older->first.empty(), "write the replacement delta")) return;
+  (*sender)->set_essential_item(tool, {});
+  auto newer = (*sender)->write_net_state(older->second);
+  if (!GameTest::check(newer && !newer->first.empty(), "write a newer delta clearing the field")) return;
+
+  class ConstructionSink : public LogSink {
+  public:
+    std::function<std::expected<void, StarException>()> on_construction;
+    [[nodiscard]] std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+      if (message.find("inventory network item construction reentry") != std::string_view::npos) {
+        if (auto callback = std::exchange(on_construction, {}))
+          return callback();
+      }
+      return {};
+    }
+  };
+  auto sink = std::make_shared<ConstructionSink>();
+  sink->set_level(LogLevel::Info);
+  sink->on_construction = [&] { return (*receiver)->read_net_state(newer->first); };
+  (*root)->logger().add_sink(sink);
+  auto remove_sink = make_scope_exit([&] { (*root)->logger().remove_sink(sink); });
+  if (!GameTest::check((*receiver)->read_net_state(older->first) && !sink->on_construction && !(*receiver)->essential_item(tool),
+      "a newer reentrant update supersedes the completed construction of an older item")) return;
+
+  (*sender)->set_essential_item(tool, *original);
+  auto queued = (*sender)->write_net_state(newer->second);
+  if (!GameTest::check(queued && (*receiver)->read_net_state(queued->first, 1.0f) && !(*receiver)->essential_item(tool),
+      "queue another delayed update without applying it")) return;
+  auto flushed = (*receiver)->disable_net_interpolation();
+  auto visible = (*receiver)->essential_item(tool);
+  GameTest::check(flushed && visible && visible->descriptor() == (*original)->descriptor(),
+      "disabling interpolation applies its final queued descriptor");
 });
 
 const GameTestRegistration pending_interaction_completion(

@@ -922,7 +922,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
               auto item = ItemDescriptor::create(descriptor);
               if (!item)
                 return std::unexpected(std::move(item.error()));
-              return player->get().inventory()->hasCountOfItem(*item, exactMatch.value_or(false));
+              return player->get().inventory()->has_count_of_item(*item, exactMatch.value_or(false));
             }
             return {};
           });

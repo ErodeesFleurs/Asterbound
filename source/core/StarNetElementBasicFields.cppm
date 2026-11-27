@@ -61,6 +61,9 @@ protected:
   [[nodiscard]] virtual std::expected<void, StarException> write_data(DataStream& ds, T const& t) const = 0;
 
   virtual void updated();
+  bool has_updated() const { return m_updated; }
+  // Publish the newest queued value without notifying consumers.
+  bool flush_interpolated_value();
 
 private:
   T const& wire_value() const &;
@@ -241,12 +244,19 @@ template <typename T>
 
 template <typename T>
 [[nodiscard]] std::expected<void, StarException> NetElementBasicField<T>::disable_net_interpolation() {
-  if (m_pending_interpolated_values) {
-    if (!m_pending_interpolated_values->empty())
-      m_value = std::move(m_pending_interpolated_values->back().second);
-    m_pending_interpolated_values.reset();
-  }
+  flush_interpolated_value();
   return {};
+}
+
+template <typename T>
+bool NetElementBasicField<T>::flush_interpolated_value() {
+  if (!m_pending_interpolated_values)
+    return false;
+  bool had_value = !m_pending_interpolated_values->empty();
+  if (had_value)
+    m_value = std::move(m_pending_interpolated_values->back().second);
+  m_pending_interpolated_values.reset();
+  return had_value;
 }
 
 template <typename T>

@@ -545,8 +545,8 @@ std::expected<ItemRecipe, StarException> ItemDatabase::parse_recipe(Json const& 
         auto currency = as<CurrencyItem>(std::move(*shared));
         if (!currency)
           return std::unexpected(RecipeException::format("Recipe input '{}' did not produce a currency item", id->name()));
-        auto& total = res.currency_inputs[currency->currencyType()];
-        auto value = currency->currencyValue();
+        auto& total = res.currency_inputs[currency->currency_type()];
+        auto value = currency->currency_value();
         if (value && id->count() > (std::numeric_limits<std::uint64_t>::max() - total) / value)
           return std::unexpected(RecipeException("Currency requirement exceeds supported range"));
         total += id->count() * value;

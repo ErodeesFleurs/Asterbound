@@ -2,6 +2,7 @@ module;
 import std;
 import star.format;
 import star.list;
+import star.small_vector;
 import star.json;
 
 import star.data_stream;
@@ -22,6 +23,29 @@ public:
   struct ItemsFitWhereResult {
     std::uint64_t leftover;
     List<std::size_t> slots;
+  };
+
+  struct InsertResult {
+    std::shared_ptr<Item> leftover;
+    std::optional<std::size_t> inserted_slot;
+  };
+
+  // Forecasts one transfer across the held stack and any number of bags.
+  // Borrows the source and candidate destinations until the forecast is done.
+  class FitQuery {
+  public:
+    explicit FitQuery(Item const& source, std::uint64_t max = std::numeric_limits<std::uint64_t>::max());
+    std::uint64_t remaining() const;
+    bool is_vacant(Item const& target) const;
+    bool try_stack(Item const& target);
+
+  private:
+    friend class ItemBag;
+    bool filled(Item const& target) const;
+
+    std::reference_wrapper<Item const> m_source;
+    std::uint64_t m_remaining;
+    SmallVector<std::reference_wrapper<Item const>, 8> m_filled;
   };
 
   explicit ItemBag(Root& root, std::size_t size = 0);
@@ -105,6 +129,7 @@ public:
   // Returns the number of items that can fit anywhere in the bag, including
   // being split up.
   std::uint64_t items_can_fit(std::optional<std::reference_wrapper<Item const>> items) const;
+  void fit_in(FitQuery& query) const;
   // Returns the number of items that can be stacked with existing items
   // anywhere in the bag.
   std::uint64_t items_can_stack(std::optional<std::reference_wrapper<Item const>> items) const;
@@ -116,6 +141,10 @@ public:
   // are left over, add_items returns them, otherwise null.
   [[nodiscard]]
   std::expected<std::shared_ptr<Item>, StarException> add_items(std::shared_ptr<Item> items);
+
+  // Reports a slot only when the remainder occupies a vacant slot.
+  [[nodiscard]]
+  InsertResult insert_items(std::shared_ptr<Item> items);
 
   // Add items to the bag, but only if they stack with existing items in the
   // bag.

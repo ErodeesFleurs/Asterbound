@@ -317,7 +317,7 @@ std::expected<void, StarException> ContainerPane::initialize(std::shared_ptr<Wor
       if (!atResult245)
         return std::unexpected(std::move(atResult245.error()));
       if (std::shared_ptr<Item> slotItem = std::move(*atResult245)) {
-        auto swapItem = m_player->inventory()->swapSlotItem();
+        auto swapItem = m_player->inventory()->swap_slot_item();
         if (!swapItem || swapItem->empty() || swapItem->could_stack(optional_ref(slotItem))) {
           std::size_t count = swapItem ? swapItem->could_stack(optional_ref(slotItem)) : slotItem->max_stack();
           if (context().shiftHeld())
@@ -333,9 +333,9 @@ std::expected<void, StarException> ContainerPane::initialize(std::shared_ptr<Wor
           auto applyAugmentInContainerResult247 = m_containerInteractor->applyAugmentInContainer(index, swapItem);
           if (!applyAugmentInContainerResult247)
             return std::unexpected(std::move(applyAugmentInContainerResult247.error()));
-          auto setSwapSlotItemResult248 = m_player->inventory()->setSwapSlotItem({});
-          if (!setSwapSlotItemResult248)
-            return std::unexpected(std::move(setSwapSlotItemResult248.error()));
+          auto set_swap_slot_item_result248 = m_player->inventory()->set_swap_slot_item({});
+          if (!set_swap_slot_item_result248)
+            return std::unexpected(std::move(set_swap_slot_item_result248.error()));
           m_expectingSwap = ExpectingSwap::SwapSlot;
         }
       }
@@ -622,29 +622,29 @@ std::expected<bool, StarException> ContainerPane::giveContainerResult(ContainerR
       return std::unexpected(std::move(triggerPickupEventsResult292.error()));
 
     if (m_expectingSwap == ExpectingSwap::SwapSlot) {
-      auto clearSwapResult293 = m_player->clear_swap();
-      if (!clearSwapResult293)
-        return std::unexpected(std::move(clearSwapResult293.error()));
-      auto setSwapSlotItemResult294 = inv->setSwapSlotItem(item);
-      if (!setSwapSlotItemResult294)
-        return std::unexpected(std::move(setSwapSlotItemResult294.error()));
+      auto clear_swap_result293 = m_player->clear_swap();
+      if (!clear_swap_result293)
+        return std::unexpected(std::move(clear_swap_result293.error()));
+      auto set_swap_slot_item_result294 = inv->set_swap_slot_item(item);
+      if (!set_swap_slot_item_result294)
+        return std::unexpected(std::move(set_swap_slot_item_result294.error()));
     } else if (m_expectingSwap == ExpectingSwap::SwapSlotStack) {
-      auto swapItem = inv->swapSlotItem();
+      auto swapItem = inv->swap_slot_item();
       if (swapItem && swapItem->stack_with(optional_ref(item))) {
         continue;
       } else {
-        auto clearSwapResult295 = inv->clearSwap();
-        if (!clearSwapResult295)
-          return std::unexpected(std::move(clearSwapResult295.error()));
-        auto setSwapSlotItemResult296 = inv->setSwapSlotItem(item);
-        if (!setSwapSlotItemResult296)
-          return std::unexpected(std::move(setSwapSlotItemResult296.error()));
+        auto clear_swap_result295 = inv->clear_swap();
+        if (!clear_swap_result295)
+          return std::unexpected(std::move(clear_swap_result295.error()));
+        auto set_swap_slot_item_result296 = inv->set_swap_slot_item(item);
+        if (!set_swap_slot_item_result296)
+          return std::unexpected(std::move(set_swap_slot_item_result296.error()));
       }
     } else {
-      auto addItemsResult297 = inv->addItems(item);
-      if (!addItemsResult297)
-        return std::unexpected(std::move(addItemsResult297.error()));
-      auto addToContainerResult298 = m_containerInteractor->addToContainer(std::move(*addItemsResult297));
+      auto add_items_result297 = inv->add_items(item);
+      if (!add_items_result297)
+        return std::unexpected(std::move(add_items_result297.error()));
+      auto addToContainerResult298 = m_containerInteractor->addToContainer(std::move(*add_items_result297));
       if (!addToContainerResult298)
         return std::unexpected(std::move(addToContainerResult298.error()));
     }
@@ -687,10 +687,10 @@ std::expected<void, StarException> ContainerPane::swapSlot(ItemGridWidget& grid)
     {
       bool condition303 = static_cast<bool>(containerItem);
       if (condition303) {
-        auto itemsCanFitResult302 = inv->itemsCanFit(containerItem);
-        if (!itemsCanFitResult302)
-          return std::unexpected(std::move(itemsCanFitResult302.error()));
-        condition303 = static_cast<bool>(std::move(*itemsCanFitResult302) >= containerItem->count());
+        auto items_can_fit_result302 = inv->items_can_fit(containerItem);
+        if (!items_can_fit_result302)
+          return std::unexpected(std::move(items_can_fit_result302.error()));
+        condition303 = static_cast<bool>(std::move(*items_can_fit_result302) >= containerItem->count());
       }
       if (condition303) {
         auto swapInContainerResult304 = m_containerInteractor->swapInContainer(grid.selectedIndex(), {});
@@ -700,12 +700,12 @@ std::expected<void, StarException> ContainerPane::swapSlot(ItemGridWidget& grid)
       }
     }
   } else {
-    auto swapInContainerResult305 = m_containerInteractor->swapInContainer(grid.selectedIndex(), inv->swapSlotItem());
+    auto swapInContainerResult305 = m_containerInteractor->swapInContainer(grid.selectedIndex(), inv->swap_slot_item());
     if (!swapInContainerResult305)
       return std::unexpected(std::move(swapInContainerResult305.error()));
-    auto setSwapSlotItemResult306 = inv->setSwapSlotItem({});
-    if (!setSwapSlotItemResult306)
-      return std::unexpected(std::move(setSwapSlotItemResult306.error()));
+    auto set_swap_slot_item_result306 = inv->set_swap_slot_item({});
+    if (!set_swap_slot_item_result306)
+      return std::unexpected(std::move(set_swap_slot_item_result306.error()));
     m_expectingSwap = ExpectingSwap::SwapSlot;
   }
   return {};

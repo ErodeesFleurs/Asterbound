@@ -298,7 +298,7 @@ Player::Player(Root& root_owner) : Entity(root_owner), m_net_humanoid([&root_own
 
 Player::~Player() {
   if (m_inventory)
-    m_inventory->setPlayer(std::nullopt);
+    m_inventory->set_player(std::nullopt);
   if (m_quest_manager)
     m_quest_manager->detachPlayer();
 }
@@ -392,7 +392,7 @@ std::expected<void, StarException> Player::initialize(std::shared_ptr<PlayerConf
     return std::unexpected(std::move(inventory_result.error()));
   auto inventory = std::move(*inventory_result);
   m_inventory = std::move(inventory);
-  m_inventory->setPlayer(std::ref(*this));
+  m_inventory->set_player(std::ref(*this));
 
   m_blueprints = std::make_shared<PlayerBlueprints>();
   m_universe_map = std::make_shared<PlayerUniverseMap>();
@@ -998,7 +998,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
       if (auto result = p.second->init(world); !result)
         return std::unexpected(std::move(result.error()));
     }
-    for (auto& p : m_inventory->pullOverflow()) {
+    for (auto& p : m_inventory->pull_overflow()) {
       auto drop_result = ItemDrop::create_randomized_drop(root(), p, m_movement_controller->position(), true);
       if (!drop_result)
         return std::unexpected(std::move(drop_result.error()));
@@ -1533,7 +1533,7 @@ std::expected<void, StarException> Player::revive(Vec2F const& foot_position) {
   if (auto result = m_tech_controller->reload_tech(); !result)
     return std::unexpected(std::move(result.error()));
   float money_cost = m_inventory->currency("money") * m_mode_config.reviveCostPercentile;
-  m_inventory->consumeCurrency(
+  m_inventory->consume_currency(
     "money", std::min(static_cast<std::uint64_t>(std::round(money_cost)), m_inventory->currency("money")));
   return {};
 }
@@ -1611,7 +1611,7 @@ std::expected<void, StarException> Player::drop_item() {
   auto secondary_slot = std::move(*secondary_slot_result);
   for (auto const& throw_slot : {primary_slot, secondary_slot}) {
     if (throw_slot) {
-      auto drop_result = m_inventory->takeSlot(*throw_slot);
+      auto drop_result = m_inventory->take_slot(*throw_slot);
       if (!drop_result)
         return std::unexpected(std::move(drop_result.error()));
       auto drop = std::move(*drop_result);
@@ -2591,13 +2591,13 @@ std::shared_ptr<PlayerInventory> Player::inventory() const {
 }
 
 std::expected<std::uint64_t, StarException> Player::items_can_hold(std::shared_ptr<Item> const& items) const {
-  return m_inventory->itemsCanFit(items);
+  return m_inventory->items_can_fit(items);
 }
 
 std::expected<std::shared_ptr<Item>, StarException> Player::pickup_items(std::shared_ptr<Item> const& items, bool silent) {
   if (is_dead() || !items)
     return items;
-  auto capacity_result = m_inventory->itemsCanFit(items);
+  auto capacity_result = m_inventory->items_can_fit(items);
   if (!capacity_result)
     return std::unexpected(std::move(capacity_result.error()));
   auto capacity = std::move(*capacity_result);
@@ -2634,7 +2634,7 @@ std::expected<std::shared_ptr<Item>, StarException> Player::pickup_items(std::sh
     auto shared = std::move(*shared_result);
     queue_item_pickup_message(shared);
   }
-  return m_inventory->addItems(items);
+  return m_inventory->add_items(items);
 }
 
 std::expected<void, StarException> Player::give_item(std::shared_ptr<Item> const& item) {
@@ -2743,19 +2743,19 @@ std::expected<void, StarException> Player::trigger_pickup_events(std::shared_ptr
 }
 
 std::shared_ptr<Item> Player::essential_item(EssentialItem essential_item) const {
-  return m_inventory->essentialItem(essential_item);
+  return m_inventory->essential_item(essential_item);
 }
 
 bool Player::has_item(ItemDescriptor const& descriptor, bool exact_match) const {
-  return m_inventory->hasItem(descriptor, exact_match);
+  return m_inventory->has_item(descriptor, exact_match);
 }
 
 std::uint64_t Player::has_count_of_item(ItemDescriptor const& descriptor, bool exact_match) const {
-  return m_inventory->hasCountOfItem(descriptor, exact_match);
+  return m_inventory->has_count_of_item(descriptor, exact_match);
 }
 
 std::expected<ItemDescriptor, StarException> Player::take_item(ItemDescriptor const& descriptor, bool consume_partial, bool exact_match) {
-  return m_inventory->takeItems(descriptor, consume_partial, exact_match);
+  return m_inventory->take_items(descriptor, consume_partial, exact_match);
 }
 
 std::expected<void, StarException> Player::give_item(ItemDescriptor const& descriptor) {
@@ -2771,13 +2771,13 @@ std::expected<void, StarException> Player::give_item(ItemDescriptor const& descr
 }
 
 std::expected<void, StarException> Player::clear_swap() {
-  auto cleared_result = m_inventory->clearSwap();
+  auto cleared_result = m_inventory->clear_swap();
   if (!cleared_result)
     return std::unexpected(std::move(cleared_result.error()));
   auto cleared = std::move(*cleared_result);
   if (!cleared) {
     if (auto current_world = maybeWorld()) {
-      auto item_result = m_inventory->takeSlot(SwapSlot());
+      auto item_result = m_inventory->take_slot(SwapSlot());
       if (!item_result)
         return std::unexpected(std::move(item_result.error()));
       auto item = std::move(*item_result);
@@ -2817,7 +2817,7 @@ std::expected<void, StarException> Player::refresh_armor() {
   for (std::uint8_t i = 0; i != 20; ++i) {
     auto slot = static_cast<EquipmentSlot>(i);
     auto item = m_inventory->equipment(slot);
-    bool visible = m_inventory->equipmentVisibility(slot);
+    bool visible = m_inventory->equipment_visibility(slot);
     if (m_armor->set_item(i, item, visible)) {
       if (slot >= EquipmentSlot::Cosmetic1 && should_set_armor_secrets)
         {
@@ -3887,12 +3887,12 @@ std::expected<void, StarException> Player::set_net_armor_secrets(bool include_em
   if (m_client_context && m_client_context->net_compatibility_rules().version() < 9) {
     for (std::uint8_t i = 0; i != 12; ++i) {
       auto slot = EquipmentSlot(static_cast<std::uint8_t>(EquipmentSlot::Cosmetic1) + i);
-      auto stored_result = m_inventory->itemsAt(slot);
+      auto stored_result = m_inventory->items_at(slot);
       if (!stored_result)
         return std::unexpected(std::move(stored_result.error()));
       auto stored = std::move(*stored_result);
       auto item = as<ArmorItem>(stored);
-      bool visible = m_inventory->equipmentVisibility(slot);
+      bool visible = m_inventory->equipment_visibility(slot);
       if ((item && visible) || include_empty) {
         if (auto result = set_net_armor_secret(slot, item, visible); !result)
           return std::unexpected(std::move(result.error()));
@@ -3932,7 +3932,7 @@ std::expected<void, StarException> Player::apply_net_armor_secrets() {
       if (auto loaded = (*database)->disk_load(*store, item); !loaded)
         return std::unexpected(std::move(loaded.error()));
     }
-    auto applied = m_inventory->setItem(slot, item);
+    auto applied = m_inventory->set_item(slot, item);
     if (!applied)
       return std::unexpected(std::move(applied.error()));
     if (!*applied)
@@ -4589,7 +4589,7 @@ std::expected<void, StarException> Player::finalize_creation() {
     if (!item_result)
       return std::unexpected(std::move(item_result.error()));
     auto item = std::move(*item_result);
-    if (auto result = m_inventory->addItems(item); !result)
+    if (auto result = m_inventory->add_items(item); !result)
       return std::unexpected(std::move(result.error()));
   }
   auto species_database_result = root().speciesDatabase();
@@ -4605,7 +4605,7 @@ std::expected<void, StarException> Player::finalize_creation() {
     if (!item_result)
       return std::unexpected(std::move(item_result.error()));
     auto item = std::move(*item_result);
-    if (auto result = m_inventory->addItems(item); !result)
+    if (auto result = m_inventory->add_items(item); !result)
       return std::unexpected(std::move(result.error()));
   }
   for (auto const& descriptor : m_config->default_blueprints)

@@ -1214,7 +1214,7 @@ void exercise_crafting(GameTest& fixture, Application const& application) {
   ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
   auto item = ItemDescriptor::create("perfectlygenericitem", 1);
   ASSERT_TRUE(item);
-  auto produced = [&] { return player->inventory()->hasCountOfItem(*item); };
+  auto produced = [&] { return player->inventory()->has_count_of_item(*item); };
 
   constexpr float short_duration = 1.0f / 128;
   for (auto [duration, disable_timer] : {std::pair{short_duration, false}, std::pair{0.0f, false},
@@ -1309,16 +1309,16 @@ void exercise_crafting_inventory_refresh(GameTest& fixture, Application const& a
       || !succeeded(wrong_material, "create the mismatched material descriptor")
       || !succeeded(material, "create the exact material descriptor")
       || !succeeded(output, "create output descriptor")
-      || !fixture.check(inventory->consumeCurrency("money", inventory->currency("money")), "clear initial money"))
+      || !fixture.check(inventory->consume_currency("money", inventory->currency("money")), "clear initial money"))
     return;
   auto install = [&](ItemDescriptor const& descriptor) {
     auto item = (*database)->item(descriptor);
     if (!succeeded(item, "instantiate exact stock")
         || !fixture.check(*item && (*item)->descriptor() == descriptor, "stock preserves its requested descriptor"))
       return false;
-    auto leftover = inventory->addToBags(std::move(*item));
+    auto leftover = inventory->add_to_bags(std::move(*item));
     return succeeded(leftover, "install exact stock in bags")
-        && fixture.check(!*leftover && inventory->hasCountOfItem(descriptor, true) == descriptor.count(),
+        && fixture.check(!*leftover && inventory->has_count_of_item(descriptor, true) == descriptor.count(),
             "all inserted stock is available under the exact descriptor");
   };
 
@@ -1363,24 +1363,24 @@ void exercise_crafting_inventory_refresh(GameTest& fixture, Application const& a
     return succeeded(button.setPressed(true), "press native button")
         && succeeded(button.setPressed(false), "release native button");
   };
-  auto produced = [&] { return inventory->hasCountOfItem(*output); };
+  auto produced = [&] { return inventory->has_count_of_item(*output); };
   auto expect_blocked = [&](std::string_view reason) {
     auto before = produced();
     auto money = inventory->currency("money");
-    auto exact_stock = inventory->hasCountOfItem(*material, true);
+    auto exact_stock = inventory->has_count_of_item(*material, true);
     return fixture.check((*overlay)->active(), reason) && press(**craft_button)
         && fixture.check(produced() == before && inventory->currency("money") == money
-            && inventory->hasCountOfItem(*material, true) == exact_stock,
+            && inventory->has_count_of_item(*material, true) == exact_stock,
             "even direct invocation of the blocked craft action cannot debit or produce items");
   };
 
-  if (!install(*wrong_material) || !succeeded(inventory->addCurrency("money", 14), "fund two crafts") || !refresh()
+  if (!install(*wrong_material) || !succeeded(inventory->add_currency("money", 14), "fund two crafts") || !refresh()
       || !expect_blocked("a name-only match is visibly uncraftable"))
     return;
-  if (!install(*material) || !fixture.check(inventory->consumeCurrency("money", 8), "leave only six pixels") || !refresh()
+  if (!install(*material) || !fixture.check(inventory->consume_currency("money", 8), "leave only six pixels") || !refresh()
       || !expect_blocked("an insufficient balance is visibly uncraftable"))
     return;
-  if (!succeeded(inventory->addCurrency("money", 8), "restore balance") || !refresh()
+  if (!succeeded(inventory->add_currency("money", 8), "restore balance") || !refresh()
       || !fixture.check((*list)->selectedWidget() == row, "refresh retains the selected row")
       || !fixture.check(!(*overlay)->active(), "exact stock and sufficient balance hide the overlay")
       || !succeeded((*count)->setText("5"), "enter an unaffordable craft count")
@@ -1394,8 +1394,8 @@ void exercise_crafting_inventory_refresh(GameTest& fixture, Application const& a
     return;
   fixture.check(produced() == before + 6, "craft two batches from the selected row");
   fixture.check(inventory->currency("money") == 0, "craft debits the exact money cost");
-  fixture.check(inventory->hasCountOfItem(*material, true) == 0, "craft consumes only the exact material");
-  fixture.check(inventory->hasCountOfItem(*wrong_material, true) == 4, "craft retains mismatched stock");
+  fixture.check(inventory->has_count_of_item(*material, true) == 0, "craft consumes only the exact material");
+  fixture.check(inventory->has_count_of_item(*wrong_material, true) == 4, "craft retains mismatched stock");
   fixture.check((*list)->listSize() == 0, "the refresh after debiting removes the filtered row");
   fixture.check((*count)->getText() == "x1", "craft count resets after production");
 }
@@ -1517,7 +1517,7 @@ void exercise_crafting_blueprint_reload(GameTest& fixture, Application const& ap
           "row indicators query the current library"))
     return;
 
-  auto produced = [&] { return player->inventory()->hasCountOfItem(*shared, true); };
+  auto produced = [&] { return player->inventory()->has_count_of_item(*shared, true); };
   auto before = produced();
   if (!succeeded((*craft)->setPressed(true), "press the native craft button")
       || !succeeded((*craft)->setPressed(false), "release the native craft button"))
@@ -1578,7 +1578,7 @@ void exercise_merchant_purchase(GameTest& fixture, Application const& applicatio
   player->log()->setIntroComplete(true);
   ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
   auto inventory = player->inventory();
-  ASSERT_TRUE(inventory->addCurrency("money", std::numeric_limits<std::uint64_t>::max()));
+  ASSERT_TRUE(inventory->add_currency("money", std::numeric_limits<std::uint64_t>::max()));
   auto before = inventory->currency("money");
   ASSERT_EQ(before, std::numeric_limits<std::uint64_t>::max());
   auto report = [&] {
@@ -1650,7 +1650,7 @@ void exercise_merchant_purchase(GameTest& fixture, Application const& applicatio
     auto rejected = click_buy();
     ASSERT_TRUE(rejected) << rejected.error().what();
     EXPECT_EQ(inventory->currency("money"), before - 3 * wide_price);
-    EXPECT_EQ(inventory->hasCountOfItem(*item), 15u);
+    EXPECT_EQ(inventory->has_count_of_item(*item), 15u);
     auto unchanged = report();
     ASSERT_TRUE(unchanged && *unchanged);
     EXPECT_EQ(**unchanged, **status);

@@ -343,37 +343,65 @@ std::uint64_t ItemBag::available(ItemDescriptor const& descriptor, bool exact_ma
   return batch ? matching_count(descriptor, exact_match) / batch : 0;
 }
 
+ItemBag::FitQuery::FitQuery(Item const& source, std::uint64_t max)
+  : m_source(source), m_remaining(std::min(source.count(), max)) {}
+
+std::uint64_t ItemBag::FitQuery::remaining() const {
+  return m_remaining;
+}
+
+bool ItemBag::FitQuery::filled(Item const& target) const {
+  return std::ranges::any_of(m_filled, [&](std::reference_wrapper<Item const> filled) {
+    return std::addressof(filled.get()) == std::addressof(target);
+  });
+}
+
+bool ItemBag::FitQuery::is_vacant(Item const& target) const {
+  return target.empty() && !filled(target);
+}
+
+bool ItemBag::FitQuery::try_stack(Item const& target) {
+  if (!m_remaining || std::addressof(target) == std::addressof(m_source.get()))
+    return false;
+  auto capacity = target.could_stack(m_source);
+  if (!capacity || filled(target))
+    return false;
+
+  m_remaining -= std::min(m_remaining, capacity);
+  if (m_remaining)
+    m_filled.push_back(std::cref(target));
+  return true;
+}
+
 namespace {
 
 constexpr auto ignore_slot = [](std::size_t) {};
 
 template <typename RecordSlot>
   requires std::invocable<RecordSlot&, std::size_t&>
-std::uint64_t unplaced_items(List<std::shared_ptr<Item>> const& slots,
-    std::optional<std::reference_wrapper<Item const>> source, std::uint64_t remaining,
+std::uint64_t unplaced_items(List<std::shared_ptr<Item>> const& slots, ItemBag::FitQuery& query,
     bool include_vacant, RecordSlot record_slot) {
   std::size_t first_vacant = npos;
-  for (std::size_t i = 0; remaining && i < slots.size(); ++i) {
+  for (std::size_t i = 0; query.remaining() && i < slots.size(); ++i) {
     auto const& target = slots[i];
-    if (!target || target->empty()) {
+    if (!target || query.is_vacant(*target)) {
       if (first_vacant == npos)
         first_vacant = i;
-    } else if (auto capacity = target->could_stack(source)) {
+    } else if (query.try_stack(*target)) {
       record_slot(i);
-      remaining -= std::min(remaining, capacity);
     }
   }
 
   // Existing stacks take precedence. The legacy stack-only query counts a
   // retained zero stack if it was the first vacant slot, but not a null slot.
-  if (remaining && first_vacant != npos && (include_vacant || slots[first_vacant])) {
+  if (query.remaining() && first_vacant != npos && (include_vacant || slots[first_vacant])) {
     record_slot(first_vacant);
     return 0;
   }
-  return remaining;
+  return query.remaining();
 }
 
-std::shared_ptr<Item> transfer_items(List<std::shared_ptr<Item>>& slots,
+ItemBag::InsertResult transfer_items(List<std::shared_ptr<Item>>& slots,
     std::shared_ptr<Item> source, bool include_vacant) {
   if (!source || source->empty())
     return {};
@@ -390,37 +418,52 @@ std::shared_ptr<Item> transfer_items(List<std::shared_ptr<Item>>& slots,
   }
   if (first_vacant != npos) {
     slots[first_vacant] = std::move(source);
-    return {};
+    return {{}, first_vacant};
   }
-  return source;
+  return {std::move(source), {}};
 }
 
 }
 
 std::uint64_t ItemBag::items_can_fit(std::optional<std::reference_wrapper<Item const>> items) const {
-  auto count = items ? items->get().count() : 0;
-  return count - unplaced_items(m_items, items, count, true, ignore_slot);
+  if (!items)
+    return 0;
+  FitQuery query(items->get(), items->get().count());
+  fit_in(query);
+  return items->get().count() - query.remaining();
+}
+
+void ItemBag::fit_in(FitQuery& query) const {
+  query.m_remaining = unplaced_items(m_items, query, true, ignore_slot);
 }
 
 std::uint64_t ItemBag::items_can_stack(std::optional<std::reference_wrapper<Item const>> items) const {
-  auto count = items ? items->get().count() : 0;
-  return count - unplaced_items(m_items, items, count, false, ignore_slot);
+  if (!items)
+    return 0;
+  FitQuery query(items->get(), items->get().count());
+  return items->get().count() - unplaced_items(m_items, query, false, ignore_slot);
 }
 
 auto ItemBag::items_fit_where(std::optional<std::reference_wrapper<Item const>> items, std::uint64_t max) const
     -> ItemsFitWhereResult {
-  auto count = items ? std::min(items->get().count(), max) : 0;
   ItemsFitWhereResult fit{};
-  fit.leftover = unplaced_items(m_items, items, count, true, [&](std::size_t slot) { fit.slots.push_back(slot); });
+  if (items) {
+    FitQuery query(items->get(), max);
+    fit.leftover = unplaced_items(m_items, query, true, [&](std::size_t slot) { fit.slots.push_back(slot); });
+  }
   return fit;
 }
 
 std::expected<std::shared_ptr<Item>, StarException> ItemBag::add_items(std::shared_ptr<Item> items) {
+  return insert_items(std::move(items)).leftover;
+}
+
+ItemBag::InsertResult ItemBag::insert_items(std::shared_ptr<Item> items) {
   return transfer_items(m_items, std::move(items), true);
 }
 
 std::expected<std::shared_ptr<Item>, StarException> ItemBag::stack_items(std::shared_ptr<Item> items) {
-  return transfer_items(m_items, std::move(items), false);
+  return transfer_items(m_items, std::move(items), false).leftover;
 }
 
 std::expected<void, StarException> ItemBag::condense_stacks() {

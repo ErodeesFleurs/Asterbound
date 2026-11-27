@@ -544,10 +544,10 @@ EntityId MerchantPane::sourceEntityId() const {
 
 std::expected<std::shared_ptr<Item>, StarException> MerchantPane::addItems(std::shared_ptr<Item> const& items) {
   if (m_tabSet->selectedTab() == 1) {
-    auto addItemsResult629 = m_itemBag->add_items(items);
-    if (!addItemsResult629)
-      return std::unexpected(std::move(addItemsResult629.error()));
-    auto remainder = std::move(*addItemsResult629);
+    auto add_items_result629 = m_itemBag->add_items(items);
+    if (!add_items_result629)
+      return std::unexpected(std::move(add_items_result629.error()));
+    auto remainder = std::move(*add_items_result629);
     auto updateSellTotalResult630 = updateSellTotal();
     if (!updateSellTotalResult630)
       return std::unexpected(std::move(updateSellTotalResult630.error()));
@@ -558,7 +558,7 @@ std::expected<std::shared_ptr<Item>, StarException> MerchantPane::addItems(std::
 }
 
 std::expected<void, StarException> MerchantPane::swapSlot() {
-  std::shared_ptr<Item> source = m_player->inventory()->swapSlotItem();
+  std::shared_ptr<Item> source = m_player->inventory()->swap_slot_item();
   auto inv = m_player->inventory();
   if (context().shiftHeld()) {
     {
@@ -566,41 +566,41 @@ std::expected<void, StarException> MerchantPane::swapSlot() {
       if (!selectedItemResult631)
         return std::unexpected(std::move(selectedItemResult631.error()));
       if (std::move(*selectedItemResult631)) {
-        auto takeItemsResult632 = m_itemBag->take_items(m_itemGrid->selectedIndex());
-        if (!takeItemsResult632)
-          return std::unexpected(std::move(takeItemsResult632.error()));
-        auto addItemsResult633 = inv->addItems(std::move(*takeItemsResult632));
-        if (!addItemsResult633)
-          return std::unexpected(std::move(addItemsResult633.error()));
-        auto remainder = std::move(*addItemsResult633);
+        auto take_items_result632 = m_itemBag->take_items(m_itemGrid->selectedIndex());
+        if (!take_items_result632)
+          return std::unexpected(std::move(take_items_result632.error()));
+        auto add_items_result633 = inv->add_items(std::move(*take_items_result632));
+        if (!add_items_result633)
+          return std::unexpected(std::move(add_items_result633.error()));
+        auto remainder = std::move(*add_items_result633);
         if (remainder && !remainder->empty())
           {
-            auto setItemResult634 = m_itemBag->set_item(m_itemGrid->selectedIndex(), remainder);
-            if (!setItemResult634)
-              return std::unexpected(std::move(setItemResult634.error()));
+            auto set_item_result634 = m_itemBag->set_item(m_itemGrid->selectedIndex(), remainder);
+            if (!set_item_result634)
+              return std::unexpected(std::move(set_item_result634.error()));
             
           }
       }
     }
   } else {
-    if (auto heldItem = m_player->inventory()->swapSlotItem())
+    if (auto heldItem = m_player->inventory()->swap_slot_item())
       {
         auto swapItemsResult635 = m_itemBag->swap_items(m_itemGrid->selectedIndex(), heldItem);
         if (!swapItemsResult635)
           return std::unexpected(std::move(swapItemsResult635.error()));
-        auto setSwapSlotItemResult636 = inv->setSwapSlotItem(std::move(*swapItemsResult635));
-        if (!setSwapSlotItemResult636)
-          return std::unexpected(std::move(setSwapSlotItemResult636.error()));
+        auto set_swap_slot_item_result636 = inv->set_swap_slot_item(std::move(*swapItemsResult635));
+        if (!set_swap_slot_item_result636)
+          return std::unexpected(std::move(set_swap_slot_item_result636.error()));
         
       }
     else
       {
-        auto takeItemsResult637 = m_itemBag->take_items(m_itemGrid->selectedIndex());
-        if (!takeItemsResult637)
-          return std::unexpected(std::move(takeItemsResult637.error()));
-        auto setSwapSlotItemResult638 = inv->setSwapSlotItem(std::move(*takeItemsResult637));
-        if (!setSwapSlotItemResult638)
-          return std::unexpected(std::move(setSwapSlotItemResult638.error()));
+        auto take_items_result637 = m_itemBag->take_items(m_itemGrid->selectedIndex());
+        if (!take_items_result637)
+          return std::unexpected(std::move(take_items_result637.error()));
+        auto set_swap_slot_item_result638 = inv->set_swap_slot_item(std::move(*take_items_result637));
+        if (!set_swap_slot_item_result638)
+          return std::unexpected(std::move(set_swap_slot_item_result638.error()));
         
       }
   }
@@ -852,7 +852,7 @@ std::expected<void, StarException> MerchantPane::buy() {
   if (!m_selectedItem || m_selectedIndex != m_itemGuiList->selectedItem() || m_buy_total == 0 || m_selectedItem->max_stack() == 0)
     return {};
   auto total_items = purchase_total(m_selectedItem->count(), m_buy_count);
-  if (total_items == 0 || !m_player->inventory()->consumeCurrency("money", m_buy_total))
+  if (total_items == 0 || !m_player->inventory()->consume_currency("money", m_buy_total))
     return {};
 
   auto remaining_items = total_items;
@@ -919,9 +919,9 @@ std::expected<void, StarException> MerchantPane::sell() {
     if (!sendEntityMessageResult688)
       return std::unexpected(std::move(sendEntityMessageResult688.error()));
 
-    auto addCurrencyResult689 = m_player->inventory()->addCurrency("money", m_sellTotal);
-    if (!addCurrencyResult689)
-      return std::unexpected(std::move(addCurrencyResult689.error()));
+    auto add_currency_result689 = m_player->inventory()->add_currency("money", m_sellTotal);
+    if (!add_currency_result689)
+      return std::unexpected(std::move(add_currency_result689.error()));
     m_itemBag->clear_items();
     auto updateSellTotalResult690 = updateSellTotal();
     if (!updateSellTotalResult690)

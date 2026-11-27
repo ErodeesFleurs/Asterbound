@@ -550,9 +550,9 @@ std::expected<void, StarException> CharCreationPane::changed() {
       auto item = (*itemDatabase)->item(*descriptor);
       if (!item)
         return std::unexpected(std::move(item.error()));
-      if (auto result = m_previewPlayer->inventory()->setItem(InventorySlot(slot.first), *item); !result)
+      if (auto result = m_previewPlayer->inventory()->set_item(InventorySlot(slot.first), *item); !result)
         return std::unexpected(std::move(result.error()));
-    } else if (auto result = m_previewPlayer->inventory()->consumeSlot(InventorySlot(slot.first)); !result) {
+    } else if (auto result = m_previewPlayer->inventory()->consume_slot(InventorySlot(slot.first)); !result) {
       return std::unexpected(std::move(result.error()));
     }
   }

@@ -138,7 +138,7 @@ std::expected<bool, StarException> QuestManager::canStart(QuestArcDescriptor con
       if (quest->get()->state() != QuestState::Failed)
         return false;
     for (auto const& prerequisite : (*config)->prerequisiteQuests) if (!hasCompleted(prerequisite)) return false;
-    for (auto const& item : (*config)->requiredItems) if (!m_player->get().inventory()->hasItem(item)) return false;
+    for (auto const& item : (*config)->requiredItems) if (!m_player->get().inventory()->has_item(item)) return false;
     if ((*config)->requiredShipLevel && m_player->get().ship_upgrades().ship_level < *(*config)->requiredShipLevel) return false;
   }
   return true;

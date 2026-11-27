@@ -687,11 +687,11 @@ std::expected<String, StarException> ClientCommandProcessor::suicide() {
 std::expected<String, StarException> ClientCommandProcessor::naked() {
   auto inventory = m_universeClient->mainPlayer()->inventory();
   for (auto const& [slot, name] : equipment_slot_names) {
-    auto item = inventory->takeSlot(slot);
+    auto item = inventory->take_slot(slot);
     if (!item) return std::unexpected(std::move(item.error()));
-    auto remaining = inventory->addToBags(std::move(*item));
+    auto remaining = inventory->add_to_bags(std::move(*item));
     if (!remaining) return std::unexpected(std::move(remaining.error()));
-    if (auto added = inventory->addItems(std::move(*remaining)); !added) return std::unexpected(std::move(added.error()));
+    if (auto added = inventory->add_items(std::move(*remaining)); !added) return std::unexpected(std::move(added.error()));
   }
   return "You are now naked";
 }
@@ -737,7 +737,7 @@ std::expected<String, StarException> ClientCommandProcessor::giveEssentialItem(S
     if (slot.error().is<MapException>()) return Star::format("Invalid essential item slot {}.", (*arguments)[1]);
     return std::unexpected(std::move(slot.error()));
   }
-  m_universeClient->mainPlayer()->inventory()->setEssentialItem(*slot, *item);
+  m_universeClient->mainPlayer()->inventory()->set_essential_item(*slot, *item);
   return Star::format("Put {} in player slot {}", (*item)->name(), (*arguments)[1]);
 }
 

@@ -3261,7 +3261,7 @@ namespace LuaBindings {
       if (!itemDescriptorResult)
         return std::unexpected(std::move(itemDescriptorResult.error()));
       auto itemDescriptor = std::move(*itemDescriptorResult);
-      return player->inventory()->hasCountOfItem(itemDescriptor, exactMatch.value_or(false));
+      return player->inventory()->has_count_of_item(itemDescriptor, exactMatch.value_or(false));
     } else {
       return {};
     }

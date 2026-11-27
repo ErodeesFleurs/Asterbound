@@ -2217,7 +2217,7 @@ std::expected<void, StarException> MainInterface::renderCursor() {
       return std::unexpected(std::move(r.error()));
   }
   m_cursorItem->setPosition(Vec2I::round(m_cursorScreenPos / interfaceScale() + Vec2F(m_config->inventoryItemMouseOffset)));
-  m_cursorItem->setItem(m_client->mainPlayer()->inventory()->swapSlotItem());
+  m_cursorItem->setItem(m_client->mainPlayer()->inventory()->swap_slot_item());
   auto drawItem = [&]() -> std::expected<void, StarException> {
     auto width = windowWidth();
     if (!width) return std::unexpected(std::move(width.error()));

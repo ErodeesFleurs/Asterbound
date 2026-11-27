@@ -562,7 +562,7 @@ std::expected<void, StarException> Quest::complete(std::optional<std::size_t> fo
     auto given = m_player->get().give_item(*clone);
     if (!given) return std::unexpected(std::move(given.error()));
   }
-  auto currency = m_player->get().inventory()->addCurrency("money", money());
+  auto currency = m_player->get().inventory()->add_currency("money", money());
   if (!currency) return std::unexpected(std::move(currency.error()));
   bool track = m_player->get().quest_manager()->isTracked(questId());
   std::size_t next = followupIndex.value_or(questArcPosition() + 1);

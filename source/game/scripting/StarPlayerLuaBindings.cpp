@@ -757,16 +757,16 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
       if (!primary) return std::unexpected(std::move(primary.error()));
       auto secondary = inventory->custom_bar_secondary_slot(i);
       if (!secondary) return std::unexpected(std::move(secondary.error()));
-      auto first = *primary ? inventory->itemsAt(**primary) : std::expected<std::shared_ptr<Item>, StarException>(std::shared_ptr<Item>{});
+      auto first = *primary ? inventory->items_at(**primary) : std::expected<std::shared_ptr<Item>, StarException>(std::shared_ptr<Item>{});
       if (!first) return std::unexpected(std::move(first.error()));
-      auto second = *secondary ? inventory->itemsAt(**secondary) : std::expected<std::shared_ptr<Item>, StarException>(std::shared_ptr<Item>{});
+      auto second = *secondary ? inventory->items_at(**secondary) : std::expected<std::shared_ptr<Item>, StarException>(std::shared_ptr<Item>{});
       if (!second) return std::unexpected(std::move(second.error()));
       remember(i * 2, std::move(*first));
       remember(i * 2 + 1, std::move(*second));
     }
     for (unsigned i = 0; i < essential_item_count; ++i)
-      remember(indexes * 2 + i, inventory->essentialItem(static_cast<EssentialItem>(i)));
-    remember(size - 1, inventory->swapSlotItem());
+      remember(indexes * 2 + i, inventory->essential_item(static_cast<EssentialItem>(i)));
+    remember(size - 1, inventory->swap_slot_item());
     cache.selection = inventory->selected_action_bar_location();
     cache.group = inventory->custom_bar_group();
     // Context rebinding must not reuse a token still held by a session pane.
@@ -826,7 +826,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("itemBagSize", [&player](String const& bag_name) -> std::expected<std::optional<unsigned>, StarException> {
-    if (auto bag = player.inventory()->bagContents(bag_name))
+    if (auto bag = player.inventory()->bag_contents(bag_name))
       return static_cast<unsigned>(bag->size());
     else
       return {};
@@ -835,20 +835,20 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
 
   if (auto registered = callbacks.register_callback("itemAllowedInBag", [&root, &player](String const& bag_name, Json const& item) -> std::expected<bool, StarException> {
     auto inventory = player.inventory();
-    if (!inventory->bagContents(bag_name)) return false;
+    if (!inventory->bag_contents(bag_name)) return false;
     auto database = root.itemDatabase();
     if (!database) return std::unexpected(std::move(database.error()));
     auto descriptor = ItemDescriptor::create(item);
     if (!descriptor) return std::unexpected(std::move(descriptor.error()));
     auto created = (*database)->item(*descriptor);
     if (!created) return std::unexpected(std::move(created.error()));
-    return inventory->itemAllowedInBag(*created, bag_name);
+    return inventory->item_allowed_in_bag(*created, bag_name);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("item", [&player](InventorySlot const& slot) -> std::expected<std::optional<Json>, StarException> {
     if (!player.inventory()->slot_valid(slot)) return {};
-    auto item = player.inventory()->itemsAt(slot);
+    auto item = player.inventory()->items_at(slot);
     if (!item) return std::unexpected(std::move(item.error()));
     if (!*item) return {};
     return item_safe_descriptor(*item).to_json();
@@ -863,7 +863,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     if (!descriptor) return std::unexpected(std::move(descriptor.error()));
     auto created = (*database)->item(*descriptor);
     if (!created) return std::unexpected(std::move(created.error()));
-    auto changed = player.inventory()->setItem(slot, *created);
+    auto changed = player.inventory()->set_item(slot, *created);
     if (!changed) return std::unexpected(std::move(changed.error()));
     return {};
   }); !registered)
@@ -1040,11 +1040,11 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
   }); !registered)
     return std::unexpected(std::move(registered.error()));
   if (auto registered = callbacks.register_callback("addCurrency", [&player](String const& currency_type, std::uint64_t amount) -> std::expected<void, StarException> {
-    return player.inventory()->addCurrency(currency_type, amount);
+    return player.inventory()->add_currency(currency_type, amount);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
   if (auto registered = callbacks.register_callback("consumeCurrency", [&player](String const& currency_type, std::uint64_t amount) -> std::expected<bool, StarException> {
-    return player.inventory()->consumeCurrency(currency_type, amount);
+    return player.inventory()->consume_currency(currency_type, amount);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
@@ -1069,7 +1069,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     if (!descriptor) return std::unexpected(std::move(descriptor.error()));
     auto created = (*database)->item(*descriptor);
     if (!created) return std::unexpected(std::move(created.error()));
-    player.inventory()->setEssentialItem(*slot, *created);
+    player.inventory()->set_essential_item(*slot, *created);
     return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
@@ -1077,14 +1077,14 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
   if (auto registered = callbacks.register_callback("essentialItem", [&player](String const& slot_name) -> std::expected<Json, StarException> {
     auto slot = enum_value<essential_item_names>(slot_name);
     if (!slot) return std::unexpected(std::move(slot.error()));
-    return item_safe_descriptor(player.inventory()->essentialItem(*slot)).to_json();
+    return item_safe_descriptor(player.inventory()->essential_item(*slot)).to_json();
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("removeEssentialItem", [&player](String const& slot_name) -> std::expected<void, StarException> {
     auto slot = enum_value<essential_item_names>(slot_name);
     if (!slot) return std::unexpected(std::move(slot.error()));
-    player.inventory()->setEssentialItem(*slot, {});
+    player.inventory()->set_essential_item(*slot, {});
     return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
@@ -1098,7 +1098,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     if (!descriptor) return std::unexpected(std::move(descriptor.error()));
     auto created = (*database)->item(*descriptor);
     if (!created) return std::unexpected(std::move(created.error()));
-    auto changed = player.inventory()->setItem(InventorySlot(*slot), *created);
+    auto changed = player.inventory()->set_item(InventorySlot(*slot), *created);
     if (!changed) return std::unexpected(std::move(changed.error()));
     return {};
   }); !registered)
@@ -1107,7 +1107,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
   if (auto registered = callbacks.register_callback("equippedItem", [&player](String const& slot_name) -> std::expected<Json, StarException> {
     auto slot = enum_value<equipment_slot_names>(slot_name);
     if (!slot) return std::unexpected(std::move(slot.error()));
-    auto item = player.inventory()->itemsAt(InventorySlot(*slot));
+    auto item = player.inventory()->items_at(InventorySlot(*slot));
     if (!item) return std::unexpected(std::move(item.error()));
     if (*item) return (*item)->descriptor().to_json();
     return Json();
@@ -1118,7 +1118,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     auto slot = maybe_enum_value<equipment_slot_names>(slot_name);
     if (!slot) return std::unexpected(std::move(slot.error()));
     if (*slot)
-      return player.inventory()->equipmentVisibility(**slot);
+      return player.inventory()->equipment_visibility(**slot);
     return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
@@ -1127,7 +1127,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     auto slot = maybe_enum_value<equipment_slot_names>(slot_name);
     if (!slot) return std::unexpected(std::move(slot.error()));
     if (*slot) {
-      player.inventory()->setEquipmentVisibility(**slot, visible);
+      player.inventory()->set_equipment_visibility(**slot, visible);
       return true;
     }
     return false;
@@ -1158,7 +1158,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("inventoryTags", [&player]() -> std::expected<StringMap<std::size_t>, StarException> {
-    auto items = player.inventory()->allItems();
+    auto items = player.inventory()->all_items();
     if (!items) return std::unexpected(std::move(items.error()));
     StringMap<std::size_t> counts;
     for (auto const& item : *items) {
@@ -1171,7 +1171,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("itemsWithTag", [&player](String const& tag) -> std::expected<JsonArray, StarException> {
-    auto inventory = player.inventory()->allItems();
+    auto inventory = player.inventory()->all_items();
     if (!inventory) return std::unexpected(std::move(inventory.error()));
     JsonArray items;
     for (auto const& item : *inventory) {
@@ -1194,7 +1194,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("hasItemWithParameter", [&player](String const& parameter_name, Json const& parameter_value) -> std::expected<bool, StarException> {
-    auto items = player.inventory()->allItems();
+    auto items = player.inventory()->all_items();
     if (!items) return std::unexpected(std::move(items.error()));
     for (auto const& item : *items) {
       auto value = item->instance_value(parameter_name, Json());
@@ -1216,7 +1216,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("getItemWithParameter", [&player](String const& parameter_name, Json const& parameter_value) -> std::expected<Json, StarException> {
-    auto items = player.inventory()->allItems();
+    auto items = player.inventory()->all_items();
     if (!items) return std::unexpected(std::move(items.error()));
     for (auto const& item : *items) {
       auto value = item->instance_value(parameter_name, Json());
@@ -1256,9 +1256,9 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("swapSlotItem", [&player]() -> std::expected<std::optional<Json>, StarException> {
-    if (!player.inventory()->swapSlotItem())
+    if (!player.inventory()->swap_slot_item())
         return {};
-      return player.inventory()->swapSlotItem()->descriptor().to_json();
+      return player.inventory()->swap_slot_item()->descriptor().to_json();
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
@@ -1269,7 +1269,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     if (!descriptor) return std::unexpected(std::move(descriptor.error()));
     auto created = (*database)->item(*descriptor);
     if (!created) return std::unexpected(std::move(created.error()));
-    return player.inventory()->setSwapSlotItem(*created);
+    return player.inventory()->set_swap_slot_item(*created);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 

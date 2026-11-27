@@ -41,6 +41,7 @@ import star.root;
 
 import star.item_database;
 import star.item_bag;
+import star.currency_item;
 import star.player_inventory;
 import star.inventory_types;
 import star.armors;
@@ -1353,9 +1354,9 @@ namespace {
   if (!object)
     return std::unexpected(std::move(object.error()));
   for (auto const& name : object->keys()) {
-    auto bag = inventory.bagContents(name);
+    auto bag = inventory.bag_contents(name);
     if (bag && bag->size() != 0) {
-      auto allowed = inventory.itemAllowedInBag(item, name);
+      auto allowed = inventory.item_allowed_in_bag(item, name);
       if (!allowed)
         return std::unexpected(std::move(allowed.error()));
       if (*allowed)
@@ -1365,7 +1366,183 @@ namespace {
   return std::unexpected(ItemException("Inventory tests require a bag accepting the fixture item"));
 }
 
+auto pickup_inventory(Root& root, std::size_t a_size, std::size_t b_size) {
+  Json config = JsonObject{{"customBarGroups", 1}, {"customBarIndexes", 2}, {"itemBags", JsonObject{
+    {"a", JsonObject{{"size", a_size}, {"priority", 1}}},
+    {"b", JsonObject{{"size", b_size}, {"priority", 0}}}
+  }}};
+  return NetElementTop<PlayerInventory>::create(root, std::move(config), Json(JsonObject{}));
 }
+
+}
+
+const GameTestRegistration inventory_full_bags_accept_swap_material(
+    "ItemTest", "PickupAcceptsHeldSwapMaterialWithFullBags", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto factory = root.player_factory();
+  auto assets = root.assets();
+  auto database = root.itemDatabase();
+  if (!fixture.check(factory && assets && database, "load player and inventory resources")) return;
+  auto directory = File::temporary_directory(root.random());
+  if (!fixture.check(bool(directory), "create isolated statistics directory")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove pickup statistics"); });
+  auto statistics = Statistics::create(root, *directory);
+  auto player = (*factory)->create();
+  if (!fixture.check(player && statistics, "create pickup player and statistics")) return;
+  (*player)->set_statistics(*statistics);
+  if (!fixture.check(bool((*player)->finalize_creation()), "finalize pickup player")) return;
+  auto inventory = (*player)->inventory();
+  auto bags = (*assets)->json("/player.config:inventory.itemBags")
+      .and_then([](Json const& config) { return config.iterate_object(); });
+  if (!fixture.check(bool(bags), "read configured player bags")) return;
+
+  Json const filters = JsonObject{{"default", JsonObject{}}};
+  auto blocker = inventory_test_item(**database, "perfectlygenericitem", 1, JsonObject{{"inventoryFilters", filters}});
+  Json const parameters = JsonObject{{"maxStack", 5}, {"inventoryFilters", filters}};
+  auto held = inventory_test_item(**database, "dirtmaterial", 3, parameters);
+  auto incoming = inventory_test_item(**database, "dirtmaterial", 4, parameters);
+  if (!fixture.check(blocker && *blocker && held && *held && incoming && *incoming, "create pickup stacks")) return;
+  for (auto const& [name, config] : *bags) {
+    auto bag = inventory->bag_contents(name);
+    if (!fixture.check(bool(bag), "find configured bag")) return;
+    for (std::size_t i = 0; i < bag->size(); ++i) {
+      if (!fixture.check(inventory->set_item(BagSlot{name, static_cast<std::uint8_t>(i)}, *blocker) == true, "fill every bag slot")) return;
+    }
+  }
+  if (!fixture.check(inventory->set_item(SwapSlot(), *held) == true, "hold material in the swap slot")) return;
+  fixture.check((*player)->items_can_hold(*incoming) == 2u && (*held)->count() == 3 && (*incoming)->count() == 4,
+      "forecast counts the held room without mutating either stack");
+  auto leftover = (*player)->pickup_items(*incoming, true);
+  fixture.check(leftover == *incoming && (*incoming)->count() == 2 && (*held)->count() == 5,
+      "real pickup adds exactly the forecast amount to the held stack");
+});
+
+const GameTestRegistration inventory_pickup_aliased_bag_material(
+    "ItemTest", "InventoryPickupCountsAliasedMaterialStacksOnce", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto inventory = pickup_inventory(root, 2, 2);
+  auto database = root.itemDatabase();
+  if (!fixture.check(inventory && database, "create two bags")) return;
+  Json const parameters = JsonObject{{"maxStack", 5}, {"inventoryFilters", JsonObject{{"default", JsonObject{}}}}};
+  auto held = inventory_test_item(**database, "dirtmaterial", 4, parameters);
+  auto other = inventory_test_item(**database, "dirtmaterial", 3, parameters);
+  auto incoming = inventory_test_item(**database, "dirtmaterial", 5, parameters);
+  if (!fixture.check(held && *held && other && *other && incoming && *incoming, "create matching material stacks")) return;
+  auto& view = **inventory;
+  BagSlot const primary{"a", 0};
+  if (!fixture.check(view.set_item(primary, *held) == true && view.set_item(BagSlot{"b", 0}, *held) == true
+      && view.set_item(BagSlot{"a", 1}, *other) == true && view.set_item(BagSlot{"b", 1}, *other) == true
+      && view.set_custom_bar_primary_slot(0, primary) && view.select_action_bar_location(CustomBarIndex{0}),
+      "alias both material targets across full bags and hold the first target")) return;
+  fixture.check(view.items_can_fit(*incoming) == 3u && (*incoming)->count() == 5 && (*held)->count() == 4 && (*other)->count() == 3,
+      "count the held stack and the other bag stack once each");
+  fixture.check(view.add_items(*incoming) == *incoming && (*incoming)->count() == 2
+      && (*held)->count() == 5 && (*other)->count() == 5, "actual transfer agrees with the alias-aware forecast");
+
+  (*held)->set_count(4);
+  fixture.check(view.items_can_fit(*held) == 0u && view.add_items(*held) == *held && (*held)->count() == 4,
+      "the source itself is not an eligible destination");
+  (*other)->set_count(3);
+  fixture.check(view.items_can_fit(*held) == 2u && view.add_items(*held) == *held
+      && (*held)->count() == 2 && (*other)->count() == 5, "aliasing the source still permits transfers into other stacks");
+
+  view.set_essential_item(EssentialItem::WireTool, *held);
+  if (!fixture.check(bool(view.select_action_bar_location(EssentialItem::WireTool)), "hold an essential item sharing the bag stack")) return;
+  (*held)->set_count(0);
+  (*incoming)->set_count(6, true);
+  fixture.check(view.items_can_fit(*incoming) == 5u && view.add_items(*incoming) == *incoming
+      && (*held)->count() == 5 && (*incoming)->count() == 1, "a retained vacancy filled through its held alias is no longer vacant");
+});
+
+const GameTestRegistration inventory_bag_insertion_links_only_vacancies(
+    "ItemTest", "InventoryPickupLinksOnlyNewlyOccupiedSlot", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto inventory = pickup_inventory(root, 2, 1);
+  auto database = root.itemDatabase();
+  auto configuration = root.configuration();
+  if (!fixture.check(inventory && database && configuration, "load inventory resources")) return;
+  String const setting = "inventory.pickupToActionBar";
+  auto previous = (*configuration)->get_path(setting);
+  if (!fixture.check(previous && (*configuration)->set_path(setting, true), "enable pickup auto-link")) return;
+  auto restore = make_scope_exit([&] { fixture.check(bool((*configuration)->set_path(setting, *previous)), "restore pickup auto-link"); });
+  Json const parameters = JsonObject{{"maxStack", 5}, {"inventoryFilters", JsonObject{
+    {"default", JsonObject{}}, {"b", JsonObject{{"categoryWhitelist", "invalid later filter"}}}
+  }}};
+  auto target = inventory_test_item(**database, "dirtmaterial", 3, parameters);
+  auto first = inventory_test_item(**database, "dirtmaterial", 1, parameters);
+  auto next = inventory_test_item(**database, "dirtmaterial", 3, parameters);
+  if (!fixture.check(target && *target && first && *first && next && *next, "create pickup material")) return;
+  auto& view = **inventory;
+  BagSlot const vacant{"a", 0};
+  BagSlot const occupied{"a", 1};
+  if (!fixture.check(view.set_item(occupied, *target) == true, "place stack after the first vacancy")) return;
+  auto linked_to = [&](std::optional<InventorySlot> const& slot) {
+    auto link = view.custom_bar_primary_slot(0);
+    return link && *link == slot;
+  };
+  fixture.check(view.items_can_fit(*first) == 1u && view.add_to_bags(*first) == nullptr
+      && (*target)->count() == 4 && linked_to({}),
+      "stack-only insertion does not auto-link or evaluate a later bag");
+  fixture.check(view.items_can_fit(*next) == 3u && view.add_to_bags(*next) == nullptr
+      && (*target)->count() == 5 && (*next)->count() == 2 && view.items_at(vacant) == *next
+      && linked_to(vacant), "stack first, then occupy and auto-link the first vacancy");
+  fixture.check(view.items_at(BagSlot{"b", 0}) == nullptr, "placement follows bag map order, not priority");
+});
+
+const GameTestRegistration inventory_filter_live_overrides(
+    "ItemTest", "InventoryFiltersUseLiveOverridesAndOrderedValidation", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto inventory = pickup_inventory(root, 1, 1);
+  auto item = std::make_shared<MutableItem>(root);
+  Json config = JsonObject{{"itemName", "dirtmaterial"}, {"category", "testCategory"}, {"rarity", "common"},
+    {"inventoryFilters", JsonObject{{"default", JsonObject{{"typeWhitelist", JsonArray{}}}}}}};
+  if (!fixture.check(inventory && item->initialize(std::move(config), "/"), "create a live filter fixture")) return;
+  auto& view = **inventory;
+  auto change_filter = [&](Json filter) {
+    return fixture.check(bool(item->set_instance_value("inventoryFilters", JsonObject{{"a", std::move(filter)}})),
+        "replace the live named filter");
+  };
+  fixture.check(view.item_allowed_in_bag(item, "a") == false, "fall back to the item's configured default filter");
+  if (!change_filter(JsonObject{{"categoryWhitelist", JsonArray{"testCategory"}}})) return;
+  fixture.check(view.item_allowed_in_bag(item, "a") == true && view.item_allowed_in_bag(item, "b") == false,
+      "the live named filter overrides the default only for its bag");
+  if (!change_filter(JsonObject{{"typeWhitelist", JsonArray{}}, {"tagWhitelist", "malformed"}})) return;
+  fixture.check(view.item_allowed_in_bag(item, "a") == false, "earlier denial short-circuits a malformed later rule");
+  if (!change_filter(JsonObject{{"tagWhitelist", JsonArray{"unknown", 5}}, {"categoryWhitelist", JsonArray{}}})) return;
+  fixture.check(!view.item_allowed_in_bag(item, "a"), "validate tag entries before later categories");
+  if (!change_filter(JsonObject{{"categoryWhitelist", JsonArray{"testCategory", 5}}})) return;
+  fixture.check(!view.item_allowed_in_bag(item, "a"), "validate category entries after an earlier match within the list");
+  if (!change_filter(JsonObject{{"categoryWhitelist", Json()}})) return;
+  fixture.check(view.item_allowed_in_bag(item, "a") == true, "a null category rule is absent");
+});
+
+const GameTestRegistration inventory_clear_swap_validates_return_filter(
+    "ItemTest", "InventoryClearSwapHonorsRememberedBagFilter", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto inventory = pickup_inventory(root, 1, 1);
+  auto item = std::make_shared<MutableItem>(root);
+  Json const denied = JsonObject{{"a", JsonObject{{"typeWhitelist", JsonArray{}}}}, {"default", JsonObject{}}};
+  Json config = JsonObject{{"itemName", "dirtmaterial"}, {"rarity", "common"}, {"inventoryFilters", denied}};
+  if (!fixture.check(inventory && item->initialize(std::move(config), "/"), "create the swap fixture")) return;
+  item->set_count(3);
+  auto& view = **inventory;
+  BagSlot const rejected{"a", 0};
+  BagSlot const accepted{"b", 0};
+  if (!fixture.check(view.set_item(SwapSlot(), item) == true && view.set_custom_bar_primary_slot(0, SwapSlot())
+      && view.shift_swap(rejected) && view.items_at(rejected) == nullptr, "remember a rejected swap destination")) return;
+  Json malformed = JsonObject{{"a", JsonObject{{"typeWhitelist", "invalid"}}}};
+  if (!fixture.check(bool(item->set_instance_value("inventoryFilters", malformed)), "malform the remembered bag filter")) return;
+  fixture.check(!view.clear_swap() && view.swap_slot_item() == item && view.items_at(accepted) == nullptr,
+      "propagate a malformed remembered filter without inserting anywhere");
+  if (!fixture.check(item->set_instance_value("inventoryFilters", denied) && view.shift_swap(rejected),
+      "remember the rejected slot again after restoring its filter")) return;
+  if (!fixture.check(view.clear_swap() == true, "clear into the first allowed bag instead")) return;
+  auto stored = view.items_at(accepted);
+  auto link = view.custom_bar_primary_slot(0);
+  fixture.check(view.items_at(rejected) == nullptr && stored && *stored && (*stored)->count() == 3
+      && !view.swap_slot_item() && link && *link == InventorySlot(accepted),
+      "rejected slot stays empty and the action-bar link follows the moved stack");
+});
 
 const GameTestRegistration filtered_lua_consumption("ItemTest", "FilteredLuaConsumptionTargetsLiveStacks", [](GameTest& fixture) {
   auto& root = fixture.root();
@@ -1410,17 +1587,17 @@ const GameTestRegistration filtered_lua_consumption("ItemTest", "FilteredLuaCons
     auto first_slot = *unmatched_slot;
     ++first_slot.index;
     if (!fixture.check(inventory->slot_valid(first_slot), "bag has a second slot")) return;
-    if (!fixture.check(inventory->setItem(*unmatched_slot, *unmatched) == true &&
-        inventory->setItem(first_slot, *first) == true && inventory->setItem(SwapSlot(), *first) == true &&
-        inventory->setItem(TrashSlot(), *tail) == true, "install real stacks and a shared swap alias")) return;
+    if (!fixture.check(inventory->set_item(*unmatched_slot, *unmatched) == true &&
+        inventory->set_item(first_slot, *first) == true && inventory->set_item(SwapSlot(), *first) == true &&
+        inventory->set_item(TrashSlot(), *tail) == true, "install real stacks and a shared swap alias")) return;
 
     auto consumed = context->eval<bool>(script);
     if (!fixture.check(consumed && *consumed, consumed ? std::string_view(script.utf8()) : consumed.error().what())) return;
     fixture.check((*unmatched)->count() == 8, "same-name nonmatching stack was not consumed");
     fixture.check((*first)->count() == 0, "matched stack was consumed exactly once across both aliases");
     fixture.check((*tail)->count() == 2, "only the two remaining items were taken from the last matching stack");
-    auto bag_alias = inventory->itemsAt(first_slot);
-    auto swap_alias = inventory->itemsAt(SwapSlot());
+    auto bag_alias = inventory->items_at(first_slot);
+    auto swap_alias = inventory->items_at(SwapSlot());
     fixture.check(bag_alias && !*bag_alias && swap_alias && !*swap_alias, "both exhausted aliases are empty");
   }
 });
@@ -1713,22 +1890,22 @@ const GameTestRegistration crafting_batch_accounting("ItemTest", "CraftingBatchA
   auto product_id = (*product)->descriptor();
   auto slot = inventoryTestBagSlot(root, inventory, *marked);
   ASSERT_TRUE(slot);
-  ASSERT_EQ(inventory.setItem(*slot, *marked), true);
-  ASSERT_EQ(inventory.setItem(SwapSlot{}, *plain), true);
+  ASSERT_EQ(inventory.set_item(*slot, *marked), true);
+  ASSERT_EQ(inventory.set_item(SwapSlot{}, *plain), true);
   auto plain_id = (*plain)->descriptor().singular();
   auto marked_id = (*marked)->descriptor().singular();
-  auto zero = inventory.takeItems(marked_id.with_count(0), false, true);
+  auto zero = inventory.take_items(marked_id.with_count(0), false, true);
   ASSERT_TRUE(zero);
   EXPECT_EQ(zero->count(), 0u);
-  EXPECT_EQ(inventory.hasCountOfItem(marked_id.with_count(3), true), 7u);
+  EXPECT_EQ(inventory.has_count_of_item(marked_id.with_count(3), true), 7u);
   ItemRecipe recipe{};
   recipe.output = *result;
   recipe.inputs = {plain_id, plain_id};
   recipe.match_input_parameters = true;
   recipe.currency_inputs["money"] = 2;
   auto starting_money = inventory.currency("money");
-  ASSERT_TRUE(inventory.consumeCurrency("money", starting_money));
-  ASSERT_TRUE(inventory.addCurrency("money", 6));
+  ASSERT_TRUE(inventory.consume_currency("money", starting_money));
+  ASSERT_TRUE(inventory.add_currency("money", 6));
   auto stock = inventory.available_items();
   ASSERT_TRUE(stock);
   auto limit = [&] { return ItemDatabase::max_craftable_in_bag(*stock, inventory.available_currencies(), recipe); };
@@ -1747,30 +1924,30 @@ const GameTestRegistration crafting_batch_accounting("ItemTest", "CraftingBatchA
   auto invalid_output = recipe;
   invalid_output.output = recipe.output.with_count(0);
   fixture.check((*db)->craft_recipe(player, invalid_output, 1) == false, "zero output rejected");
-  fixture.check(inventory.currency("money") == 6 && inventory.hasCountOfItem(plain_id, true) == 4,
+  fixture.check(inventory.currency("money") == 6 && inventory.has_count_of_item(plain_id, true) == 4,
       "zero output leaves money and ingredients untouched");
   EXPECT_EQ((*db)->craft_recipe(player, recipe, 3), false);
   EXPECT_EQ(inventory.currency("money"), 6u);
-  EXPECT_EQ(inventory.hasCountOfItem(plain_id, true), 4u);
-  EXPECT_EQ(inventory.hasCountOfItem(product_id, true), 0u);
+  EXPECT_EQ(inventory.has_count_of_item(plain_id, true), 4u);
+  EXPECT_EQ(inventory.has_count_of_item(product_id, true), 0u);
   recipe.currency_inputs["money"] = 4;
   EXPECT_EQ((*db)->craft_recipe(player, recipe, 2), false);
-  EXPECT_EQ(inventory.hasCountOfItem(plain_id, true), 4u);
+  EXPECT_EQ(inventory.has_count_of_item(plain_id, true), 4u);
   recipe.currency_inputs["money"] = 2;
   auto crafted = (*db)->craft_recipe(player, recipe, 2);
   ASSERT_TRUE(crafted) << crafted.error().what();
   ASSERT_TRUE(*crafted);
-  EXPECT_EQ(inventory.hasCountOfItem(plain_id, true), 0u);
-  EXPECT_EQ(inventory.hasCountOfItem(marked_id, true), 7u);
+  EXPECT_EQ(inventory.has_count_of_item(plain_id, true), 0u);
+  EXPECT_EQ(inventory.has_count_of_item(marked_id, true), 7u);
   EXPECT_EQ(inventory.currency("money"), 2u);
-  EXPECT_EQ(inventory.hasCountOfItem(product_id, true), 6u);
+  EXPECT_EQ(inventory.has_count_of_item(product_id, true), 6u);
 
   recipe.match_input_parameters = false;
   recipe.inputs = {plain_id, marked_id};
   ASSERT_EQ((*db)->craft_recipe(player, recipe, 1), true);
-  EXPECT_EQ(inventory.hasCountOfItem(marked_id, true), 5u);
+  EXPECT_EQ(inventory.has_count_of_item(marked_id, true), 5u);
   EXPECT_EQ(inventory.currency("money"), 0u);
-  EXPECT_EQ(inventory.hasCountOfItem(product_id, true), 9u);
+  EXPECT_EQ(inventory.has_count_of_item(product_id, true), 9u);
 
   constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
   recipe.match_input_parameters = true;
@@ -1811,7 +1988,7 @@ const GameTestRegistration constInventoryObservesExternallyConsumedItemsWithoutM
     {TrashSlot(), std::move(*trash)}
   };
   for (auto const& entry : items)
-    ASSERT_EQ(inventory.setItem(entry.first, entry.second), true);
+    ASSERT_EQ(inventory.set_item(entry.first, entry.second), true);
   ASSERT_TRUE(inventory.set_custom_bar_primary_slot(0, InventorySlot(bagSlot)));
   ASSERT_TRUE(inventory.select_action_bar_location(CustomBarIndex(0)));
 
@@ -1830,24 +2007,24 @@ const GameTestRegistration constInventoryObservesExternallyConsumedItemsWithoutM
   for (auto const& entry : items) {
     ASSERT_TRUE(entry.second->consume(1));
     owners.push_back(entry.second.use_count());
-    EXPECT_EQ(view.itemsAt(entry.first), nullptr);
+    EXPECT_EQ(view.items_at(entry.first), nullptr);
   }
 
-  EXPECT_FALSE(view.headArmor());
+  EXPECT_FALSE(view.head_armor());
   EXPECT_FALSE(view.equipment(EquipmentSlot::Head));
-  auto bag = view.bagContents(bagSlot.bag_name);
+  auto bag = view.bag_contents(bagSlot.bag_name);
   ASSERT_TRUE(bag);
   EXPECT_EQ(bag->at(bagSlot.index), nullptr);
-  EXPECT_FALSE(view.swapSlotItem());
+  EXPECT_FALSE(view.swap_slot_item());
   EXPECT_EQ(view.primary_held_item(), nullptr);
   EXPECT_EQ(view.secondary_held_item(), nullptr);
   auto primary_held_slot = view.primary_held_slot();
   ASSERT_TRUE(primary_held_slot);
   EXPECT_EQ(*primary_held_slot, std::optional<InventorySlot>(InventorySlot(bagSlot)));
-  auto all = view.allItems();
+  auto all = view.all_items();
   ASSERT_TRUE(all);
   EXPECT_TRUE(all->empty());
-  auto summary = view.itemSummary();
+  auto summary = view.item_summary();
   ASSERT_TRUE(summary);
   EXPECT_TRUE(summary->empty());
   auto available = view.available_items();
@@ -1867,10 +2044,10 @@ const GameTestRegistration constInventoryObservesExternallyConsumedItemsWithoutM
     auto const& entry = items[i];
     EXPECT_EQ(entry.second.use_count(), owners[i]);
     entry.second->set_count(1);
-    EXPECT_EQ(view.itemsAt(entry.first), entry.second);
+    EXPECT_EQ(view.items_at(entry.first), entry.second);
   }
   {
-    auto restoredItems = view.allItems();
+    auto restoredItems = view.all_items();
     ASSERT_TRUE(restoredItems);
     EXPECT_EQ(restoredItems->size(), items.size());
   }
@@ -1901,23 +2078,23 @@ const GameTestRegistration inventoryMutationNormalizesEmptySlots("ItemTest", "In
   auto slotResult = inventoryTestBagSlot(fixture.root(), inventory, items);
   ASSERT_TRUE(slotResult);
   auto bagSlot = *slotResult;
-  ASSERT_EQ(inventory.setItem(bagSlot, items), true);
-  EXPECT_EQ(inventory.consumeSlot(bagSlot, 2), true);
-  EXPECT_EQ(inventory.itemsAt(bagSlot), nullptr);
+  ASSERT_EQ(inventory.set_item(bagSlot, items), true);
+  EXPECT_EQ(inventory.consume_slot(bagSlot, 2), true);
+  EXPECT_EQ(inventory.items_at(bagSlot), nullptr);
   EXPECT_EQ(items.use_count(), 1);
-  EXPECT_EQ(inventory.consumeSlot(bagSlot), false);
-  EXPECT_EQ(inventory.consumeSlot(bagSlot, 0), true);
+  EXPECT_EQ(inventory.consume_slot(bagSlot), false);
+  EXPECT_EQ(inventory.consume_slot(bagSlot, 0), true);
 
   auto consumedResult = makeItems(1);
   ASSERT_TRUE(consumedResult);
   auto externallyConsumed = std::move(*consumedResult);
-  ASSERT_EQ(inventory.setItem(bagSlot, externallyConsumed), true);
+  ASSERT_EQ(inventory.set_item(bagSlot, externallyConsumed), true);
   ASSERT_TRUE(externallyConsumed->consume(1));
   {
     auto addition = makeItems(3);
     ASSERT_TRUE(addition);
-    EXPECT_EQ(inventory.stackWith(bagSlot, std::move(*addition)), nullptr);
-    auto current = inventory.itemsAt(bagSlot);
+    EXPECT_EQ(inventory.stack_with(bagSlot, std::move(*addition)), nullptr);
+    auto current = inventory.items_at(bagSlot);
     ASSERT_TRUE(current);
     ASSERT_TRUE(*current);
     EXPECT_EQ((*current)->count(), 3u);
@@ -1926,88 +2103,88 @@ const GameTestRegistration inventoryMutationNormalizesEmptySlots("ItemTest", "In
   {
     auto addition = makeItems(2);
     ASSERT_TRUE(addition);
-    EXPECT_EQ(inventory.stackWith(bagSlot, std::move(*addition)), nullptr);
-    auto current = inventory.itemsAt(bagSlot);
+    EXPECT_EQ(inventory.stack_with(bagSlot, std::move(*addition)), nullptr);
+    auto current = inventory.items_at(bagSlot);
     ASSERT_TRUE(current);
     ASSERT_TRUE(*current);
     EXPECT_EQ((*current)->count(), 5u);
   }
   auto fiveItems = ItemDescriptor::create("perfectlygenericitem", 5);
   ASSERT_TRUE(fiveItems);
-  EXPECT_TRUE(inventory.consumeItems(*fiveItems));
-  EXPECT_EQ(inventory.itemsAt(bagSlot), nullptr);
+  EXPECT_TRUE(inventory.consume_items(*fiveItems));
+  EXPECT_EQ(inventory.items_at(bagSlot), nullptr);
 
   auto armorResult = inventoryTestHeadArmor(fixture.root());
   ASSERT_TRUE(armorResult);
   auto armor = std::move(*armorResult);
   ASSERT_TRUE(armor);
   auto armorDescriptor = armor->descriptor();
-  ASSERT_EQ(inventory.setItem(EquipmentSlot::Head, armor), true);
-  EXPECT_EQ(inventory.exchangeItems(EquipmentSlot::Head, TrashSlot()), true);
-  EXPECT_EQ(inventory.itemsAt(EquipmentSlot::Head), nullptr);
-  EXPECT_EQ(inventory.itemsAt(TrashSlot()), armor);
-  EXPECT_EQ(inventory.exchangeItems(EquipmentSlot::Head, TrashSlot()), true);
-  EXPECT_EQ(inventory.itemsAt(EquipmentSlot::Head), armor);
+  ASSERT_EQ(inventory.set_item(EquipmentSlot::Head, armor), true);
+  EXPECT_EQ(inventory.exchange_items(EquipmentSlot::Head, TrashSlot()), true);
+  EXPECT_EQ(inventory.items_at(EquipmentSlot::Head), nullptr);
+  EXPECT_EQ(inventory.items_at(TrashSlot()), armor);
+  EXPECT_EQ(inventory.exchange_items(EquipmentSlot::Head, TrashSlot()), true);
+  EXPECT_EQ(inventory.items_at(EquipmentSlot::Head), armor);
   {
     auto trash = makeItems(1);
     ASSERT_TRUE(trash);
-    ASSERT_EQ(inventory.setItem(TrashSlot(), std::move(*trash)), true);
+    ASSERT_EQ(inventory.set_item(TrashSlot(), std::move(*trash)), true);
   }
-  EXPECT_EQ(inventory.exchangeItems(EquipmentSlot::Head, TrashSlot()), false);
-  EXPECT_EQ(inventory.itemsAt(EquipmentSlot::Head), armor);
+  EXPECT_EQ(inventory.exchange_items(EquipmentSlot::Head, TrashSlot()), false);
+  EXPECT_EQ(inventory.items_at(EquipmentSlot::Head), armor);
 
   {
     auto swap = makeItems(1);
     ASSERT_TRUE(swap);
-    ASSERT_EQ(inventory.setItem(SwapSlot(), std::move(*swap)), true);
+    ASSERT_EQ(inventory.set_item(SwapSlot(), std::move(*swap)), true);
   }
-  ASSERT_EQ(inventory.consumeSlot(SwapSlot()), true);
-  EXPECT_FALSE(inventory.swapSlotItem());
-  ASSERT_TRUE(inventory.shiftSwap(EquipmentSlot::Head));
-  EXPECT_EQ(inventory.swapSlotItem(), armor);
-  EXPECT_FALSE(inventory.headArmor());
-  EXPECT_EQ(inventory.clearSwap(), true);
-  auto equippedResult = inventory.itemsAt(EquipmentSlot::Head);
+  ASSERT_EQ(inventory.consume_slot(SwapSlot()), true);
+  EXPECT_FALSE(inventory.swap_slot_item());
+  ASSERT_TRUE(inventory.shift_swap(EquipmentSlot::Head));
+  EXPECT_EQ(inventory.swap_slot_item(), armor);
+  EXPECT_FALSE(inventory.head_armor());
+  EXPECT_EQ(inventory.clear_swap(), true);
+  auto equippedResult = inventory.items_at(EquipmentSlot::Head);
   ASSERT_TRUE(equippedResult);
   auto equippedArmor = std::move(*equippedResult);
   ASSERT_TRUE(equippedArmor);
   EXPECT_EQ(equippedArmor->descriptor(), armorDescriptor);
   EXPECT_TRUE(armor->empty());
 
-  ASSERT_TRUE(inventory.consumeItems(armorDescriptor));
-  EXPECT_FALSE(inventory.headArmor());
+  ASSERT_TRUE(inventory.consume_items(armorDescriptor));
+  EXPECT_FALSE(inventory.head_armor());
   EXPECT_TRUE(equippedArmor->empty());
   EXPECT_EQ(equippedArmor.use_count(), 1);
   EXPECT_EQ(armor.use_count(), 1);
   auto oneItem = ItemDescriptor::create("perfectlygenericitem", 1);
   ASSERT_TRUE(oneItem);
-  ASSERT_TRUE(inventory.consumeItems(*oneItem));
-  EXPECT_EQ(inventory.itemsAt(TrashSlot()), nullptr);
+  ASSERT_TRUE(inventory.consume_items(*oneItem));
+  EXPECT_EQ(inventory.items_at(TrashSlot()), nullptr);
   auto takenResult = makeItems(1);
   ASSERT_TRUE(takenResult);
   auto takenEmpty = std::move(*takenResult);
-  ASSERT_EQ(inventory.setItem(TrashSlot(), takenEmpty), true);
+  ASSERT_EQ(inventory.set_item(TrashSlot(), takenEmpty), true);
   ASSERT_TRUE(takenEmpty->consume(1));
-  EXPECT_EQ(inventory.takeSlot(TrashSlot()), nullptr);
+  EXPECT_EQ(inventory.take_slot(TrashSlot()), nullptr);
   EXPECT_EQ(takenEmpty.use_count(), 1);
 
   auto emptyResult = makeItems(1);
   ASSERT_TRUE(emptyResult);
   auto empty = std::move(*emptyResult);
   ASSERT_TRUE(empty->consume(1));
-  EXPECT_EQ(inventory.setItem(EquipmentSlot::Head, empty), true);
-  EXPECT_EQ(inventory.setItem(bagSlot, empty), true);
-  EXPECT_EQ(inventory.setItem(TrashSlot(), empty), true);
-  ASSERT_TRUE(inventory.setSwapSlotItem(empty));
+  EXPECT_EQ(inventory.set_item(EquipmentSlot::Head, empty), true);
+  EXPECT_EQ(inventory.set_item(bagSlot, empty), true);
+  EXPECT_EQ(inventory.set_item(TrashSlot(), empty), true);
+  ASSERT_TRUE(inventory.set_swap_slot_item(empty));
   EXPECT_EQ(empty.use_count(), 1);
-  auto all = inventory.allItems();
+  auto all = inventory.all_items();
   ASSERT_TRUE(all);
   EXPECT_TRUE(all->empty());
-  EXPECT_EQ(inventory.exchangeItems(EquipmentSlot::Head, TrashSlot()), true);
+  EXPECT_EQ(inventory.exchange_items(EquipmentSlot::Head, TrashSlot()), true);
 
   auto fail_item = makeItems(1);
   ASSERT_TRUE(fail_item);
-  ASSERT_EQ(inventory.setItem(bagSlot, *fail_item), true);
+  ASSERT_EQ(inventory.set_item(bagSlot, *fail_item), true);
   auto failed = inventory.for_each_item([&](InventorySlot const& position, std::shared_ptr<Item>& current) -> std::expected<void, StarException> {
     EXPECT_EQ(position, InventorySlot(bagSlot));
     EXPECT_TRUE(current->consume(1));
@@ -2016,23 +2193,23 @@ const GameTestRegistration inventoryMutationNormalizesEmptySlots("ItemTest", "In
   EXPECT_FALSE(failed);
   EXPECT_EQ(fail_item->use_count(), 1);
   (*fail_item)->set_count(1);
-  EXPECT_EQ(inventory.itemsAt(bagSlot), nullptr);
+  EXPECT_EQ(inventory.items_at(bagSlot), nullptr);
 
-  auto missingRead = std::as_const(inventory).itemsAt(BagSlot("missingInventoryTestBag", 0));
+  auto missingRead = std::as_const(inventory).items_at(BagSlot("missingInventoryTestBag", 0));
   ASSERT_FALSE(missingRead);
   EXPECT_TRUE(missingRead.error().is<ItemException>());
-  auto missingTake = inventory.takeSlot(BagSlot("missingInventoryTestBag", 0));
+  auto missingTake = inventory.take_slot(BagSlot("missingInventoryTestBag", 0));
   ASSERT_FALSE(missingTake);
   EXPECT_TRUE(missingTake.error().is<ItemException>());
-  auto bag = inventory.bagContents(bagSlot.bag_name);
+  auto bag = inventory.bag_contents(bagSlot.bag_name);
   ASSERT_TRUE(bag);
   auto bagSize = bag->size();
   ASSERT_LE(bagSize, std::numeric_limits<std::uint8_t>::max());
   BagSlot pastEnd(bagSlot.bag_name, static_cast<std::uint8_t>(bagSize));
-  auto pastEndRead = std::as_const(inventory).itemsAt(pastEnd);
+  auto pastEndRead = std::as_const(inventory).items_at(pastEnd);
   ASSERT_FALSE(pastEndRead);
   EXPECT_TRUE(pastEndRead.error().is<OutOfRangeException>());
-  auto pastEndTake = inventory.takeSlot(pastEnd);
+  auto pastEndTake = inventory.take_slot(pastEnd);
   ASSERT_FALSE(pastEndTake);
   EXPECT_TRUE(pastEndTake.error().is<OutOfRangeException>());
 });
@@ -2046,6 +2223,56 @@ auto layout_inventory(Root& root, Json groups, Json indexes, String bag_name, Js
 }
 
 }
+
+const GameTestRegistration inventory_currency_limits("ItemTest", "InventoryCurrencyEntryPointsRespectLimits", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto made = layout_inventory(root, 1, 1, "bag", 1);
+  auto assets = root.assets();
+  if (!fixture.check(made && assets, "create wallet fixture")) return;
+  auto config = (*assets)->json("/currencies.config:money");
+  if (!fixture.check(bool(config), "read configured currency limit")) return;
+  constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+  auto limit = config->get_uint("playerMax", maximum);
+  auto coin = CurrencyItem::create(root, JsonObject{{"itemName", "walletprobe"}, {"rarity", "common"},
+      {"currency", "money"}, {"value", 2}}, "/");
+  if (!fixture.check(limit && *limit > 0 && coin, "create real currency stack")) return;
+  (*coin)->set_count(maximum / 2 + 1, true); // An unchecked product is exactly zero.
+  auto& inventory = **made;
+  auto set = inventory.set_item(BagSlot{"bag", 0}, *coin);
+  if (!fixture.check(set && *set && inventory.currency("money") == *limit, "direct slot grant saturates")) return;
+  inventory.consume_currency("money", *limit);
+  auto added = inventory.add_items(*coin);
+  if (!fixture.check(added && !*added && inventory.currency("money") == *limit, "pickup uses same limit")) return;
+  inventory.consume_currency("money", *limit);
+  auto cursor = inventory.set_swap_slot_item(*coin);
+  if (!fixture.check(cursor && !inventory.swap_slot_item() && inventory.currency("money") == *limit,
+      "cursor grant uses same limit and leaves no coin")) return;
+  fixture.check(!inventory.add_currency("missing_wallet_probe", 1) &&
+      !inventory.consume_currency("missing_wallet_probe", 1) && inventory.consume_currency("missing_wallet_probe", 0) &&
+      !inventory.available_currencies().contains("missing_wallet_probe"), "unknown wallet was not published");
+});
+
+const GameTestRegistration inventory_sort_links("ItemTest", "InventorySortKeepsLiveLinksAndClearsVacancies", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto made = layout_inventory(root, 1, 2, "bag", 3);
+  auto database = root.itemDatabase();
+  if (!fixture.check(made && database, "create sort fixture")) return;
+  Json parameters = JsonObject{{"inventoryFilters", JsonObject{{"default", JsonObject{}}}}};
+  auto gone = inventory_test_item(**database, "perfectlygenericitem", 1, parameters);
+  auto live = inventory_test_item(**database, "perfectlygenericitem", 3, parameters);
+  if (!fixture.check(gone && live, "create sortable stacks")) return;
+  auto& inventory = **made;
+  BagSlot first{"bag", 0}, last{"bag", 2};
+  if (!fixture.check(inventory.set_item(first, *gone) == true && inventory.set_item(last, *live) == true &&
+      inventory.set_custom_bar_primary_slot(0, first) && inventory.set_custom_bar_primary_slot(1, last),
+      "install independently linked stacks")) return;
+  (*gone)->set_count(0);
+  if (!fixture.check(bool(inventory.sort_bag("bag")), "sort with an exhausted retained slot")) return;
+  auto cleared = inventory.custom_bar_primary_slot(0);
+  auto moved = inventory.custom_bar_primary_slot(1);
+  fixture.check(cleared && !*cleared && moved && *moved == InventorySlot(first) &&
+      inventory.items_at(first) == *live, "empty link stays empty, live link follows its original item");
+});
 
 const GameTestRegistration inventory_layout("ItemTest", "InventoryLayoutCountsAndLostSaveLinks", [](GameTest& fixture) {
   auto& root = fixture.root();
@@ -2080,14 +2307,14 @@ const GameTestRegistration inventory_layout("ItemTest", "InventoryLayoutCountsAn
   auto blocker = inventory_test_item(**database, "perfectlygenericitem", 1,
       JsonObject{{"inventoryFilters", JsonObject{{"default", JsonObject{}}}}, {"marker", "keep"}});
   ASSERT_TRUE(blocker);
-  ASSERT_EQ(inventory.setItem(BagSlot{"bag", 0}, *blocker), true);
-  ASSERT_EQ(inventory.setItem(BagSlot{"bag", 255}, *item), true);
+  ASSERT_EQ(inventory.set_item(BagSlot{"bag", 0}, *blocker), true);
+  ASSERT_EQ(inventory.set_item(BagSlot{"bag", 255}, *item), true);
   ASSERT_TRUE(inventory.set_custom_bar_primary_slot(255, BagSlot{"bag", 255}));
   ASSERT_EQ(inventory.primary_held_item(), *item);
   ASSERT_TRUE(inventory.set_custom_bar_group(0));
   ASSERT_TRUE(inventory.set_custom_bar_primary_slot(0, BagSlot{"bag", 255}));
   ASSERT_TRUE(inventory.set_custom_bar_group(1));
-  inventory.setEssentialItem(EssentialItem::WireTool, *item);
+  inventory.set_essential_item(EssentialItem::WireTool, *item);
   auto save = inventory.store();
   ASSERT_TRUE(save);
   EXPECT_EQ(save->get_uint("customBarGroup"), 1u);
@@ -2104,10 +2331,10 @@ const GameTestRegistration inventory_layout("ItemTest", "InventoryLayoutCountsAn
   auto cleared = recovered.custom_bar_primary_slot(0);
   ASSERT_TRUE(cleared);
   EXPECT_FALSE(*cleared);
-  auto retained = recovered.itemsAt(BagSlot{"bag", 0});
+  auto retained = recovered.items_at(BagSlot{"bag", 0});
   ASSERT_TRUE(retained && *retained);
   EXPECT_EQ((*retained)->descriptor(), (*blocker)->descriptor());
-  auto overflow = recovered.pullOverflow();
+  auto overflow = recovered.pull_overflow();
   ASSERT_EQ(overflow.size(), 1u);
   EXPECT_EQ(overflow.front()->count(), 3u);
   ASSERT_TRUE(recovered.select_action_bar_location(EssentialItem::WireTool));
@@ -2142,8 +2369,8 @@ const GameTestRegistration inventory_net_layout("ItemTest", "InventoryNetworkLay
     ASSERT_TRUE(baseline);
     auto head = inventoryTestHeadArmor(fixture.root());
     ASSERT_TRUE(head);
-    ASSERT_EQ(inventory.setItem(EquipmentSlot::HeadCosmetic, *head), true);
-    ASSERT_EQ(inventory.setItem(EquipmentSlot::Cosmetic12, *head), true);
+    ASSERT_EQ(inventory.set_item(EquipmentSlot::HeadCosmetic, *head), true);
+    ASSERT_EQ(inventory.set_item(EquipmentSlot::Cosmetic12, *head), true);
     auto delta = inventory.write_net_state(baseline->second, rules);
     ASSERT_TRUE(delta);
     DataStreamBuffer wire(std::move(delta->first));
@@ -2210,13 +2437,13 @@ const GameTestRegistration inventory_delta_visibility(
   for (bool admin_first : {false, true}) {
     auto source = NetElementTop<PlayerInventory>::create(root);
     ASSERT_TRUE(source);
-    (*source)->setPlayer(std::ref(**player));
+    (*source)->set_player(std::ref(**player));
     NetCompatibilityRules privileged(open_protocol_version, true);
     auto initial = (*source)->write_net_state(0, privileged);
     ASSERT_TRUE(initial);
     auto item = inventory_test_item(**database, "perfectlygenericitem", 2);
     ASSERT_TRUE(item);
-    ASSERT_EQ((*source)->setItem(SwapSlot(), std::move(*item)), true);
+    ASSERT_EQ((*source)->set_item(SwapSlot(), std::move(*item)), true);
 
     // One entity and one starting cursor: only recipient policy may differ.
     HashMap<NetCompatibilityRules, ByteArray> deltas;
@@ -2231,7 +2458,7 @@ const GameTestRegistration inventory_delta_visibility(
       ASSERT_TRUE(observer);
       ASSERT_TRUE((*observer)->read_net_state(initial->first, 0.0f, rules));
       ASSERT_TRUE((*observer)->read_net_state(deltas[rules], 0.0f, rules));
-      auto received = (*observer)->swapSlotItem();
+      auto received = (*observer)->swap_slot_item();
       EXPECT_EQ(received ? received->count() : 0u, admin ? 2u : 0u);
     }
   }
@@ -2252,11 +2479,11 @@ const GameTestRegistration inventoryMutableTraversalAndNetworkNormalizeConsumpti
   auto slotResult = inventoryTestBagSlot(fixture.root(), master, item);
   ASSERT_TRUE(slotResult);
   auto bagSlot = *slotResult;
-  ASSERT_EQ(master.setItem(bagSlot, item), true);
+  ASSERT_EQ(master.set_item(bagSlot, item), true);
   {
     auto trash = inventory_test_item(**itemDatabase, "perfectlygenericitem");
     ASSERT_TRUE(trash);
-    ASSERT_EQ(master.setItem(TrashSlot(), std::move(*trash)), true);
+    ASSERT_EQ(master.set_item(TrashSlot(), std::move(*trash)), true);
   }
   ASSERT_TRUE(master.set_custom_bar_primary_slot(0, InventorySlot(bagSlot)));
 
@@ -2264,11 +2491,11 @@ const GameTestRegistration inventoryMutableTraversalAndNetworkNormalizeConsumpti
   ASSERT_TRUE(initial);
   ASSERT_TRUE(slave.read_net_state(initial->first));
   {
-    auto current = slave.itemsAt(bagSlot);
+    auto current = slave.items_at(bagSlot);
     ASSERT_TRUE(current);
     ASSERT_TRUE(*current);
     EXPECT_EQ((*current)->count(), 2u);
-    auto trash = slave.itemsAt(TrashSlot());
+    auto trash = slave.items_at(TrashSlot());
     ASSERT_TRUE(trash);
     EXPECT_TRUE(*trash);
   }
@@ -2281,13 +2508,13 @@ const GameTestRegistration inventoryMutableTraversalAndNetworkNormalizeConsumpti
   }));
   EXPECT_EQ(visited, 2u);
   EXPECT_EQ(item.use_count(), 1);
-  auto masterItems = master.allItems();
+  auto masterItems = master.all_items();
   ASSERT_TRUE(masterItems);
   EXPECT_TRUE(masterItems->empty());
   auto delta = master.write_net_state(initial->second);
   ASSERT_TRUE(delta);
   ASSERT_TRUE(slave.read_net_state(delta->first));
-  auto slaveItems = slave.allItems();
+  auto slaveItems = slave.all_items();
   ASSERT_TRUE(slaveItems);
   EXPECT_TRUE(slaveItems->empty());
   auto slaveCustomBarPrimarySlot = slave.custom_bar_primary_slot(0);
@@ -2297,19 +2524,19 @@ const GameTestRegistration inventoryMutableTraversalAndNetworkNormalizeConsumpti
   {
     auto swap = inventory_test_item(**itemDatabase, "perfectlygenericitem");
     ASSERT_TRUE(swap);
-    ASSERT_EQ(master.setItem(SwapSlot(), std::move(*swap)), true);
+    ASSERT_EQ(master.set_item(SwapSlot(), std::move(*swap)), true);
   }
   auto liveSwap = master.write_net_state(delta->second);
   ASSERT_TRUE(liveSwap);
   ASSERT_TRUE(slave.read_net_state(liveSwap->first));
-  EXPECT_TRUE(slave.swapSlotItem());
-  auto swapAlias = master.swapSlotItem();
+  EXPECT_TRUE(slave.swap_slot_item());
+  auto swapAlias = master.swap_slot_item();
   ASSERT_TRUE(swapAlias);
   ASSERT_TRUE(swapAlias->consume(1));
   auto emptySwap = master.write_net_state(liveSwap->second);
   ASSERT_TRUE(emptySwap);
   ASSERT_TRUE(slave.read_net_state(emptySwap->first));
-  EXPECT_FALSE(slave.swapSlotItem());
+  EXPECT_FALSE(slave.swap_slot_item());
   EXPECT_EQ(swapAlias.use_count(), 1);
 
   auto restoredResult = PlayerInventory::create(fixture.root());
@@ -2318,7 +2545,7 @@ const GameTestRegistration inventoryMutableTraversalAndNetworkNormalizeConsumpti
   auto stored = master.store();
   ASSERT_TRUE(stored);
   ASSERT_TRUE(restored.load(*stored));
-  auto restoredItems = restored.allItems();
+  auto restoredItems = restored.all_items();
   ASSERT_TRUE(restoredItems);
   EXPECT_TRUE(restoredItems->empty());
 });

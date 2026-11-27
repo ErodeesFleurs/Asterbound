@@ -663,7 +663,7 @@ const GameTestRegistration quest_focus("PlayerQuestFocus", "RetainsPublishesAndS
   auto scanner = (*item_database)->item(*scanner_descriptor);
   if (!fixture.check(scanner && *scanner, "create scan tool")) return;
   auto inventory = player.inventory();
-  inventory->setEssentialItem(EssentialItem::InspectionTool, std::move(*scanner));
+  inventory->set_essential_item(EssentialItem::InspectionTool, std::move(*scanner));
   if (!fixture.check(bool(inventory->select_action_bar_location(EssentialItem::InspectionTool)), "select scan tool")) return;
 
   auto object_database = (*root)->object_database();
@@ -897,7 +897,7 @@ const GameTestRegistration armor_retry("ArmorWearerTest", "BadLegacyCosmeticCanR
       && sender.set_secret_property("armorWearer.cosmetic1.version", 1)
       && sender.set_secret_property("armorWearer.cosmetic1.data", *stored)
       && sync(), "apply first cosmetic packet")) return;
-  auto read_slot = [&] { return (*replica)->inventory()->itemsAt(EquipmentSlot::Cosmetic1); };
+  auto read_slot = [&] { return (*replica)->inventory()->items_at(EquipmentSlot::Cosmetic1); };
   auto previous = read_slot();
   if (!fixture.check(previous && *previous, "replica received armor")) return;
   if (!fixture.check(sender.set_secret_property("armorWearer.cosmetic1.version", 2)
@@ -973,7 +973,7 @@ const GameTestRegistration player_lounge_cosmetics(
     if (!fixture.check(inventory_descriptor && override_descriptor, "create cosmetic head descriptions")) return;
     auto inventory_armor = (*items)->item(*inventory_descriptor);
     if (!fixture.check(inventory_armor && *inventory_armor
-          && player.inventory()->setItem(EquipmentSlot::HeadCosmetic, *inventory_armor) == true,
+          && player.inventory()->set_item(EquipmentSlot::HeadCosmetic, *inventory_armor) == true,
           "equip the inventory cosmetic")) return;
 
     std::array<JsonObject, 4> overrides{{
