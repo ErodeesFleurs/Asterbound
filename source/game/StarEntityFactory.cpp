@@ -153,7 +153,7 @@ std::expected<std::shared_ptr<EntityFactory>, StarException> EntityFactory::crea
   auto object = root.object_database();
   if (!object) return std::unexpected(std::move(object.error()));
   factory->m_object_database = std::move(*object);
-  auto projectile = root.projectileDatabase();
+  auto projectile = root.projectile_database();
   if (!projectile) return std::unexpected(std::move(projectile.error()));
   factory->m_projectile_database = std::move(*projectile);
   auto npc = root.npc_database();

@@ -732,37 +732,55 @@ std::expected<void, StarException> WorldClient::removeEntity(EntityId entityId, 
     return {};
 
   std::optional<DetachedPlantEffects> detached_effects;
+  std::optional<DetachedProjectileEffects> detached_projectile;
+  std::optional<StarException> projectile_failure;
   if (andDie) {
     ClientRenderCallback render_callback(std::nullopt);
     NullRenderCallback hidden_events;
     bool hidden = m_startupHiddenEntities.contains(entityId);
     RenderCallback& events = hidden ? static_cast<RenderCallback&>(hidden_events) : static_cast<RenderCallback&>(render_callback);
+    bool projectile = entity->entity_type() == EntityType::Projectile;
     // Removal packets can arrive before the next tick's event pass. Drain
     // pending live events before destroy() contributes its final death effects.
     auto collected = entity->collect_render_events(events);
-    if (!collected) {
-      if (entity->isMaster())
-        return std::unexpected(std::move(collected.error()));
-      auto issue = Star::print_exception(collected.error(), true);
-      if (!m_entityExceptionsLogged.insert(hash_of(issue)).second)
-        issue = collected.error().what();
-      auto logged = this->root().logger().error("WorldClient: Exception caught collecting entity {} presentation events during removal: {}", entityId, issue);
-      if (!logged)
-        return std::unexpected(std::move(logged.error()));
+    if (projectile) {
+      std::expected<void, StarException> destroyed;
+      if (collected)
+        destroyed = entity->destroy(std::ref(events));
+      // Successful sink submissions were acknowledged individually. Publish
+      // them even if a later action/collector failed, before returning/logging.
+      auto directive = select_directive(directive_parameters(), entityId);
+      publish_entity_events(render_callback, directive);
+      if (!collected || !destroyed) {
+        auto error = collected ? std::move(destroyed.error()) : std::move(collected.error());
+        if (entity->isMaster())
+          return std::unexpected(std::move(error));
+        detached_projectile.emplace(DetachedProjectileEffects{
+          entity, entityId, m_currentStep, hidden, !collected, directive ? directive->get() : Directives{}
+        });
+        projectile_failure.emplace(std::move(error));
+      }
+    } else {
+      if (!collected) {
+        if (entity->isMaster())
+          return std::unexpected(std::move(collected.error()));
+        auto issue = Star::print_exception(collected.error(), true);
+        if (!m_entityExceptionsLogged.insert(hash_of(issue)).second)
+          issue = collected.error().what();
+        auto logged = this->root().logger().error("WorldClient: Exception caught collecting entity {} presentation events during removal: {}", entityId, issue);
+        if (!logged)
+          return std::unexpected(std::move(logged.error()));
+      }
+      if (auto destroyed = entity->destroy(std::ref(events)); !destroyed)
+        return destroyed;
+
+      auto directive = select_directive(directive_parameters(), entityId);
+      if (!m_headless && has_pending_plant_effects(entity))
+        detached_effects.emplace(DetachedPlantEffects{
+          entity, entityId, m_currentStep, hidden, directive ? directive->get() : Directives{}
+        });
+      publish_entity_events(render_callback, directive);
     }
-    auto destroyed = entity->destroy(std::ref(events));
-    if (!destroyed)
-      return std::unexpected(std::move(destroyed.error()));
-
-    auto directive = select_directive(directive_parameters(), entityId);
-    if (directive)
-      for (auto& particle : render_callback.particles)
-        particle.directives.append(directive->get());
-    if (!m_headless && has_pending_plant_effects(entity))
-      detached_effects.emplace(DetachedPlantEffects{entity, entityId, m_currentStep, hidden, directive ? directive->get() : Directives{}});
-
-    m_particles->add_particles(std::move(render_callback.particles));
-    m_samples.append_range(std::move(render_callback.audios));
   }
 
   if (auto version = m_masterEntitiesNetVersion.find_ref(entityId)) {
@@ -779,11 +797,60 @@ std::expected<void, StarException> WorldClient::removeEntity(EntityId entityId, 
   m_entityMap->remove_entity(entityId);
   m_entityPresentation.remove(entityId);
   m_hiddenEntityAudio.remove(entityId);
+  if (detached_projectile) {
+    m_detached_projectile_effects.push_back(std::move(*detached_projectile));
+    return report_projectile_effect_failure(entityId, *projectile_failure);
+  }
   if (auto uninitialized = entity->uninit(); !uninitialized)
     return uninitialized;
   if (detached_effects)
     m_detached_plant_effects.push_back(std::move(*detached_effects));
   return {};
+}
+
+void WorldClient::publish_entity_events(ClientRenderCallback& events, std::optional<std::reference_wrapper<Directives const>> directive) {
+  if (directive)
+    for (auto& particle : events.particles)
+      particle.directives.append(directive->get());
+  m_particles->add_particles(std::move(events.particles));
+  m_samples.append_range(std::move(events.audios));
+}
+
+std::expected<void, StarException> WorldClient::report_projectile_effect_failure(EntityId id, StarException const& error) {
+  auto issue = Star::print_exception(error, true);
+  if (!m_entityExceptionsLogged.insert(hash_of(issue)).second)
+    return {};
+  return root().logger().error("WorldClient: Exception caught dispatching projectile {} events: {}", id, issue);
+}
+
+std::expected<void, StarException> WorldClient::collect_detached_projectile_effects() {
+  std::expected<void, StarException> result;
+  NullRenderCallback hidden;
+  std::erase_if(m_detached_projectile_effects, [&](DetachedProjectileEffects& pending) {
+    if (!result || pending.detached_step == m_currentStep)
+      return false;
+    m_event_render_callback.clear();
+    RenderCallback& sink = pending.hidden ? static_cast<RenderCallback&>(hidden)
+                                          : static_cast<RenderCallback&>(m_event_render_callback);
+    std::expected<void, StarException> drained;
+    if (pending.collect_live) {
+      drained = pending.source->collect_render_events(sink);
+      if (drained)
+        pending.collect_live = false;
+    }
+    if (drained)
+      drained = pending.source->destroy(std::ref(sink));
+    if (!pending.hidden)
+      publish_entity_events(m_event_render_callback, pending.directive.empty()
+        ? std::nullopt : std::optional{std::cref(pending.directive)});
+    if (!drained) {
+      result = report_projectile_effect_failure(pending.id, drained.error());
+      return false;
+    }
+    result = pending.source->uninit();
+    return true;
+  });
+  return result;
 }
 
 std::expected<void, StarException> WorldClient::collect_detached_plant_effects() {
@@ -1869,6 +1936,9 @@ std::expected<void, StarException> WorldClient::handleIncomingPackets(List<std::
           // Delay death packets by the interpolation step to give time for
           // interpolation to catch up.
           timer(m_interpolation_tracker.interpolation_lead_time(), [&self = *this, entity, entity_id = entityDestroy->entity_id](World&) -> std::expected<void, StarException> {
+            if (entity->entity_type() == EntityType::Projectile
+                && (!self.m_entityMap || self.m_entityMap->entity(entity_id) != entity))
+              return {};
             auto result108 = entity->disable_interpolation();
             if (!result108)
               return std::unexpected(std::move(result108.error()));
@@ -2519,6 +2589,23 @@ std::expected<void, StarException> WorldClient::update(float dt) {
       auto collected = entity->collect_render_events(hidden
           ? static_cast<RenderCallback&>(hidden_events)
           : static_cast<RenderCallback&>(m_event_render_callback));
+      auto publish = [&] {
+        if (hidden)
+          return;
+        if (auto pending = m_hiddenEntityAudio.try_extract_value(entity->entityId())) {
+          if (pending->instance.lock() == entity)
+            for (auto& audio : pending->loops)
+              if (!audio->finished())
+                m_samples.push_back(std::move(audio));
+        }
+        publish_entity_events(m_event_render_callback, select_directive(directives, entity->entityId()));
+      };
+      if (!collected && entity->entity_type() == EntityType::Projectile) {
+        publish();
+        if (entity->isMaster())
+          return std::unexpected(std::move(collected.error()));
+        return report_projectile_effect_failure(entity->entityId(), collected.error());
+      }
       if (!collected) {
         if (entity->isMaster())
           return std::unexpected(std::move(collected.error()));
@@ -2529,19 +2616,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
         if (!logged)
           return std::unexpected(std::move(logged.error()));
       }
-      if (hidden)
-        return {};
-      if (auto pending = m_hiddenEntityAudio.try_extract_value(entity->entityId())) {
-        if (pending->instance.lock() == entity)
-          for (auto& audio : pending->loops)
-            if (!audio->finished())
-              m_samples.push_back(std::move(audio));
-      }
-      if (auto selected = select_directive(directives, entity->entityId()))
-        for (auto& particle : m_event_render_callback.particles)
-          particle.directives.append(selected->get());
-      m_particles->add_particles(std::move(m_event_render_callback.particles));
-      m_samples.append_range(std::move(m_event_render_callback.audios));
+      publish();
       return {};
     });
     if (!events)
@@ -2636,6 +2711,10 @@ std::expected<void, StarException> WorldClient::update(float dt) {
     auto result189 = removeEntity(entityId, true);
     if (!result189)
       return std::unexpected(std::move(result189.error()));
+  }
+  if (!m_detached_projectile_effects.empty()) {
+    if (auto detached = collect_detached_projectile_effects(); !detached)
+      return detached;
   }
   if (!m_headless)
     sync_main_player_id();
@@ -3669,6 +3748,9 @@ std::expected<void, StarException> WorldClient::clearWorld() {
         error.emplace(std::move(result.error()));
     }
   };
+  for (auto const& effects : m_detached_projectile_effects)
+    remember(effects.source->uninit());
+  m_detached_projectile_effects.clear();
   for (auto&& p : m_scriptContexts)
     remember(recover_lua_script_error(p.second->invoke("preUninit")));
   if (m_entityMap) {
@@ -4421,9 +4503,9 @@ std::expected<void, StarException> WorldClient::renderCollisionDebug() {
       }
     }
     
-    for (std::size_t i = 0; i < physics->movingCollisionCount(); ++i) {
+    for (std::size_t i = 0; i < physics->moving_collision_count(); ++i) {
       {
-        auto result313 = physics->movingCollision(i);
+        auto result313 = physics->moving_collision(i);
         if (!result313)
           return std::unexpected(std::move(result313.error()));
         if (auto pmc = (std::move(*result313))) {

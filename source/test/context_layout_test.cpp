@@ -1,23 +1,38 @@
 import std;
+import star.algorithm;
+import star.assets;
 import star.byte_array;
 import star.celestial_coordinate;
 import star.context_net_state;
+import star.damage;
 import star.damage_types;
 import star.data_stream;
 import star.data_stream_devices;
 import star.data_stream_extra;
+import star.file;
+import star.force_regions;
+import star.format;
 import star.game_test;
+import star.game_types;
 import star.hash;
 import star.json;
 import star.list;
+import star.movement_controller;
 import star.net_compatibility;
+import star.physics_entity;
 import star.player_types;
 import star.player_universe_map;
+import star.poly;
+import star.projectile;
+import star.projectile_database;
+import star.root;
+import star.status_types;
 import star.string;
 import star.uuid;
 import star.vector;
 import star.warping;
 import star.world_storage;
+import star.world_server;
 #include "gtest/gtest.h"
 
 using namespace Star;
@@ -420,3 +435,217 @@ TEST(ContextLayout, ChunkDifferenceDistinguishesMissingDeletedAndEmpty) {
   WorldChunks expected{{ByteArray::from_string("unchanged"), data}, {key, std::nullopt}};
   EXPECT_EQ(pending, expected);
 }
+
+const GameTestRegistration projectile_template_contracts("ProjectileLifecycle", "NormalizedTemplatesPreserveCatalogAndWire", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!GameTest::check(directory.has_value(), "create a private projectile asset directory"))
+    return;
+  auto cleanup = make_scope_exit([&] {
+    GameTest::check(File::remove_all(*directory).has_value(), "remove the private projectile fixture");
+  });
+  auto overlay = File::relative_to(*directory, "assets");
+  if (!GameTest::check(File::create_directory(overlay).has_value(), "create an isolated asset source")
+      || !GameTest::check(File::create_directory(File::relative_to(overlay, "projectiles")).has_value(),
+          "create the projectile fixture directory"))
+    return;
+
+  constexpr std::pair<std::string_view, std::string_view> files[] = {
+    {"projectiles/physics.config.patch", R"({"templateFixture":{"gravityMultiplier":0.25,"mass":2}})"},
+    {"projectiles/templates.projectile", R"({
+      "projectileName":"templateFixture", "image":"unused.png", "damageKindImage":"fixture-damage.png",
+      "physics":"templateFixture", "damagePoly":[[0,0],[8,0],[0,8]],
+      "statusEffects":["fixtureBaseEffect"], "piercing":true, "knockback":2, "power":3,
+      "physicsForces":{
+        "z":{"type":"DirectionalForceRegion","rectRegion":[4,0,5,1],"controlForce":1,"enabled":false},
+        "a":{"type":"DirectionalForceRegion","rectRegion":[1,0,2,1],"controlForce":1}
+      },
+      "physicsCollisions":{
+        "z":{"position":[3,0],"collision":[[0,0],[1,0],[0,1]]},
+        "a":{"position":[1,0],"collision":[[0,0],[1,0],[0,1]],"enabled":false}
+      }
+    })"},
+    {"invalid-movement.projectile", R"({"projectileName":"templateBadMovement","image":"unused.png",
+      "physics":"templateFixture","movementSettings":{"mass":"broken"}})"},
+    {"invalid-damage-type.projectile", R"({"projectileName":"templateBadDamageType","image":"unused.png",
+      "damageType":"invalid"})"},
+    {"invalid-physics.projectile", R"({"projectileName":"templateBadPhysics","image":"unused.png",
+      "physicsForces":{"broken":{}}})"},
+    {"duplicate-a.projectile", R"({"projectileName":"templateDuplicate","image":"unused.png","description":"a"})"},
+    {"duplicate-b.projectile", R"({"projectileName":"templateDuplicate","image":"unused.png","description":"b"})"},
+  };
+  for (auto const& [name, contents] : files) {
+    if (!GameTest::check(File::write_file(String(contents), File::relative_to(overlay, String(name))).has_value(),
+            "write the projectile fixture asset"))
+      return;
+  }
+
+  auto settings = fixture.rootSettings();
+  settings.assetSources.push_back(overlay);
+  settings.storageDirectory = File::relative_to(*directory, "storage");
+  settings.runtimeConfigFile = {};
+  settings.logFile = {};
+  settings.includeUGC = false;
+  settings.mix_random_entropy = false;
+  auto isolated = Root::create(std::move(settings));
+  if (!GameTest::check(isolated.has_value(), "create the isolated projectile Root"))
+    return;
+  auto& root = **isolated;
+  auto database = root.projectile_database();
+  auto assets = root.assets();
+  if (!GameTest::check(database && assets, "load the native projectile catalog and assets"))
+    return;
+  auto const& catalog = **database;
+  auto scanned = (*assets)->scan_extension("projectile");
+  if (!GameTest::check(scanned.has_value(), "read the catalog's source scan order"))
+    return;
+  String first_duplicate;
+  for (auto const& name : scanned->get()) {
+    if (name.string() == "/duplicate-a.projectile") {
+      first_duplicate = "a";
+      break;
+    }
+    if (name.string() == "/duplicate-b.projectile") {
+      first_duplicate = "b";
+      break;
+    }
+  }
+  auto duplicate = catalog.projectile_config("templateDuplicate");
+  GameTest::check(!first_duplicate.empty() && duplicate && duplicate->get_string("description") == first_duplicate,
+      "a duplicate does not replace the first asset in scan order");
+  auto raw = catalog.projectile_config("templateFixture");
+  GameTest::check(raw && raw->get_string("damageKindImage") == String("fixture-damage.png")
+          && catalog.damage_kind_image("templateFixture") == String("/projectiles/fixture-damage.png"),
+      "catalog returns unmodified asset JSON and the separately resolved damage image");
+  GameTest::check(catalog.gravity_multiplier("templateFixture") == 0.25f
+          && catalog.gravity_multiplier("templateBadMovement") == 0.25f,
+      "gravity can be queried independently of an invalid movement field");
+  auto bad_physics = catalog.create_projectile("templateBadPhysics");
+  GameTest::check(catalog.is_projectile("templateBadPhysics") && !bad_physics
+          && bad_physics.error().diagnostic_summary()->asset == "/invalid-physics.projectile",
+      "a bad physics template stays cataloged and retains asset provenance when used");
+  auto repaired = catalog.create_projectile("templateBadMovement",
+      JsonObject{{"movementSettings", JsonObject{{"mass", 4}}}});
+  GameTest::check(catalog.is_projectile("templateBadMovement") && !catalog.create_projectile("templateBadMovement")
+          && repaired && (*repaired)->movement_controller().parameters().mass == 4.0f,
+      "malformed default movement is still overrideable without changing catalog availability");
+  GameTest::check(catalog.is_projectile("templateBadDamageType") && !catalog.create_projectile("templateBadDamageType")
+          && catalog.create_projectile("templateBadDamageType", JsonObject{{"damageType", "damage"}}),
+      "invalid default damage type fails only at spawn unless overridden");
+
+  auto master = catalog.create_projectile("templateFixture");
+  auto override = catalog.create_projectile("templateFixture", JsonObject{{"movementSettings",
+      JsonObject{{"gravityMultiplier", Json()}, {"physicsEffectCategories", JsonArray{}}}}});
+  auto null_override = catalog.create_projectile("templateFixture", JsonObject{{"movementSettings", Json()}});
+  if (!GameTest::check(master && override && null_override, "default and override projectiles spawn"))
+    return;
+  auto const& default_movement = (*master)->movement_controller().parameters();
+  auto const& override_movement = (*override)->movement_controller().parameters();
+  auto const& null_movement = (*null_override)->movement_controller().parameters();
+  GameTest::check(default_movement.mass == 2.0f && default_movement.gravity_multiplier == 0.25f
+          && default_movement.physics_effect_categories == StringSet{"projectile"},
+      "cached default movement includes asset values and the default projectile category");
+  GameTest::check(override_movement.mass == 2.0f && override_movement.gravity_multiplier == 0.25f
+          && override_movement.physics_effect_categories && override_movement.physics_effect_categories->empty(),
+      "raw merge preserves nested null inheritance and an explicitly empty category override");
+  GameTest::check(null_movement.physics_effect_categories == default_movement.physics_effect_categories,
+      "null movement override takes the same settings as the default path");
+
+  auto const& projectile = *master;
+  projectile->movement_controller().set_position({10, 12});
+  auto forces = projectile->force_regions();
+  auto disabled = projectile->moving_collision(0);
+  auto enabled = projectile->moving_collision(1);
+  if (!GameTest::check(forces && forces->size() == 1 && disabled && !*disabled && enabled && *enabled
+          && projectile->moving_collision_count() == 2 && !projectile->moving_collision(2),
+          "sorted physics lookups retain disabled slots and reject an out-of-range index"))
+    return;
+  GameTest::check(std::get<DirectionalForceRegion>(forces->front()).bounding_box().min() == Vec2F(11, 12)
+          && (*enabled)->position == Vec2F(13, 12),
+      "borrowed physics templates are translated only in the returned values");
+
+  auto spawn = projectile->net_store();
+  if (!GameTest::check(spawn.has_value(), "encode the projectile spawn payload"))
+    return;
+  auto replica = catalog.net_load_projectile(*spawn);
+  auto snapshot = projectile->snapshot_net_state();
+  if (!GameTest::check(replica && snapshot, "spawn a replica and obtain the legacy full-state layout"))
+    return;
+  auto& bytes = snapshot->first;
+  if (!GameTest::check(bytes.size() > 5 && bytes[0] == 1 && bytes[1] == 1 && bytes[2] == 0 && bytes[3] == 0 && bytes[4] == 1,
+          "wire header is followed by sorted force booleans, then sorted collision booleans"))
+    return;
+  bytes[1] = 0;
+  bytes[2] = 1;
+  bytes[3] = 1;
+  bytes[4] = 0;
+  if (!GameTest::check((*replica)->read_net_state(bytes).has_value(), "replica accepts the legacy enabled-element sequence"))
+    return;
+  auto replica_forces = (*replica)->force_regions();
+  auto replica_collision = (*replica)->moving_collision(0);
+  auto replica_disabled = (*replica)->moving_collision(1);
+  GameTest::check(replica_forces && replica_forces->size() == 1
+          && std::get<DirectionalForceRegion>(replica_forces->front()).bounding_box().min() == Vec2F(14, 12)
+          && replica_collision && *replica_collision && (*replica_collision)->position == Vec2F(11, 12)
+          && replica_disabled && !*replica_disabled,
+      "replica changes only its own enabled flags, and preserves ordered template identity");
+  auto unchanged = projectile->moving_collision(1);
+  GameTest::check(unchanged && *unchanged && (*unchanged)->position == Vec2F(13, 12),
+      "replica network input cannot mutate the master's physics templates or flags");
+
+  auto directional = catalog.create_projectile("templateFixture", JsonObject{{"statusEffects",
+      JsonArray{JsonObject{{"effect", "fixtureAddedEffect"}, {"duration", 2}}}},
+      {"knockbackDirectional", true}, {"knockback", 4}});
+  auto malformed = catalog.create_projectile("templateFixture", JsonObject{{"statusEffects", JsonArray{true}},
+      {"knockback", "broken"}, {"piercing", "broken"}});
+  auto terrain_only = catalog.create_projectile("templateFixture", JsonObject{{"statusEffects", JsonArray{true}},
+      {"onlyHitTerrain", true}});
+  if (!GameTest::check(directional && malformed && terrain_only,
+          "malformed query-only overrides do not affect spawn"))
+    return;
+  auto suppressed = (*terrain_only)->damage_sources();
+  GameTest::check(suppressed && suppressed->empty() && !(*malformed)->hit_other(null_entity_id, DamageRequest{}),
+      "terrain-only suppresses bad damage overrides, while hit still reports an invalid piercing override");
+
+  auto storage = File::ephemeral_file(root.random());
+  if (!GameTest::check(storage.has_value(), "create an isolated damage test world file"))
+    return;
+  auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  if (!GameTest::check(world.has_value(), "create the damage test world"))
+    return;
+  auto close_world = make_scope_exit([&] {
+    GameTest::check((*world)->close().has_value(), "close the damage test world");
+  });
+  if (!GameTest::check((*world)->addEntity(projectile).has_value()
+          && (*world)->addEntity(*directional).has_value() && (*world)->addEntity(*malformed).has_value(),
+      "attach the live damage sources to the world"))
+    return;
+  GameTest::check(projectile->hit_other(null_entity_id, DamageRequest{}).has_value()
+          && projectile->should_destroy() == false,
+      "a projectile with the type's piercing default does not expire on hit");
+  auto default_sources = projectile->damage_sources();
+  if (!GameTest::check(default_sources && default_sources->size() == 1, "default projectile emits a polygon source"))
+    return;
+  auto const& baseline = default_sources->front();
+  GameTest::check(std::holds_alternative<PolyF>(baseline.damage_area) && std::holds_alternative<float>(baseline.knockback)
+          && std::get<float>(baseline.knockback) == 2.0f
+          && baseline.status_effects.size() == 1 && baseline.status_effects.front().uniqueEffect == "fixtureBaseEffect",
+      "default source borrows the type's effects and retains scalar knockback");
+
+  (*directional)->set_power_multiplier(2);
+  EntityDamageTeam team(TeamType::Enemy, 7);
+  (*directional)->set_damage_team(team);
+  (*directional)->movement_controller().set_rotation(std::numbers::pi_v<float> / 2);
+  auto sources = (*directional)->damage_sources();
+  if (!GameTest::check(sources && sources->size() == 1, "directional projectile emits a polygon source"))
+    return;
+  auto const& source = sources->front();
+  GameTest::check(source.damage == 6.0f && source.team == team && std::holds_alternative<Vec2F>(source.knockback)
+          && std::abs(std::get<Vec2F>(source.knockback)[0]) < 0.001f
+          && std::abs(std::get<Vec2F>(source.knockback)[1] - 4.0f) < 0.001f,
+      "damage uses live team, power multiplier and heading");
+  GameTest::check(source.status_effects.size() == 2 && source.status_effects[0].uniqueEffect == "fixtureBaseEffect"
+          && source.status_effects[1].uniqueEffect == "fixtureAddedEffect" && source.status_effects[1].duration == 2.0f,
+      "instance status effects append to the unmodified type defaults");
+  GameTest::check(!(*malformed)->damage_sources(),
+      "an active damage query still reports its malformed instance status effect");
+});

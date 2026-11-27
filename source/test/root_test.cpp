@@ -539,7 +539,7 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
     ASSERT_NO_FATAL_FAILURE(expectCatalog("assets", root.assets()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("objectDatabase", root.object_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("plant_database", root.plant_database()));
-    ASSERT_NO_FATAL_FAILURE(expectCatalog("projectileDatabase", root.projectileDatabase()));
+    ASSERT_NO_FATAL_FAILURE(expectCatalog("projectileDatabase", root.projectile_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("monsterDatabase", root.monster_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("npcDatabase", root.npc_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("player_factory", root.player_factory()));

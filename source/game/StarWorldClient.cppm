@@ -446,6 +446,21 @@ private:
 
   [[nodiscard]] std::expected<void, StarException> collect_detached_plant_effects();
 
+  struct DetachedProjectileEffects {
+    // Detached from lookup/presentation immediately, initialized until its
+    // already-started death dispatch and output drain finish.
+    std::shared_ptr<Entity> source;
+    EntityId id;
+    std::uint64_t detached_step;
+    bool hidden;
+    bool collect_live;
+    Directives directive;
+  };
+
+  void publish_entity_events(ClientRenderCallback& events, std::optional<std::reference_wrapper<Directives const>> directive);
+  [[nodiscard]] std::expected<void, StarException> collect_detached_projectile_effects();
+  [[nodiscard]] std::expected<void, StarException> report_projectile_effect_failure(EntityId id, StarException const& error);
+
   struct DamageNumber {
     float amount;
     Vec2F position;
@@ -532,6 +547,7 @@ private:
   Map<EntityId, EntityPresentation> m_entityPresentation;
   Map<EntityId, HiddenEntityAudio> m_hiddenEntityAudio;
   std::vector<DetachedPlantEffects> m_detached_plant_effects;
+  std::vector<DetachedProjectileEffects> m_detached_projectile_effects;
   float m_inspectionFlickerMultiplier = 1.0f;
   float m_presentationTimestep = 0.0f;
   ClientRenderCallback m_event_render_callback{std::nullopt};

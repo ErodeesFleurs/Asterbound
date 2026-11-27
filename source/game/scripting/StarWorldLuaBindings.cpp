@@ -226,7 +226,7 @@ namespace LuaBindings {
     [[nodiscard]] std::expected<std::optional<EntityId>, StarException> spawnMonster(World& world, String const& arg1, Vec2F const& arg2, std::optional<JsonObject> const& arg3);
     [[nodiscard]] std::expected<std::optional<EntityId>, StarException> spawnNpc(World& world, Vec2F const& arg1, String const& arg2, String const& arg3, float arg4, std::optional<std::uint64_t> arg5, Json const& arg6);
     [[nodiscard]] std::expected<std::optional<EntityId>, StarException> spawnStagehand(World& world, Vec2F const& spawnPosition, String const& typeName, Json const& overrides);
-    [[nodiscard]] std::expected<std::optional<EntityId>, StarException> spawnProjectile(World& world, String const& arg1, Vec2F const& arg2, std::optional<EntityId> const& arg3, std::optional<Vec2F> const& arg4, bool arg5, Json const& arg6);
+    [[nodiscard]] std::expected<std::optional<EntityId>, StarException> spawn_projectile(World& world, String const& arg1, Vec2F const& arg2, std::optional<EntityId> const& arg3, std::optional<Vec2F> const& arg4, bool arg5, Json const& arg6);
     [[nodiscard]] std::expected<std::optional<EntityId>, StarException> spawnVehicle(World& world, String const& vehicleName, Vec2F const& pos, Json const& extraConfig);
     [[nodiscard]] std::expected<Json, StarException> getProperty(World& world, String const& arg1, Json const& arg2);
     [[nodiscard]] std::expected<void, StarException> setProperty(World& world, String const& arg1, Json const& arg2);
@@ -784,8 +784,8 @@ namespace LuaBindings {
                                                   std::optional<Vec2F>, bool, Json>(
             "spawnProjectile",
             [&world](String const& type, Vec2F const& position, std::optional<EntityId> const& source,
-                     std::optional<Vec2F> const& direction, bool trackSource, Json const& parameters) {
-              return WorldCallbacks::spawnProjectile(world, type, position, source, direction, trackSource, parameters);
+                     std::optional<Vec2F> const& direction, bool track_source, Json const& parameters) {
+              return WorldCallbacks::spawn_projectile(world, type, position, source, direction, track_source, parameters);
             });
         !result)
       return std::unexpected(std::move(result.error()));
@@ -2714,25 +2714,25 @@ namespace LuaBindings {
     return std::move(*result);
   }
 
-  std::expected<std::optional<EntityId>, StarException> WorldCallbacks::spawnProjectile(World& world,
-      String const& projectileType,
-      Vec2F const& spawnPosition,
-      std::optional<EntityId> const& sourceEntityId,
-      std::optional<Vec2F> const& projectileDirection,
-      bool trackSourceEntity,
-      Json const& projectileParameters) {
+  std::expected<std::optional<EntityId>, StarException> WorldCallbacks::spawn_projectile(World& world,
+      String const& projectile_type,
+      Vec2F const& spawn_position,
+      std::optional<EntityId> const& source_entity_id,
+      std::optional<Vec2F> const& projectile_direction,
+      bool track_source_entity,
+      Json const& projectile_parameters) {
     auto spawn = [&]() -> std::expected<std::optional<EntityId>, StarException> {
-      auto projectileDatabaseResult = world.root().projectileDatabase();
-      if (!projectileDatabaseResult)
-        return std::unexpected(std::move(projectileDatabaseResult.error()));
-      auto projectileDatabase = std::move(*projectileDatabaseResult);
-      auto projectileResult = projectileDatabase->createProjectile(projectileType, projectileParameters ? projectileParameters : JsonObject());
-      if (!projectileResult)
-        return std::unexpected(std::move(projectileResult.error()));
-      auto projectile = std::move(*projectileResult);
-      projectile->setInitialPosition(spawnPosition);
-      projectile->setInitialDirection(projectileDirection.value_or(Vec2F{}));
-      projectile->setSourceEntity(sourceEntityId.value_or(null_entity_id), trackSourceEntity);
+      auto projectile_database_result = world.root().projectile_database();
+      if (!projectile_database_result)
+        return std::unexpected(std::move(projectile_database_result.error()));
+      auto projectile_database = std::move(*projectile_database_result);
+      auto projectile_result = projectile_database->create_projectile(projectile_type, projectile_parameters ? projectile_parameters : JsonObject());
+      if (!projectile_result)
+        return std::unexpected(std::move(projectile_result.error()));
+      auto projectile = std::move(*projectile_result);
+      projectile->set_initial_position(spawn_position);
+      projectile->set_initial_direction(projectile_direction.value_or(Vec2F{}));
+      projectile->set_source_entity(source_entity_id.value_or(null_entity_id), track_source_entity);
       if (auto operation = world.addEntity(projectile); !operation)
         return std::unexpected(std::move(operation.error()));
       return projectile->inWorld() ? std::optional<EntityId>(projectile->entityId()) : std::nullopt;
@@ -2740,7 +2740,7 @@ namespace LuaBindings {
     auto result = spawn();
     if (!result) {
       if (auto logged = world.root().logger().warn_exception(
-            Star::format("Could not spawn Projectile of type '{}'", projectileType),
+            Star::format("Could not spawn Projectile of type '{}'", projectile_type),
             ExceptionDiagnostic(result.error()));
           !logged)
         return std::unexpected(std::move(logged.error()));

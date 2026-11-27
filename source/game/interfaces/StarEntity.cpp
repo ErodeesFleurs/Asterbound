@@ -90,7 +90,7 @@ ClientEntityMode Entity::client_entity_mode() const {
   return ClientEntityMode::ClientSlaveOnly;
 }
 
-bool Entity::masterOnly() const {
+bool Entity::master_only() const {
   return false;
 }
 

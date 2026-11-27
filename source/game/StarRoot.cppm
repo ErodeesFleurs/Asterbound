@@ -170,7 +170,7 @@ public:
 
   [[nodiscard]] std::expected<std::shared_ptr<ObjectDatabase const>, StarException> object_database();
   [[nodiscard]] std::expected<std::shared_ptr<PlantDatabase const>, StarException> plant_database();
-  [[nodiscard]] std::expected<std::shared_ptr<ProjectileDatabase const>, StarException> projectileDatabase();
+  [[nodiscard]] std::expected<std::shared_ptr<ProjectileDatabase const>, StarException> projectile_database();
   [[nodiscard]] std::expected<std::shared_ptr<MonsterDatabase const>, StarException> monster_database();
   [[nodiscard]] std::expected<std::shared_ptr<NpcDatabase const>, StarException> npc_database();
   [[nodiscard]] std::expected<std::shared_ptr<StagehandDatabase const>, StarException> stagehandDatabase();
@@ -288,8 +288,8 @@ private:
   std::shared_ptr<PlantDatabase> m_plant_database;
   std::mutex m_plant_database_mutex;
 
-  std::shared_ptr<ProjectileDatabase> m_projectileDatabase;
-  std::mutex m_projectileDatabaseMutex;
+  std::shared_ptr<ProjectileDatabase> m_projectile_database;
+  std::mutex m_projectile_database_mutex;
 
   std::shared_ptr<MonsterDatabase> m_monster_database;
   std::mutex m_monster_database_mutex;

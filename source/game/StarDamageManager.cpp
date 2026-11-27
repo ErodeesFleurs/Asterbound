@@ -332,7 +332,7 @@ bool DamageManager::is_authoritative(Entity const& causing_entity, Entity const&
   // master-only entities whose interactions are always decided on the machine
   // they are residing on.
 
-  if (causing_entity.masterOnly() || target_entity.masterOnly())
+  if (causing_entity.master_only() || target_entity.master_only())
     return true;
   auto causing_owner = connection_for_entity(causing_entity.entityId());
   auto target_owner = connection_for_entity(target_entity.entityId());

@@ -98,8 +98,8 @@ public:
 
   [[nodiscard]] std::expected<List<PhysicsForceRegion>, StarException> force_regions() const override;
 
-  std::size_t movingCollisionCount() const override;
-  [[nodiscard]] std::expected<std::optional<PhysicsMovingCollision>, StarException> movingCollision(std::size_t positionIndex) const override;
+  std::size_t moving_collision_count() const override;
+  [[nodiscard]] std::expected<std::optional<PhysicsMovingCollision>, StarException> moving_collision(std::size_t positionIndex) const override;
 
 private:
   struct PhysicsForceConfig {

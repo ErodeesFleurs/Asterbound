@@ -230,6 +230,41 @@ const GameTestRegistration replicaPlayerSnapshot("EntitySnapshot", "RemotePlayer
   EXPECT_EQ(remote->disk_store(), *localDisk);
 });
 
+const GameTestRegistration tracked_origin("ProjectileLifecycle", "TracksWrappedSourceButNotReusedId", [](GameTest& fixture) {
+  SnapshotWorld setup;
+  if (!fixture.check(bool(setup.init(fixture.root())), "open tracking world")) return;
+  auto database = fixture.root().projectile_database();
+  if (!fixture.check(bool(database), "open projectile database")) return;
+  Json settings = JsonObject{{"scripts", JsonArray{}}, {"periodicActions", JsonArray{}}, {"speed", 0},
+      {"movementSettings", JsonObject{{"collisionEnabled", false}, {"gravityEnabled", false}}}};
+  auto spawn = [&](float x, EntityId id, EntityId track) -> std::expected<std::shared_ptr<Projectile>, StarException> {
+    auto projectile = (*database)->create_projectile("grenade", settings);
+    if (!projectile)
+      return std::unexpected(std::move(projectile.error()));
+    (*projectile)->set_initial_position({x, 1024});
+    (*projectile)->set_initial_velocity({});
+    if (track != null_entity_id)
+      (*projectile)->set_source_entity(track, true);
+    if (auto added = setup.world->addEntity(*projectile, id); !added)
+      return std::unexpected(std::move(added.error()));
+    return projectile;
+  };
+  auto origin = spawn(2047.75f, 4242, null_entity_id);
+  auto follower = spawn(20, 4243, 4242);
+  if (!fixture.check(origin && follower, "add source and tracking projectile")) return;
+  (*origin)->set_initial_position({0.25f, 1024});
+  if (!fixture.check((*follower)->update(1.0f / 60, 1) && (*follower)->position() == Vec2F(20.5f, 1024),
+      "crossing a seam carries the follower by half a tile")) return;
+  if (!fixture.check(bool(setup.world->removeEntity(4242, false)), "retire original source")) return;
+  auto replacement = spawn(600, 4242, null_entity_id);
+  if (!fixture.check(replacement && (*follower)->update(1.0f / 60, 2)
+      && (*follower)->position() == Vec2F(20.5f, 1024), "an unrelated entity reusing the ID does not carry the projectile")) return;
+  (*follower)->set_source_entity(4242, true);
+  (*replacement)->set_initial_position({601, 1024});
+  fixture.check((*follower)->update(1.0f / 60, 3) && (*follower)->position() == Vec2F(21.5f, 1024),
+      "explicitly selecting the replacement starts tracking its motion");
+});
+
 const GameTestRegistration transient_snapshots("EntitySnapshot", "TransientStateRestoresWithoutConsumingReplication", [](GameTest& fixture) {
   SnapshotWorld setup;
   auto initialized = setup.init(fixture.root());
@@ -241,13 +276,13 @@ const GameTestRegistration transient_snapshots("EntitySnapshot", "TransientState
   auto source = ItemDrop::create_randomized_drop(fixture.root(), *source_descriptor, Vec2F(1024, 1024));
   ASSERT_TRUE(source) << source.error().what();
   ASSERT_TRUE(setup.world->addEntity(*source, 4242));
-  auto database = fixture.root().projectileDatabase();
+  auto database = fixture.root().projectile_database();
   ASSERT_TRUE(database) << database.error().what();
-  auto projectile = (*database)->createProjectile("grenade", JsonObject{{"actionOnReap", JsonArray{}}, {"actionOnHit", JsonArray{}}});
+  auto projectile = (*database)->create_projectile("grenade", JsonObject{{"actionOnReap", JsonArray{}}, {"actionOnHit", JsonArray{}}});
   ASSERT_TRUE(projectile) << projectile.error().what();
-  (*projectile)->setInitialPosition(Vec2F(1024, 1024));
-  (*projectile)->setInitialVelocity(Vec2F(3, 5));
-  (*projectile)->setSourceEntity(4242, false);
+  (*projectile)->set_initial_position(Vec2F(1024, 1024));
+  (*projectile)->set_initial_velocity(Vec2F(3, 5));
+  (*projectile)->set_source_entity(4242, false);
   Plant::PlantPiece piece;
   piece.image = "/items/materials/dirt.png";
   piece.spaces.add(Vec2I(0, 0));
@@ -291,7 +326,7 @@ const GameTestRegistration transient_snapshots("EntitySnapshot", "TransientState
     ASSERT_TRUE((*restored)->read_net_state(decodedState, 0.f, rules));
     EXPECT_EQ((*restored)->position(), entity->position());
     if (auto restoredProjectile = as<Projectile>(*restored))
-      EXPECT_EQ(restoredProjectile->sourceEntity(), 4242);
+      EXPECT_EQ(restoredProjectile->source_entity(), 4242);
     else
       EXPECT_EQ((*restored)->description(), String("Snapshot plant piece"));
     EXPECT_EQ(snapshot(setup, entity->entityId()), *result);

@@ -270,7 +270,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
         else if (auto npc = as_ref<Npc>(*entity))
           val = npc->get().script_config_parameter(parameterName);
         else if (auto projectile = as_ref<Projectile>(*entity))
-          val = projectile->get().configValue(parameterName);
+          val = projectile->get().config_value(parameterName);
         else if (auto stagehand = as_ref<Stagehand>(*entity))
           val = stagehand->get().configValue(parameterName);
         else
@@ -1355,7 +1355,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
           "movingCollisionCount",
           [&](std::shared_ptr<Entity> const& entity) -> std::expected<std::size_t, StarException> {
             if (auto phys = as_ref<PhysicsEntity>(*entity)) {
-              return phys->get().movingCollisionCount();
+              return phys->get().moving_collision_count();
             }
 
             return 0;
@@ -1368,7 +1368,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
           [&](std::shared_ptr<Entity> const& entity,
               std::size_t index) -> std::expected<std::optional<PhysicsMovingCollision>, StarException> {
             if (auto phys = as_ref<PhysicsEntity>(*entity)) {
-              return phys->get().movingCollision(index);
+              return phys->get().moving_collision(index);
             }
 
             return {};

@@ -336,7 +336,7 @@ std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
   auto generated = fixture.world->generateRegion(RectI(896, 896, 1664, 1152));
   if (!generated)
     return std::unexpected(std::move(generated.error()));
-  auto database = root.projectileDatabase();
+  auto database = root.projectile_database();
   if (!database)
     return std::unexpected(std::move(database.error()));
   auto config = Json::parse(R"({
@@ -348,12 +348,12 @@ std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
   if (!config)
     return std::unexpected(std::move(config.error()));
   for (unsigned i = 0; i < NetworkEntities; ++i) {
-    auto projectile = (*database)->createProjectile("grenade", *config);
+    auto projectile = (*database)->create_projectile("grenade", *config);
     if (!projectile)
       return std::unexpected(std::move(projectile.error()));
-    (*projectile)->setInitialPosition(Vec2F(964 + int(i % 16) * 10, 972 + int(i / 16) * 16));
-    (*projectile)->setInitialVelocity(Vec2F(1, 0));
-    (*projectile)->setSourceEntity(null_entity_id, false);
+    (*projectile)->set_initial_position(Vec2F(964 + int(i % 16) * 10, 972 + int(i / 16) * 16));
+    (*projectile)->set_initial_velocity(Vec2F(1, 0));
+    (*projectile)->set_source_entity(null_entity_id, false);
     auto added = fixture.world->addEntity(*projectile);
     if (!added)
       return std::unexpected(std::move(added.error()));

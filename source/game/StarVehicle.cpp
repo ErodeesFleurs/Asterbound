@@ -1132,11 +1132,11 @@ Mat3F partTransformation = std::move(*result1126);
   return sources;
 }
 
-std::size_t Vehicle::movingCollisionCount() const {
+std::size_t Vehicle::moving_collision_count() const {
   return m_movingCollisions.size();
 }
 
-std::expected<std::optional<PhysicsMovingCollision>, StarException> Vehicle::movingCollision(std::size_t positionIndex) const {
+std::expected<std::optional<PhysicsMovingCollision>, StarException> Vehicle::moving_collision(std::size_t positionIndex) const {
   auto result1124 = m_movingCollisions.value_at(positionIndex);
   if (!result1124)
     return std::unexpected(std::move(result1124.error()));

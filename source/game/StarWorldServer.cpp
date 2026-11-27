@@ -3745,7 +3745,7 @@ std::expected<void, StarException> WorldServer::queueUpdatePackets(ConnectionId 
             updateSetPacket->deltas[entityId] = netState.first;
           version->get() = netState.second;
         }
-      } else if (!monitoredEntity->masterOnly()) {
+      } else if (!monitoredEntity->master_only()) {
         // Client was unaware of this entity until now
         auto result408 = monitoredEntity->write_net_state(0, netRules);
         if (!result408)

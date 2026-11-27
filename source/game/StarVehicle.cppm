@@ -154,8 +154,8 @@ public:
   [[nodiscard]] std::expected<void, StarException> loungeAim(std::size_t positionIndex, Vec2F const& aimPosition) override;
 
   [[nodiscard]] std::expected<List<PhysicsForceRegion>, StarException> force_regions() const override;
-  std::size_t movingCollisionCount() const override;
-  [[nodiscard]] std::expected<std::optional<PhysicsMovingCollision>, StarException> movingCollision(std::size_t positionIndex) const override;
+  std::size_t moving_collision_count() const override;
+  [[nodiscard]] std::expected<std::optional<PhysicsMovingCollision>, StarException> moving_collision(std::size_t positionIndex) const override;
 
   [[nodiscard]] std::expected<std::optional<LuaValue>, StarException> call_script(String const& func, LuaVariadic<LuaValue> const& args) override;
   [[nodiscard]] std::expected<std::optional<LuaValue>, StarException> eval_script(String const& code) override;

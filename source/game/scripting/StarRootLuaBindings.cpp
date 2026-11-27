@@ -156,8 +156,8 @@ namespace Star::LuaBindings {
     [[nodiscard]] std::expected<List<Vec2I>, StarException> image_spaces(Root& root, String const& arg1, Vec2F const& arg2, float arg3, bool arg4);
     [[nodiscard]] std::expected<RectU, StarException> non_empty_region(Root& root, String const& arg1);
     [[nodiscard]] std::expected<Json, StarException> npcConfig(Root& root, String const& arg1);
-    [[nodiscard]] std::expected<float, StarException> projectileGravityMultiplier(Root& root, String const& arg1);
-    [[nodiscard]] std::expected<Json, StarException> projectileConfig(Root& root, String const& arg1);
+    [[nodiscard]] std::expected<float, StarException> projectile_gravity_multiplier(Root& root, String const& arg1);
+    [[nodiscard]] std::expected<Json, StarException> projectile_config(Root& root, String const& arg1);
     [[nodiscard]] std::expected<JsonArray, StarException> recipesForItem(ItemDatabase const& database, String const& arg1);
     [[nodiscard]] std::expected<JsonArray, StarException> allRecipes(ItemDatabase const& database, std::optional<StringSet> filter);
     [[nodiscard]] std::expected<String, StarException> itemType(ItemDatabase const& database, String const& itemName);
@@ -342,11 +342,11 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeRootCallbacks(Root& 
     return std::unexpected(std::move(r.error()));
   if (auto r = callbacks.register_callback_with_signature<std::expected<float, StarException>, String>(
         "projectileGravityMultiplier",
-        [&root](String const& name) { return RootCallbacks::projectileGravityMultiplier(root, name); });
+        [&root](String const& name) { return RootCallbacks::projectile_gravity_multiplier(root, name); });
       !r)
     return std::unexpected(std::move(r.error()));
   if (auto r = callbacks.register_callback_with_signature<std::expected<Json, StarException>, String>(
-        "projectileConfig", [&root](String const& name) { return RootCallbacks::projectileConfig(root, name); });
+        "projectileConfig", [&root](String const& name) { return RootCallbacks::projectile_config(root, name); });
       !r)
     return std::unexpected(std::move(r.error()));
   if (auto r = callbacks.register_callback_with_signature<std::expected<JsonArray, StarException>, String>("recipesForItem", itemCallback(RootCallbacks::recipesForItem)); !r) return std::unexpected(std::move(r.error()));
@@ -957,16 +957,16 @@ std::expected<Json, StarException> LuaBindings::RootCallbacks::npcConfig(Root& r
   return (*database)->build_config(arg1);
 }
 
-std::expected<float, StarException> LuaBindings::RootCallbacks::projectileGravityMultiplier(Root& root, String const& arg1) {
-  auto database = root.projectileDatabase();
+std::expected<float, StarException> LuaBindings::RootCallbacks::projectile_gravity_multiplier(Root& root, String const& arg1) {
+  auto database = root.projectile_database();
   if (!database) return std::unexpected(std::move(database.error()));
-  return (*database)->gravityMultiplier(arg1);
+  return (*database)->gravity_multiplier(arg1);
 }
 
-std::expected<Json, StarException> LuaBindings::RootCallbacks::projectileConfig(Root& root, String const& arg1) {
-  auto database = root.projectileDatabase();
+std::expected<Json, StarException> LuaBindings::RootCallbacks::projectile_config(Root& root, String const& arg1) {
+  auto database = root.projectile_database();
   if (!database) return std::unexpected(std::move(database.error()));
-  return (*database)->projectileConfig(arg1);
+  return (*database)->projectile_config(arg1);
 }
 
 std::expected<JsonArray, StarException> LuaBindings::RootCallbacks::recipesForItem(ItemDatabase const& database, String const& arg1) {

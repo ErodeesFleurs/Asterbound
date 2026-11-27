@@ -123,7 +123,7 @@ public:
   // ClientSlave.
   virtual ClientEntityMode client_entity_mode() const;
   // Should this entity only exist on the master side?
-  virtual bool masterOnly() const;
+  virtual bool master_only() const;
 
   [[nodiscard]] virtual std::expected<String, StarException> name() const;
   [[nodiscard]] virtual std::expected<String, StarException> description() const;

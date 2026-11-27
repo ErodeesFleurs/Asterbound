@@ -101,8 +101,8 @@ public:
 
   [[nodiscard]] virtual std::expected<List<PhysicsForceRegion>, StarException> force_regions() const;
 
-  virtual std::size_t movingCollisionCount() const;
-  [[nodiscard]] virtual std::expected<std::optional<PhysicsMovingCollision>, StarException> movingCollision(std::size_t positionIndex) const;
+  virtual std::size_t moving_collision_count() const;
+  [[nodiscard]] virtual std::expected<std::optional<PhysicsMovingCollision>, StarException> moving_collision(std::size_t positionIndex) const;
 };
 
 }

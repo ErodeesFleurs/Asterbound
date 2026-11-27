@@ -370,7 +370,7 @@ std::expected<void, StarException> Root::reload() {
     std::lock_guard vehicleDatabaseLock(m_vehicleDatabaseMutex);
     std::lock_guard monster_database_lock(m_monster_database_mutex);
     std::lock_guard plant_database_lock(m_plant_database_mutex);
-    std::lock_guard projectileDatabaseLock(m_projectileDatabaseMutex);
+    std::lock_guard projectile_database_lock(m_projectile_database_mutex);
 
     // Biome database depends on liquids, materials, and stored function
     // databases.
@@ -431,7 +431,7 @@ std::expected<void, StarException> Root::reload() {
     m_npc_database.reset();
     m_monster_database.reset();
     m_plant_database.reset();
-    m_projectileDatabase.reset();
+    m_projectile_database.reset();
     m_biome_database.reset();
     m_dungeonDefinitions.reset();
     m_tilesetDatabase.reset();
@@ -519,7 +519,7 @@ std::expected<void, StarException> Root::fullyLoad() {
   add(&Root::collection_database);
   add(&Root::statisticsDatabase);
   add(&Root::speciesDatabase);
-  add(&Root::projectileDatabase);
+  add(&Root::projectile_database);
   add(&Root::stagehandDatabase);
   add(&Root::damageDatabase);
   add(&Root::effectSourceDatabase);
@@ -750,8 +750,8 @@ std::expected<std::shared_ptr<PlantDatabase const>, StarException> Root::plant_d
   return loadMember(m_plant_database, m_plant_database_mutex, "PlantDatabase", *this);
 }
 
-std::expected<std::shared_ptr<ProjectileDatabase const>, StarException> Root::projectileDatabase() {
-  return loadMember(m_projectileDatabase, m_projectileDatabaseMutex, "ProjectileDatabase", *this);
+std::expected<std::shared_ptr<ProjectileDatabase const>, StarException> Root::projectile_database() {
+  return loadMember(m_projectile_database, m_projectile_database_mutex, "ProjectileDatabase", *this);
 }
 
 std::expected<std::shared_ptr<MonsterDatabase const>, StarException> Root::monster_database() {

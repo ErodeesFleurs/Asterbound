@@ -463,7 +463,7 @@ void projectileColdCatalogParse(benchmark::State& state, BenchmarkSession& sessi
     session.fail(state, reference.error());
     return;
   }
-  auto names = (*reference)->allProjectileTypes();
+  auto names = (*reference)->all_projectile_types();
   std::ranges::sort(names);
   if (names.empty()) {
     session.fail(state, "Real asset projectile catalog is empty");
@@ -494,7 +494,7 @@ void projectileColdCatalogParse(benchmark::State& state, BenchmarkSession& sessi
       session.fail(state, name.error());
       return;
     }
-    auto parsed = (*reference)->projectileConfig(*name);
+    auto parsed = (*reference)->projectile_config(*name);
     if (!parsed) {
       session.fail(state, parsed.error());
       return;
@@ -514,7 +514,7 @@ void projectileColdCatalogParse(benchmark::State& state, BenchmarkSession& sessi
     }
     benchmark::DoNotOptimize(database->get());
     state.PauseTiming();
-    auto actualNames = (*database)->allProjectileTypes();
+    auto actualNames = (*database)->all_projectile_types();
     std::ranges::sort(actualNames);
     if (actualNames != names) {
       session.fail(state, "Fresh projectile catalog changed during benchmark");

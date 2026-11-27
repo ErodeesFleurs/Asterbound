@@ -294,19 +294,19 @@ std::expected<void, StarException> ServerWeather::setNetStates() {
 
 std::expected<void, StarException> ServerWeather::spawnWeatherProjectiles(float dt) {
   if (!m_currentWeatherType || m_clientVisibleRegions.empty()) return {};
-  auto projectileDatabase = m_root.get().projectileDatabase();
-  if (!projectileDatabase) return std::unexpected(std::move(projectileDatabase.error()));
+  auto projectile_database = m_root.get().projectile_database();
+  if (!projectile_database) return std::unexpected(std::move(projectile_database.error()));
 
   // TODO: The complexity of this method is TERRIBLE, if this becomes a problem
   // for any reason there are large numbers of ways to make this much better,
   // but this was the lazy, simple-ish, and clear (hah) way.
 
-  for (auto const& projectileConfig : m_currentWeatherType->projectiles) {
+  for (auto const& projectile_config : m_currentWeatherType->projectiles) {
     // Gather all the tops of the client regions together with the proper
     // padding, splitting at the world wrap boundary.
     List<std::pair<Vec2I, int>> baseSpawnRegions;
     for (auto const& clientRegion : m_clientVisibleRegions) {
-      Vec2I baseRegion = {clientRegion.x_min() - projectileConfig.spawnHorizontalPad, clientRegion.x_max() + projectileConfig.spawnHorizontalPad};
+      Vec2I baseRegion = {clientRegion.x_min() - projectile_config.spawnHorizontalPad, clientRegion.x_max() + projectile_config.spawnHorizontalPad};
       int height = clientRegion.y_max();
       auto regions = m_worldGeometry.split_x_region(baseRegion);
       if (!regions) return std::unexpected(std::move(regions.error()));
@@ -324,7 +324,7 @@ std::expected<void, StarException> ServerWeather::spawnWeatherProjectiles(float 
     }
 
     // Split every spawn region on every split point.
-    List<std::pair<Vec2I, int>> splitSpawnRegions;
+    List<std::pair<Vec2I, int>> split_spawn_regions;
     for (auto const& baseSpawnRegion : baseSpawnRegions) {
       List<Vec2I> regions = {baseSpawnRegion.first};
       for (auto splitPoint : splitPoints) {
@@ -339,12 +339,12 @@ std::expected<void, StarException> ServerWeather::spawnWeatherProjectiles(float 
         }
       }
       for (auto const& region : regions)
-        splitSpawnRegions.push_back({region, baseSpawnRegion.second});
+        split_spawn_regions.push_back({region, baseSpawnRegion.second});
     }
 
     // Sort the split spawn regions by leftmost point then height, preparing to
     // remove the lower overlapping sections.
-    std::sort(splitSpawnRegions.begin(), splitSpawnRegions.end(),
+    std::sort(split_spawn_regions.begin(), split_spawn_regions.end(),
         [](std::pair<Vec2I, int> const& lhs, std::pair<Vec2I, int> rhs) {
           return std::tie(lhs.first[0], lhs.second) < std::tie(rhs.first[0], rhs.second);
         });
@@ -354,30 +354,30 @@ std::expected<void, StarException> ServerWeather::spawnWeatherProjectiles(float 
     // overlapping point, then they totally overlap.  The lower region (which
     // should come before in the list) is totally redundant and should be
     // removed.
-    for (auto sit = splitSpawnRegions.begin(); sit != splitSpawnRegions.end();) {
+    for (auto sit = split_spawn_regions.begin(); sit != split_spawn_regions.end();) {
       auto right = std::next(sit);
-      if (right != splitSpawnRegions.end() && sit->first[0] == right->first[0])
-        sit = splitSpawnRegions.erase(sit);
+      if (right != split_spawn_regions.end() && sit->first[0] == right->first[0])
+        sit = split_spawn_regions.erase(sit);
       else
         ++sit;
     }
 
-    for (auto const& spawnRegion : splitSpawnRegions) {
-      RectF spawnRect = RectF(spawnRegion.first[0],
-          spawnRegion.second,
-          spawnRegion.first[1],
-          spawnRegion.second + projectileConfig.spawnAboveRegion);
+    for (auto const& spawn_region : split_spawn_regions) {
+      RectF spawn_rect = RectF(spawn_region.first[0],
+          spawn_region.second,
+          spawn_region.first[1],
+          spawn_region.second + projectile_config.spawnAboveRegion);
 
       // Figure out a good target value based on the rate per x tile, making
       // sure to handle very low count values appropriately on average.
-      float count = projectileConfig.ratePerX * spawnRect.width() * dt * m_currentWeatherIntensity;
+      float count = projectile_config.ratePerX * spawn_rect.width() * dt * m_currentWeatherIntensity;
       if (m_root.get().random().uniform_float() > fractional_part(count))
         count = std::floor(count);
       else
         count = std::ceil(count);
 
       for (int i = 0; i < count; ++i) {
-        Vec2F position = {m_root.get().random().uniform_float() * spawnRect.width() + spawnRect.x_min(), m_root.get().random().uniform_float() * spawnRect.height() + spawnRect.y_min()};
+        Vec2F position = {m_root.get().random().uniform_float() * spawn_rect.width() + spawn_rect.x_min(), m_root.get().random().uniform_float() * spawn_rect.height() + spawn_rect.y_min()};
 
         if (position[1] > m_undergroundLevel) {
           if (m_weatherEffectsActiveQuery) {
@@ -387,21 +387,21 @@ std::expected<void, StarException> ServerWeather::spawnWeatherProjectiles(float 
           }
           // Make sure not to spawn projectiles if they intersect any client
           // visible region.
-          bool intersectsVisibleRegion = false;
-          for (auto const& visibleRegion : m_clientVisibleRegions) {
-            if (RectF(visibleRegion).contains(position)) {
-              intersectsVisibleRegion = true;
+          bool intersects_visible_region = false;
+          for (auto const& visible_region : m_clientVisibleRegions) {
+            if (RectF(visible_region).contains(position)) {
+              intersects_visible_region = true;
               break;
             }
           }
 
-          if (!intersectsVisibleRegion) {
-            auto newProjectile = (*projectileDatabase)->createProjectile(projectileConfig.projectile, projectileConfig.parameters);
-            if (!newProjectile) return std::unexpected(std::move(newProjectile.error()));
-            (*newProjectile)->setInitialPosition(position);
-            (*newProjectile)->setInitialVelocity(projectileConfig.velocity + Vec2F(projectileConfig.windAffectAmount * wind(), 0));
-            (*newProjectile)->setTeam(EntityDamageTeam(TeamType::Environment));
-            m_newProjectiles.push_back(std::move(*newProjectile));
+          if (!intersects_visible_region) {
+            auto new_projectile = (*projectile_database)->create_projectile(projectile_config.projectile, projectile_config.parameters);
+            if (!new_projectile) return std::unexpected(std::move(new_projectile.error()));
+            (*new_projectile)->set_initial_position(position);
+            (*new_projectile)->set_initial_velocity(projectile_config.velocity + Vec2F(projectile_config.windAffectAmount * wind(), 0));
+            (*new_projectile)->set_damage_team(EntityDamageTeam(TeamType::Environment));
+            m_newProjectiles.push_back(std::move(*new_projectile));
           }
         }
       }

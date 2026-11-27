@@ -111,6 +111,7 @@ import star.cellular_liquid;
 import star.lua_components;
 import star.drawable;
 import star.entity_rendering_types;
+import star.entity_rendering;
 import star.sky_render_data;
 import star.parallax;
 import star.world_render_data;
@@ -1127,7 +1128,7 @@ const GameTestRegistration delayedExplosionOutlivesProjectile("ProjectileActions
   auto& tile = (*modified)->get();
   tile.foreground = *dirt;
 
-  auto projectileDatabase = root.projectileDatabase();
+  auto projectileDatabase = root.projectile_database();
   ASSERT_TRUE(projectileDatabase) << projectileDatabase.error().what();
   auto config = Json::parse(R"({
     "actionOnReap": [{"action":"explosion","delaySteps":6,"foregroundRadius":2,
@@ -1135,12 +1136,12 @@ const GameTestRegistration delayedExplosionOutlivesProjectile("ProjectileActions
     "actionOnHit": [], "actionOnTimeout": []
   })");
   ASSERT_TRUE(config) << config.error().what();
-  auto projectileResult = (*projectileDatabase)->createProjectile("grenade", *config);
+  auto projectileResult = (*projectileDatabase)->create_projectile("grenade", *config);
   ASSERT_TRUE(projectileResult) << projectileResult.error().what();
   auto projectile = *projectileResult;
-  projectile->setInitialPosition(Vec2F(tilePosition) + Vec2F(0.5f, 0.5f));
-  projectile->setInitialVelocity(Vec2F());
-  projectile->setSourceEntity(4242, false);
+  projectile->set_initial_position(Vec2F(tilePosition) + Vec2F(0.5f, 0.5f));
+  projectile->set_initial_velocity(Vec2F());
+  projectile->set_source_entity(4242, false);
   ASSERT_TRUE(world->addEntity(projectile));
   auto projectileId = projectile->entityId();
   std::weak_ptr<Projectile> retired = projectile;
@@ -1192,7 +1193,7 @@ const GameTestRegistration firstContactTriggersCollisionActionOnce("ProjectileAc
   ASSERT_TRUE(solid) << solid.error().what();
   ASSERT_TRUE(*solid);
 
-  auto database = root.projectileDatabase();
+  auto database = root.projectile_database();
   ASSERT_TRUE(database) << database.error().what();
   auto config = Json::parse(R"({
     "timeToLive":10, "bounces":-1, "power":0, "onlyHitTerrain":true,
@@ -1215,19 +1216,19 @@ const GameTestRegistration firstContactTriggersCollisionActionOnce("ProjectileAc
     }]
   })");
   ASSERT_TRUE(config) << config.error().what();
-  auto madeProjectile = (*database)->createProjectile("grenade", *config);
+  auto madeProjectile = (*database)->create_projectile("grenade", *config);
   ASSERT_TRUE(madeProjectile) << madeProjectile.error().what();
   auto projectile = *madeProjectile;
-  projectile->setInitialPosition(Vec2F(ground) + Vec2F(0.5f, 1.5f));
-  projectile->setInitialVelocity(Vec2F(0, -20));
-  projectile->setSourceEntity(4242, false);
+  projectile->set_initial_position(Vec2F(ground) + Vec2F(0.5f, 1.5f));
+  projectile->set_initial_velocity(Vec2F(0, -20));
+  projectile->set_source_entity(4242, false);
   ASSERT_TRUE(world->addEntity(projectile));
   auto projectileId = projectile->entityId();
   auto markerCount = [&]() -> std::expected<unsigned, StarException> {
     unsigned count = 0;
     for (auto entityId : world->entity_ids()) {
       if (auto entity = world->get<Projectile>(entityId)) {
-        auto marker = entity->configValue("collisionActionMarker", false);
+        auto marker = entity->config_value("collisionActionMarker", false);
         if (!marker)
           return std::unexpected(std::move(marker.error()));
         if (*marker == Json(true))
@@ -1267,6 +1268,334 @@ const GameTestRegistration firstContactTriggersCollisionActionOnce("ProjectileAc
   EXPECT_EQ(world->material(ground, TileLayer::Foreground), *dirt);
 });
 
+Root::Settings projectile_dispatch_settings(GameTest& fixture, String const& directory, String const& overlay) {
+  auto settings = fixture.rootSettings();
+  settings.assetSources.push_back(overlay);
+  settings.storageDirectory = File::relative_to(directory, "storage");
+  settings.runtimeConfigFile = {};
+  settings.logDirectory = {};
+  settings.logFile = {};
+  settings.includeUGC = false;
+  settings.mix_random_entropy = false;
+  return settings;
+}
+
+Json projectile_dispatch_child(int marker) {
+  return JsonObject{
+    {"action", "projectile"}, {"type", "grenade"}, {"direction", JsonArray{1, 0}},
+    {"config", JsonObject{
+      {"dispatchMarker", marker}, {"speed", 0}, {"power", 0}, {"timeToLive", 10},
+      {"scripts", JsonArray{}}, {"periodicActions", JsonArray{}}, {"actionOnCollide", JsonArray{}},
+      {"actionOnReap", JsonArray{}}, {"actionOnHit", JsonArray{}}, {"actionOnTimeout", JsonArray{}},
+      {"movementSettings", JsonObject{{"collisionEnabled", false}, {"gravityEnabled", false}}}
+    }}
+  };
+}
+
+Json projectile_dispatch_reference(String const& file) {
+  return JsonObject{{"action", "config"}, {"file", file}};
+}
+
+std::expected<void, StarException> write_projectile_action(Json const& action, String const& file) {
+  auto serialized = action.repr();
+  if (!serialized)
+    return std::unexpected(std::move(serialized.error()));
+  return File::write_file(*serialized, file);
+}
+
+const GameTestRegistration projectile_collision_action_cursor(
+    "ProjectileLifecycle", "CollisionAndReapResumeNestedActionsWithoutReplay", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(directory.has_value(), "create isolated projectile test storage"))
+    return;
+  auto cleanup = make_scope_exit([&] { fixture.check(File::remove_all(*directory).has_value(), "remove projectile fixture storage"); });
+  auto overlay = File::relative_to(*directory, "assets");
+  if (!fixture.check(File::create_directory(overlay).has_value(), "create projectile action overlay"))
+    return;
+
+  auto dispatch_file = File::relative_to(overlay, "projectile-dispatch.config");
+  auto repair_file = File::relative_to(overlay, "projectile-dispatch-repair.config");
+  auto const repair_action = projectile_dispatch_reference("/projectile-dispatch-repair.config");
+  auto const cycle_action = projectile_dispatch_reference("/PROJECTILE-DISPATCH.config:chain");
+  Json document = JsonObject{
+    {"mark", projectile_dispatch_child(1)}, {"Mark", projectile_dispatch_child(3)},
+    {"chain", JsonObject{{"action", "actions"}, {"list", JsonArray{
+      projectile_dispatch_reference("/PROJECTILE-DISPATCH.config:mark"),
+      projectile_dispatch_reference("/projectile-dispatch.config:mark"),
+      JsonObject{{"action", "option"}, {"options", JsonArray{repair_action, cycle_action}}},
+      projectile_dispatch_reference("/projectile-dispatch.config:Mark"),
+    }}}},
+  };
+  if (!fixture.check(write_projectile_action(document, dispatch_file).has_value(), "write nested projectile actions")
+      || !fixture.check(write_projectile_action(cycle_action, repair_file).has_value(), "write mixed-case indirect cycle"))
+    return;
+
+  auto created_root = Root::create(projectile_dispatch_settings(fixture, *directory, overlay));
+  if (!fixture.check(created_root.has_value(), created_root ? "create fixture Root" : created_root.error().what()))
+    return;
+  auto& root = **created_root;
+  auto storage = File::ephemeral_file(root.random());
+  if (!fixture.check(storage.has_value(), "create ephemeral server storage"))
+    return;
+  auto created_world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
+  if (!fixture.check(created_world.has_value(), created_world ? "create world" : created_world.error().what()))
+    return;
+  auto& world = **created_world;
+  auto close_world = make_scope_exit([&] { fixture.check(world.close().has_value(), "close projectile fixture world"); });
+  world.setSpawningEnabled(false);
+  world.setTileProtectionEnabled(false);
+  Vec2I const ground(1024, 1024);
+  if (!fixture.check(world.generateRegion(RectI::with_size(ground - Vec2I(4, 4), Vec2I(9, 9))).has_value(), "generate collision fixture"))
+    return;
+  auto materials = root.material_database();
+  auto tile = world.modifyServerTile(ground, true);
+  if (!fixture.check(materials && tile && *tile, "load collision material and tile"))
+    return;
+  auto dirt = (*materials)->material_id("dirt");
+  if (!fixture.check(dirt.has_value(), "find real dirt material"))
+    return;
+  (*tile)->get().background = structure_material_id;
+  auto placed = world.forceModifyTile(ground, PlaceMaterial{TileLayer::Foreground, *dirt, MaterialHue(0)}, true);
+  if (!fixture.check(placed && *placed, "place solid contact tile"))
+    return;
+
+  auto database = root.projectile_database();
+  auto assets = root.assets();
+  if (!fixture.check(database && assets, "load projectile catalog and indexed fixture assets"))
+    return;
+  auto motion = Json::parse(R"({
+    "mass":1,"collisionEnabled":true,"gravityEnabled":false,"frictionEnabled":false,
+    "stickyCollision":true,"stickyForce":100,"maxMovementPerStep":1,
+    "collisionPoly":[[-0.125,-0.125],[0.125,-0.125],[0.125,0.125],[-0.125,0.125]]
+  })");
+  if (!fixture.check(motion.has_value(), "read stock sticky movement fixture"))
+    return;
+  auto source = (*database)->create_projectile("grenade", JsonObject{
+    {"timeToLive", 10}, {"bounces", -1}, {"power", 0}, {"onlyHitTerrain", true},
+    {"scripts", JsonArray{}}, {"periodicActions", JsonArray{}}, {"movementSettings", *motion},
+    {"actionOnCollide", JsonArray{projectile_dispatch_reference("/projectile-dispatch.config:chain")}},
+    {"actionOnReap", JsonArray{JsonObject{{"action", "loop"}, {"count", 2}, {"body", JsonArray{
+      projectile_dispatch_child(4), repair_action, projectile_dispatch_child(5)
+    }}}}},
+    {"actionOnHit", JsonArray{}}, {"actionOnTimeout", JsonArray{projectile_dispatch_child(6)}}
+  });
+  if (!fixture.check(source.has_value(), source ? "create dispatch projectile" : source.error().what()))
+    return;
+  auto& projectile = **source;
+  projectile.set_initial_position(Vec2F(ground) + Vec2F(0.5f, 1.5f));
+  projectile.set_initial_velocity(Vec2F(0, -20));
+  if (!fixture.check(world.addEntity(*source).has_value(), "register dispatch projectile"))
+    return;
+
+  auto markers = [&] {
+    std::array<unsigned, 6> counts{};
+    for (auto id : world.entity_ids()) {
+      if (auto candidate = world.get<Projectile>(id)) {
+        auto marker = candidate->config_value("dispatchMarker", 0).and_then([](Json const& value) { return value.to_int(); });
+        if (fixture.check(marker.has_value(), "read child dispatch marker") && *marker > 0 && *marker <= 6)
+          ++counts[*marker - 1];
+      }
+    }
+    return counts;
+  };
+  constexpr float dt = 0.025f;
+  if (!fixture.check(projectile.update(dt, 1).has_value(), "sticky first contact succeeds")
+      || !fixture.check(markers() == std::array{0u, 0u, 0u, 0u, 0u, 0u}, "contact actions wait until the next tick"))
+    return;
+  std::uint64_t seed = 0;
+  while (RandomSource(seed).uniform_uint(1) != 0)
+    ++seed;
+  RandomSource expected(seed);
+  (void)expected.uniform_uint(1);
+  root.random().seed(seed);
+  auto failed = projectile.update(dt, 2);
+  auto chain = failed ? std::string_view{} : std::string_view(failed.error().what());
+  if (!fixture.check(!failed && chain.contains("Recursive projectile config action")
+      && chain.contains("/projectile-dispatch.config:chain")
+      && chain.contains("/projectile-dispatch-repair.config")
+      && chain.contains("/PROJECTILE-DISPATCH.config:chain"), "mixed-case indirect recursion reports the active chain")
+      || !fixture.check(markers() == std::array{2u, 0u, 0u, 0u, 0u, 0u}, "two sibling references each commit before the failure")
+      || !fixture.check(root.random().next_u64() == expected.next_u64(), "only the selected option consumes RNG"))
+    return;
+  if (!fixture.check(write_projectile_action(projectile_dispatch_child(2), repair_file).has_value(), "repair only the selected config"))
+    return;
+  (*assets)->hot_reload();
+  auto retried = projectile.update(dt, 3);
+  if (!fixture.check(retried.has_value(), retried ? "resume collision dispatch" : retried.error().what())
+      || !fixture.check(root.random().next_u64() == expected.next_u64(), "collision retry does not resample the option")
+      || !fixture.check(markers() == std::array{2u, 1u, 1u, 0u, 0u, 0u}, "resume selected config and case-sensitive JSON tail without replay"))
+    return;
+  if (!fixture.check(projectile.update(dt, 4).has_value(), "tick continued sticky contact")
+      || !fixture.check(markers() == std::array{2u, 1u, 1u, 0u, 0u, 0u}, "continuous contact does not retrigger"))
+    return;
+
+  if (!fixture.check(write_projectile_action(repair_action, repair_file).has_value(), "install a direct cycle for reap"))
+    return;
+  (*assets)->hot_reload();
+  auto id = projectile.entityId();
+  auto failed_reap = world.removeEntity(id, true);
+  if (!fixture.check(!failed_reap && world.entity(id) == *source, "failed master reap stays available for retry")
+      || !fixture.check(markers() == std::array{2u, 1u, 1u, 1u, 0u, 0u}, "preserve loop cursor and defer timeout"))
+    return;
+  if (!fixture.check(write_projectile_action(projectile_dispatch_child(2), repair_file).has_value(), "repair reap config"))
+    return;
+  (*assets)->hot_reload();
+  auto reaped = world.removeEntity(id, true);
+  fixture.check(reaped.has_value(), reaped ? "resume and retire master projectile" : reaped.error().what());
+  fixture.check(!world.entity(id) && markers() == std::array{2u, 3u, 1u, 2u, 2u, 1u},
+      "reap and timeout complete once, including the untouched loop iteration");
+});
+
+Json projectile_dispatch_particle(String const& marker) {
+  return JsonObject{{"action", "particle"}, {"specification", JsonObject{
+    {"type", "text"}, {"text", marker}, {"timeToLive", 10}, {"ignoreWind", true},
+    {"collidesForeground", false}, {"collidesLiquid", false}
+  }}};
+}
+
+struct ProjectileParticleSink : NullRenderCallback {
+  std::expected<void, StarException> add_particle(Particle&& particle) override {
+    if (particle.string == "sink-middle" && !rejected) {
+      rejected = true;
+      return std::unexpected(StarException("projectile particle sink refused middle event"));
+    }
+    accepted.push_back(std::move(particle.string));
+    return {};
+  }
+
+  bool rejected = false;
+  StringList accepted;
+};
+
+const GameTestRegistration projectile_render_commit(
+    "ProjectileLifecycle", "ClientPublishesAcknowledgedEffectsOnMasterAndReplicaFailure", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(directory.has_value(), "create isolated client projectile fixture"))
+    return;
+  auto cleanup = make_scope_exit([&] { fixture.check(File::remove_all(*directory).has_value(), "remove client projectile fixture"); });
+  auto overlay = File::relative_to(*directory, "assets");
+  if (!fixture.check(File::create_directory(overlay).has_value(), "create client projectile action overlay"))
+    return;
+  auto repair_file = File::relative_to(overlay, "projectile-render-repair.config");
+  auto repair_action = projectile_dispatch_reference("/projectile-render-repair.config");
+  if (!fixture.check(write_projectile_action(repair_action, repair_file).has_value(), "install failing render action"))
+    return;
+
+  auto created_root = Root::create(projectile_dispatch_settings(fixture, *directory, overlay));
+  if (!fixture.check(created_root.has_value(), created_root ? "create client Root" : created_root.error().what()))
+    return;
+  auto& root = **created_root;
+  auto universe = TestUniverse::create(root, Vec2U(100, 100));
+  if (!fixture.check(universe.has_value(), universe ? "create client and server" : universe.error().what()))
+    return;
+  auto close = make_scope_exit([&] { fixture.check((*universe)->close().has_value(), "close client projectile fixture"); });
+  (*universe)->client()->mainPlayer()->log().set_intro_complete(true);
+  if (!fixture.check((*universe)->warpPlayer(InstanceWorldId("outpost")).has_value(), "enter client test world")
+      || !fixture.check((*universe)->waitForWorldReady().has_value(), "wait for client world"))
+    return;
+  auto world = (*universe)->worldClient();
+  auto catalog = root.projectile_database();
+  auto assets = root.assets();
+  if (!fixture.check(world && catalog && assets, "load active client and projectile catalog"))
+    return;
+  world->setAsyncLighting(false);
+  world->setFullBright(true);
+  Vec2F const origin(world->clientWindow().center());
+  auto make_projectile = [&](JsonArray actions) {
+    return (*catalog)->create_projectile("grenade", JsonObject{
+      {"timeToLive", 10}, {"power", 0}, {"onlyHitTerrain", true}, {"scripts", JsonArray{}},
+      {"periodicActions", JsonArray{}}, {"actionOnCollide", JsonArray{}}, {"actionOnHit", JsonArray{}},
+      {"actionOnTimeout", JsonArray{}}, {"actionOnReap", std::move(actions)},
+      {"movementSettings", JsonObject{{"collisionEnabled", false}, {"gravityEnabled", false}}}
+    }).transform([&](std::shared_ptr<Projectile> projectile) {
+      projectile->set_initial_position(origin);
+      projectile->set_initial_velocity({});
+      return projectile;
+    });
+  };
+
+  // Fault the sink itself while the action work is already complete; both
+  // authorities must keep the rejected particle and the untouched suffix.
+  for (auto mode : {EntityMode::Master, EntityMode::Slave}) {
+    auto probe = make_projectile({
+      projectile_dispatch_particle("sink-prefix"), projectile_dispatch_particle("sink-middle"),
+      projectile_dispatch_particle("sink-tail")
+    });
+    if (!fixture.check(probe && (*probe)->init(*world, 16318, mode), "initialize projectile with a fault-injecting sink"))
+      return;
+    auto uninit = make_scope_exit([&] { fixture.check((*probe)->uninit().has_value(), "uninitialize isolated sink fixture"); });
+    ProjectileParticleSink sink;
+    auto sink_ref = std::ref(static_cast<RenderCallback&>(sink));
+    auto rejected = (*probe)->destroy(sink_ref);
+    if (!fixture.check(!rejected && sink.accepted == StringList{"sink-prefix"}, "sink acknowledges only the first event")
+        || !fixture.check((*probe)->destroy(sink_ref).has_value(), "retry the failed particle submission")
+        || !fixture.check((*probe)->destroy(sink_ref).has_value(), "death dispatch is complete after success")
+        || !fixture.check(sink.accepted == StringList{"sink-prefix", "sink-middle", "sink-tail"},
+            "retry commits the rejected event and tail once, in order"))
+      return;
+  }
+
+  auto master = make_projectile({
+    projectile_dispatch_particle("master-prefix"), repair_action, projectile_dispatch_particle("master-tail")
+  });
+  auto donor = make_projectile({
+    projectile_dispatch_particle("replica-prefix"), repair_action, projectile_dispatch_particle("replica-tail")
+  });
+  if (!fixture.check(master && donor && world->addEntity(*master) && (*master)->isMaster(),
+      "register the real client master projectile"))
+    return;
+  auto master_id = (*master)->entityId();
+  auto store = (*donor)->net_store();
+  auto state = (*donor)->write_net_state();
+  constexpr EntityId replica_id = 16319;
+  if (!fixture.check(store && state, "encode replica projectile network state")
+      || !fixture.check(world->handleIncomingPackets({std::make_shared<EntityCreatePacket>(
+        EntityType::Projectile, std::move(*store), std::move(state->first), replica_id)}).has_value(),
+        "publish projectile replica through the client packet path"))
+    return;
+  auto replica = world->entity(replica_id);
+  if (!fixture.check(replica && replica->isSlave(), "install replica with slave authority"))
+    return;
+  constexpr float dt = 1.0f / 60;
+  for (int tick = 0; tick < 30; ++tick) {
+    if (!fixture.check(world->update(dt).has_value(), "advance past startup hiding"))
+      return;
+  }
+
+  auto received = world->handleIncomingPackets({std::make_shared<EntityDestroyPacket>(replica_id, ByteArray{}, true)});
+  if (!fixture.check(received.has_value(), "accept authoritative projectile death packet"))
+    return;
+  for (int tick = 0; tick < 30 && world->entity(replica_id); ++tick) {
+    if (!fixture.check(world->update(dt).has_value(), "advance interpolation until replica retirement"))
+      return;
+  }
+  auto master_failed = world->removeEntity(master_id, true);
+  if (!fixture.check(!master_failed && world->entity(master_id) == *master, "master failure stays attached")
+      || !fixture.check(!world->entity(replica_id) && replica->inWorld(),
+        "authoritative slave removal detaches its remaining presentation work"))
+    return;
+  WorldRenderData display;
+  auto count = [&](String const& marker) { return std::ranges::count(display.particles, marker, &Particle::string); };
+  if (!fixture.check(world->render(display, 0, std::nullopt, PresentationContext()).has_value(), "render failure prefix")
+      || !fixture.check(count("master-prefix") == 1 && count("replica-prefix") == 1
+          && count("master-tail") == 0 && count("replica-tail") == 0,
+        "client publishes both accepted prefixes without a premature tail"))
+    return;
+  if (!fixture.check(write_projectile_action(projectile_dispatch_particle("repaired-middle"), repair_file).has_value(),
+      "repair client death action"))
+    return;
+  (*assets)->hot_reload();
+  auto master_reaped = world->removeEntity(master_id, true);
+  if (!fixture.check(master_reaped.has_value(), master_reaped ? "finish client master removal" : master_reaped.error().what())
+      || !fixture.check(world->update(dt).has_value(), "finish detached replica work next tick")
+      || !fixture.check(world->render(display, 0, std::nullopt, PresentationContext()).has_value(), "render acknowledged suffixes"))
+    return;
+  fixture.check(!world->entity(master_id) && !replica->inWorld(), "both projectiles finish removal");
+  fixture.check(count("master-prefix") == 1 && count("replica-prefix") == 1
+      && count("repaired-middle") == 2 && count("master-tail") == 1 && count("replica-tail") == 1,
+    "WorldClient commits each successful particle exactly once across removal retries");
+});
+
 const GameTestRegistration clientSnapshotsRetainPresenceAcrossCameraTransitions(
   "WorldSnapshot", "ClientSnapshotsRetainPresenceAcrossCameraTransitions", [](GameTest& fixture) {
     auto& root = fixture.root();
@@ -1279,7 +1608,7 @@ const GameTestRegistration clientSnapshotsRetainPresenceAcrossCameraTransitions(
     world->setSpawningEnabled(false);
     ASSERT_TRUE(world->setFidelity(WorldServerFidelity::High));
     ASSERT_TRUE(world->generateRegion(RectI(896, 896, 1728, 1152)));
-    auto database = root.projectileDatabase();
+    auto database = root.projectile_database();
     ASSERT_TRUE(database) << database.error().what();
     auto parameters = Json::parse(R"({
     "timeToLive":3600,"power":0,"onlyHitTerrain":true,
@@ -1288,15 +1617,15 @@ const GameTestRegistration clientSnapshotsRetainPresenceAcrossCameraTransitions(
     "movementSettings":{"collisionEnabled":false,"gravityEnabled":false}
   })");
     ASSERT_TRUE(parameters) << parameters.error().what();
-    auto anchor = (*database)->createProjectile("grenade", *parameters);
+    auto anchor = (*database)->create_projectile("grenade", *parameters);
     ASSERT_TRUE(anchor) << anchor.error().what();
-    (*anchor)->setInitialPosition(Vec2F(1000, 1000));
-    (*anchor)->setInitialVelocity(Vec2F());
+    (*anchor)->set_initial_position(Vec2F(1000, 1000));
+    (*anchor)->set_initial_velocity(Vec2F());
     ASSERT_TRUE(world->addEntity(*anchor));
-    auto target = (*database)->createProjectile("grenade", *parameters);
+    auto target = (*database)->create_projectile("grenade", *parameters);
     ASSERT_TRUE(target) << target.error().what();
-    (*target)->setInitialPosition(Vec2F(1100, 1000));
-    (*target)->setInitialVelocity(Vec2F());
+    (*target)->set_initial_position(Vec2F(1100, 1000));
+    (*target)->set_initial_velocity(Vec2F());
     ASSERT_TRUE(world->addEntity(*target));
     auto factory = root.entityFactory();
     ASSERT_TRUE(factory) << factory.error().what();
@@ -1518,13 +1847,13 @@ const GameTestRegistration entity_update_set_borrows_packet(
         return;
     }
 
-    auto database = root.projectileDatabase();
+    auto database = root.projectile_database();
     if (!fixture.check(database.has_value(), "load projectile database"))
       return;
-    auto donor = (*database)->createProjectile("grenade", JsonObject{{"timeToLive", 3600}, {"scripts", JsonArray{}}});
+    auto donor = (*database)->create_projectile("grenade", JsonObject{{"timeToLive", 3600}, {"scripts", JsonArray{}}});
     if (!fixture.check(donor.has_value(), donor ? "create donor projectile" : donor.error().what()))
       return;
-    (*donor)->setInitialPosition({20, 20});
+    (*donor)->set_initial_position({20, 20});
     auto store = (*donor)->net_store(rules);
     auto baseline = (*donor)->write_net_state(0, rules);
     if (!fixture.check(store && baseline, "encode projectile store and full state"))
@@ -1547,7 +1876,7 @@ const GameTestRegistration entity_update_set_borrows_packet(
       }
     }
 
-    (*donor)->setInitialPosition({24, 20});
+    (*donor)->set_initial_position({24, 20});
     auto delta = (*donor)->write_net_state(baseline->second, rules);
     if (!fixture.check(delta && !delta->first.empty(), "encode projectile movement delta"))
       return;

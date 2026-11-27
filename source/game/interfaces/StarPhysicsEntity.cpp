@@ -120,11 +120,11 @@ std::expected<List<PhysicsForceRegion>, StarException> PhysicsEntity::force_regi
   return List<PhysicsForceRegion>{};
 }
 
-std::size_t PhysicsEntity::movingCollisionCount() const {
+std::size_t PhysicsEntity::moving_collision_count() const {
   return 0;
 }
 
-std::expected<std::optional<PhysicsMovingCollision>, StarException> PhysicsEntity::movingCollision(std::size_t) const {
+std::expected<std::optional<PhysicsMovingCollision>, StarException> PhysicsEntity::moving_collision(std::size_t) const {
   return {};
 }
 

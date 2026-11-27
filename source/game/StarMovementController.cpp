@@ -703,7 +703,7 @@ namespace {
 std::expected<std::optional<Vec2F>, StarException> surface_position(World& world, std::optional<MovingCollisionId> const& id) {
   if (id) {
     if (auto entity = world.get<PhysicsEntity>(id->physics_entity_id)) {
-      auto collision = entity->movingCollision(id->collision_index);
+      auto collision = entity->moving_collision(id->collision_index);
       if (!collision) return std::unexpected(std::move(collision.error()));
       if (*collision)
         return (*collision)->position;
@@ -981,8 +981,8 @@ std::expected<void, StarException> MovementController::for_each_moving_collision
   for (auto const& entity : *physics_entities) {
     if (m_ignore_physics_entities.contains(entity->entityId()))
       continue;
-    for (std::size_t i = 0; i < entity->movingCollisionCount(); ++i) {
-      auto collision = entity->movingCollision(i);
+    for (std::size_t i = 0; i < entity->moving_collision_count(); ++i) {
+      auto collision = entity->moving_collision(i);
       if (!collision) return std::unexpected(std::move(collision.error()));
       if (!*collision) continue;
       auto& candidate = **collision;

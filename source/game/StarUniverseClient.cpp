@@ -1612,21 +1612,21 @@ std::expected<bool, StarException> UniverseClient::reloadPlayer(Json const& data
   EntityId const entityId = playerInWorld ? player->entityId() : null_entity_id;
   std::shared_ptr<Projectile> indicator;
   if (playerInWorld && showIndicator) {
-    auto databaseResult = m_root.projectileDatabase();
+    auto databaseResult = m_root.projectile_database();
     if (!databaseResult)
       return std::unexpected(std::move(databaseResult.error()));
     auto database = std::move(*databaseResult);
-    auto configResult = database->projectileConfig("opensb:playerloading");
+    auto configResult = database->projectile_config("opensb:playerloading");
     if (!configResult)
       return std::unexpected(std::move(configResult.error()));
     auto config = std::move(*configResult);
-    auto createdResult = database->createProjectile("stationpartsound", config);
+    auto createdResult = database->create_projectile("stationpartsound", config);
     if (!createdResult)
       return std::unexpected(std::move(createdResult.error()));
     auto created = std::move(*createdResult);
     indicator = std::move(created);
-    indicator->setInitialPosition(player->position());
-    indicator->setInitialDirection({1.0f, 0.0f});
+    indicator->set_initial_position(player->position());
+    indicator->set_initial_direction({1.0f, 0.0f});
     auto operation40 = world->get().addEntity(indicator);
     if (!operation40)
       return std::unexpected(std::move(operation40.error()));

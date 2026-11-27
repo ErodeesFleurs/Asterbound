@@ -238,11 +238,11 @@ std::expected<List<PhysicsForceRegion>, StarException> PhysicsObject::force_regi
   return collect_force_regions(m_physics_forces, *this);
 }
 
-std::size_t PhysicsObject::movingCollisionCount() const {
+std::size_t PhysicsObject::moving_collision_count() const {
   return m_physicsCollisions.size();
 }
 
-std::expected<std::optional<PhysicsMovingCollision>, StarException> PhysicsObject::movingCollision(std::size_t positionIndex) const {
+std::expected<std::optional<PhysicsMovingCollision>, StarException> PhysicsObject::moving_collision(std::size_t positionIndex) const {
   auto config = m_physicsCollisions.value_at(positionIndex);
   if (!config)
     return std::unexpected(std::move(config.error()));

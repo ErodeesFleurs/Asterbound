@@ -64,6 +64,8 @@ import star.inventory_types;
 import star.poly;
 import star.player_factory;
 import star.player_lua_bindings;
+import star.projectile;
+import star.projectile_database;
 import star.quest_descriptor;
 import star.quest_manager;
 import star.quests;
@@ -3375,3 +3377,154 @@ const GameTestRegistration animator_particle_bursts(
     auto count = target.pull_new_particles().size();
     GameTest::check(count == 2 || count == 3, "a later valid burst is not affected by a dropped overflow");
   });
+
+namespace {
+
+const GameTestRegistration projectile_presentation(
+  "ProjectileLifecycle", "SamplesAnimationPhasesAndReloadsDisplayedFrameGeometry", [](GameTest& fixture) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    if (!GameTest::check(bool(directory), "create private projectile fixture directory")) return;
+    auto cleanup = make_scope_exit([&] { GameTest::check(bool(File::remove_all(*directory)), "remove projectile fixture"); });
+    auto overlay = File::relative_to(*directory, "assets");
+    if (!GameTest::check(bool(File::create_directory(overlay)), "create projectile overlay")) return;
+    auto png = std::make_shared<Buffer>();
+    if (!GameTest::check(Image::filled(Vec2U(8, 8), {255, 255, 255, 255}).write_png(fixture.root().logger(), png)
+          && File::write_file(png->take_data(), File::relative_to(overlay, "projectile-render-probe.png")),
+          "write real projectile spritesheet")) return;
+    auto write_frames = [&](bool repaired) {
+      return File::write_file(repaired ? String(R"({"frameList":{
+          "0fx":[0,0,3,2],"1fx":[2,0,6,2],"2fx":[6,0,8,2],"3fx":[0,2,2,4],"4fx":[2,2,4,4],
+          "7fx":[4,2,6,4],"2147483647fx":[6,2,8,4]}})")
+          : String(R"({"frameList":{
+          "0fx":[0,0,2,2],"1fx":[2,0,6,2],"2fx":[6,0,8,2],"4fx":[2,2,4,4],
+          "7fx":[4,2,6,4],"2147483647fx":[6,2,8,4]}})"),
+          File::relative_to(overlay, "projectile-render-probe.frames"));
+    };
+    auto write_type = [&](String const& name, JsonObject data) {
+      data["projectileName"] = name;
+      data["image"] = "projectile-render-probe.png";
+      data["speed"] = 0;
+      data["movementSettings"] = JsonObject{{"collisionEnabled", false}, {"gravityEnabled", false}, {"frictionEnabled", false}};
+      auto encoded = Json(std::move(data)).print_json();
+      return encoded && File::write_file(*encoded, File::relative_to(overlay, name + ".projectile"));
+    };
+    constexpr auto frame_limit = std::int64_t(std::numeric_limits<int>::max()) + 1;
+    if (!GameTest::check(write_frames(false)
+          && write_type("display-stages", {{"frameNumber", 2}, {"animationCycle", 2.0}, {"windupFrames", 1}, {"winddownFrames", 2},
+              {"intangibleWindup", true}, {"intangibleWinddown", true}, {"timeToLive", 1.0}})
+          && write_type("display-single", {{"animationCycle", 0}})
+          && write_type("display-loop", {{"frameNumber", 2}, {"animationCycle", 0.5}, {"intangibleWinddown", true}})
+          && write_type("display-edge", {{"frameNumber", frame_limit}, {"animationCycle", 1e-12}, {"animationLoops", false}})
+          && write_type("display-float", {{"frameNumber", 10}, {"animationLoops", false}})
+          && write_type("display-zero", {{"frameNumber", 0}})
+          && write_type("display-fraction", {{"windupFrames", 1.5}})
+          && write_type("display-negative", {{"winddownFrames", -1}})
+          && write_type("display-out-of-range", {{"frameNumber", frame_limit}, {"winddownFrames", 1}})
+          && write_type("display-overflow", {{"winddownFrames", 2}, {"animationCycle", 3e38}})
+          && write_type("display-underflow", {{"frameNumber", 2}, {"animationCycle", 1e-45}}),
+          "write valid and invalid catalog entries")) return;
+    auto settings = fixture.rootSettings();
+    settings.assetSources.push_back(overlay);
+    settings.assetsSettings.missing_image.reset();
+    settings.storageDirectory = File::relative_to(*directory, "storage");
+    settings.runtimeConfigFile = {};
+    settings.logDirectory = {};
+    settings.logFile = {};
+    settings.includeUGC = false;
+    auto root = Root::create(std::move(settings));
+    if (!GameTest::check(bool(root), root ? "open projectile fixture Root" : root.error().what())) return;
+    auto database = (*root)->projectile_database();
+    if (!GameTest::check(bool(database), database ? "load projectile catalog" : database.error().what())) return;
+    for (String const& name : std::array<String, 6>{"display-zero", "display-fraction", "display-negative", "display-out-of-range",
+          "display-overflow", "display-underflow"}) {
+      if (!GameTest::check(!(*database)->is_projectile(name), Star::format("invalid animation entry '{}' is not published", name)))
+        return;
+    }
+    for (double cycle : {0.0, -1.0, 1e100, 1e-45}) {
+      if (!GameTest::check(!(*database)->create_projectile("display-stages", JsonObject{{"animationCycle", cycle}}),
+            "invalid cycle overrides fail instance creation")) return;
+    }
+
+    auto backing = File::ephemeral_file((*root)->random());
+    if (!GameTest::check(bool(backing), "create projectile world storage")) return;
+    auto world = WorldServer::create(**root, Vec2U(512, 512), *backing);
+    if (!GameTest::check(bool(world), world ? "create projectile test world" : world.error().what())) return;
+    auto close_world = make_scope_exit([&] { GameTest::check(bool((*world)->close()), "close projectile test world"); });
+    List<std::shared_ptr<Projectile>> initialized;
+    auto uninit_projectiles = make_scope_exit([&] {
+      for (auto const& projectile : initialized)
+        GameTest::check(bool(projectile->uninit()), "uninitialize test projectile");
+    });
+    Vec2F position{64.5f, 64.5f};
+    auto make_projectile = [&](String const& name, EntityMode mode, JsonObject parameters = {})
+        -> std::expected<std::shared_ptr<Projectile>, StarException> {
+      parameters["processing"] = "fx?scalenearest=2;1";
+      auto projectile = (*database)->create_projectile(name, std::move(parameters));
+      if (!projectile)
+        return std::unexpected(std::move(projectile.error()));
+      (*projectile)->set_initial_position(position);
+      if (auto entered = (*projectile)->init(**world, EntityId(initialized.size() + 1), mode); !entered)
+        return std::unexpected(std::move(entered.error()));
+      initialized.push_back(*projectile);
+      return projectile;
+    };
+    struct Sink final : NullRenderCallback {
+      PresentationContext presentation() const override { return PresentationContext(alpha); }
+      std::expected<void, StarException> add_drawable(Drawable next, EntityRenderLayer next_layer) override {
+        drawable = std::move(next);
+        layer = next_layer;
+        return {};
+      }
+      std::optional<Drawable> drawable;
+      EntityRenderLayer layer = 0;
+      float alpha = 1.0f;
+    } sink;
+    auto draws = [&](Projectile& projectile, float alpha, int frame, Vec2F size) {
+      sink.alpha = alpha;
+      sink.drawable.reset();
+      auto result = projectile.render(sink);
+      if (!GameTest::check(result && sink.drawable && sink.drawable->is_image(),
+            result ? "submit a projectile image" : result.error().what())) return false;
+      auto const& image = sink.drawable->image_part();
+      return GameTest::check(AssetPath::join(image.image) == Star::format("/projectile-render-probe.png:{}fx?scalenearest=2;1", frame)
+            && image.transformation * (size / 2.0f) == Vec2F() && sink.drawable->position == position
+            && sink.layer == render_layer_projectile, "sample the expected processed frame centered at the projectile");
+    };
+    auto damage_enabled = [](Projectile const& projectile, bool expected) {
+      auto damage = projectile.damage_sources();
+      return GameTest::check(damage && damage->empty() != expected, "damage follows the logical animation phase");
+    };
+
+    auto single = make_projectile("display-single", EntityMode::Master);
+    auto stages = make_projectile("display-stages", EntityMode::Master, {{"animationCycle", 0.5}});
+    auto initial_override = make_projectile("display-loop", EntityMode::Slave, {{"timeToLive", -0.125}});
+    auto negative_ttl = make_projectile("display-loop", EntityMode::Slave, {{"timeToLive", 0.125}});
+    auto edge = make_projectile("display-edge", EntityMode::Slave);
+    auto legacy_float = make_projectile("display-float", EntityMode::Slave);
+    if (!GameTest::check(single && stages && initial_override && negative_ttl && edge && legacy_float,
+          "initialize static, phased, overridden, looping, and non-looping animations")) return;
+    if (!GameTest::check(bool((*single)->update(0.375f, 1)), "advance a single-frame projectile")
+        || !draws(**single, 0.5f, 0, {4, 2}) || !draws(**single, 1, 0, {4, 2})
+        || !draws(**initial_override, 0.5f, 0, {4, 2})) return;
+    if (!GameTest::check(bool((*stages)->update(0.125f, 1)), "advance inside windup") || !damage_enabled(**stages, false)
+        || !draws(**stages, 1, 0, {4, 2})
+        || !GameTest::check(bool((*stages)->update(0.25f, 2)), "enter the loop using the overridden cycle") || !damage_enabled(**stages, true)
+        || !draws(**stages, 1, 2, {4, 2}) || !draws(**stages, 0, 0, {4, 2}) || !draws(**stages, 0.5f, 2, {4, 2})
+        || !GameTest::check((*stages)->update(0.125f, 3) && (*stages)->update(0.125f, 4), "wrap the cycle and enter winddown")
+        || !damage_enabled(**stages, false) || !draws(**stages, 0, 1, {8, 2})) return;
+    sink.alpha = 1.0f;
+    sink.drawable.reset();
+    if (!GameTest::check(!(*stages)->render(sink) && !sink.drawable, "a missing displayed frame publishes nothing")) return;
+    if (!GameTest::check(write_frames(true) && (*root)->reload(), "reload a repaired frame and replace old frame geometry")
+        || !draws(**stages, 1, 3, {4, 2}) || !draws(**single, 1, 0, {6, 2})
+        || !GameTest::check(bool((*stages)->update(0.25f, 5)), "advance to the last winddown frame")
+        || !draws(**stages, 1, 4, {4, 2})) return;
+    if (!GameTest::check(bool((*negative_ttl)->update(0.5f, 1)), "advance the slave past zero TTL")
+        || !draws(**negative_ttl, 1, 1, {8, 2}) || !damage_enabled(**negative_ttl, false)
+        || !GameTest::check(bool((*edge)->update(0.125f, 1)), "age beyond a non-looping animation with the maximum final index")
+        || !draws(**edge, 1, std::numeric_limits<int>::max(), {4, 2})
+        || !GameTest::check(bool((*legacy_float)->update(0.7f, 1)), "sample a non-looping float rounding boundary")) return;
+    draws(**legacy_float, 1, 7, {4, 2});
+  });
+
+} // namespace
