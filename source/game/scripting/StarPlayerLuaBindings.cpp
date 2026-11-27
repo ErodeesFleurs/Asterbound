@@ -266,6 +266,17 @@ struct LuaConverter<CodexLuaList<shape>> {
   }
 };
 
+struct TechLuaList {
+  StringSet const& names;
+};
+
+template <>
+struct LuaConverter<TechLuaList> {
+  [[nodiscard]] static std::expected<void, StarException> from(LuaStack stack, TechLuaList const& list) {
+    return stack.push_array(list.names);
+  }
+};
+
 std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Root& root, Player& player) {
   LuaCallbacks callbacks;
 
@@ -997,41 +1008,42 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("makeTechAvailable", [&player](String const& tech) -> std::expected<void, StarException> {
-    player.techs()->makeAvailable(tech);
+    player.techs().make_available(tech);
     return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
   if (auto registered = callbacks.register_callback("makeTechUnavailable", [&player](String const& tech) -> std::expected<void, StarException> {
-    player.techs()->makeUnavailable(tech);
+    player.techs().make_unavailable(tech);
     return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
   if (auto registered = callbacks.register_callback("enableTech", [&player](String const& tech) -> std::expected<void, StarException> {
-    return player.techs()->enable(tech);
+    return player.techs().enable(tech);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
-  if (auto registered = callbacks.register_callback("equipTech", [&player](String const& tech) -> std::expected<void, StarException> {
-    return player.techs()->equip(tech);
+  if (auto registered = callbacks.register_callback("equipTech", [&root, &player](String const& tech) -> std::expected<void, StarException> {
+    return player.techs().equip(root, tech);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
   if (auto registered = callbacks.register_callback("unequipTech", [&player](String const& tech) -> std::expected<void, StarException> {
-    player.techs()->unequip(tech);
+    player.techs().unequip(tech);
     return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
-  if (auto registered = callbacks.register_callback("availableTechs", [&player]() -> std::expected<StringSet, StarException> {
-    return player.techs()->availableTechs();
+  if (auto registered = callbacks.register_callback("availableTechs", [&player] {
+    return TechLuaList{player.techs().available_techs()};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
-  if (auto registered = callbacks.register_callback("enabledTechs", [&player]() -> std::expected<StringSet, StarException> {
-    return player.techs()->enabledTechs();
+  if (auto registered = callbacks.register_callback("enabledTechs", [&player] {
+    return TechLuaList{player.techs().enabled_techs()};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
-  if (auto registered = callbacks.register_callback("equippedTech", [&player](String type_name) -> std::expected<std::optional<String>, StarException> {
-    if (!TechTypeNames) return std::unexpected(TechTypeNames.error());
-    auto tech_type = TechTypeNames->get_left(type_name);
+  if (auto registered = callbacks.register_callback("equippedTech", [&player](String const& type_name) -> std::expected<std::optional<std::string_view>, StarException> {
+    auto tech_type = enum_value<tech_type_names>(type_name);
     if (!tech_type) return std::unexpected(std::move(tech_type.error()));
-    return player.techs()->equipped_techs().maybe(tech_type->get());
+    if (auto equipped = player.techs().equipped_tech(*tech_type))
+      return std::optional<std::string_view>(equipped->get().utf8());
+    return std::nullopt;
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 

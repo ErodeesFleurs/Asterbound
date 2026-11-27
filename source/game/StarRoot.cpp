@@ -397,7 +397,7 @@ std::expected<void, StarException> Root::reload() {
     // Databases that don't depend on anything other than assets
     std::lock_guard codex_database_lock(m_codex_database_mutex);
     std::lock_guard behavior_database_lock(m_behavior_database_mutex);
-    std::lock_guard techDatabaseLock(m_techDatabaseMutex);
+    std::lock_guard tech_database_lock(m_tech_database_mutex);
     std::lock_guard ai_database_lock(m_ai_database_mutex);
     std::lock_guard questTemplateDatabaseLock(m_questTemplateDatabaseMutex);
     std::lock_guard emoteProcessorLock(m_emoteProcessorMutex);
@@ -444,7 +444,7 @@ std::expected<void, StarException> Root::reload() {
     m_treasureDatabase.reset();
     m_codex_database.reset();
     m_behavior_database.reset();
-    m_techDatabase.reset();
+    m_tech_database.reset();
     m_ai_database.reset();
     m_questTemplateDatabase.reset();
     m_emoteProcessor.reset();
@@ -502,7 +502,7 @@ std::expected<void, StarException> Root::fullyLoad() {
   add(&Root::configuration);
   add(&Root::codex_database);
   add(&Root::behavior_database);
-  add(&Root::techDatabase);
+  add(&Root::tech_database);
   add(&Root::ai_database);
   add(&Root::questTemplateDatabase);
   add(&Root::emoteProcessor);
@@ -893,9 +893,9 @@ std::expected<std::shared_ptr<AiDatabase const>, StarException> Root::ai_databas
   return loadMember(m_ai_database, m_ai_database_mutex, "AiDatabase", *this);
 }
 
-std::expected<std::shared_ptr<TechDatabase const>, StarException> Root::techDatabase() {
-  return loadMemberFunction<TechDatabase>(m_techDatabase, m_techDatabaseMutex, "TechDatabase", [this] {
-    return assets().and_then([](auto const& a) { return TechDatabase::create(a); });
+std::expected<std::shared_ptr<TechDatabase const>, StarException> Root::tech_database() {
+  return loadMemberFunction<TechDatabase>(m_tech_database, m_tech_database_mutex, "TechDatabase", [this] {
+    return assets().and_then([](std::shared_ptr<Assets const> const& assets) { return TechDatabase::create(*assets); });
   });
 }
 

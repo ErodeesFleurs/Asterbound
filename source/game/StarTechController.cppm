@@ -158,25 +158,33 @@ private:
   using TechAnimatorGroup = NetElementDynamicGroup<TechAnimator>;
 
   struct TechModule {
-    explicit TechModule(Root& root) : script_component(root) {}
+    TechModule(Root& root, String const& tech_name, Json const& tech_parameters)
+      : name(tech_name), parameters(tech_parameters), script_component(root) {}
 
-    TechConfig config;
-
-    LuaActorScript
-        script_component;
-    bool visible;
-    bool tool_usage_suppressed;
+    String name;
+    Json parameters;
+    LuaActorScript script_component;
+    bool visible = true;
+    bool tool_usage_suppressed = false;
     Directives parentDirectives;
-    TechAnimatorGroup::ElementId animator_id;
+    TechAnimatorGroup::ElementId animator_id = TechAnimatorGroup::null_element_id;
+  };
+
+  struct PreparedTechModules {
+    LinkedList<TechModule> modules;
+    List<std::shared_ptr<TechAnimator>> animators;
   };
 
   template <std::ranges::input_range Names>
+    requires std::convertible_to<std::ranges::range_reference_t<Names>, String const&>
   [[nodiscard]] std::expected<void, StarException> load_tech_names(Names&& names);
 
-  // Name of module, any existing module script data.
-  [[nodiscard]] std::expected<void, StarException> setup_tech_modules(List<std::tuple<String, JsonObject>> const& module_inits);
+  [[nodiscard]] std::expected<void, StarException> prepare_tech_module(PreparedTechModules& prepared,
+      TechDatabase const& database, String const& name, JsonObject storage);
+  [[nodiscard]] std::expected<void, StarException> install_tech_modules(PreparedTechModules&& prepared, bool initialize_scripts);
 
   [[nodiscard]] std::expected<void, StarException> unload_module(TechModule& tech_module);
+  [[nodiscard]] std::expected<void, StarException> unload_modules();
 
   [[nodiscard]] std::expected<void, StarException> initialize_modules();
 
@@ -187,6 +195,7 @@ private:
 
   std::optional<StringList> m_overridden_tech;
   bool m_tech_sync_pending = false;
+  bool m_switching_tech = false;
   LinkedList<TechModule> m_tech_modules;
   TechAnimatorGroup m_tech_animators;
 

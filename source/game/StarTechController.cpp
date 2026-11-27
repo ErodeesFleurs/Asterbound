@@ -116,6 +116,14 @@ import star.net_compatibility;
 import star.algorithm;
 namespace Star {
 
+namespace {
+
+StarException tech_switch_in_progress() {
+  return StarException("Cannot change tech modules during another tech lifecycle operation");
+}
+
+}
+
 std::expected<EnumMap<TechController::ParentState>, StarException> const TechController::ParentStateNames = EnumMap<TechController::ParentState>::create({
   {TechController::ParentState::Stand, "Stand"},
   {TechController::ParentState::Fly, "Fly"},
@@ -173,13 +181,18 @@ std::expected<Json, StarException> TechController::disk_store() {
       auto storage = module.script_component.get_script_storage();
       if (!storage)
         return std::unexpected(std::move(storage.error()));
-      modules.push_back(JsonObject{{"module", module.config.name}, {"scriptData", std::move(*storage)}});
+      modules.push_back(JsonObject{{"module", module.name}, {"scriptData", std::move(*storage)}});
     }
   }
   return JsonObject{{"techModules", std::move(modules)}};
 }
 
 std::expected<void, StarException> TechController::disk_load(Json const& store) {
+  if (m_switching_tech)
+    return std::unexpected(tech_switch_in_progress());
+  m_switching_tech = true;
+  auto finish = make_scope_exit([this] { m_switching_tech = false; });
+
   auto modules = store.get_array("techModules", {});
   if (!modules)
     return std::unexpected(std::move(modules.error()));
@@ -193,10 +206,23 @@ std::expected<void, StarException> TechController::disk_load(Json const& store) 
       return std::unexpected(std::move(data.error()));
     module_inits.push_back(std::make_tuple(std::move(*name), std::move(*data)));
   }
-  return setup_tech_modules(module_inits);
+  auto database = m_root.tech_database();
+  if (!database)
+    return std::unexpected(std::move(database.error()));
+  PreparedTechModules prepared;
+  for (auto& [name, storage] : module_inits) {
+    if (auto result = prepare_tech_module(prepared, **database, name, std::move(storage)); !result)
+      return result;
+  }
+  return install_tech_modules(std::move(prepared), false);
 }
 
 std::expected<void, StarException> TechController::init(Entity& parent_entity, ActorMovementController& movement_controller, StatusController& status_controller) {
+  if (m_switching_tech)
+    return std::unexpected(tech_switch_in_progress());
+  m_switching_tech = true;
+  auto finish = make_scope_exit([this] { m_switching_tech = false; });
+
   m_parent_entity = std::ref(parent_entity);
   m_movement_controller = std::ref(movement_controller);
   m_status_controller = std::ref(status_controller);
@@ -206,28 +232,27 @@ std::expected<void, StarException> TechController::init(Entity& parent_entity, A
   m_moveAltFire = false;
   resetMoves();
 
-  if (m_parent_entity->get().isMaster())
-    return initialize_modules();
+  if (m_parent_entity->get().isMaster()) {
+    auto initialized = initialize_modules();
+    m_tech_sync_pending = !initialized;
+    if (!initialized)
+      m_overridden_tech.reset();
+    return initialized;
+  }
   return {};
 }
 
 std::expected<void, StarException> TechController::uninit() {
-  std::optional<StarException> error;
-  for (auto& module : m_tech_modules) {
-    auto unloaded = unload_module(module);
-    if (!unloaded) {
-      if (error)
-        *error = error->with_context(unloaded.error().what());
-      else
-        error = std::move(unloaded.error());
-    }
-  }
+  if (m_switching_tech)
+    return std::unexpected(tech_switch_in_progress());
+  m_switching_tech = true;
+  auto finish = make_scope_exit([this] { m_switching_tech = false; });
+
+  auto unloaded = unload_modules();
   m_parent_entity.reset();
   m_movement_controller.reset();
   m_status_controller.reset();
-  if (error)
-    return std::unexpected(std::move(*error));
-  return {};
+  return unloaded;
 }
 
 std::expected<void, StarException> TechController::sync_equipped_tech(HashMap<TechType, String> const& equipped) {
@@ -235,44 +260,60 @@ std::expected<void, StarException> TechController::sync_equipped_tech(HashMap<Te
     return {};
   auto names = equipped.value_view();
   if (!m_tech_sync_pending && std::ranges::equal(names, m_tech_modules, {}, std::identity{},
-      [](TechModule const& module) -> String const& { return module.config.name; }))
+      [](TechModule const& module) -> String const& { return module.name; }))
     return {};
   return load_tech_names(names);
 }
 
 template <std::ranges::input_range Names>
+  requires std::convertible_to<std::ranges::range_reference_t<Names>, String const&>
 std::expected<void, StarException> TechController::load_tech_names(Names&& names) {
-  List<std::tuple<String, JsonObject>> module_inits;
+  if (m_switching_tech)
+    return std::unexpected(tech_switch_in_progress());
+  m_switching_tech = true;
+  auto finish = make_scope_exit([this] { m_switching_tech = false; });
+
+  auto database = m_root.tech_database();
+  if (!database)
+    return std::unexpected(std::move(database.error()));
+  PreparedTechModules prepared;
   if constexpr (std::ranges::sized_range<Names>)
-    module_inits.reserve(std::ranges::size(names));
-  for (auto const& name : names)
-    module_inits.emplace_back(name, JsonObject{});
-  if (auto setup = setup_tech_modules(module_inits); !setup)
-    return std::unexpected(std::move(setup.error()));
-  if (m_parent_entity)
-    return initialize_modules();
-  return {};
+    prepared.animators.reserve(std::ranges::size(names));
+  for (String const& name : names) {
+    if (auto result = prepare_tech_module(prepared, **database, name, {}); !result)
+      return result;
+  }
+  return install_tech_modules(std::move(prepared), m_parent_entity.has_value());
 }
 
 std::expected<void, StarException> TechController::reload_tech() {
   return load_tech_names(std::as_const(m_tech_modules) | std::views::transform(
-      [](TechModule const& module) -> String const& { return module.config.name; }));
+      [](TechModule const& module) -> String const& { return module.name; }));
 }
 
 bool TechController::tech_overridden() const { return static_cast<bool>(m_overridden_tech); }
 
 std::expected<void, StarException> TechController::set_override_tech(StringList const& tech_modules) {
+  if (m_switching_tech)
+    return std::unexpected(tech_switch_in_progress());
+  std::optional<StringList> original;
   if (!m_overridden_tech)
-    m_overridden_tech = transform<StringList>(m_tech_modules, [](TechModule const& module) { return module.config.name; });
-  return load_tech_names(tech_modules);
+    original = transform<StringList>(m_tech_modules, [](TechModule const& module) { return module.name; });
+  if (auto loaded = load_tech_names(tech_modules); !loaded)
+    return loaded;
+  if (original)
+    m_overridden_tech = std::move(original);
+  return {};
 }
 
 std::expected<void, StarException> TechController::clear_override_tech() {
+  if (m_switching_tech)
+    return std::unexpected(tech_switch_in_progress());
   if (m_overridden_tech) {
     auto loaded = load_tech_names(*m_overridden_tech);
     if (!loaded)
       return std::unexpected(std::move(loaded.error()));
-    m_overridden_tech = {};
+    m_overridden_tech.reset();
   }
   return {};
 }
@@ -579,88 +620,111 @@ bool TechController::TechAnimator::isVisible() const {
   return visible.get();
 }
 
-std::expected<void, StarException> TechController::setup_tech_modules(List<std::tuple<String, JsonObject>> const& module_inits) {
-  m_tech_sync_pending = true;
-  std::optional<StarException> unload_error;
-  for (auto& module : m_tech_modules) {
-    auto unloaded = unload_module(module);
-    if (!unloaded) {
-      if (unload_error)
-        *unload_error = unload_error->with_context(unloaded.error().what());
-      else
-        unload_error = std::move(unloaded.error());
-    }
-  }
-  if (unload_error)
-    return std::unexpected(std::move(*unload_error));
-  m_tech_modules.clear();
-  m_tech_animators.clear_net_elements();
-  auto tech_database = m_root.techDatabase();
-  if (!tech_database)
-    return std::unexpected(std::move(tech_database.error()));
-  for (auto const& module_init : module_inits) {
-    if (!(*tech_database)->contains(std::get<0>(module_init))) {
-      auto logged = m_root.logger().warn("Tech module '{}' not found in tech database", std::get<0>(module_init));
-      if (!logged)
-        return std::unexpected(std::move(logged.error()));
-      continue;
-    }
-    auto config = (*tech_database)->tech(std::get<0>(module_init));
-    if (!config)
-      return std::unexpected(std::move(config.error()));
-    auto visible = config->parameters.get_bool("visible", true);
-    if (!visible)
-      return std::unexpected(std::move(visible.error()));
-    auto module_animator = TechAnimator::create(m_root, config->animationConfig);
-    if (!module_animator)
-      return std::unexpected(std::move(module_animator.error()));
-    auto parts = config->parameters.get_object("animationParts", JsonObject());
-    if (!parts)
-      return std::unexpected(std::move(parts.error()));
-    for (auto const& entry : *parts) {
-      auto image = entry.second.to_string();
+std::expected<void, StarException> TechController::prepare_tech_module(PreparedTechModules& prepared,
+    TechDatabase const& database, String const& name, JsonObject storage) {
+  auto found = database.find_tech(name);
+  if (!found)
+    return m_root.logger().warn("Tech module '{}' not found in tech database", name);
+
+  auto const& config = found->get();
+  auto visible = config.parameters.get_bool("visible", true);
+  if (!visible)
+    return std::unexpected(std::move(visible.error()));
+  auto animator = TechAnimator::create(m_root, config.animation_config);
+  if (!animator)
+    return std::unexpected(std::move(animator.error()));
+  auto parts = config.parameters.opt("animationParts");
+  if (!parts)
+    return std::unexpected(std::move(parts.error()));
+  if (*parts) {
+    auto entries = (**parts).iterate_object();
+    if (!entries)
+      return std::unexpected(std::move(entries.error()));
+    for (auto const& [part, value] : *entries) {
+      auto image = value.to_string();
       if (!image)
         return std::unexpected(std::move(image.error()));
-      (*module_animator)->animator->set_part_tag(entry.first, "partImage", std::move(*image));
+      (*animator)->animator->set_part_tag(part, "partImage", std::move(*image));
     }
-    auto& module = m_tech_modules.emplace_back(m_root);
-    module.config = std::move(*config);
-    module.visible = *visible;
-    module.tool_usage_suppressed = false;
-    if (auto installed = module.script_component.set_scripts(module.config.scripts); !installed)
-      return std::unexpected(std::move(installed.error()));
-    if (auto stored = module.script_component.set_script_storage(std::get<1>(module_init)); !stored)
-      return std::unexpected(std::move(stored.error()));
-    auto added = m_tech_animators.add_net_element(std::move(*module_animator));
-    if (!added)
+  }
+
+  // Retain only the config fields used by a live script, not the whole catalog generation.
+  auto& module = prepared.modules.emplace_back(m_root, config.name, config.parameters);
+  module.visible = *visible;
+  if (auto installed = module.script_component.set_scripts(config.scripts); !installed)
+    return installed;
+  if (auto stored = module.script_component.set_script_storage(std::move(storage)); !stored)
+    return stored;
+  prepared.animators.push_back(std::move(*animator));
+  return {};
+}
+
+std::expected<void, StarException> TechController::install_tech_modules(PreparedTechModules&& prepared, bool initialize_scripts) {
+  // After a lifecycle hook runs, even an error cannot restore its external effects.
+  // Drop the override gate on this path so the next equipment sync can rebuild.
+  m_tech_sync_pending = true;
+  auto cancel_override = make_scope_exit([this] { m_overridden_tech.reset(); });
+  if (auto unloaded = unload_modules(); !unloaded)
+    return unloaded;
+  m_tech_modules.clear();
+  m_tech_animators.clear_net_elements();
+
+  auto animator = prepared.animators.begin();
+  for (auto& module : prepared.modules) {
+    auto added = m_tech_animators.add_net_element(std::move(*animator++));
+    if (!added) {
+      m_tech_animators.clear_net_elements();
       return std::unexpected(std::move(added.error()));
+    }
     module.animator_id = *added;
   }
+  m_tech_modules = std::move(prepared.modules);
+  if (initialize_scripts) {
+    if (auto initialized = initialize_modules(); !initialized)
+      return initialized;
+  }
   m_tech_sync_pending = false;
+  cancel_override.release();
+  return {};
+}
+
+std::expected<void, StarException> TechController::unload_modules() {
+  std::optional<StarException> error;
+  for (auto& module : m_tech_modules) {
+    if (auto unloaded = unload_module(module); !unloaded) {
+      if (error)
+        *error = error->with_context(unloaded.error().what());
+      else
+        error = std::move(unloaded.error());
+    }
+  }
+  if (error)
+    return std::unexpected(std::move(*error));
   return {};
 }
 
 std::expected<void, StarException> TechController::unload_module(TechModule& module) {
   std::optional<StarException> error;
-  auto remember = [&](auto result) {
-    if (!result) {
-      if (error)
-        *error = error->with_context(result.error().what());
-      else
-        error = std::move(result.error());
-    }
+  auto remember = [&](StarException next) {
+    if (error)
+      *error = error->with_context(next.what());
+    else
+      error = std::move(next);
   };
-  remember(recover_lua_script_error(module.script_component.uninit()));
-  for (auto const& name : std::initializer_list<std::string_view>{"tech", "config", "entity", "animator", "status", "player"})
-    remember(module.script_component.remove_callbacks(name));
-  remember(module.script_component.remove_actor_movement_callbacks());
+  if (auto unloaded = recover_lua_script_error(module.script_component.uninit()); !unloaded)
+    remember(std::move(unloaded.error()));
+  for (auto name : std::initializer_list<std::string_view>{"tech", "config", "entity", "animator", "status", "player"}) {
+    if (auto removed = module.script_component.remove_callbacks(name); !removed)
+      remember(std::move(removed.error()));
+  }
+  if (auto removed = module.script_component.remove_actor_movement_callbacks(); !removed)
+    remember(std::move(removed.error()));
   if (error)
     return std::unexpected(std::move(*error));
   return {};
 }
 
 std::expected<void, StarException> TechController::initialize_modules() {
-  m_tech_sync_pending = true;
   auto initialized = [&]() -> std::expected<void, StarException> {
     for (auto& module : m_tech_modules) {
       auto add = [&](String name, std::expected<LuaCallbacks, StarException> callbacks) -> std::expected<void, StarException> {
@@ -671,7 +735,7 @@ std::expected<void, StarException> TechController::initialize_modules() {
       if (auto result = add("tech", make_tech_callbacks(module)); !result)
         return std::unexpected(std::move(result.error()));
       if (auto result = add("config", LuaBindings::makeConfigCallbacks(
-          [&module](String const& name, Json const& def) { return module.config.parameters.query(name, def); })); !result)
+          [&module](String const& name, Json const& def) { return module.parameters.query(name, def); })); !result)
         return std::unexpected(std::move(result.error()));
       if (auto result = add("entity", LuaBindings::makeEntityCallbacks(m_parent_entity->get())); !result)
         return std::unexpected(std::move(result.error()));
@@ -698,14 +762,10 @@ std::expected<void, StarException> TechController::initialize_modules() {
   }();
   if (!initialized) {
     auto error = std::move(initialized.error());
-    for (auto& module : m_tech_modules) {
-      auto unloaded = unload_module(module);
-      if (!unloaded)
-        error = error.with_context(unloaded.error().what());
-    }
+    if (auto unloaded = unload_modules(); !unloaded)
+      error = error.with_context(unloaded.error().what());
     return std::unexpected(std::move(error));
   }
-  m_tech_sync_pending = false;
   return {};
 }
 

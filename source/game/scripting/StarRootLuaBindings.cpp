@@ -663,29 +663,28 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeRootCallbacks(Root& 
     return parameters->get().total_health();
   }); !r) return std::unexpected(std::move(r.error()));
 
-  if (auto r = callbacks.register_callback("techType", [&root](String const& techName) -> std::expected<String, StarException> {
-    auto database = root.techDatabase();
+  if (auto r = callbacks.register_callback("techType", [&root](String const& tech_name) -> std::expected<String, StarException> {
+    auto database = root.tech_database();
     if (!database) return std::unexpected(std::move(database.error()));
-    auto tech = (*database)->tech(techName);
+    auto tech = (*database)->require_tech(tech_name);
     if (!tech) return std::unexpected(std::move(tech.error()));
-    if (!TechTypeNames) return std::unexpected(TechTypeNames.error());
-    auto name = TechTypeNames->get_right(tech->type);
+    auto name = enum_name<tech_type_names>(tech->get().type);
     if (!name) return std::unexpected(std::move(name.error()));
-    return name->get();
+    return String(*name);
   }); !r) return std::unexpected(std::move(r.error()));
 
   if (auto r = callbacks.register_callback("hasTech", [&root](String const& tech) -> std::expected<bool, StarException> {
-    auto database = root.techDatabase();
+    auto database = root.tech_database();
     if (!database) return std::unexpected(std::move(database.error()));
-    return (*database)->contains(tech);
+    return (*database)->find_tech(tech).has_value();
   }); !r) return std::unexpected(std::move(r.error()));
 
-  if (auto r = callbacks.register_callback("techConfig", [&root](String const& techName) -> std::expected<Json, StarException> {
-    auto database = root.techDatabase();
+  if (auto r = callbacks.register_callback("techConfig", [&root](String const& tech_name) -> std::expected<Json, StarException> {
+    auto database = root.tech_database();
     if (!database) return std::unexpected(std::move(database.error()));
-    auto tech = (*database)->tech(techName);
+    auto tech = (*database)->require_tech(tech_name);
     if (!tech) return std::unexpected(std::move(tech.error()));
-    return std::move(tech->parameters);
+    return tech->get().parameters;
   }); !r) return std::unexpected(std::move(r.error()));
 
   if (auto r = callbacks.register_callback("treeStemDirectory", [&root](String const& stem_name) -> std::expected<std::optional<String>, StarException> {

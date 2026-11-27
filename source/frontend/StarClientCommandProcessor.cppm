@@ -129,8 +129,8 @@ private:
   [[nodiscard]] std::expected<String, StarException> resetAchievements();
   [[nodiscard]] std::expected<String, StarException> statistic(String const& argumentsString);
   [[nodiscard]] std::expected<String, StarException> giveEssentialItem(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> makeTechAvailable(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> enableTech(String const& argumentsString);
+  [[nodiscard]] std::expected<String, StarException> make_tech_available(String const& arguments_string);
+  [[nodiscard]] std::expected<String, StarException> enable_tech(String const& arguments_string);
   [[nodiscard]] std::expected<String, StarException> upgradeShip(String const& argumentsString);
   [[nodiscard]] std::expected<String, StarException> swap(String const& argumentsString);
   [[nodiscard]] std::expected<String, StarException> respawnInWorld(String const& argumentsString);

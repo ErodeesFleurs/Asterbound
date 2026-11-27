@@ -197,7 +197,6 @@ import star.registered_pane_manager;
 
 import star.main_interface_types;
 import star.animation;
-import star.tech_database;
 
 
 
@@ -250,8 +249,8 @@ std::expected<CaseInsensitiveStringMap<ClientCommandProcessor::BuiltinCommand>, 
     {"resetAchievements", invoke_builtin<&ClientCommandProcessor::resetAchievements>},
     {"statistic", invoke_builtin<&ClientCommandProcessor::statistic>},
     {"giveessentialitem", invoke_builtin<&ClientCommandProcessor::giveEssentialItem>},
-    {"maketechavailable", invoke_builtin<&ClientCommandProcessor::makeTechAvailable>},
-    {"enabletech", invoke_builtin<&ClientCommandProcessor::enableTech>},
+    {"maketechavailable", invoke_builtin<&ClientCommandProcessor::make_tech_available>},
+    {"enabletech", invoke_builtin<&ClientCommandProcessor::enable_tech>},
     {"upgradeship", invoke_builtin<&ClientCommandProcessor::upgradeShip>},
     {"swap", invoke_builtin<&ClientCommandProcessor::swap>},
     {"respawnInWorld", invoke_builtin<&ClientCommandProcessor::respawnInWorld>},
@@ -741,27 +740,28 @@ std::expected<String, StarException> ClientCommandProcessor::giveEssentialItem(S
   return Star::format("Put {} in player slot {}", (*item)->name(), (*arguments)[1]);
 }
 
-std::expected<String, StarException> ClientCommandProcessor::makeTechAvailable(String const& argumentsString) {
-  auto arguments = split_shell_words(argumentsString);
+std::expected<String, StarException> ClientCommandProcessor::make_tech_available(String const& arguments_string) {
+  auto arguments = split_shell_words(arguments_string);
   if (!arguments) return std::unexpected(std::move(arguments.error()));
   auto allowed = adminCommandAllowed();
   if (!allowed) return std::unexpected(std::move(allowed.error()));
   if (!*allowed) return "You must be an admin to use this command.";
   if (arguments->empty()) return "Not enough arguments to /maketechavailable";
-  m_universeClient->mainPlayer()->techs()->makeAvailable((*arguments)[0]);
+  m_universeClient->mainPlayer()->techs().make_available((*arguments)[0]);
   return Star::format("Added {} to player's visible techs", (*arguments)[0]);
 }
 
-std::expected<String, StarException> ClientCommandProcessor::enableTech(String const& argumentsString) {
-  auto arguments = split_shell_words(argumentsString);
+std::expected<String, StarException> ClientCommandProcessor::enable_tech(String const& arguments_string) {
+  auto arguments = split_shell_words(arguments_string);
   if (!arguments) return std::unexpected(std::move(arguments.error()));
   auto allowed = adminCommandAllowed();
   if (!allowed) return std::unexpected(std::move(allowed.error()));
   if (!*allowed) return "You must be an admin to use this command.";
   if (arguments->empty()) return "Not enough arguments to /enabletech";
-  auto techs = m_universeClient->mainPlayer()->techs();
-  techs->makeAvailable((*arguments)[0]);
-  if (auto enabled = techs->enable((*arguments)[0]); !enabled) return std::unexpected(std::move(enabled.error()));
+  auto player = m_universeClient->mainPlayer();
+  auto& techs = player->techs();
+  techs.make_available((*arguments)[0]);
+  if (auto enabled = techs.enable((*arguments)[0]); !enabled) return std::unexpected(std::move(enabled.error()));
   return Star::format("Player tech {} enabled", (*arguments)[0]);
 }
 

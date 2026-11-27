@@ -5,7 +5,6 @@ import star.string;
 import star.format;
 import star.json;
 import star.bi_map;
-import star.game_types;
 
 namespace Star {
 
@@ -21,35 +20,37 @@ enum class TechType {
   Body,
   Legs
 };
-extern std::expected<EnumMap<TechType>, StarException> const TechTypeNames;
+inline constexpr auto tech_type_names = sorted_enum_names(std::to_array<std::pair<TechType, std::string_view>>({
+  {TechType::Head, "Head"}, {TechType::Body, "Body"}, {TechType::Legs, "Legs"}
+}));
 
 struct TechConfig {
   String name;
-  String path;
   Json parameters;
 
   TechType type;
 
   StringList scripts;
-  std::optional<String> animationConfig;
+  std::optional<String> animation_config;
 
   String description;
-  String shortDescription;
-  Rarity rarity;
   String icon;
 };
 
 class TechDatabase {
+  struct ConstructionKey {
+    explicit ConstructionKey() = default;
+  };
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<TechDatabase>, StarException> create(std::shared_ptr<Assets const> assets);
+  explicit TechDatabase(ConstructionKey) {}
+  [[nodiscard]] static std::expected<std::shared_ptr<TechDatabase>, StarException> create(Assets const& assets);
 
-  bool contains(String const& techName) const;
-  [[nodiscard]] std::expected<TechConfig, StarException> tech(String const& techName) const;
+  [[nodiscard]] std::optional<std::reference_wrapper<TechConfig const>> find_tech(String const& name) const &;
+  std::optional<std::reference_wrapper<TechConfig const>> find_tech(String const&) const && = delete;
+  [[nodiscard]] std::expected<std::reference_wrapper<TechConfig const>, StarException> require_tech(String const& name) const &;
+  std::expected<std::reference_wrapper<TechConfig const>, StarException> require_tech(String const&) const && = delete;
 
 private:
-  TechDatabase() = default;
-  [[nodiscard]] std::expected<TechConfig, StarException> parseTech(Json const& config, String const& path) const;
-
   StringMap<TechConfig> m_tech;
 };
 
@@ -62,6 +63,6 @@ export namespace Star {
   using ::Star::TechDatabaseException;
   using ::Star::TechDatabase;
   using ::Star::TechType;
-  using ::Star::TechTypeNames;
+  using ::Star::tech_type_names;
   using ::Star::TechConfig;
 }

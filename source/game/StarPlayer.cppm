@@ -85,6 +85,7 @@ import star.entity_rendering_types;
 import star.entity_rendering;
 import star.player_types;
 import star.player_log;
+import star.player_tech;
 import star.lua_components;
 import star.lua_actor_movement_component;
 import star.lua_animation_component;
@@ -108,7 +109,6 @@ class Songbook;
 class WireConnector;
 class PlayerInventory;
 class PlayerBlueprints;
-class PlayerTech;
 class PlayerCompanions;
 class PlayerDeployment;
 class TechController;
@@ -348,7 +348,9 @@ public:
   std::shared_ptr<PlayerCodexes> const& codexes() const&;
   std::shared_ptr<PlayerCodexes> const& codexes() const&& = delete;
 
-  std::shared_ptr<PlayerTech> techs() const;
+  PlayerTech& techs() &;
+  PlayerTech const& techs() const&;
+  PlayerTech const& techs() const&& = delete;
   [[nodiscard]] std::expected<void, StarException> override_tech(std::optional<StringList> const& tech_modules);
   bool tech_overridden() const;
 
@@ -679,7 +681,7 @@ private:
   std::shared_ptr<PlayerBlueprints> m_blueprints;
   std::shared_ptr<PlayerUniverseMap> m_universe_map;
   std::shared_ptr<PlayerCodexes> m_codexes;
-  std::shared_ptr<PlayerTech> m_techs;
+  PlayerTech m_techs;
   std::shared_ptr<PlayerCompanions> m_companions;
   std::unique_ptr<PlayerDeployment> m_deployment;
   PlayerLog m_log;
@@ -813,7 +815,6 @@ export namespace Star {
   using ::Star::WireConnector;
   using ::Star::PlayerInventory;
   using ::Star::PlayerBlueprints;
-  using ::Star::PlayerTech;
   using ::Star::PlayerCompanions;
   using ::Star::PlayerDeployment;
   using ::Star::PlayerLog;

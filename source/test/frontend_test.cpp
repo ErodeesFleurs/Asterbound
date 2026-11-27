@@ -127,6 +127,8 @@ import star.player_types;
 import star.char_selection;
 import star.gui_types;
 import star.player_companions;
+import star.player_tech;
+import star.tech_database;
 #endif
 #include "gtest/gtest.h"
 #include "gtest/gtest-spi.h"
@@ -1192,6 +1194,208 @@ void exercise_inventory_pet_panel(GameTest& fixture, Application const& applicat
 
 const GameTestRegistration inventory_pet_panel("InventoryPane", "PetPanelRefreshesVisibleControls", [](GameTest& fixture) {
   run_surface_scenario(fixture, exercise_inventory_pet_panel);
+});
+
+void exercise_inventory_tech_icons(GameTest& fixture, Application const& application) {
+  auto succeeded = []<typename Result>(Result const& result, std::string_view operation)
+      requires requires { bool(result); { result.error().what() } -> std::convertible_to<std::string_view>; } {
+    if (result)
+      return true;
+    return GameTest::check(false, std::string(operation) + ": " + result.error().what());
+  };
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!succeeded(directory, "create the temporary inventory directory"))
+    return;
+  auto cleanup = make_scope_exit([&] { succeeded(File::remove_all(*directory), "remove the temporary inventory directory"); });
+  auto overlay = File::relative_to(*directory, "assets");
+  auto asset_dir = File::relative_to(overlay, "tech-icon-fixture");
+  if (!succeeded(File::create_directories(asset_dir), "create the private asset source"))
+    return;
+
+  auto tech_file = [&](String const& name) { return File::relative_to(asset_dir, name + ".tech"); };
+  auto write_tech = [&](String const& name, String const& type, String const& icon, String const& description) {
+    auto bytes = Json(JsonObject{{"name", name}, {"type", type}, {"icon", icon}, {"description", description},
+        {"shortDescription", name}, {"rarity", "common"}, {"scripts", JsonArray{}}}).print_json();
+    return succeeded(bytes, "encode a fixture tech") && succeeded(File::write_file(*bytes, tech_file(name)), "write a fixture tech");
+  };
+  auto write_icon = [&](String const& filename, Vec2U size) {
+    auto png = std::make_shared<Buffer>();
+    return succeeded(Image::filled(size, {255, 255, 255, 255}).write_png(fixture.root().logger(), png), "encode a fixture icon")
+        && succeeded(File::write_file(png->data(), File::relative_to(asset_dir, filename)), "write a fixture icon");
+  };
+  String const first_icon = "/tech-icon-fixture/one.png";
+  String const second_icon = "/tech-icon-fixture/two.png";
+  String const first_head = "inventory-icon-fixture-head-one";
+  String const second_head = "inventory-icon-fixture-head-two";
+  String const shared_head = "inventory-icon-fixture-head-shared";
+  String const missing_head = "inventory-icon-fixture-head-missing";
+  String const body_name = "inventory-icon-fixture-body";
+  String const legs_name = "inventory-icon-fixture-legs";
+  if (!write_icon("one.png", {8, 8}) || !write_icon("two.png", {10, 8})
+      || !write_tech(first_head, "Head", first_icon, "First head tech")
+      || !write_tech(second_head, "Head", second_icon, "Second head tech")
+      || !write_tech(shared_head, "Head", second_icon, "Same icon, different tech")
+      || !write_tech(missing_head, "Head", "/tech-icon-fixture/missing.png", "Missing image")
+      || !write_tech(body_name, "Body", first_icon, "Body tech")
+      || !write_tech(legs_name, "Legs", second_icon, "Legs tech"))
+    return;
+
+  auto settings = fixture.rootSettings();
+  settings.assetsSettings.missing_image.reset();
+  auto private_root = createPrivateOverlayRoot(std::move(settings), *directory, overlay, "inventory-tech-icons.config");
+  if (!succeeded(private_root, "create the private inventory root"))
+    return;
+  auto& root = **private_root;
+  auto configuration = root.configuration();
+  if (!succeeded(configuration, "open the private configuration"))
+    return;
+  for (auto const& [name, value] : JsonObject{{"bindings", JsonObject{}}, {"fullscreenResolution", JsonArray{800, 600}},
+      {"fullscreen", false}, {"borderless", false}, {"speechBubbles", true}, {"interactiveHighlight", true},
+      {"monochromeLighting", false}}) {
+    if (!succeeded((*configuration)->set(name, value), "initialize the native interface configuration"))
+      return;
+  }
+
+  auto input = Input::create(root);
+  auto voice = Voice::create(root, application.appController());
+  auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2), application.appController());
+  if (!succeeded(input, "create input") || !succeeded(voice, "create voice") || !succeeded(context, "create the GUI context"))
+    return;
+  (*context)->bindInput(**input);
+  (*context)->bindVoice(**voice);
+  if (!succeeded((*context)->renderInit(application.renderer()), "initialize the native renderer"))
+    return;
+  auto painter = WorldPainter::create(root);
+  auto universe = TestUniverse::create(root, {800, 600});
+  if (!succeeded(universe, "start the test universe"))
+    return;
+  auto close = make_scope_exit([&] { succeeded((*universe)->close(), "close the test universe"); });
+  if (!succeeded(painter, "create the world painter"))
+    return;
+  (*painter)->camera().setScreenSize(application.renderer()->screenSize());
+  auto const& client = (*universe)->client();
+  auto player = client->mainPlayer();
+  player->log().set_intro_complete(true);
+  auto player_id = player->uuid();
+  auto camera = LuaBindings::makeCameraCallbacks(root, (*painter)->camera());
+  auto cinema = Cinematic::create(**context);
+  if (!succeeded(player_id, "read the character ID")
+      || !succeeded((*universe)->warpPlayer(ClientShipWorldId(*player_id)), "enter the character's ship")
+      || !succeeded(camera, "create camera callbacks") || !succeeded(client->setLuaCallbacks("camera", *camera), "install camera callbacks")
+      || !succeeded(cinema, "create cinematics"))
+    return;
+  auto interface = MainInterface::create(**context, client, *painter, *cinema);
+  if (!succeeded(interface, "create the native main interface"))
+    return;
+  auto& manager = (*interface)->paneManager();
+  auto opened = manager.displayRegisteredPane(MainInterfacePanes::Inventory);
+  auto inventory = manager.registeredPane(MainInterfacePanes::Inventory);
+  if (!succeeded(opened, "display inventory") || !fixture.check(*opened, "inventory opens")
+      || !succeeded(inventory, "get the registered inventory pane"))
+    return;
+  auto& pane = **inventory;
+  auto head = pane.requireChild<ImageWidget>("techHead");
+  auto body = pane.requireChild<ImageWidget>("techBody");
+  auto legs = pane.requireChild<ImageWidget>("techLegs");
+  if (!succeeded(head, "get the head widget") || !succeeded(body, "get the body widget") || !succeeded(legs, "get the legs widget"))
+    return;
+
+  auto refresh = [&] { return succeeded(pane.update(0), "refresh the visible inventory"); };
+  auto expect_icon = [&](ImageWidget const& widget, String const& path) {
+    auto image = widget.image();
+    return succeeded(image, "read the displayed image") && fixture.check(*image == path, "the displayed icon has the expected path");
+  };
+  auto expect_tooltip = [&](Vec2I position, std::optional<String> expected) {
+    auto tooltip = pane.createTooltip(position);
+    if (!succeeded(tooltip, "create the actual inventory tooltip"))
+      return false;
+    if (!expected)
+      return fixture.check(!*tooltip, "no tooltip for a missing widget or unknown tech");
+    if (!fixture.check(bool(*tooltip), "the equipped tech has a tooltip"))
+      return false;
+    auto label = (*tooltip)->requireChild<LabelWidget>("contentLabel");
+    return succeeded(label, "find the tooltip content")
+        && fixture.check((*label)->text() == *expected, "the tooltip reads the current tech description");
+  };
+  auto equip = [&](String const& name) {
+    auto& techs = player->techs();
+    techs.make_available(name);
+    return succeeded(techs.enable(name), "enable the fixture tech") && succeeded(techs.equip(root, name), "equip the fixture tech");
+  };
+
+  // Assigning an image (even the empty image) recomputes widget size.
+  // Keeping this layout adjustment therefore observes the refresh fast path.
+  Vec2I const marker{3, 4};
+  (*head)->setSize(marker);
+  (*body)->setSize(marker);
+  (*legs)->setSize(marker);
+  if (!refresh() || !expect_icon(**head, "") || !expect_icon(**body, "") || !expect_icon(**legs, "")
+      || !fixture.check((*head)->size() == marker && (*body)->size() == marker && (*legs)->size() == marker,
+          "the cold empty slots retain their layout"))
+    return;
+  if (!equip(first_head) || !equip(body_name) || !equip(legs_name) || !refresh()
+      || !expect_icon(**head, first_icon) || !expect_icon(**body, first_icon) || !expect_icon(**legs, second_icon)
+      || !expect_tooltip((*head)->screenBoundRect().center(), String("First head tech")))
+    return;
+  (*head)->setSize(marker);
+  (*body)->setSize(marker);
+  (*legs)->setSize(marker);
+  if (!refresh() || !fixture.check((*head)->size() == marker && (*body)->size() == marker && (*legs)->size() == marker,
+      "stable equipped icons do not touch any widget"))
+    return;
+  if (!equip(second_head) || !refresh() || !expect_icon(**head, second_icon)
+      || !fixture.check((*head)->size() != marker && (*body)->size() == marker && (*legs)->size() == marker,
+          "changing one icon does not redraw the other two")
+      || !expect_tooltip((*head)->screenBoundRect().center(), String("Second head tech")))
+    return;
+  (*head)->setSize(marker);
+  auto head_position = (*head)->screenBoundRect().center();
+  if (!equip(shared_head) || !expect_tooltip(head_position, String("Same icon, different tech")) || !refresh()
+      || !fixture.check((*head)->size() == marker, "switching techs with a shared icon does not redraw it"))
+    return;
+
+  auto replacement = ImageWidget::create(**context);
+  if (!succeeded(replacement, "create the replacement image widget")
+      || !fixture.check(pane.removeChild("techHead"), "remove the optional head widget")
+      || !expect_tooltip(head_position, {}) || !refresh())
+    return;
+  (*replacement)->setPosition((*head)->relativePosition());
+  if (!succeeded(pane.addChild("techHead", *replacement), "replace the optional head widget")
+      || !refresh() || !expect_icon(**replacement, second_icon)
+      || !fixture.check((*head)->size() == marker, "the detached widget is not touched"))
+    return;
+  head = std::move(replacement);
+
+  if (!equip(missing_head) || !fixture.check(!pane.update(0), "a missing image is diagnosed")
+      || !fixture.check(!pane.update(0), "an unsuccessful image assignment is not a cache hit")
+      || !equip(shared_head) || !refresh() || !expect_icon(**head, second_icon))
+    return;
+
+  auto previous_catalog = root.tech_database();
+  auto body_position = (*body)->screenBoundRect().center();
+  if (!succeeded(previous_catalog, "retain the old catalog through the reload")
+      || !write_icon("two.png", {12, 9}) || !write_tech(shared_head, "Head", second_icon, "Reloaded description")
+      || !succeeded(File::remove(tech_file(body_name)), "retire the equipped body tech")
+      || !succeeded(root.reload(), "reload the private asset root")
+      || !fixture.check(bool((*previous_catalog)->find_tech(body_name)), "the old catalog still contains the body tech")
+      || !fixture.check(bool(player->techs().equipped_tech(TechType::Body)), "the player still references the retired tech")
+      || !expect_tooltip(body_position, {}) || !expect_tooltip((*head)->screenBoundRect().center(), String("Reloaded description"))
+      || !refresh() || !expect_icon(**head, second_icon) || !expect_icon(**body, "")
+      || !fixture.check((*head)->size() == Vec2I{12, 9}, "same-path reload rebuilds the icon from the new PNG"))
+    return;
+
+  player->techs().unequip(legs_name);
+  if (!refresh() || !expect_icon(**legs, ""))
+    return;
+  (*body)->setSize(marker);
+  (*legs)->setSize(marker);
+  if (refresh())
+    fixture.check((*body)->size() == marker && (*legs)->size() == marker,
+        "unknown and unequipped slots clear only once");
+}
+
+const GameTestRegistration inventory_tech_icons("InventoryPane", "TechIconsRebindAndTooltipsFollowEquipment", [](GameTest& fixture) {
+  run_surface_scenario(fixture, exercise_inventory_tech_icons);
 });
 
 void exercise_crafting(GameTest& fixture, Application const& application) {

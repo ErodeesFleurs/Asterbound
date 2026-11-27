@@ -1,135 +1,106 @@
-import star.json;
-import star.json_extra;
-import star.game_types;
-import star.ordered_map;
-import star.bi_map;
-import star.thread;
-import star.io_device;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.directives;
-import star.asset_path;
-import star.ref_ptr;
-import star.logging;
-import star.listener;
 import std;
-import star.string;
-import star.format;
-
-import star.asset_source;
+import star.asset_path;
 import star.assets;
-
+import star.bi_map;
+import star.format;
+import star.game_types;
+import star.json;
+import star.string;
 import star.tech_database;
 
 namespace Star {
 
-extern std::expected<EnumMap<TechType>, StarException> const TechTypeNames = EnumMap<TechType>::create({
-  {TechType::Head, "Head"},
-  {TechType::Body, "Body"},
-  {TechType::Legs, "Legs"}
-});
+namespace {
 
-std::expected<std::shared_ptr<TechDatabase>, StarException> TechDatabase::create(std::shared_ptr<Assets const> assets) {
-  auto result = std::shared_ptr<TechDatabase>(new TechDatabase());
-  auto files = assets->scan_extension("tech");
+std::expected<TechConfig, StarException> parse_tech(Json const& config, String const& path) {
+  TechConfig tech;
+  auto name = config.get_string("name");
+  if (!name)
+    return std::unexpected(std::move(name.error()));
+  tech.name = std::move(*name);
+  tech.parameters = config;
+  auto type_name = config.get_string("type");
+  if (!type_name)
+    return std::unexpected(std::move(type_name.error()));
+  auto type = maybe_enum_value<tech_type_names>(*type_name);
+  if (!type)
+    return std::unexpected(std::move(type.error()));
+  if (!*type)
+    return std::unexpected(TechDatabaseException::format("Unknown tech type '{}'", *type_name));
+  tech.type = **type;
+  auto scripts = config.get("scripts").and_then([](Json const& value) { return value.array_ptr(); });
+  if (!scripts)
+    return std::unexpected(std::move(scripts.error()));
+  tech.scripts.reserve((*scripts)->size());
+  for (auto const& script : **scripts) {
+    auto script_name = script.string_ptr();
+    if (!script_name)
+      return std::unexpected(std::move(script_name.error()));
+    tech.scripts.push_back(AssetPath::relative_to(path, **script_name));
+  }
+  auto animator = config.opt_string("animator");
+  if (!animator)
+    return std::unexpected(std::move(animator.error()));
+  if (*animator)
+    tech.animation_config = AssetPath::relative_to(path, **animator);
+  auto description = config.get_string("description");
+  if (!description)
+    return std::unexpected(std::move(description.error()));
+  tech.description = std::move(*description);
+  // Still validate legacy catalog fields; Lua reads them from parameters.
+  auto short_description = config.get("shortDescription").and_then([](Json const& value) { return value.string_ptr(); });
+  if (!short_description)
+    return std::unexpected(std::move(short_description.error()));
+  auto rarity_name = config.get_string("rarity");
+  if (!rarity_name)
+    return std::unexpected(std::move(rarity_name.error()));
+  auto rarity = maybe_enum_value<rarity_names>(*rarity_name);
+  if (!rarity)
+    return std::unexpected(std::move(rarity.error()));
+  if (!*rarity)
+    return std::unexpected(TechDatabaseException::format("Unknown tech rarity '{}'", *rarity_name));
+  auto icon = config.get_string("icon");
+  if (!icon)
+    return std::unexpected(std::move(icon.error()));
+  tech.icon = AssetPath::relative_to(path, *icon);
+  return tech;
+}
+
+}
+
+std::expected<std::shared_ptr<TechDatabase>, StarException> TechDatabase::create(Assets const& assets) {
+  auto files = assets.scan_extension("tech");
   if (!files)
     return std::unexpected(std::move(files.error()));
-  auto queued = assets->queue_jsons(files->get());
-  if (!queued)
+  if (auto queued = assets.queue_jsons(files->get()); !queued)
     return std::unexpected(std::move(queued.error()));
-  for (auto const& assetFile : files->get()) {
-    auto const& file = assetFile.string();
-    auto loaded = [&]() -> std::expected<void, StarException> {
-      auto config = assets->json(file);
-      if (!config)
-        return std::unexpected(std::move(config.error()));
-      auto tech = result->parseTech(*config, file);
-      if (!tech)
-        return std::unexpected(std::move(tech.error()));
-      if (result->m_tech.contains(tech->name))
-        return std::unexpected(TechDatabaseException::format("Duplicate tech named '{}', config file '{}'", tech->name, file));
-      result->m_tech[tech->name] = std::move(*tech);
-      return {};
-    }();
-    if (!loaded)
-      return std::unexpected(assets->with_asset_context(std::move(loaded.error()), file, "Loading tech"));
+  auto result = std::make_shared<TechDatabase>(ConstructionKey{});
+  result->m_tech.reserve(files->get().size());
+  for (auto const& asset_file : files->get()) {
+    auto const& file = asset_file.string();
+    auto config = assets.json(file);
+    if (!config)
+      return std::unexpected(assets.with_asset_context(std::move(config.error()), file, "Loading tech"));
+    auto tech = parse_tech(*config, file);
+    if (!tech)
+      return std::unexpected(assets.with_asset_context(
+          TechDatabaseException(Star::format("Error reading tech config {}", file), tech.error()), file, "Loading tech"));
+    auto key = tech->name;
+    if (!result->m_tech.try_emplace(std::move(key), std::move(*tech)).second)
+      return std::unexpected(assets.with_asset_context(
+          TechDatabaseException::format("Duplicate tech named '{}', config file '{}'", tech->name, file), file, "Loading tech"));
   }
   return result;
 }
 
-bool TechDatabase::contains(String const& techName) const {
-  return m_tech.contains(techName);
+std::optional<std::reference_wrapper<TechConfig const>> TechDatabase::find_tech(String const& name) const & {
+  return m_tech.find_ref(name);
 }
 
-std::expected<TechConfig, StarException> TechDatabase::tech(String const& techName) const {
-  if (auto tech = m_tech.find_ref(techName))
-    return tech->get();
-  return std::unexpected(TechDatabaseException::format("No such tech '{}'", techName));
-}
-
-std::expected<TechConfig, StarException> TechDatabase::parseTech(Json const& config, String const& path) const {
-  auto parsed = [&]() -> std::expected<TechConfig, StarException> {
-    if (!TechTypeNames)
-      return std::unexpected(TechTypeNames.error());
-    TechConfig tech;
-    auto name = config.get_string("name");
-    if (!name)
-      return std::unexpected(std::move(name.error()));
-    tech.name = std::move(*name);
-    tech.path = path;
-    tech.parameters = config;
-    auto typeName = config.get_string("type");
-    if (!typeName)
-      return std::unexpected(std::move(typeName.error()));
-    auto type = TechTypeNames->find_left_ref(*typeName);
-    if (!type)
-      return std::unexpected(std::move(type.error()));
-    if (!*type)
-      return std::unexpected(TechDatabaseException::format("Unknown tech type '{}'", *typeName));
-    tech.type = (*type)->get();
-    auto scripts = config.get("scripts").and_then([](Json const& value) { return value.iterate_array(); });
-    if (!scripts)
-      return std::unexpected(std::move(scripts.error()));
-    for (auto const& script : *scripts) {
-      auto scriptName = script.to_string();
-      if (!scriptName)
-        return std::unexpected(std::move(scriptName.error()));
-      tech.scripts.push_back(AssetPath::relative_to(path, *scriptName));
-    }
-    auto animator = config.opt_string("animator");
-    if (!animator)
-      return std::unexpected(std::move(animator.error()));
-    if (*animator)
-      tech.animationConfig = AssetPath::relative_to(path, **animator);
-    auto description = config.get_string("description");
-    if (!description)
-      return std::unexpected(std::move(description.error()));
-    tech.description = std::move(*description);
-    auto shortDescription = config.get_string("shortDescription");
-    if (!shortDescription)
-      return std::unexpected(std::move(shortDescription.error()));
-    tech.shortDescription = std::move(*shortDescription);
-    auto rarityName = config.get_string("rarity");
-    if (!rarityName)
-      return std::unexpected(std::move(rarityName.error()));
-    auto rarity = maybe_enum_value<rarity_names>(*rarityName);
-    if (!rarity)
-      return std::unexpected(std::move(rarity.error()));
-    if (!*rarity)
-      return std::unexpected(TechDatabaseException::format("Unknown tech rarity '{}'", *rarityName));
-    tech.rarity = **rarity;
-    auto icon = config.get_string("icon");
-    if (!icon)
-      return std::unexpected(std::move(icon.error()));
-    tech.icon = AssetPath::relative_to(path, *icon);
-    return tech;
-  }();
-  if (!parsed)
-    return std::unexpected(TechDatabaseException(Star::format("Error reading tech config {}", path), parsed.error()));
-  return parsed;
+std::expected<std::reference_wrapper<TechConfig const>, StarException> TechDatabase::require_tech(String const& name) const & {
+  if (auto config = find_tech(name))
+    return *config;
+  return std::unexpected(TechDatabaseException::format("No such tech '{}'", name));
 }
 
 }

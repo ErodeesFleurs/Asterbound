@@ -198,7 +198,7 @@ public:
   [[nodiscard]] std::expected<std::shared_ptr<VersioningDatabase const>, StarException> versioningDatabase();
   [[nodiscard]] std::expected<std::shared_ptr<QuestTemplateDatabase const>, StarException> questTemplateDatabase();
   [[nodiscard]] std::expected<std::shared_ptr<AiDatabase const>, StarException> ai_database();
-  [[nodiscard]] std::expected<std::shared_ptr<TechDatabase const>, StarException> techDatabase();
+  [[nodiscard]] std::expected<std::shared_ptr<TechDatabase const>, StarException> tech_database();
   [[nodiscard]] std::expected<std::shared_ptr<CodexDatabase const>, StarException> codex_database();
   [[nodiscard]] std::expected<std::shared_ptr<BehaviorDatabase const>, StarException> behavior_database();
   [[nodiscard]] std::expected<std::shared_ptr<TenantDatabase const>, StarException> tenantDatabase();
@@ -372,8 +372,8 @@ private:
   std::shared_ptr<AiDatabase> m_ai_database;
   std::mutex m_ai_database_mutex;
 
-  std::shared_ptr<TechDatabase> m_techDatabase;
-  std::mutex m_techDatabaseMutex;
+  std::shared_ptr<TechDatabase> m_tech_database;
+  std::mutex m_tech_database_mutex;
 
   std::shared_ptr<CodexDatabase> m_codex_database;
   std::mutex m_codex_database_mutex;

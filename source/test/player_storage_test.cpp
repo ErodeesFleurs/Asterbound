@@ -21,6 +21,7 @@ import star.list;
 import star.logging;
 import star.lua;
 import star.lua_root;
+import star.map;
 import star.player;
 import star.player_blueprints;
 import star.player_codexes;
@@ -29,8 +30,10 @@ import star.player_inventory;
 import star.player_log;
 import star.player_lua_bindings;
 import star.player_storage;
+import star.player_tech;
 import star.root;
 import star.string;
+import star.tech_database;
 import star.uuid;
 import star.versioning_database;
 
@@ -51,6 +54,191 @@ std::expected<std::shared_ptr<Player>, StarException> create_player(Root& root, 
     return std::unexpected(std::move(finalized.error()));
   return std::move(*player);
 }
+
+template <typename T>
+concept can_borrow_player_tech = requires(T&& player) { std::forward<T>(player).techs(); };
+
+static_assert(std::same_as<decltype(std::declval<Player&>().techs()), PlayerTech&>);
+static_assert(std::same_as<decltype(std::declval<Player const&>().techs()), PlayerTech const&>);
+static_assert(!can_borrow_player_tech<Player> && !can_borrow_player_tech<Player const>);
+
+std::expected<std::unique_ptr<Root>, StarException> create_player_tech_root(
+    GameTest& fixture, String const& directory, bool broken_catalog = false) {
+  auto const overlay = File::relative_to(directory, broken_catalog ? String("broken-tech-assets") : String("tech-assets"));
+  if (auto created = File::create_directory(overlay); !created)
+    return std::unexpected(std::move(created.error()));
+  auto const config = broken_catalog ? String(R"({"name":"player-tech-fixture"})")
+      : String(R"({"name":"player-tech-fixture","type":"Head","scripts":[],
+          "description":"Tech fixture","shortDescription":"Tech fixture","rarity":"common","icon":"/interface/missing.png"})");
+  if (auto written = File::write_file(config, File::relative_to(overlay, "player-tech-fixture.tech")); !written)
+    return std::unexpected(std::move(written.error()));
+  auto settings = fixture.rootSettings();
+  if (broken_catalog)
+    settings.assetSources = {overlay};
+  else
+    settings.assetSources.push_back(overlay);
+  settings.storageDirectory = File::relative_to(directory, broken_catalog ? String("broken-tech-storage") : String("tech-storage"));
+  settings.runtimeConfigFile = {};
+  settings.logDirectory = {};
+  settings.logFile = {};
+  settings.includeUGC = false;
+  return Root::create(std::move(settings));
+}
+
+class UnknownTechWarningSink : public LogSink {
+public:
+  [[nodiscard]] std::expected<void, StarException> log(std::string_view message, LogLevel level) override {
+    if (level == LogLevel::Warn && message == "Unequipping unknown tech 'player-tech-retired' from slot 'RetiredSlot'")
+      m_matching_warnings.fetch_add(1, std::memory_order_relaxed);
+    return {};
+  }
+
+  unsigned matching_warnings() const { return m_matching_warnings.load(std::memory_order_relaxed); }
+
+private:
+  std::atomic<unsigned> m_matching_warnings = 0;
+};
+
+const GameTestRegistration legacy_tech_slots("PlayerTech", "LegacySlotsAndTransactionalReload", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create private tech storage fixture")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove tech fixture"); });
+  auto root = create_player_tech_root(fixture, *directory);
+  if (!fixture.check(bool(root), "open player root with a known tech")) return;
+  auto warnings = std::make_shared<UnknownTechWarningSink>();
+  (*root)->logger().add_sink(warnings);
+  auto player = create_player(**root, "Tech reader");
+  if (!fixture.check(bool(player), "create tech reader")) return;
+  auto& live = (*player)->techs();
+  live.make_available("before-reload");
+  auto base_save = (*player)->disk_store();
+  if (!fixture.check(bool(base_save), "save reader with its original techs")) return;
+  Json const stored_slots = JsonObject{{"Body", "player-tech-fixture"}, {"Legs", "player-tech-fixture"}};
+  Json const legacy = JsonObject{{"availableTechs", JsonArray{"player-tech-retired-visible"}},
+      {"enabledTechs", JsonArray{"player-tech-retired-enabled"}},
+      {"equippedTechs", JsonObject{{"Body", "player-tech-fixture"}, {"Legs", "player-tech-fixture"},
+          {"RetiredSlot", "player-tech-retired"}}}};
+  auto legacy_save = base_save->set("techs", legacy);
+  if (!fixture.check(legacy_save && (*player)->disk_load(*legacy_save), "reload the legacy player")) return;
+  auto const& reloaded = std::as_const(**player).techs();
+  auto body = reloaded.equipped_tech(TechType::Body);
+  auto legs = reloaded.equipped_tech(TechType::Legs);
+  if (!fixture.check(body && body->get() == "player-tech-fixture" && legs && legs->get() == "player-tech-fixture"
+      && !reloaded.equipped_tech(TechType::Head) && warnings->matching_warnings() == 1,
+      "honor stored slots rather than declared Head type, and warn before skipping even an invalid slot")) return;
+  if (!fixture.check(live.available_techs() == StringSet{"player-tech-retired-visible"}
+      && live.enabled_techs() == StringSet{"player-tech-retired-enabled"},
+      "publish through existing borrowers without pruning unknown available or enabled names")) return;
+
+  auto round_trip = (*player)->disk_store().and_then([](Json const& save) { return save.get("techs"); });
+  auto expected_techs = legacy.set("equippedTechs", stored_slots);
+  if (!fixture.check(round_trip && expected_techs && *round_trip == *expected_techs,
+      "keep exact legacy keys and slots on reserialization")) return;
+  auto attempt_load = [&](Json const& techs) {
+    return base_save->set("techs", techs).and_then([&](Json const& save) { return (*player)->disk_load(save); });
+  };
+  Json const changed = JsonObject{{"availableTechs", JsonArray{"different-visible"}},
+      {"enabledTechs", JsonArray{"different-enabled"}},
+      {"equippedTechs", JsonObject{{"Head", "player-tech-fixture"}, {"RetiredSlot", "player-tech-fixture"}}}};
+  auto invalid_slot = attempt_load(changed);
+  if (!fixture.check(!invalid_slot && invalid_slot.error().is<MapException>()
+      && std::string_view(invalid_slot.error().what()).contains("RetiredSlot") && live.to_json() == *round_trip,
+      "reject known tech in an invalid slot without publishing any staged tech state")) return;
+  auto invalid_value = changed.set("equippedTechs", JsonObject{{"Head", "player-tech-fixture"}, {"Legs", false}})
+      .and_then(attempt_load);
+  if (!fixture.check(!invalid_value && invalid_value.error().is<JsonException>() && live.to_json() == *round_trip,
+      "reject a nonstring equipped name without publishing any staged tech state")) return;
+  for (String const& required : StringList{"availableTechs", "enabledTechs", "equippedTechs"}) {
+    auto missing = changed.erase(required).and_then(attempt_load);
+    if (!fixture.check(!missing && std::string_view(missing.error().what()).contains(required.utf8())
+        && live.to_json() == *round_trip, "preserve required field errors without changing the live techs")) return;
+  }
+  auto missing_section = base_save->erase("techs").and_then([&](Json const& save) { return (*player)->disk_load(save); });
+  if (!fixture.check(!missing_section && std::string_view(missing_section.error().what()).contains("techs")
+      && live.to_json() == *round_trip, "reject a missing techs section without replacing the existing state")) return;
+  live.make_unavailable(body->get());
+  if (!fixture.check(live.equipped_techs().empty(), "remove all duplicate slots using a borrowed equipped name")) return;
+
+  auto broken_root = create_player_tech_root(fixture, *directory, true);
+  if (!fixture.check(bool(broken_root), "open a root with a broken tech catalogue")) return;
+  Json const empty = JsonObject{{"availableTechs", JsonArray{}}, {"enabledTechs", JsonArray{}}, {"equippedTechs", JsonObject{}}};
+  auto empty_load = PlayerTech::create(**broken_root, empty);
+  auto missing_equipped = empty.erase("equippedTechs")
+      .and_then([&](Json const& techs) { return PlayerTech::create(**broken_root, techs); });
+  auto broken_catalog = (*broken_root)->tech_database();
+  fixture.check(empty_load && empty_load->equipped_techs().empty() && !missing_equipped && !broken_catalog
+      && std::string_view(missing_equipped.error().what()) == broken_catalog.error().what(),
+      "skip the catalogue for empty equipment but preserve its failure precedence over malformed equipment");
+});
+
+const GameTestRegistration lua_tech_progression("PlayerTech", "LuaProgressionAndSnapshotIsolation", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create private Lua tech fixture")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove tech fixture"); });
+  auto root = create_player_tech_root(fixture, *directory);
+  if (!fixture.check(bool(root), "open player root with a known tech")) return;
+  auto factory = (*root)->player_factory();
+  if (!fixture.check(bool(factory), "load tech fixture player factory")) return;
+  auto player = (*factory)->create();
+  if (!fixture.check(bool(player), "create pending player")) return;
+  auto& live = (*player)->techs();
+  String const name = "player-tech-fixture";
+  live.make_available(name);
+  if (!fixture.check(live.enable(name) && live.equip(**root, name) && (*player)->finalize_creation()
+      && live.available_techs().empty() && live.enabled_techs().empty() && live.equipped_techs().empty(),
+      "character finalization resets all progression without invalidating the techs reference")) return;
+  auto lua = LuaRoot::create(**root);
+  if (!fixture.check(bool(lua), "create isolated Lua root")) return;
+  auto context = (*lua)->create_context(StringList{});
+  auto callbacks = LuaBindings::make_player_callbacks(**root, **player);
+  if (!fixture.check(context && callbacks && context->set_callbacks("player", *callbacks), "bind the legacy player API")) return;
+  auto checked = context->eval<bool>(R"LUA(
+    local known, unknown = "player-tech-fixture", "player-tech-unknown"
+    local function has(list, name)
+      for _, value in ipairs(list) do
+        if value == name then return true end
+      end
+      return false
+    end
+    local oldAvailable, oldEnabled = player.availableTechs(), player.enabledTechs()
+    assert(type(oldAvailable) == "table" and next(oldAvailable) == nil and getmetatable(oldAvailable) == nil)
+    assert(type(oldEnabled) == "table" and next(oldEnabled) == nil and getmetatable(oldEnabled) == nil)
+    assert(not pcall(player.enableTech, known))
+    local ok, err = pcall(player.equipTech, unknown)
+    assert(not ok and tostring(err):find("when not enabled", 1, true))
+    player.makeTechAvailable(known)
+    player.makeTechAvailable(unknown)
+    local visible = player.availableTechs()
+    assert(#visible == 2 and has(visible, known) and has(visible, unknown) and next(oldAvailable) == nil)
+    visible[1], visible[2] = "script edit", nil
+    local freshVisible = player.availableTechs()
+    assert(#freshVisible == 2 and has(freshVisible, known) and has(freshVisible, unknown))
+    player.enableTech(known)
+    player.enableTech(unknown)
+    local enabled = player.enabledTechs()
+    assert(#enabled == 2 and has(enabled, known) and has(enabled, unknown) and next(oldEnabled) == nil)
+    enabled[1], enabled[2] = "script edit", nil
+    local freshEnabled = player.enabledTechs()
+    assert(#freshEnabled == 2 and has(freshEnabled, known) and has(freshEnabled, unknown))
+    ok, err = pcall(player.equipTech, unknown)
+    assert(not ok and tostring(err):find("No such tech", 1, true))
+    assert(player.equippedTech("Head") == nil and not pcall(player.equippedTech, "RetiredSlot"))
+    player.equipTech(known)
+    assert(player.equippedTech("hEaD") == known and player.equippedTech("Body") == nil)
+    player.unequipTech(known)
+    assert(player.equippedTech("Head") == nil and has(player.enabledTechs(), known))
+    player.equipTech(known)
+    player.makeTechUnavailable(known)
+    assert(player.equippedTech("Head") == nil)
+    assert(#freshEnabled == 2 and has(freshEnabled, known))
+    return #player.availableTechs() == 1 and player.availableTechs()[1] == unknown
+        and #player.enabledTechs() == 1 and player.enabledTechs()[1] == unknown
+  )LUA");
+  fixture.check(checked && *checked && live.equipped_techs().empty()
+      && live.available_techs() == StringSet{"player-tech-unknown"}
+      && live.enabled_techs() == StringSet{"player-tech-unknown"},
+      checked ? "Lua sees independent array snapshots and mutates the same live progression" : checked.error().what());
+});
 
 const GameTestRegistration log_deaths("PlayerLog", "ExactLegacyDeathCountsRoundTripAndSaturate", [](GameTest& fixture) {
   Json base = PlayerLog{}.to_json();

@@ -134,7 +134,6 @@ import star.effect_source_item;
 import star.previewable_item;
 import star.armors;
 
-import star.tech_database;
 import star.animation;
 import star.particle;
 import star.damage_types;
@@ -397,7 +396,6 @@ std::expected<void, StarException> Player::initialize(std::shared_ptr<PlayerConf
   m_blueprints = std::make_shared<PlayerBlueprints>();
   m_universe_map = std::make_shared<PlayerUniverseMap>();
   m_codexes = std::make_shared<PlayerCodexes>(root());
-  m_techs = std::make_shared<PlayerTech>(root());
 
   if (auto result = set_mode_type(PlayerMode::Casual); !result)
     return std::unexpected(std::move(result.error()));
@@ -722,15 +720,10 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
   auto codexes = PlayerCodexes::create(root(), *codexes_json);
   if (!codexes)
     return std::unexpected(std::move(codexes.error()));
-  auto techs_json_result = disk_store.get("techs");
-  if (!techs_json_result)
-    return std::unexpected(std::move(techs_json_result.error()));
-  auto techs_json = std::move(*techs_json_result);
-  auto techs_result = PlayerTech::create(root(), techs_json);
-  if (!techs_result)
-    return std::unexpected(std::move(techs_result.error()));
-  auto techs = std::move(*techs_result);
-  m_techs = std::move(techs);
+  auto loaded_techs = disk_store.get("techs").and_then([&](Json const& value) { return PlayerTech::create(root(), value); });
+  if (!loaded_techs)
+    return std::unexpected(std::move(loaded_techs.error()));
+  m_techs = std::move(*loaded_techs);
   auto identity_json_result = disk_store.get("identity");
   if (!identity_json_result)
     return std::unexpected(std::move(identity_json_result.error()));
@@ -2027,7 +2020,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
       if (auto result = synchronize_equipment_status_effects(*m_armor, *m_tools, *m_status_controller); !result)
         return std::unexpected(std::move(result.error()));
 
-      if (auto result = m_tech_controller->sync_equipped_tech(m_techs->equipped_techs()); !result)
+      if (auto result = m_tech_controller->sync_equipped_tech(m_techs.equipped_techs()); !result)
         return std::unexpected(std::move(result.error()));
 
       if (!is_dead())
@@ -2935,7 +2928,11 @@ std::shared_ptr<PlayerCodexes> const& Player::codexes() const& {
   return m_codexes;
 }
 
-std::shared_ptr<PlayerTech> Player::techs() const {
+PlayerTech& Player::techs() & {
+  return m_techs;
+}
+
+PlayerTech const& Player::techs() const& {
   return m_techs;
 }
 
@@ -4514,7 +4511,7 @@ std::expected<Json, StarException> Player::disk_store() {
   if (!universe_map_result)
     return std::unexpected(std::move(universe_map_result.error()));
   auto universe_map = std::move(*universe_map_result);
-  auto techs_result = m_techs->toJson();
+  auto techs_result = m_techs.to_json();
   if (!techs_result)
     return std::unexpected(std::move(techs_result.error()));
   auto techs = std::move(*techs_result);
@@ -4590,7 +4587,7 @@ std::expected<ByteArray, StarException> Player::net_store(NetCompatibilityRules 
 
 std::expected<void, StarException> Player::finalize_creation() {
   m_blueprints = std::make_shared<PlayerBlueprints>();
-  m_techs = std::make_shared<PlayerTech>(root());
+  m_techs = {};
   auto database_result = root().itemDatabase();
   if (!database_result)
     return std::unexpected(std::move(database_result.error()));

@@ -563,7 +563,7 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
     ASSERT_NO_FATAL_FAILURE(expectCatalog("versioningDatabase", root.versioningDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("questTemplateDatabase", root.questTemplateDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("aiDatabase", root.ai_database()));
-    ASSERT_NO_FATAL_FAILURE(expectCatalog("techDatabase", root.techDatabase()));
+    ASSERT_NO_FATAL_FAILURE(expectCatalog("techDatabase", root.tech_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("codexDatabase", root.codex_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("stagehandDatabase", root.stagehandDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("behavior_database", root.behavior_database()));
@@ -710,6 +710,182 @@ const GameTestRegistration tech_sync("TechControllerRegression", "StableEquipmen
   fixture.check(controller.disk_store() == make_save({}, {}), "synchronization resumes after clearing override");
 });
 
+std::expected<void, StarException> write_tech_recovery_assets(String const& overlay) {
+  for (auto const& [file, source] : std::initializer_list<std::pair<String, String>>{
+      {"tech-recovery.animation", R"({"lights":{"lamp":{}}})"},
+      {"tech-recovery-invalid.animation", R"({"lights":{"lamp":{"active":"invalid"}}})"},
+      {"tech-recovery.lua", R"LUA(
+        local function check_nested_switch()
+          if techRecoveryNative then assert(techRecoveryNative.rejectsNestedSwitch()) end
+        end
+        function init()
+          check_nested_switch()
+          message.setHandler("techRecovery", function()
+            storage.visits = (storage.visits or 0) + 1
+            return storage.visits
+          end)
+          message.setHandler("corruptOnUninit", function()
+            self.corrupt = true
+            return true
+          end)
+        end
+        function uninit()
+          check_nested_switch()
+          if self.corrupt then storage = 17 end
+        end
+      )LUA"},
+      {"tech-recovery-bad-setup.lua", R"LUA(
+        local reject, assign = error, rawset
+        storage = {}
+        setmetatable(_ENV, {__newindex = function(env, name, value)
+          if name == "self" then reject("tech recovery fixture rejected native setup") end
+          assign(env, name, value)
+        end})
+      )LUA"}}) {
+    if (auto written = File::write_file(source, File::relative_to(overlay, file)); !written)
+      return written;
+  }
+
+  JsonObject const live = {{"scripts", JsonArray{"tech-recovery.lua"}}, {"animator", "tech-recovery.animation"}};
+  for (auto [name, config] : std::initializer_list<std::pair<String, JsonObject>>{
+      {"tech-recovery-live", live},
+      {"tech-recovery-override", live},
+      {"tech-recovery-bad-visible", {{"visible", "invalid"}}},
+      {"tech-recovery-bad-parts", {{"animationParts", JsonObject{{"part", false}}}}},
+      {"tech-recovery-bad-animator", {{"animator", "tech-recovery-invalid.animation"}}},
+      {"tech-recovery-bad-setup", {{"scripts", JsonArray{"tech-recovery-bad-setup.lua"}}}}}) {
+    config["name"] = name;
+    config["type"] = "Head";
+    config["description"] = name;
+    config["shortDescription"] = name;
+    config["rarity"] = "common";
+    config["icon"] = "/interface/missing.png";
+    if (!config.contains("scripts"))
+      config["scripts"] = JsonArray{};
+    auto source = Json(std::move(config)).repr();
+    if (!source)
+      return std::unexpected(std::move(source.error()));
+    if (auto written = File::write_file(*source, File::relative_to(overlay, name + ".tech")); !written)
+      return written;
+  }
+  return {};
+}
+
+template <typename Body>
+  requires std::invocable<Body, TechController&, LuaRoot&>
+void run_tech_recovery_test(GameTest& fixture, Body&& body) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create tech recovery directory")) return;
+  auto cleanup = make_scope_exit([&] { (void)File::remove_all(*directory); });
+  auto settings = isolation_settings(fixture.rootSettings(), *directory, "tech-recovery");
+  if (!fixture.check(bool(settings), "prepare tech recovery settings")) return;
+  if (!fixture.check(bool(write_tech_recovery_assets(File::relative_to(*directory, "assets"))), "write tech recovery assets")) return;
+  auto root = Root::create(std::move(*settings));
+  if (!fixture.check(bool(root), "create tech recovery root")) return;
+  auto storage = File::ephemeral_file((*root)->random());
+  if (!fixture.check(bool(storage), "allocate isolated tech recovery world storage")) return;
+  auto world = WorldServer::create(**root, Vec2U(128, 128), *storage);
+  if (!fixture.check(bool(world), "create tech recovery world")) return;
+  auto close = make_scope_exit([&] { fixture.check(bool((*world)->close()), "close tech recovery world"); });
+  auto npcs = (*root)->npc_database();
+  if (!fixture.check(bool(npcs), "load tech recovery parent catalog")) return;
+  auto variant = (*npcs)->generate_npc_variant("human", "villager", 1.0f, 1234, JsonObject{});
+  if (!fixture.check(bool(variant), "generate tech recovery parent")) return;
+  auto parent = (*npcs)->create_npc(std::move(*variant));
+  if (!fixture.check(bool(parent), "create tech recovery parent")) return;
+  (*parent)->set_position(Vec2F(10, 10));
+  if (!fixture.check(bool((*world)->addEntity(*parent)), "add tech recovery parent to world")) return;
+
+  auto created = TechController::create(**root);
+  if (!fixture.check(bool(created), "create tech recovery controller")) return;
+  auto& controller = **created;
+  auto stop = make_scope_exit([&] { fixture.check(bool(controller.uninit()), "uninitialize tech recovery controller"); });
+  if (!fixture.check(bool(controller.init(**parent, (*parent)->movement_controller(), (*parent)->status_controller())),
+      "initialize tech recovery controller")) return;
+  auto lua_root = (*world)->luaRoot();
+  if (!fixture.check(bool(lua_root), "access tech recovery world's Lua root")) return;
+  std::invoke(std::forward<Body>(body), controller, *lua_root);
+}
+
+bool tech_recovery_replies(TechController& controller, String const& message, Json const& expected) {
+  auto reply = controller.receive_message(message, true);
+  return reply && *reply && std::holds_alternative<Json>(**reply) && std::get<Json>(**reply) == expected;
+}
+
+const GameTestRegistration tech_prepare_failure("TechControllerRegression", "PreparationFailureKeepsActiveEquipmentAndOverride", [](GameTest& fixture) {
+  run_tech_recovery_test(fixture, [&](TechController& controller, LuaRoot&) {
+    HashMap<TechType, String> const equipped{{TechType::Head, "tech-recovery-live"}};
+    auto has_light = [&] {
+      List<LightSource> lights;
+      return controller.append_light_sources(lights) && lights.size() == 1;
+    };
+    if (!fixture.check(bool(controller.sync_equipped_tech(equipped)) && bool(controller.tickMaster(0.0f)) && has_light(),
+        "start equipped script and animator")) return;
+    if (!fixture.check(tech_recovery_replies(controller, "techRecovery", 1), "seed live equipment storage")) return;
+    int visits = 1;
+    for (auto const& invalid : StringList{"tech-recovery-bad-visible", "tech-recovery-bad-parts", "tech-recovery-bad-animator"}) {
+      if (!fixture.check(!controller.set_override_tech({"root-isolation", invalid}), "reject invalid first override after staging a valid candidate")) return;
+      if (!fixture.check(!controller.tech_overridden() && has_light() && tech_recovery_replies(controller, "techRecovery", ++visits),
+          "failed first override preserves the equipped script, storage, animator and gate")) return;
+    }
+    if (!fixture.check(bool(controller.sync_equipped_tech(equipped)) && tech_recovery_replies(controller, "techRecovery", ++visits),
+        "unchanged equipment sync does not restart the preserved script")) return;
+
+    if (!fixture.check(bool(controller.set_override_tech({"tech-recovery-override"})) && bool(controller.tickMaster(0.0f)),
+        "activate a different valid override")) return;
+    if (!fixture.check(tech_recovery_replies(controller, "techRecovery", 1), "seed live override storage")) return;
+    if (!fixture.check(!controller.set_override_tech({"root-isolation", "tech-recovery-bad-parts"}), "reject a replacement override")) return;
+    if (!fixture.check(controller.tech_overridden() && has_light() && bool(controller.sync_equipped_tech({}))
+            && tech_recovery_replies(controller, "techRecovery", 2),
+        "failed replacement keeps the running override and continues ignoring equipment sync")) return;
+    if (!fixture.check(bool(controller.clear_override_tech()), "clear the preserved override")) return;
+    fixture.check(!controller.tech_overridden() &&
+        controller.disk_store() == Json(JsonObject{{"techModules", JsonArray{JsonObject{
+            {"module", "tech-recovery-live"}, {"scriptData", JsonObject{}}}}}}),
+        "failed replacement retains the original equipment snapshot");
+  });
+});
+
+const GameTestRegistration tech_lifecycle_failure("TechControllerRegression", "LifecycleFailureCancelsOverrideAndRetriesSameEquipment", [](GameTest& fixture) {
+  run_tech_recovery_test(fixture, [&](TechController& controller, LuaRoot& lua_root) {
+    LuaCallbacks native;
+    auto registered = native.register_callback("rejectsNestedSwitch", [&controller] {
+      return !controller.set_override_tech({"root-isolation"}) && !controller.clear_override_tech();
+    });
+    if (!fixture.check(bool(registered), "register native reentry probe")) return;
+    lua_root.add_callbacks("techRecoveryNative", native);
+
+    HashMap<TechType, String> const equipped{{TechType::Head, "tech-recovery-live"}};
+    if (!fixture.check(bool(controller.sync_equipped_tech(equipped)), "start equipment for lifecycle failure probes")) return;
+    enum class Operation { First, Replace, Clear, Reload };
+    for (auto operation : {Operation::First, Operation::Replace, Operation::Clear, Operation::Reload}) {
+      if (operation != Operation::First &&
+          !fixture.check(bool(controller.set_override_tech({"tech-recovery-live"})), "override with the same module name")) return;
+      if (!fixture.check(tech_recovery_replies(controller, "corruptOnUninit", true), "arm native storage failure after Lua uninit")) return;
+      auto failed = [&] {
+        if (operation == Operation::Clear)
+          return controller.clear_override_tech();
+        if (operation == Operation::Reload)
+          return controller.reload_tech();
+        return controller.set_override_tech({"root-isolation"});
+      }();
+      if (!fixture.check(!failed && !controller.tech_overridden(), "destructive uninit failure reports the error and cancels the override")) return;
+      auto retired = controller.receive_message("techRecovery", true);
+      if (!fixture.check(retired && !*retired, "failed uninit did not leave the old Lua session running")) return;
+      if (!fixture.check(bool(controller.sync_equipped_tech(equipped)) && tech_recovery_replies(controller, "techRecovery", 1),
+          "normal sync retries even though module names still match equipment")) return;
+    }
+
+    if (!fixture.check(bool(controller.set_override_tech({"tech-recovery-live"})), "activate override before native setup failure")) return;
+    auto failed = controller.set_override_tech({"tech-recovery-live", "tech-recovery-bad-setup"});
+    if (!fixture.check(!failed && !controller.tech_overridden(), "native script initialization failure cancels the override")) return;
+    auto retired = controller.receive_message("techRecovery", true);
+    if (!fixture.check(retired && !*retired, "initialization failure retires an earlier initialized candidate")) return;
+    fixture.check(bool(controller.sync_equipped_tech(equipped)) && tech_recovery_replies(controller, "techRecovery", 1),
+        "equipment sync rebuilds live scripts after failed initialization");
+  });
+});
+
 [[nodiscard]] std::expected<void, StarException> expectIsolationConsumers(Root& root, LuaContext& context,
     String const& owner, String const& scriptOwner, String const& configurationOwner) {
   auto assets = root.assets();
@@ -717,11 +893,11 @@ const GameTestRegistration tech_sync("TechControllerRegression", "StableEquipmen
   auto config = (*assets)->json("/root-isolation.config");
   if (!config) return std::unexpected(std::move(config.error()));
   EXPECT_EQ(config->get_string("owner"), owner);
-  auto database = root.techDatabase();
+  auto database = root.tech_database();
   if (!database) return std::unexpected(std::move(database.error()));
-  auto tech = (*database)->tech("root-isolation");
+  auto tech = (*database)->require_tech("root-isolation");
   if (!tech) return std::unexpected(std::move(tech.error()));
-  EXPECT_EQ(tech->description, owner);
+  EXPECT_EQ(tech->get().description, owner);
   auto configuration = root.configuration();
   if (!configuration) return std::unexpected(std::move(configuration.error()));
   auto value = (*configuration)->get("rootIsolationOwner");
@@ -3355,10 +3531,10 @@ const GameTestRegistration simultaneousRoots("RootTest", "SimultaneousRoots", []
       ASSERT_TRUE(assetsA) << assetsA.error().what();
       auto assetsB = rootB->assets();
       ASSERT_TRUE(assetsB) << assetsB.error().what();
-      auto databaseA = rootA->techDatabase();
-      ASSERT_TRUE(databaseA) << databaseA.error().what();
-      auto databaseB = rootB->techDatabase();
-      ASSERT_TRUE(databaseB) << databaseB.error().what();
+      auto database_a = rootA->tech_database();
+      ASSERT_TRUE(database_a) << database_a.error().what();
+      auto database_b = rootB->tech_database();
+      ASSERT_TRUE(database_b) << database_b.error().what();
       ASSERT_TRUE(writeIsolationAssets(overlayA, "A-reloaded"));
       ASSERT_TRUE(writeIsolationAssets(overlayB, "B-reloaded"));
 
@@ -3369,19 +3545,19 @@ const GameTestRegistration simultaneousRoots("RootTest", "SimultaneousRoots", []
       EXPECT_TRUE(luaB->script_loaded("/root-isolation.lua"));
       auto reloadedAssetsA = rootA->assets();
       ASSERT_TRUE(reloadedAssetsA) << reloadedAssetsA.error().what();
-      auto reloadedDatabaseA = rootA->techDatabase();
-      ASSERT_TRUE(reloadedDatabaseA) << reloadedDatabaseA.error().what();
+      auto reloaded_database_a = rootA->tech_database();
+      ASSERT_TRUE(reloaded_database_a) << reloaded_database_a.error().what();
       auto retainedAssetsB = rootB->assets();
       ASSERT_TRUE(retainedAssetsB) << retainedAssetsB.error().what();
-      auto retainedDatabaseB = rootB->techDatabase();
-      ASSERT_TRUE(retainedDatabaseB) << retainedDatabaseB.error().what();
+      auto retained_database_b = rootB->tech_database();
+      ASSERT_TRUE(retained_database_b) << retained_database_b.error().what();
       EXPECT_NE(reloadedAssetsA->get(), assetsA->get());
-      EXPECT_NE(reloadedDatabaseA->get(), databaseA->get());
+      EXPECT_NE(*reloaded_database_a, *database_a);
       EXPECT_EQ(retainedAssetsB->get(), assetsB->get());
-      EXPECT_EQ(retainedDatabaseB->get(), databaseB->get());
-      auto retainedTechA = (*databaseA)->tech("root-isolation");
-      ASSERT_TRUE(retainedTechA) << retainedTechA.error().what();
-      EXPECT_EQ(retainedTechA->description, "A");
+      EXPECT_EQ(*retained_database_b, *database_b);
+      auto retained_tech = (*database_a)->require_tech("root-isolation");
+      ASSERT_TRUE(retained_tech) << retained_tech.error().what();
+      EXPECT_EQ(retained_tech->get().description, "A");
       // Existing closures follow their own owner's reloaded services, while
       // already instantiated Lua functions keep their original script body.
       ASSERT_TRUE(expectIsolationConsumers(*rootA, *contextA, "A-reloaded", "A", "A-written"));

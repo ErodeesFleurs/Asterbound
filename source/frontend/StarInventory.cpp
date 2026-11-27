@@ -588,6 +588,9 @@ std::expected<void, StarException> InventoryPane::initialize(std::shared_ptr<Pla
   if (!constructResult57)
     return std::unexpected(std::move(constructResult57.error()));
 
+  for (std::size_t i = 0; i < m_tech_icons.size(); ++i)
+    m_tech_icons[i].widget_name = String("tech") + tech_type_names[i].second;
+
   auto fetchChildResult58 = fetchChild<ItemSlotWidget>("trash");
   if (!fetchChildResult58)
     return std::unexpected(std::move(fetchChildResult58.error()));
@@ -837,36 +840,16 @@ std::expected<std::shared_ptr<Pane>, StarException> InventoryPane::createTooltip
       return std::move(*buildItemTooltipResult107);
     }
 
-  auto techDatabaseResult108 = context().root().techDatabase();
-  if (!techDatabaseResult108)
-    return std::unexpected(std::move(techDatabaseResult108.error()));
-  auto techDatabase = std::move(*techDatabaseResult108);
-  {
-    auto const& enumResult109 = TechTypeNames;
-    if (!enumResult109)
-      return std::unexpected(enumResult109.error());
-    for (auto const& p : (*enumResult109)) {
-      {
-        auto fetchChildResult110 = fetchChild<ImageWidget>(Star::format("tech{}", p.second));
-        if (!fetchChildResult110)
-          return std::unexpected(std::move(fetchChildResult110.error()));
-        if (auto techIcon = std::move(*fetchChildResult110)) {
-          if (techIcon->screenBoundRect().contains(screenPosition)) {
-            if (auto techModule = m_player->techs()->equipped_techs().maybe(p.first))
-              if (techDatabase->contains(*techModule))
-                {
-                  auto techResult111 = techDatabase->tech(*techModule);
-                  if (!techResult111)
-                    return std::unexpected(std::move(techResult111.error()));
-                  auto buildTooltipResult112 = SimpleTooltipBuilder::buildTooltip(context(), std::move(*techResult111).description);
-                  if (!buildTooltipResult112)
-                    return std::unexpected(std::move(buildTooltipResult112.error()));
-                  return std::move(*buildTooltipResult112);
-                }
-          }
-        }
-      }
-    }
+  for (std::size_t i = 0; i < m_tech_icons.size(); ++i) {
+    auto widget = tech_icon_widget(m_tech_icons[i]);
+    if (!widget || !widget->screenBoundRect().contains(screenPosition))
+      continue;
+
+    auto catalog = context().root().tech_database();
+    if (!catalog)
+      return std::unexpected(std::move(catalog.error()));
+    if (auto tech = equipped_tech_config(**catalog, tech_type_names[i].first))
+      return SimpleTooltipBuilder::buildTooltip(context(), tech->get().description);
   }
 
   return {};
@@ -982,6 +965,75 @@ std::expected<void, StarException> InventoryPane::clearChangedSlots() {
       return std::unexpected(std::move(updateItemStateResult124.error()));
     p.second->clearChangedSlots();
   }
+  return {};
+}
+
+std::shared_ptr<ImageWidget> InventoryPane::tech_icon_widget(TechIconBinding& binding) {
+  // These are direct children. Check the current owner without path parsing
+  // or recasting an unchanged binding, even if an old widget is still alive.
+  auto child = m_memberHash.find_ref(binding.widget_name);
+  if (!child) {
+    binding.widget.reset();
+    binding.displayed_path.reset();
+    return {};
+  }
+
+  auto const& owner = child->get();
+  if (binding.widget.owner_before(owner) || owner.owner_before(binding.widget)) {
+    auto widget = as<ImageWidget>(std::shared_ptr<Widget>(owner));
+    binding.widget = widget;
+    binding.displayed_path.reset();
+    return widget;
+  }
+  return binding.widget.lock();
+}
+
+std::optional<std::reference_wrapper<TechConfig const>> InventoryPane::equipped_tech_config(
+    TechDatabase const& catalog, TechType type) const {
+  if (auto name = m_player->techs().equipped_tech(type))
+    return catalog.find_tech(name->get());
+  return {};
+}
+
+std::expected<void, StarException> InventoryPane::update_tech_icons() {
+  auto catalog = context().root().tech_database();
+  if (!catalog)
+    return std::unexpected(std::move(catalog.error()));
+
+  // A new catalog may refer to new image bytes at exactly the same path.
+  if (m_tech_icon_catalog.owner_before(*catalog) || catalog->owner_before(m_tech_icon_catalog)) {
+    m_tech_icon_catalog = *catalog;
+    for (auto& binding : m_tech_icons)
+      binding.displayed_path.reset();
+  }
+
+  String const empty_path;
+  for (std::size_t i = 0; i < m_tech_icons.size(); ++i) {
+    auto& binding = m_tech_icons[i];
+    auto widget = tech_icon_widget(binding);
+    if (!widget)
+      continue;
+
+    auto tech = equipped_tech_config(**catalog, tech_type_names[i].first);
+    auto const& path = tech ? tech->get().icon : empty_path;
+    if (binding.displayed_path && *binding.displayed_path == path)
+      continue;
+    if (!binding.displayed_path && path.empty()) {
+      if (auto image = widget->image(); image && image->empty()) {
+        binding.displayed_path.emplace();
+        continue;
+      }
+    }
+
+    auto desired_path = path;
+    // A failed transform can mutate the widget, so even the previous path
+    // cannot be regarded as displayed until the next successful update.
+    binding.displayed_path.reset();
+    if (auto set = widget->setImage(desired_path); !set)
+      return std::unexpected(std::move(set.error()));
+    binding.displayed_path = std::move(desired_path);
+  }
+
   return {};
 }
 
@@ -1171,38 +1223,8 @@ std::expected<void, StarException> InventoryPane::update(float dt) {
     }
   }
 
-  auto techDatabaseResult136 = context.root().techDatabase();
-  if (!techDatabaseResult136)
-    return std::unexpected(std::move(techDatabaseResult136.error()));
-  auto techDatabase = std::move(*techDatabaseResult136);
-  {
-    auto const& enumResult137 = TechTypeNames;
-    if (!enumResult137)
-      return std::unexpected(enumResult137.error());
-    for (auto const& p : (*enumResult137)) {
-      {
-        auto fetchChildResult138 = fetchChild<ImageWidget>(Star::format("tech{}", p.second));
-        if (!fetchChildResult138)
-          return std::unexpected(std::move(fetchChildResult138.error()));
-        if (auto techIcon = std::move(*fetchChildResult138)) {
-          if (auto techModule = m_player->techs()->equipped_techs().maybe(p.first)) {
-            if (techDatabase->contains(*techModule)) {
-              auto techResult139 = techDatabase->tech(*techModule);
-              if (!techResult139)
-                return std::unexpected(std::move(techResult139.error()));
-              auto setImageResult140 = techIcon->setImage(std::move(*techResult139).icon);
-              if (!setImageResult140)
-                return std::unexpected(std::move(setImageResult140.error()));
-              continue;
-            }
-          }
-          auto setImageResult141 = techIcon->setImage("");
-          if (!setImageResult141)
-            return std::unexpected(std::move(setImageResult141.error()));
-        }
-      }
-    }
-  }
+  if (auto icons = update_tech_icons(); !icons)
+    return std::unexpected(std::move(icons.error()));
 
   if (std::shared_ptr<Item> swapSlot = inventory->swap_slot_item()) {
     {

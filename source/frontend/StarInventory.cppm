@@ -64,6 +64,7 @@ import star.inventory_types;
 import star.item_descriptor;
 import star.container_interactor;
 import star.game_timers;
+import star.tech_database;
 
 namespace Star {
 
@@ -107,6 +108,16 @@ protected:
 private:
   InventoryPane(GuiContext& guiContext, MainInterface& parent);
   [[nodiscard]] std::expected<void, StarException> initialize(std::shared_ptr<Player> player, std::shared_ptr<ContainerInteractor> containerInteractor);
+
+  struct TechIconBinding {
+    String widget_name;
+    std::weak_ptr<ImageWidget> widget;
+    std::optional<String> displayed_path;
+  };
+
+  std::shared_ptr<ImageWidget> tech_icon_widget(TechIconBinding& binding);
+  std::optional<std::reference_wrapper<TechConfig const>> equipped_tech_config(TechDatabase const& catalog, TechType type) const;
+  [[nodiscard]] std::expected<void, StarException> update_tech_icons();
   [[nodiscard]] std::expected<void, StarException> update_pet_panel();
 
   std::optional<std::reference_wrapper<MainInterface>> m_parent;
@@ -134,6 +145,8 @@ private:
   std::optional<ItemDescriptor> m_currentSwapSlotItem;
 
   List<std::shared_ptr<ImageWidget>> m_disabledTechOverlays;
+  std::array<TechIconBinding, tech_type_names.size()> m_tech_icons;
+  std::weak_ptr<TechDatabase const> m_tech_icon_catalog;
 
   std::weak_ptr<ImageWidget> m_pet_portrait_widget;
   std::weak_ptr<Companion const> m_pet_portrait_companion;
