@@ -363,6 +363,11 @@ inside a handler does not invalidate that traversal. Object names from all
 responses are merged into a new set. A malformed response leaves the last
 published highlights intact; a successful empty result clears them.
 
+A blueprint's identity for learning and crafting is its item name and complete
+parameters, not its stack count. A failed unlock notification leaves an unknown
+blueprint unknown and the blueprint item unconsumed. Silently relearning a
+known blueprint does not instantiate the item or read the notification assets.
+
 ### Shutdown order
 
 Shutdown stops audio callbacks and client services first, releases SDK/GL owners

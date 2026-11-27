@@ -794,15 +794,13 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
     return std::unexpected(std::move(ship_upgrades_result.error()));
   auto ship_upgrades = std::move(*ship_upgrades_result);
   m_ship_upgrades = std::move(ship_upgrades);
-  auto blueprints_json_result = disk_store.get("blueprints");
-  if (!blueprints_json_result)
-    return std::unexpected(std::move(blueprints_json_result.error()));
-  auto blueprints_json = std::move(*blueprints_json_result);
-  auto blueprints_result = PlayerBlueprints::create(blueprints_json);
-  if (!blueprints_result)
-    return std::unexpected(std::move(blueprints_result.error()));
-  auto blueprints = std::move(*blueprints_result);
-  m_blueprints = std::make_shared<PlayerBlueprints>(std::move(blueprints));
+  auto blueprints_json = disk_store.get("blueprints");
+  if (!blueprints_json)
+    return std::unexpected(std::move(blueprints_json.error()));
+  auto blueprints = PlayerBlueprints::create(*blueprints_json);
+  if (!blueprints)
+    return std::unexpected(std::move(blueprints.error()));
+  m_blueprints = std::make_shared<PlayerBlueprints>(std::move(*blueprints));
   auto universe_map_json_result = disk_store.get("universeMap");
   if (!universe_map_json_result)
     return std::unexpected(std::move(universe_map_json_result.error()));
@@ -2969,63 +2967,40 @@ std::shared_ptr<PlayerBlueprints> Player::blueprints() const {
 std::expected<bool, StarException> Player::add_blueprint(ItemDescriptor const& descriptor, bool show_failure) {
   if (descriptor.is_null())
     return false;
-  bool const known = m_blueprints->isKnown(descriptor);
+  bool const known = m_blueprints->is_known(descriptor);
   if (known && !show_failure)
     return false;
-  auto database_result = root().itemDatabase();
-  if (!database_result)
-    return std::unexpected(std::move(database_result.error()));
-  auto database = std::move(*database_result);
-  auto item_result = database->item(descriptor);
-  if (!item_result)
-    return std::unexpected(std::move(item_result.error()));
-  auto item = std::move(*item_result);
-  auto assets_result = root().assets();
-  if (!assets_result)
-    return std::unexpected(std::move(assets_result.error()));
-  auto assets = std::move(*assets_result);
-  if (!known) {
+  auto database = root().itemDatabase();
+  if (!database)
+    return std::unexpected(std::move(database.error()));
+  auto item = (*database)->item(descriptor);
+  if (!item)
+    return std::unexpected(std::move(item.error()));
+  auto assets = root().assets();
+  if (!assets)
+    return std::unexpected(std::move(assets.error()));
+  auto message = known ? (*assets)->json("/player.config:blueprintAlreadyKnown")
+                       : (*assets)->json("/player.config:blueprintUnlock");
+  if (!message)
+    return std::unexpected(std::move(message.error()));
+  auto text = message->to_string();
+  if (!text)
+    return std::unexpected(std::move(text.error()));
+  auto formatted = text->replace("<ItemName>", (*item)->friendly_name());
+  if (!formatted)
+    return std::unexpected(std::move(formatted.error()));
+  if (auto queued = queue_ui_message(*formatted); !queued)
+    return std::unexpected(std::move(queued.error()));
+  if (!known)
     m_blueprints->add(descriptor);
-    auto message_result = assets->json("/player.config:blueprintUnlock");
-    if (!message_result)
-      return std::unexpected(std::move(message_result.error()));
-    auto message = std::move(*message_result);
-    auto text_result = message.to_string();
-    if (!text_result)
-      return std::unexpected(std::move(text_result.error()));
-    auto text = std::move(*text_result);
-    auto formatted_result = text.replace("<ItemName>", item->friendly_name());
-    if (!formatted_result)
-      return std::unexpected(std::move(formatted_result.error()));
-    auto formatted = std::move(*formatted_result);
-    if (auto result = queue_ui_message(formatted); !result)
-      return std::unexpected(std::move(result.error()));
-    return true;
-  }
-  if (show_failure) {
-    auto message_result = assets->json("/player.config:blueprintAlreadyKnown");
-    if (!message_result)
-      return std::unexpected(std::move(message_result.error()));
-    auto message = std::move(*message_result);
-    auto text_result = message.to_string();
-    if (!text_result)
-      return std::unexpected(std::move(text_result.error()));
-    auto text = std::move(*text_result);
-    auto formatted_result = text.replace("<ItemName>", item->friendly_name());
-    if (!formatted_result)
-      return std::unexpected(std::move(formatted_result.error()));
-    auto formatted = std::move(*formatted_result);
-    if (auto result = queue_ui_message(formatted); !result)
-      return std::unexpected(std::move(result.error()));
-  }
-  return false;
+  return !known;
 }
 
 bool Player::blueprint_known(ItemDescriptor const& descriptor) const {
   if (descriptor.is_null())
     return false;
 
-  return m_blueprints->isKnown(descriptor);
+  return m_blueprints->is_known(descriptor);
 }
 
 std::expected<bool, StarException> Player::add_collectable(String const& collection_name, String const& collectable_name) {
@@ -4676,7 +4651,7 @@ std::expected<Json, StarException> Player::disk_store() {
   return JsonObject{
     {"uuid", *id}, {"description", m_description}, {"modeType", mode},
     {"shipUpgrades", m_ship_upgrades.to_json()}, {"shipSpecies", !m_ship_species.empty() ? m_ship_species : m_identity.species},
-    {"blueprints", m_blueprints->toJson()}, {"universeMap", std::move(universe_map)}, {"codexes", m_codexes->to_json()},
+    {"blueprints", m_blueprints->to_json()}, {"universeMap", std::move(universe_map)}, {"codexes", m_codexes->to_json()},
     {"techs", std::move(techs)}, {"identity", std::move(identity)}, {"team", std::move(team)},
     {"inventory", std::move(inventory)}, {"movementController", std::move(movement)},
     {"techController", std::move(tech_controller)}, {"statusController", std::move(status_controller)},

@@ -218,7 +218,6 @@ std::expected<std::shared_ptr<CraftingPane>, StarException> CraftingPane::create
 std::expected<void, StarException> CraftingPane::initialize(std::shared_ptr<WorldClient> world_client, std::shared_ptr<Player> player, Json const& settings, EntityId source_entity_id) {
   m_world_client = std::move(world_client);
   m_player = std::move(player);
-  m_blueprints = m_player->blueprints();
   m_source_entity_id = source_entity_id;
 
   auto assetsResult332 = context().root().assets();
@@ -717,7 +716,9 @@ std::expected<void, StarException> CraftingPane::refresh_recipes(bool selection_
       return std::unexpected(std::move(result.error()));
   }
 
-  auto listing = determine_recipes(*inventory);
+  // Disk loading can replace the player's library. Retain the current one only for this refresh.
+  auto blueprints = m_player->blueprints();
+  auto listing = determine_recipes(*inventory, *blueprints);
   if (!listing)
     return std::unexpected(std::move(listing.error()));
 
@@ -744,7 +745,7 @@ std::expected<void, StarException> CraftingPane::refresh_recipes(bool selection_
 
     bool available = listing->all_craftable || inventory->admin ||
         ItemDatabase::can_make_recipe(recipe, inventory->stock, inventory->balances);
-    if (auto result = setup_widget(widget, recipe, available); !result)
+    if (auto result = setup_widget(widget, recipe, *blueprints, available); !result)
       return std::unexpected(std::move(result.error()));
     if (widget == previous_selection) {
       restored_selection = row;
@@ -768,7 +769,8 @@ std::expected<void, StarException> CraftingPane::refresh_recipes(bool selection_
   return update_craft_buttons(*inventory, selected_available);
 }
 
-std::expected<void, StarException> CraftingPane::setup_widget(std::shared_ptr<Widget> const& widget, ItemRecipe const& recipe, bool available) {
+std::expected<void, StarException> CraftingPane::setup_widget(std::shared_ptr<Widget> const& widget, ItemRecipe const& recipe,
+    PlayerBlueprints const& blueprints, bool available) {
   auto single = recipe.output.singular();
   auto item = m_item_cache.value(single);
   if (!item) {
@@ -803,7 +805,7 @@ std::expected<void, StarException> CraftingPane::setup_widget(std::shared_ptr<Wi
   if (!new_indicator)
     return std::unexpected(std::move(new_indicator.error()));
   if (*new_indicator) {
-    bool is_new = m_blueprints->isNew(single);
+    bool is_new = blueprints.is_new(single);
     if (auto result = (*new_indicator)->setVisibility(is_new); !result)
       return std::unexpected(std::move(result.error()));
     if (is_new)
@@ -1000,7 +1002,7 @@ std::expected<void, StarException> CraftingPane::craft(int count) {
     return refresh_recipes(false);
   }
 
-  m_blueprints->markAsRead(selected.output.singular());
+  m_player->blueprints()->mark_as_read(selected.output);
   m_count -= count;
   if (m_count <= 0) {
     m_count = 1;
@@ -1046,7 +1048,8 @@ std::expected<void, StarException> CraftingPane::count_changed() {
   return {};
 }
 
-std::expected<CraftingPane::RecipeListing, StarException> CraftingPane::determine_recipes(RecipeInventory const& inventory) {
+std::expected<CraftingPane::RecipeListing, StarException> CraftingPane::determine_recipes(RecipeInventory const& inventory,
+    PlayerBlueprints const& blueprints) {
   auto database = context().root().itemDatabase();
   if (!database)
     return std::unexpected(std::move(database.error()));
@@ -1192,7 +1195,7 @@ std::expected<CraftingPane::RecipeListing, StarException> CraftingPane::determin
 
   List<ItemRecipe> sorted_recipes;
   for (auto const& recipe : recipes) {
-    if ((requires_blueprint && !m_blueprints->isKnown(recipe.output)) ||
+    if ((requires_blueprint && !blueprints.is_known(recipe.output)) ||
         (!category_filter.empty() && !recipe.groups.has_intersection(category_filter)) ||
         (!rarity_filter.empty() && (!recipe.output || !rarity_filter.contains(recipe.output_rarity))) ||
         (!filter_text.empty() && !recipe.output))

@@ -1,57 +1,60 @@
 import star.format;
 import std;
 import star.json;
-import star.byte_array;
 import star.set;
-import star.data_stream;
-import star.bi_map;
 import star.item_descriptor;
+import star.string;
 
 import star.player_blueprints;
 
 import star.algorithm;
 namespace Star {
 
-PlayerBlueprints::PlayerBlueprints() = default;
-
 std::expected<PlayerBlueprints, StarException> PlayerBlueprints::create(Json const& json) {
   PlayerBlueprints blueprints;
-  for (auto const& field : {
-      std::pair{std::string_view{"knownBlueprints"}, std::ref(blueprints.m_knownBlueprints)},
-      std::pair{std::string_view{"newBlueprints"}, std::ref(blueprints.m_newBlueprints)}}) {
-    auto entries = json.get_array(field.first);
+  // Preserve the stored descriptors verbatim, including non-unit counts and orphan unread entries.
+  for (auto const& [key, target] : {
+      std::pair{std::string_view{"knownBlueprints"}, std::ref(blueprints.m_known_blueprints)},
+      std::pair{std::string_view{"newBlueprints"}, std::ref(blueprints.m_new_blueprints)}}) {
+    auto entries = json.get(key).and_then(&Json::array_ptr);
     if (!entries)
       return std::unexpected(std::move(entries.error()));
-    for (auto const& entry : *entries) {
+    for (auto const& entry : **entries) {
       auto descriptor = ItemDescriptor::create(entry);
       if (!descriptor)
         return std::unexpected(std::move(descriptor.error()));
-      field.second.get().add(std::move(*descriptor));
+      target.get().add(std::move(*descriptor));
     }
   }
   return blueprints;
 }
 
-Json PlayerBlueprints::toJson() const {
-  return JsonObject{{"knownBlueprints", transform<JsonArray>(m_knownBlueprints, std::mem_fn(&ItemDescriptor::to_json))},
-      {"newBlueprints", transform<JsonArray>(m_newBlueprints, std::mem_fn(&ItemDescriptor::to_json))}};
+Json PlayerBlueprints::to_json() const {
+  return JsonObject{{"knownBlueprints", transform<JsonArray>(m_known_blueprints, std::mem_fn(&ItemDescriptor::to_json))},
+      {"newBlueprints", transform<JsonArray>(m_new_blueprints, std::mem_fn(&ItemDescriptor::to_json))}};
 }
 
-bool PlayerBlueprints::isKnown(ItemDescriptor const& itemDescriptor) const {
-  return m_knownBlueprints.contains(itemDescriptor.singular());
+bool PlayerBlueprints::is_known(ItemDescriptor const& descriptor) const {
+  return descriptor.count() == 1 ? m_known_blueprints.contains(descriptor) : m_known_blueprints.contains(descriptor.singular());
 }
 
-bool PlayerBlueprints::isNew(ItemDescriptor const& itemDescriptor) const {
-  return m_newBlueprints.contains(itemDescriptor.singular());
+bool PlayerBlueprints::is_new(ItemDescriptor const& descriptor) const {
+  return descriptor.count() == 1 ? m_new_blueprints.contains(descriptor) : m_new_blueprints.contains(descriptor.singular());
 }
 
-void PlayerBlueprints::add(ItemDescriptor const& itemDescriptor) {
-  if (m_knownBlueprints.add(itemDescriptor.singular()))
-    m_newBlueprints.add(itemDescriptor.singular());
+void PlayerBlueprints::add(ItemDescriptor const& descriptor) {
+  auto const [known, inserted] = descriptor.count() == 1
+      ? m_known_blueprints.insert(descriptor)
+      : m_known_blueprints.insert(descriptor.singular());
+  if (inserted)
+    m_new_blueprints.add(*known);
 }
 
-void PlayerBlueprints::markAsRead(ItemDescriptor const& itemDescriptor) {
-  m_newBlueprints.remove(itemDescriptor.singular());
+void PlayerBlueprints::mark_as_read(ItemDescriptor const& descriptor) {
+  if (descriptor.count() == 1)
+    m_new_blueprints.remove(descriptor);
+  else
+    m_new_blueprints.remove(descriptor.singular());
 }
 
 }

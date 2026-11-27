@@ -73,6 +73,7 @@ import star.actor_movement_controller;
 import star.client_context;
 import star.casting;
 import star.codex_item;
+import star.blueprint_item;
 import star.entity_rendering;
 import star.fireable_item;
 import star.game_types;
@@ -3185,19 +3186,22 @@ const GameTestRegistration codex_item_messages(
     EXPECT_TRUE(player.pull_queued_messages().empty());
   });
 
-const GameTestRegistration blueprintLearning(
+const GameTestRegistration blueprint_learning(
   "ItemTest", "BlueprintLearningConstructsOnlyWhenNeededAndPreservesFailureState", [](GameTest& fixture) {
     auto directory = File::temporary_directory(fixture.root().random());
     ASSERT_TRUE(directory);
     auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directories(overlay));
-    auto patchPath = File::relative_to(overlay, "player.config.patch");
-    ASSERT_TRUE(File::write_file(String(R"([
-    {"op":"replace","path":"/blueprintUnlock","value":"Learned: <ItemName>"},
-    {"op":"replace","path":"/blueprintAlreadyKnown","value":"Known: <ItemName>"}
-  ])"),
-                                 patchPath));
+    auto patch_path = File::relative_to(overlay, "player.config.patch");
+    String const valid_messages = R"([
+      {"op":"replace","path":"/blueprintUnlock","value":"Learned: <ItemName>"},
+      {"op":"replace","path":"/blueprintAlreadyKnown","value":"Known: <ItemName>"}
+    ])";
+    ASSERT_TRUE(File::write_file(valid_messages, patch_path));
+    ASSERT_TRUE(File::write_file(String(R"({
+      "itemName":"blueprintlearningfixture","rarity":"common","maxStack":2
+    })"), File::relative_to(overlay, "learning.blueprint")));
     auto settings = fixture.rootSettings();
     settings.assetSources.push_back(overlay);
     settings.storageDirectory = File::relative_to(*directory, "storage");
@@ -3212,6 +3216,21 @@ const GameTestRegistration blueprintLearning(
     auto created = (*factory)->create();
     ASSERT_TRUE(created) << created.error().what();
     auto& player = **created;
+    ASSERT_TRUE(player.finalize_creation());
+    auto uuid = player.uuid();
+    ASSERT_TRUE(uuid);
+    auto context = ClientContext::create((*root)->logger(), Uuid((*root)->random()), *uuid, 1, {});
+    ASSERT_TRUE(context);
+    player.set_client_context(*context);
+    auto storage = File::ephemeral_file((*root)->random());
+    ASSERT_TRUE(storage);
+    auto world = WorldServer::create(**root, Vec2U(2048, 2048), *storage);
+    ASSERT_TRUE(world);
+    auto close_world = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+    Entity& entity = player;
+    ASSERT_TRUE(entity.init(**world, 100, EntityMode::Master));
+    auto uninit_player = make_scope_exit([&] { EXPECT_TRUE(entity.uninit()); });
+    auto blueprints = player.blueprints();
     EXPECT_TRUE(player.pull_queued_messages().empty());
     auto descriptor = ItemDescriptor::create(
       "perfectlygenericitem", 1, JsonObject{{"shortdescription", "Blueprint Fixture"}, {"blueprintFixture", true}});
@@ -3221,21 +3240,21 @@ const GameTestRegistration blueprintLearning(
     ASSERT_TRUE(learned) << learned.error().what();
     EXPECT_TRUE(*learned);
     EXPECT_TRUE(player.blueprint_known(*descriptor));
-    EXPECT_TRUE(player.blueprints()->isNew(*descriptor));
+    EXPECT_TRUE(blueprints->is_new(*descriptor));
     EXPECT_EQ(player.pull_queued_messages(), List<String>({"Learned: Blueprint Fixture"}));
 
-    player.blueprints()->markAsRead(*descriptor);
-    auto knownState = player.blueprints()->toJson();
+    blueprints->mark_as_read(*descriptor);
+    auto known_state = blueprints->to_json();
     auto repeated = player.add_blueprint(*descriptor);
     ASSERT_TRUE(repeated) << repeated.error().what();
     EXPECT_FALSE(*repeated);
     EXPECT_TRUE(player.pull_queued_messages().empty());
-    EXPECT_EQ(player.blueprints()->toJson(), knownState);
+    EXPECT_EQ(blueprints->to_json(), known_state);
     auto shown = player.add_blueprint(*descriptor, true);
     ASSERT_TRUE(shown) << shown.error().what();
     EXPECT_FALSE(*shown);
     EXPECT_EQ(player.pull_queued_messages(), List<String>({"Known: Blueprint Fixture"}));
-    EXPECT_EQ(player.blueprints()->toJson(), knownState);
+    EXPECT_EQ(blueprints->to_json(), known_state);
 
     // A registered item with invalid instance parameters cannot be constructed,
     // including its perfectlygenericitem fallback. Failed new unlocks must not
@@ -3246,38 +3265,37 @@ const GameTestRegistration blueprintLearning(
     auto broken = ItemDescriptor::create("perfectlygenericitem", 1,
                                          JsonObject{{"maxStack", "not an integer"}, {"blueprintFixture", "broken"}});
     ASSERT_TRUE(broken);
-    for (bool showFailure : {false, true}) {
-      auto before = player.blueprints()->toJson();
+    for (bool show_failure : {false, true}) {
+      auto before = blueprints->to_json();
       ASSERT_FALSE(player.blueprint_known(*broken));
-      auto failed = player.add_blueprint(*broken, showFailure);
+      auto failed = player.add_blueprint(*broken, show_failure);
       ASSERT_FALSE(failed);
-      EXPECT_EQ(player.blueprints()->toJson(), before);
+      EXPECT_EQ(blueprints->to_json(), before);
       EXPECT_TRUE(player.pull_queued_messages().empty());
     }
 
     // A stored blueprint may outlive its item's ability to instantiate. The
     // intentional behavior change is that silently relearning it now succeeds
     // with false rather than surfacing an irrelevant item-factory error.
-    player.blueprints()->add(*broken);
-    player.blueprints()->markAsRead(*broken);
-    auto brokenKnownState = player.blueprints()->toJson();
-    auto silentBroken = player.add_blueprint(*broken);
-    ASSERT_TRUE(silentBroken) << silentBroken.error().what();
-    EXPECT_FALSE(*silentBroken);
-    EXPECT_EQ(player.blueprints()->toJson(), brokenKnownState);
+    blueprints->add(*broken);
+    blueprints->mark_as_read(*broken);
+    auto broken_known_state = blueprints->to_json();
+    auto silent_broken = player.add_blueprint(*broken);
+    ASSERT_TRUE(silent_broken) << silent_broken.error().what();
+    EXPECT_FALSE(*silent_broken);
+    EXPECT_EQ(blueprints->to_json(), broken_known_state);
     EXPECT_TRUE(player.pull_queued_messages().empty());
-    auto shownBroken = player.add_blueprint(*broken, true);
-    EXPECT_FALSE(shownBroken);
-    EXPECT_EQ(player.blueprints()->toJson(), brokenKnownState);
+    auto shown_broken = player.add_blueprint(*broken, true);
+    EXPECT_FALSE(shown_broken);
+    EXPECT_EQ(blueprints->to_json(), broken_known_state);
     EXPECT_TRUE(player.pull_queued_messages().empty());
 
     // Invalid notification values are real asset errors, not a counter around
     // json(). The silent known path must not read either notification resource.
     ASSERT_TRUE(File::write_file(String(R"([
-    {"op":"replace","path":"/blueprintUnlock","value":false},
-    {"op":"replace","path":"/blueprintAlreadyKnown","value":false}
-  ])"),
-                                 patchPath));
+      {"op":"replace","path":"/blueprintUnlock","value":false},
+      {"op":"replace","path":"/blueprintAlreadyKnown","value":false}
+    ])"), patch_path));
     auto assets = (*root)->assets();
     ASSERT_TRUE(assets);
     (*assets)->hot_reload();
@@ -3285,14 +3303,59 @@ const GameTestRegistration blueprintLearning(
     ASSERT_TRUE(silent) << silent.error().what();
     EXPECT_FALSE(*silent);
     EXPECT_TRUE(player.pull_queued_messages().empty());
-    EXPECT_EQ(player.blueprints()->toJson(), brokenKnownState);
+    EXPECT_EQ(blueprints->to_json(), broken_known_state);
     EXPECT_FALSE(player.add_blueprint(*descriptor, true));
     EXPECT_TRUE(player.pull_queued_messages().empty());
-    EXPECT_EQ(player.blueprints()->toJson(), brokenKnownState);
-    auto nullBlueprint = player.add_blueprint(ItemDescriptor(), true);
-    ASSERT_TRUE(nullBlueprint);
-    EXPECT_FALSE(*nullBlueprint);
-    EXPECT_EQ(player.blueprints()->toJson(), brokenKnownState);
+    EXPECT_EQ(blueprints->to_json(), broken_known_state);
+    auto null_blueprint = player.add_blueprint(ItemDescriptor(), true);
+    ASSERT_TRUE(null_blueprint);
+    EXPECT_FALSE(*null_blueprint);
+    EXPECT_EQ(blueprints->to_json(), broken_known_state);
+    EXPECT_TRUE(player.pull_queued_messages().empty());
+
+    // A working item reaches notification formatting; only a successful
+    // unlock may consume a blueprint from the real stack.
+    auto retry_descriptor = ItemDescriptor::create("perfectlygenericitem", 1,
+      JsonObject{{"shortdescription", "Retry Fixture"}, {"blueprintFixture", "retry"}});
+    ASSERT_TRUE(retry_descriptor);
+    auto recipe_item = (*database)->item(*retry_descriptor);
+    ASSERT_TRUE(recipe_item && *recipe_item);
+    EXPECT_EQ((*recipe_item)->friendly_name(), "Retry Fixture");
+    auto blueprint_item = inventory_test_item(**database, "blueprintlearningfixture", 2,
+      JsonObject{{"recipe", retry_descriptor->to_json()}});
+    ASSERT_TRUE(blueprint_item && *blueprint_item);
+    auto blueprint = as_ref<BlueprintItem>(**blueprint_item);
+    ASSERT_TRUE(blueprint);
+    auto& stack = blueprint->get();
+    ASSERT_TRUE(stack.init(player, ToolHand::Primary));
+    auto uninit_item = make_scope_exit([&] { EXPECT_TRUE(stack.uninit()); });
+    ASSERT_EQ(stack.count(), 2u);
+    ASSERT_FALSE(player.blueprint_known(*retry_descriptor));
+    ASSERT_FALSE(blueprints->is_new(*retry_descriptor));
+    auto failed_fire = stack.fire_triggered();
+    ASSERT_FALSE(failed_fire);
+    EXPECT_TRUE(failed_fire.error().is<JsonException>());
+    EXPECT_EQ(stack.count(), 2u);
+    EXPECT_FALSE(player.blueprint_known(*retry_descriptor));
+    EXPECT_FALSE(blueprints->is_new(*retry_descriptor));
+    EXPECT_EQ(blueprints->to_json(), broken_known_state);
+    EXPECT_TRUE(player.pull_queued_messages().empty());
+
+    ASSERT_TRUE(File::write_file(valid_messages, patch_path));
+    (*assets)->hot_reload();
+    auto retried = stack.fire_triggered();
+    ASSERT_TRUE(retried) << retried.error().what();
+    EXPECT_EQ(stack.count(), 1u);
+    EXPECT_TRUE(player.blueprint_known(*retry_descriptor));
+    EXPECT_TRUE(blueprints->is_new(*retry_descriptor));
+    EXPECT_EQ(player.pull_queued_messages(), List<String>({"Learned: Retry Fixture"}));
+
+    auto retried_state = blueprints->to_json();
+    auto duplicate_fire = stack.fire_triggered();
+    ASSERT_TRUE(duplicate_fire) << duplicate_fire.error().what();
+    EXPECT_EQ(stack.count(), 1u);
+    EXPECT_EQ(blueprints->to_json(), retried_state);
+    EXPECT_EQ(player.pull_queued_messages(), List<String>({"Known: Retry Fixture"}));
   });
 
 const GameTestRegistration

@@ -9,9 +9,11 @@ import star.configuration;
 import star.file;
 import star.format;
 import star.game_test;
+import star.item_descriptor;
 import star.json;
 import star.list;
 import star.player;
+import star.player_blueprints;
 import star.player_codexes;
 import star.player_factory;
 import star.player_storage;
@@ -397,5 +399,75 @@ const GameTestRegistration codex_state("PlayerCodexes", "DefaultsSaveReadTransit
   EXPECT_EQ(domain.find("test-z"), pinned);
   EXPECT_EQ(pinned->page(0), String("original"));
 });
+
+TEST(PlayerBlueprintsTest, LegacyEntriesRoundTripWithoutChangingLookupIdentity) {
+  auto legacy = ItemDescriptor::create("part", 3, JsonObject{{"tier", 1}});
+  auto known = ItemDescriptor::create("part", 1, JsonObject{{"tier", 2}});
+  auto orphan = ItemDescriptor::create("part", 1, JsonObject{{"tier", 3}});
+  ASSERT_TRUE(legacy && known && orphan);
+  auto const legacy_json = legacy->to_json();
+  auto const known_json = known->to_json();
+  auto const orphan_json = orphan->to_json();
+  auto const save = JsonObject{
+    {"knownBlueprints", JsonArray{legacy_json, known_json, legacy_json}},
+    {"newBlueprints", JsonArray{legacy_json, known_json, orphan_json}}};
+  auto book = PlayerBlueprints::create(save);
+  ASSERT_TRUE(book) << book.error().what();
+
+  auto expect_save = [&](JsonArray const& expected_known, JsonArray const& expected_new) {
+    auto const state = book->to_json();
+    auto known_entries = state.get_array("knownBlueprints");
+    auto new_entries = state.get_array("newBlueprints");
+    ASSERT_TRUE(known_entries && new_entries);
+    EXPECT_TRUE(std::ranges::is_permutation(*known_entries, expected_known));
+    EXPECT_TRUE(std::ranges::is_permutation(*new_entries, expected_new));
+  };
+  expect_save({legacy_json, known_json}, {legacy_json, known_json, orphan_json});
+
+  auto const known_stack = known->with_count(7);
+  EXPECT_TRUE(book->is_known(known_stack));
+  EXPECT_TRUE(book->is_new(known_stack));
+  EXPECT_FALSE(book->is_known(*legacy));
+  EXPECT_FALSE(book->is_new(*legacy));
+  EXPECT_FALSE(book->is_known(*orphan));
+  EXPECT_TRUE(book->is_new(*orphan));
+
+  book->mark_as_read(*legacy);
+  book->mark_as_read(known_stack);
+  book->add(known_stack);
+  EXPECT_FALSE(book->is_new(*known));
+  expect_save({legacy_json, known_json}, {legacy_json, orphan_json});
+
+  book->add(*legacy);
+  EXPECT_TRUE(book->is_known(*legacy));
+  EXPECT_TRUE(book->is_new(*legacy));
+  EXPECT_FALSE(book->is_known(*orphan));
+  EXPECT_TRUE(book->is_new(*orphan));
+  auto const learned_json = legacy->singular().to_json();
+  expect_save({legacy_json, known_json, learned_json}, {legacy_json, orphan_json, learned_json});
+}
+
+TEST(PlayerBlueprintsTest, BorrowedLoadPreservesRequiredArrayAndDescriptorErrors) {
+  for (auto const& [key, state] : std::initializer_list<std::pair<std::string_view, Json>>{
+      {"knownBlueprints", Json()},
+      {"knownBlueprints", JsonObject{}},
+      {"knownBlueprints", JsonObject{{"knownBlueprints", Json()}}},
+      {"newBlueprints", JsonObject{{"knownBlueprints", JsonArray{}}}},
+      {"newBlueprints", JsonObject{{"knownBlueprints", JsonArray{}}, {"newBlueprints", "wrong"}}}}) {
+    auto expected_error = state.get_array(key);
+    auto book = PlayerBlueprints::create(state);
+    ASSERT_FALSE(expected_error);
+    ASSERT_FALSE(book);
+    EXPECT_EQ(book.error().what(), expected_error.error().what());
+  }
+
+  auto const malformed = Json(42);
+  auto bad_descriptor = ItemDescriptor::create(malformed);
+  auto book = PlayerBlueprints::create(JsonObject{
+    {"knownBlueprints", JsonArray{"valid"}}, {"newBlueprints", JsonArray{malformed}}});
+  ASSERT_FALSE(bad_descriptor);
+  ASSERT_FALSE(book);
+  EXPECT_EQ(book.error().what(), bad_descriptor.error().what());
+}
 
 }// namespace

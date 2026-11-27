@@ -92,7 +92,7 @@ private:
   [[nodiscard]] std::expected<void, StarException> unlock_configured_recipes(String const& setting);
 
   [[nodiscard]] std::expected<RecipeInventory, StarException> capture_recipe_inventory() const;
-  [[nodiscard]] std::expected<RecipeListing, StarException> determine_recipes(RecipeInventory const& inventory);
+  [[nodiscard]] std::expected<RecipeListing, StarException> determine_recipes(RecipeInventory const& inventory, PlayerBlueprints const& blueprints);
 
   [[nodiscard]] std::expected<void, StarException> update(float dt) override;
   [[nodiscard]] std::expected<void, StarException> update_craft_buttons(RecipeInventory const& inventory, bool selected_available);
@@ -104,12 +104,12 @@ private:
   [[nodiscard]] std::expected<void, StarException> count_text_changed(RecipeInventoryView inventory = {});
   [[nodiscard]] std::expected<int, StarException> max_craft(RecipeInventoryView inventory = {}) const;
   [[nodiscard]] std::expected<SelectedRecipe, StarException> selected_recipe() const;
-  [[nodiscard]] std::expected<void, StarException> setup_widget(std::shared_ptr<Widget> const& widget, ItemRecipe const& recipe, bool available);
+  [[nodiscard]] std::expected<void, StarException> setup_widget(std::shared_ptr<Widget> const& widget, ItemRecipe const& recipe,
+      PlayerBlueprints const& blueprints, bool available);
   [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException> setup_tooltip(ItemRecipe const& recipe);
 
   std::shared_ptr<WorldClient> m_world_client;
   std::shared_ptr<Player> m_player;
-  std::shared_ptr<PlayerBlueprints> m_blueprints;
 
   bool m_crafting = false;
   GameTimer m_craft_timer;
@@ -144,7 +144,6 @@ export module star.crafting_interface;
 
 export namespace Star {
   using ::Star::WorldClient;
-  using ::Star::PlayerBlueprints;
   using ::Star::ListWidget;
   using ::Star::TextBoxWidget;
   using ::Star::ButtonWidget;

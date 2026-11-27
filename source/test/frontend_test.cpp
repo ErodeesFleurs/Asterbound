@@ -111,6 +111,7 @@ import star.interaction_types;
 import star.teleport_dialog;
 import star.world_painter;
 import star.item_descriptor;
+import star.player_blueprints;
 import star.player_inventory;
 import star.inventory_types;
 import star.player_log;
@@ -1071,6 +1072,136 @@ void exercise_crafting_inventory_refresh(GameTest& fixture, Application const& a
 
 const GameTestRegistration crafting_inventory_refresh("CraftingPane", "MaterialAndCurrencyRefreshKeepsRowsAndButtonsInSync",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_crafting_inventory_refresh); });
+
+void exercise_crafting_blueprint_reload(GameTest& fixture, Application const& application) {
+  auto succeeded = []<typename Result>(Result const& result, std::string_view operation)
+      requires requires { bool(result); { result.error().what() } -> std::convertible_to<std::string_view>; } {
+    return GameTest::check(bool(result), result ? operation : result.error().what());
+  };
+  auto& root = fixture.root();
+  auto configuration = root.configuration();
+  if (!succeeded(configuration, "load runtime configuration")
+      || !succeeded((*configuration)->set("bindings", JsonObject{}), "initialize bindings")
+      || !succeeded((*configuration)->set_path("crafting.filterHaveMaterials", false), "turn the materials filter off"))
+    return;
+  auto input = Input::create(root);
+  if (!succeeded(input, "create native input"))
+    return;
+  auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2), application.appController());
+  if (!succeeded(context, "create GUI context"))
+    return;
+  (*context)->bindInput(**input);
+  if (!succeeded((*context)->renderInit(application.renderer()), "initialize native GUI renderer"))
+    return;
+
+  auto universe = TestUniverse::create(root, {800, 600});
+  if (!succeeded(universe, "start test universe"))
+    return;
+  auto close = make_scope_exit([&] { succeeded((*universe)->close(), "close test universe"); });
+  auto const& client = (*universe)->client();
+  auto player = client->mainPlayer();
+  player->log()->setIntroComplete(true);
+  if (!succeeded((*universe)->warpPlayer(InstanceWorldId("outpost")), "enter test world"))
+    return;
+  player->set_admin(false);
+
+  // Use a plain stackable item whose instance parameters survive construction.
+  // The same item name carries three exact blueprint identities.
+  auto output = [](String variant) {
+    return ItemDescriptor::create("plantfibre", 1, JsonObject{{"blueprintReloadProbe", std::move(variant)}});
+  };
+  auto shared = output("shared");
+  auto retired = output("retired");
+  auto incoming = output("incoming");
+  if (!succeeded(shared, "create retained blueprint descriptor") || !succeeded(retired, "create old-only blueprint descriptor")
+      || !succeeded(incoming, "create new-only blueprint descriptor"))
+    return;
+  auto old_blueprints = player->blueprints();
+  old_blueprints->add(*shared);
+  old_blueprints->add(*retired);
+  auto recipe = [](ItemDescriptor const& descriptor) -> Json {
+    return JsonObject{{"duration", 0}, {"input", JsonArray{}}, {"output", descriptor.with_count(3).to_json()}};
+  };
+  Json settings = JsonObject{{"recipes", JsonArray{recipe(*shared), recipe(*retired), recipe(*incoming)}},
+      {"requiresBlueprint", true}};
+  auto created = CraftingPane::create(**context, client->worldClient(), player, settings);
+  if (!succeeded(created, "construct native crafting pane"))
+    return;
+  Pane& pane = **created;
+  if (!succeeded(pane.displayed(), "display native crafting pane"))
+    return;
+  auto dismiss = make_scope_exit([&] { succeeded(pane.dismissed(), "dismiss crafting pane"); });
+  auto list = pane.requireChild<ListWidget>("scrollArea.itemList");
+  auto craft = pane.requireChild<ButtonWidget>("btnCraft");
+  if (!succeeded(list, "find recipe list") || !succeeded(craft, "find craft button"))
+    return;
+
+  auto row_for = [&](ItemDescriptor const& descriptor) -> std::shared_ptr<Widget> {
+    for (std::size_t i = 0; i < (*list)->listSize(); ++i) {
+      auto row = (*list)->itemAt(i);
+      auto icon = row->requireChild<ItemSlotWidget>("itemIcon");
+      if (!succeeded(icon, "find row item icon"))
+        return {};
+      auto item = (*icon)->item();
+      if (item && item->descriptor() == descriptor)
+        return row;
+    }
+    return {};
+  };
+  auto shared_row = row_for(*shared);
+  if (!fixture.check((*list)->listSize() == 2, "the pane initially lists exactly two blueprints")
+      || !fixture.check(shared_row && row_for(*retired) && !row_for(*incoming),
+          "the open pane lists only the old library's exact blueprints"))
+    return;
+  auto shared_unread = shared_row->requireChild<ImageWidget>("newIcon");
+  if (!succeeded(shared_unread, "find retained recipe's unread indicator")
+      || !fixture.check((*shared_unread)->active(), "the retained recipe begins unread")
+      || !succeeded((*list)->setSelectedWidget(shared_row), "select the retained recipe")
+      || !succeeded(pane.update(0), "update the selected recipe"))
+    return;
+
+  auto save = player->disk_store();
+  if (!succeeded(save, "save the current player"))
+    return;
+  auto replacement = save->set("blueprints",
+      JsonObject{{"knownBlueprints", JsonArray{shared->to_json(), incoming->to_json()}},
+          {"newBlueprints", JsonArray{shared->to_json(), incoming->to_json()}}});
+  if (!succeeded(replacement, "replace the saved blueprint library")
+      || !succeeded(player->disk_load(*replacement), "load the replacement into the same player"))
+    return;
+  auto current_blueprints = player->blueprints();
+  if (!fixture.check(current_blueprints != old_blueprints, "the player publishes a distinct blueprint library"))
+    return;
+  for (int i = 0; i < 30; ++i) {
+    if (!succeeded(pane.update(0), "advance the open pane to its periodic refresh"))
+      return;
+  }
+  auto incoming_row = row_for(*incoming);
+  if (!fixture.check(!pane.isDismissed() && (*list)->listSize() == 2 && !row_for(*retired) && incoming_row,
+          "the same open pane filters using the replacement library")
+      || !fixture.check((*list)->selectedWidget() == shared_row, "the common recipe remains selected"))
+    return;
+  auto incoming_unread = incoming_row->requireChild<ImageWidget>("newIcon");
+  if (!succeeded(incoming_unread, "find new recipe's unread indicator")
+      || !fixture.check((*incoming_unread)->active() && (*shared_unread)->active(),
+          "row indicators query the current library"))
+    return;
+
+  auto produced = [&] { return player->inventory()->hasCountOfItem(*shared, true); };
+  auto before = produced();
+  if (!succeeded((*craft)->setPressed(true), "press the native craft button")
+      || !succeeded((*craft)->setPressed(false), "release the native craft button"))
+    return;
+  fixture.check(produced() == before + 3, "the open pane actually crafts the retained multi-output recipe");
+  fixture.check(current_blueprints->is_known(*shared) && !current_blueprints->is_new(*shared)
+      && !(*shared_unread)->active(), "crafting marks the current library's recipe read and hides its indicator");
+  fixture.check(current_blueprints->is_new(*incoming) && (*incoming_unread)->active(), "other current blueprints stay unread");
+  fixture.check(old_blueprints->is_new(*shared) && old_blueprints->is_new(*retired) && !old_blueprints->is_known(*incoming),
+      "the old library retained outside the player remains unchanged");
+}
+
+const GameTestRegistration crafting_blueprint_reload("CraftingPane", "LivePaneUsesReloadedBlueprintLibrary",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_crafting_blueprint_reload); });
 
 void exercise_merchant_purchase(GameTest& fixture, Application const& application) {
   auto directory = File::temporary_directory(fixture.root().random());
