@@ -59,6 +59,20 @@ static_assert(borrowable_directive_group<DirectivesGroup&> && borrowable_directi
 static_assert(!borrowable_directive_group<DirectivesGroup> && !borrowable_directive_group<DirectivesGroup const>);
 }// namespace
 
+TEST(ImageDirectivePipelineTest, ColorTerminatorDoesNotTruncateFollowingDirectives) {
+  using namespace std::literals;
+  Image image(1, 1, PixelFormat::RGBA32);
+  image.fill(Vec4B(255, 255, 255, 255));
+  DirectivesGroup group(String("?multiply=fff\0?replace;fff\0=1234\0"sv));
+  ASSERT_TRUE(group.apply_existing_image(image));
+  EXPECT_EQ(image.get32(0, 0), Vec4B(17, 34, 51, 68));
+
+  for (auto invalid : {"?multiply=ff\0f"sv, "?multiply=fff\0x"sv, "?multiply=fff\0\0"sv}) {
+    DirectivesGroup malformed{String(invalid)};
+    EXPECT_FALSE(malformed.apply_existing_image(image));
+  }
+}
+
 TEST(ImageDirectivePipelineTest, OptimizationCrossesGroupsWithoutChangingPixelsOrSource) {
   for (auto [format, bilinear] : {std::pair{PixelFormat::RGB24, false}, std::pair{PixelFormat::BGR24, true},
                                   std::pair{PixelFormat::RGBA32, true}, std::pair{PixelFormat::BGRA32, false}}) {

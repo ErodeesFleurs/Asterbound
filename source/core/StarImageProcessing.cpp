@@ -87,6 +87,12 @@ ColorLookupTables::ColorLookupTables(Vec3B color, float amount) {
 ImageOperation image_operation_from_string(StringView string) {
   // Directives have an ASCII grammar; preserve non-ASCII reference bytes.
   std::string_view text = string.utf8();
+  // Some generated directives include a C terminator in the color token.
+  auto color_text = [](std::string_view token) -> StringView {
+    if (token.ends_with('\0'))
+      token.remove_suffix(1);
+    return token;
+  };
   auto first_delimiter = text.find_first_of("=;");
   if (text.substr(0, first_delimiter) == "replace") {
     ColorReplaceImageOperation operation;
@@ -99,7 +105,7 @@ ImageOperation image_operation_from_string(StringView string) {
       if (end == std::string_view::npos)
         end = text.size();
       if (end != begin) {
-        StringView hex(text.substr(begin, end - begin));
+        auto hex = color_text(text.substr(begin, end - begin));
         if (!source)
           source = hex;
         else {
@@ -149,7 +155,7 @@ ImageOperation image_operation_from_string(StringView string) {
   if (type == "flipxy")
     return FlipImageOperation{FlipImageOperation::FlipXY};
   if (type == "setcolor" || type == "multiply") {
-    auto color = Color::from_hex(bits[1]);
+    auto color = Color::from_hex(color_text(bits[1].utf8()));
     if (!color)
       return error(std::move(color.error()));
     if (type == "setcolor")
@@ -157,7 +163,7 @@ ImageOperation image_operation_from_string(StringView string) {
     return MultiplyImageOperation{color->to_rgba()};
   }
   if (type == "fade" || type == "scanlines") {
-    auto color = Color::from_hex(bits[1]);
+    auto color = Color::from_hex(color_text(bits[1].utf8()));
     if (!color)
       return error(std::move(color.error()));
     auto amount = lexical_cast<float>(bits[2]);
@@ -166,7 +172,7 @@ ImageOperation image_operation_from_string(StringView string) {
     FadeToColorImageOperation fade(color->to_rgb(), *amount);
     if (type == "fade")
       return fade;
-    auto second_color = Color::from_hex(bits[3]);
+    auto second_color = Color::from_hex(color_text(bits[3].utf8()));
     if (!second_color)
       return error(std::move(second_color.error()));
     auto second_amount = lexical_cast<float>(bits[4]);
@@ -207,10 +213,10 @@ ImageOperation image_operation_from_string(StringView string) {
     auto pixels = lexical_cast<unsigned>(bits[1]);
     if (!pixels)
       return error(std::move(pixels.error()));
-    auto start = Color::from_hex(bits[2]);
+    auto start = Color::from_hex(color_text(bits[2].utf8()));
     if (!start)
       return error(std::move(start.error()));
-    auto end = bits.size() > 3 ? Color::from_hex(bits[3]) : start;
+    auto end = bits.size() > 3 ? Color::from_hex(color_text(bits[3].utf8())) : start;
     if (!end)
       return error(std::move(end.error()));
     return BorderImageOperation{.pixels = *pixels,
