@@ -58,7 +58,7 @@ extern std::expected<EnumMap<QuestState>, StarException> const QuestStateNames;
 
 class Quest {
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<Quest>, StarException> create(Root& root, QuestArcDescriptor const& questArc, std::size_t arcPos, Player& player);
+  [[nodiscard]] static std::expected<std::shared_ptr<Quest>, StarException> create(Root& root, QuestArcDescriptor const& arc, std::size_t arc_pos, Player& player);
 
   [[nodiscard]] static std::expected<std::shared_ptr<Quest>, StarException> create(Root& root, Json const& diskStore);
   [[nodiscard]] std::expected<Json, StarException> diskStore() const;
@@ -85,9 +85,9 @@ public:
   // The generated ID for this instance of the quest with these specific
   // parameters. Multiple players iin a universe may have quests with the same
   // questId if the the source of the quest was the same.
-  String questId() const;
+  String const& quest_id() const;
   // The ID of the template this quest was created from
-  String templateId() const;
+  String const& template_id() const;
 
   StringMap<QuestParam> const& parameters() const;
 
@@ -104,9 +104,9 @@ public:
   std::optional<List<Drawable>> portrait(String const& portraitName) const;
   std::optional<String> portraitTitle(String const& portraitName) const;
 
-  QuestDescriptor questDescriptor() const;
-  QuestArcDescriptor questArcDescriptor() const;
-  std::size_t questArcPosition() const;
+  QuestDescriptor const& quest_descriptor() const;
+  QuestArcDescriptor const& quest_arc_descriptor() const;
+  std::size_t quest_arc_position() const;
 
   std::optional<WorldId> worldId() const;
   std::optional<std::pair<Vec3I, SystemLocation>> location() const;
@@ -136,7 +136,7 @@ public:
   [[nodiscard]] std::expected<String, StarException> questReceiverIndicator() const;
 
   // The String returned by this method is an image path, not a reference to a configured indicator
-  [[nodiscard]] std::expected<std::optional<String>, StarException> customIndicator(std::shared_ptr<Entity> const& entity) const;
+  [[nodiscard]] std::expected<std::optional<String>, StarException> custom_indicator(std::shared_ptr<Entity> const& entity) const;
 
   std::optional<JsonArray> const& objectiveList() const;
   std::optional<float> progress() const;
@@ -181,7 +181,7 @@ private:
   [[nodiscard]] std::expected<void, StarException> set_entity_parameter(String const& param_name, Entity const& entity);
   [[nodiscard]] std::expected<void, StarException> addReward(ItemDescriptor const& reward);
 
-  String const& defaultCustomIndicator() const;
+  String const& default_custom_indicator() const;
 
   std::optional<std::reference_wrapper<Player>> m_player;
   std::optional<std::reference_wrapper<World>> m_world;
@@ -192,7 +192,7 @@ private:
   bool m_showDialog;
 
   QuestArcDescriptor m_arc;
-  std::size_t m_arcPos;
+  std::size_t m_arc_pos;
   StringMap<QuestParam> m_parameters;
   DisplayParameters m_displayParameters;
   std::optional<WorldId> m_worldId;

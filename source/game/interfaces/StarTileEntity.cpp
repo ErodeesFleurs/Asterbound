@@ -36,7 +36,6 @@ import star.tile_damage;
 import star.interaction_types;
 import star.item_descriptor;
 import star.celestial_coordinate;
-import star.quest_descriptor;
 import star.interactive_entity;
 import star.collision_block;
 import star.tile_entity;
@@ -105,10 +104,6 @@ List<Vec2I> TileEntity::interactive_spaces() const {
 std::expected<InteractAction, StarException> TileEntity::interact(InteractRequest const& request) {
   ((void)(request));
   return InteractAction();
-}
-
-std::expected<List<QuestArcDescriptor>, StarException> TileEntity::offered_quests() const {
-  return List<QuestArcDescriptor>{};
 }
 
 std::expected<StringSet, StarException> TileEntity::turn_in_quests() const {

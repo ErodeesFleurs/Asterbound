@@ -60,7 +60,6 @@ import star.tile_damage;
 import star.interaction_types;
 import star.item_descriptor;
 import star.celestial_coordinate;
-import star.quest_descriptor;
 import star.interactive_entity;
 import star.collision_block;
 import star.tile_entity;
@@ -215,7 +214,7 @@ public:
 
   [[nodiscard]] std::expected<void, StarException> evaluate(WireCoordinator& coordinator) override;
 
-  [[nodiscard]] std::expected<List<QuestArcDescriptor>, StarException> offered_quests() const override;
+  [[nodiscard]] QuestOfferSnapshot offered_quests() const noexcept override;
   [[nodiscard]] std::expected<StringSet, StarException> turn_in_quests() const override;
   [[nodiscard]] std::expected<Vec2F, StarException> quest_indicator_position() const override;
 
@@ -361,7 +360,7 @@ private:
   List<Node> m_input_nodes;
   List<Node> m_output_nodes;
 
-  NetElementData<List<QuestArcDescriptor>> m_offered_quests;
+  QuestOfferField m_offered_quests;
   NetElementData<StringSet> m_turn_in_quests;
 
   NetElementHashMap<String, Json> m_scripted_animation_parameters;

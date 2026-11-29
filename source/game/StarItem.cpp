@@ -443,7 +443,7 @@ std::expected<List<QuestArcDescriptor>, StarException> Item::pickup_quest_templa
     return std::unexpected(std::move(templates.error()));
   List<QuestArcDescriptor> result;
   for (auto const& quest : *templates) {
-    auto descriptor = QuestArcDescriptor::fromJson(root(), quest);
+    auto descriptor = QuestArcDescriptor::from_json(root(), quest);
     if (!descriptor)
       return std::unexpected(std::move(descriptor.error()));
     result.push_back(std::move(*descriptor));

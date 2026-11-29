@@ -1371,14 +1371,14 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
 
   if (auto registered = callbacks.register_callback("canStartQuest",
       [&root, &player](Json const& quest) -> std::expected<bool, StarException> {
-    auto arc = QuestArcDescriptor::fromJson(root, quest);
+    auto arc = QuestArcDescriptor::from_json(root, quest);
     if (!arc) return std::unexpected(std::move(arc.error()));
-    return player.quest_manager()->canStart(*arc);
+    return player.quest_manager()->can_start(*arc);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("startQuest", [&root, &player](Json const& quest, std::optional<String> const& server_uuid, std::optional<String> const& world_id) -> std::expected<String, StarException> {
-    auto arc = QuestArcDescriptor::fromJson(root, quest);
+    auto arc = QuestArcDescriptor::from_json(root, quest);
     if (!arc) return std::unexpected(std::move(arc.error()));
     auto created = Quest::create(root, *arc, 0, player);
     if (!created) return std::unexpected(std::move(created.error()));
@@ -1395,7 +1395,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     }
     auto offered = player.quest_manager()->offer(follow_up);
     if (!offered) return std::unexpected(std::move(offered.error()));
-    return follow_up->questId();
+    return follow_up->quest_id();
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
@@ -1512,7 +1512,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     auto const& quest = **current;
     JsonObject view;
     view.reserve(4);
-    view.set("id", quest.questId());
+    view.set("id", quest.quest_id());
     if (auto const& objectives = quest.objectiveList())
       view.set("objectives", *objectives);
     if (auto progress = quest.progress())
@@ -1553,13 +1553,13 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     for (auto const& quest : quests) {
       auto world = quest->worldId();
       entries.emplace_back(JsonObject{
-          {"id", quest->questId()}, {"title", quest->title()}, {"main", quest->mainQuest()},
-          {"unread", quest->unread()}, {"tracked", manager->isCurrent(quest->questId())},
+          {"id", quest->quest_id()}, {"title", quest->title()}, {"main", quest->mainQuest()},
+          {"unread", quest->unread()}, {"tracked", manager->isCurrent(quest->quest_id())},
           {"currentWorld", world && player_world == *world},
           {"portraitRevision", quest->portraitRevision()}});
     }
     JsonObject result{{"entries", std::move(entries)}};
-    if (auto current = manager->currentQuest()) result.set("current", (*current)->questId());
+    if (auto current = manager->currentQuest()) result.set("current", (*current)->quest_id());
     return result;
   }); !registered)
     return std::unexpected(std::move(registered.error()));
@@ -1643,7 +1643,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
       if (auto world_id = quest->worldId()) {
         auto id = Star::print_world_id(*world_id);
     if (!id) return std::unexpected(std::move(id.error()));
-    bool selected = current && (*current)->questId() == quest->questId();
+    bool selected = current && (*current)->quest_id() == quest->quest_id();
     result.push_back({std::move(*id), selected});
       }
     }
@@ -1667,7 +1667,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     for (auto const& quest : player.quest_manager()->list_active_quests()) {
       if (auto location = quest->location()) {
         Json location_json = JsonObject{{"system", json_from_vec3i(location->first)}, {"location", jsonFromSystemLocation(location->second)}};
-        bool selected = current && (*current)->questId() == quest->questId();
+        bool selected = current && (*current)->quest_id() == quest->quest_id();
         result.push_back({std::move(location_json), selected});
       }
     }

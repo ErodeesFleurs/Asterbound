@@ -21,14 +21,16 @@ namespace Star {
 class Root;
 
 class Quest;
+class QuestTemplate;
+class QuestTemplateDatabase;
 class Player;
 class World;
 class UniverseClient;
 class Entity;
 
 struct QuestIndicator {
-  String indicatorImage;
-  Vec2F worldPosition;
+  String indicator_image;
+  Vec2F world_position;
 };
 
 class QuestManager {
@@ -45,7 +47,7 @@ public:
   // Terminal borrow clearing after world/script uninitialization.
   void detachPlayer();
 
-  [[nodiscard]] std::expected<bool, StarException> canStart(QuestArcDescriptor const& questArc) const;
+  [[nodiscard]] std::expected<bool, StarException> can_start(QuestArcDescriptor const& arc) const;
 
   // Show a dialog offering the player a quest, and later start it if they
   // accept it.
@@ -87,7 +89,7 @@ public:
   std::optional<std::shared_ptr<Quest>> currentQuest() const;
   std::optional<String> trackedQuestId() const;
   std::optional<std::shared_ptr<Quest>> trackedQuest() const;
-  [[nodiscard]] std::expected<std::optional<QuestIndicator>, StarException> getQuestIndicator(std::shared_ptr<Entity> const& entity) const;
+  [[nodiscard]] std::expected<std::optional<QuestIndicator>, StarException> get_quest_indicator(std::shared_ptr<Entity> const& entity) const;
 
   // Handled at this level to allow multiple active quests to specify interestingObjects
   [[nodiscard]] std::expected<StringSet, StarException> interesting_objects();
@@ -97,6 +99,8 @@ public:
 
 private:
   QuestManager(Root& root, Player& player);
+  [[nodiscard]] std::expected<std::shared_ptr<QuestTemplate const>, StarException> first_template_if_startable(
+      QuestArcDescriptor const& arc, QuestTemplateDatabase const& database) const;
   Root& m_root;
   [[nodiscard]] std::expected<void, StarException> startInitialQuests();
   void setMostRecentQuestCurrent();

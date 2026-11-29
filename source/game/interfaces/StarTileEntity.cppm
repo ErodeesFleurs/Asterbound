@@ -28,7 +28,6 @@ import star.interaction_types;
 
 import star.item_descriptor;
 import star.celestial_coordinate;
-import star.quest_descriptor;
 
 import star.interactive_entity;
 import star.collision_block;
@@ -100,7 +99,6 @@ public:
   // spaces()
   virtual List<Vec2I> interactive_spaces() const;
 
-  [[nodiscard]] std::expected<List<QuestArcDescriptor>, StarException> offered_quests() const override;
   [[nodiscard]] std::expected<StringSet, StarException> turn_in_quests() const override;
   [[nodiscard]] std::expected<Vec2F, StarException> quest_indicator_position() const override;
 

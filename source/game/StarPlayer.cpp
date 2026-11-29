@@ -2712,7 +2712,7 @@ std::expected<void, StarException> Player::trigger_pickup_events(std::shared_ptr
     return std::unexpected(std::move(quests_result.error()));
   auto quests = std::move(*quests_result);
   for (auto const& arc : quests) {
-    auto can_start_result = m_quest_manager->canStart(arc);
+    auto can_start_result = m_quest_manager->can_start(arc);
     if (!can_start_result)
       return std::unexpected(std::move(can_start_result.error()));
     auto can_start = std::move(*can_start_result);
@@ -3033,23 +3033,23 @@ std::expected<void, StarException> Player::dispatch_use_interaction(std::shared_
   }
   if (any_turned_in)
     return {};
-  auto offers = entity->offered_quests();
-  if (!offers)
-    return std::unexpected(std::move(offers.error()));
-  for (auto const& arc : *offers) {
-    auto can_start = m_quest_manager->canStart(arc);
-    if (!can_start)
-      return std::unexpected(std::move(can_start.error()));
-    if (*can_start) {
-      auto quest = Quest::create(root(), arc, 0, *this);
-      if (!quest)
-        return std::unexpected(std::move(quest.error()));
-      (*quest)->setWorldId(client_context()->player_world_id());
-      (*quest)->setServerUuid(client_context()->server_uuid());
-      if (auto result = (*quest)->set_entity_parameter("questGiver", entity); !result)
-        return std::unexpected(std::move(result.error()));
       m_use_edge_ready = false;
-      return m_quest_manager->offer(*quest);
+  if (auto offers = entity->offered_quests()) {
+    for (auto const& arc : *offers) {
+      auto can_start = m_quest_manager->can_start(arc);
+      if (!can_start)
+        return std::unexpected(std::move(can_start.error()));
+      if (*can_start) {
+        auto quest = Quest::create(root(), arc, 0, *this);
+        if (!quest)
+          return std::unexpected(std::move(quest.error()));
+        (*quest)->setWorldId(client_context()->player_world_id());
+        (*quest)->setServerUuid(client_context()->server_uuid());
+        if (auto result = (*quest)->set_entity_parameter("questGiver", entity); !result)
+          return std::unexpected(std::move(result.error()));
+        m_use_edge_ready = false;
+        return m_quest_manager->offer(*quest);
+      }
     }
   }
   auto current_world = world();

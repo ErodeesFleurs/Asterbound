@@ -721,7 +721,7 @@ const GameTestRegistration quest_focus("PlayerQuestFocus", "RetainsPublishesAndS
 
   auto manager = player.quest_manager();
   auto offer = [&](String id, String template_id) -> std::expected<void, StarException> {
-    auto arc = QuestArcDescriptor::fromJson(**root, JsonObject{{"quests", JsonArray{JsonObject{
+    auto arc = QuestArcDescriptor::from_json(**root, JsonObject{{"quests", JsonArray{JsonObject{
         {"questId", std::move(id)}, {"templateId", std::move(template_id)}, {"parameters", JsonObject{}}}}}});
     if (!arc)
       return std::unexpected(std::move(arc.error()));
@@ -768,7 +768,7 @@ const GameTestRegistration quest_focus("PlayerQuestFocus", "RetainsPublishesAndS
   // Its old result and the peer's result both land; the replacement waits a tick.
   if (!check_tick("replaceQuest", {true, false, true})) return;
   auto replacement = manager->getQuest("zz-focus-driver");
-  if (!fixture.check(replacement && (*replacement)->templateId() == "zz-focus-replacement", "Lua replaced the active quest")) return;
+  if (!fixture.check(replacement && (*replacement)->template_id() == "zz-focus-replacement", "Lua replaced the active quest")) return;
   check_tick("replaceQuest", {false, true, true});
 });
 
@@ -848,7 +848,7 @@ const GameTestRegistration scan_batch("PlayerScanDelivery", "QuestFailureRetains
     aims[i] = center_of_tile((*probe)->tile_position() + (*probe)->spaces()[0]);
   }
 
-  auto arc = QuestArcDescriptor::fromJson(**root, JsonObject{{"quests", JsonArray{JsonObject{
+  auto arc = QuestArcDescriptor::from_json(**root, JsonObject{{"quests", JsonArray{JsonObject{
       {"questId", "zz-scan"}, {"templateId", "zz-scan"}, {"parameters", JsonObject{}}}}}});
   if (!fixture.check(bool(arc), arc ? "decode scan quest arc" : arc.error().what())) return;
   auto offer = [&]() -> std::expected<void, StarException> {

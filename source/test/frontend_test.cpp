@@ -6219,13 +6219,13 @@ const GameTestRegistration questTrackerPresentation(
     ASSERT_TRUE(versions) << versions.error().what();
     JsonObject quests;
     for (auto const& templateId : {String("zztracker"), String("zztracker-hidden")}) {
-      auto arc = QuestArcDescriptor::fromJson(
+      auto arc = QuestArcDescriptor::from_json(
         root,
         JsonObject{
           {"quests",
            JsonArray{JsonObject{{"questId", templateId}, {"templateId", templateId}, {"parameters", JsonObject{}}}}}});
       ASSERT_TRUE(arc) << arc.error().what();
-      auto storedArc = arc->diskStore(root);
+      auto storedArc = arc->disk_store(root);
       ASSERT_TRUE(storedArc) << storedArc.error().what();
       auto storedQuest = (*versions)->makeCurrentVersionedJson("Quest",
                                                                JsonObject{{"state", "Active"},
@@ -6614,12 +6614,12 @@ const GameTestRegistration questLogPresentation(
     int updated = 0;
     for (auto const& id : {String("zzlog-a"), String("zzlog-side"), String("zzlog-b"), String("zzlog-complete"),
                            String("zzlog-hidden")}) {
-      auto arc = QuestArcDescriptor::fromJson(
+      auto arc = QuestArcDescriptor::from_json(
         root,
         JsonObject{
           {"quests", JsonArray{JsonObject{{"questId", id}, {"templateId", id}, {"parameters", JsonObject{}}}}}});
       ASSERT_TRUE(arc) << arc.error().what();
-      auto storedArc = arc->diskStore(root);
+      auto storedArc = arc->disk_store(root);
       ASSERT_TRUE(storedArc) << storedArc.error().what();
       auto stored = (*versions)->makeCurrentVersionedJson(
         "Quest",
@@ -7043,13 +7043,13 @@ const GameTestRegistration
     ASSERT_TRUE(versions);
     auto storedQuest = [&](String const& id, String const& templateId, String const& state,
                            bool portrait) -> std::expected<Json, StarException> {
-      auto arc = QuestArcDescriptor::fromJson(
+      auto arc = QuestArcDescriptor::from_json(
         root,
         JsonObject{{"quests",
                     JsonArray{JsonObject{{"questId", id}, {"templateId", templateId}, {"parameters", JsonObject{}}}}}});
       if (!arc)
         return std::unexpected(std::move(arc.error()));
-      auto storedArc = arc->diskStore(root);
+      auto storedArc = arc->disk_store(root);
       if (!storedArc)
         return std::unexpected(std::move(storedArc.error()));
       JsonObject value{{"state", state}, {"arc", *storedArc},      {"arcPos", 0},        {"parameters", JsonObject{}},

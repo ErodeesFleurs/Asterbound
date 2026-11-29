@@ -395,7 +395,7 @@ std::expected<Json, StarException> LuaBindings::ItemCallbacks::pickup_quest_temp
   auto templates = item.pickup_quest_templates();
   if (!templates)
     return std::unexpected(std::move(templates.error()));
-  return json_from_list<QuestArcDescriptor>(*templates, [](QuestArcDescriptor const& descriptor) { return descriptor.toJson(); });
+  return json_from_list<QuestArcDescriptor>(*templates, [](QuestArcDescriptor const& descriptor) { return descriptor.to_json(); });
 }
 
 }

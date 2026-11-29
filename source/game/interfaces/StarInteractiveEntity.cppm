@@ -10,6 +10,7 @@ import star.game_types;
 import star.casting;
 import star.vector;
 import star.data_stream;
+import star.net_element_basic_fields;
 import star.strong_typedef;
 import star.bi_map;
 
@@ -30,6 +31,18 @@ import star.quest_descriptor;
 import star.rect;
 namespace Star {
 
+using QuestOfferSnapshot = std::shared_ptr<List<QuestArcDescriptor> const>;
+
+// Keep each published generation alive independently of replacement or interpolation.
+class QuestOfferField final : public NetElementBasicField<QuestOfferSnapshot> {
+public:
+  void set(List<QuestArcDescriptor> offers);
+
+private:
+  [[nodiscard]] std::expected<void, StarException> read_data(DataStream& ds, QuestOfferSnapshot& offers) const override;
+  [[nodiscard]] std::expected<void, StarException> write_data(DataStream& ds, QuestOfferSnapshot const& offers) const override;
+};
+
 class InteractiveEntity : public virtual Entity {
 public:
   void query_type(TypeQuery& query) const noexcept override {
@@ -47,8 +60,8 @@ public:
   // Defaults to true
   virtual bool is_interactive() const;
 
-  // Defaults to empty
-  [[nodiscard]] virtual std::expected<List<QuestArcDescriptor>, StarException> offered_quests() const;
+  // Null means no offers. The snapshot stays valid across script callbacks.
+  [[nodiscard]] virtual QuestOfferSnapshot offered_quests() const noexcept;
   [[nodiscard]] virtual std::expected<StringSet, StarException> turn_in_quests() const;
 
   // Defaults to position()
@@ -60,5 +73,7 @@ public:
 export module star.interactive_entity;
 
 export namespace Star {
+  using ::Star::QuestOfferSnapshot;
+  using ::Star::QuestOfferField;
   using ::Star::InteractiveEntity;
 }

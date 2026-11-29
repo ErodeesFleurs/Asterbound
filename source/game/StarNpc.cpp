@@ -38,6 +38,7 @@ import star.damage;
 import star.entity;
 import star.interaction_types;
 import star.quest_descriptor;
+import star.interactive_entity;
 import star.force_regions;
 import star.world;
 import star.assets;
@@ -1658,10 +1659,13 @@ if (!result403) return std::unexpected(std::move(result403.error()));
 
   auto result404 = callbacks.register_callback("setOfferedQuests", [this](std::optional<JsonArray> const& offered_quests) -> std::expected<void, StarException> {
       List<QuestArcDescriptor> parsed;
-      for (auto const& quest : offered_quests.value_or(JsonArray{})) {
-        auto arc = QuestArcDescriptor::fromJson(root(), quest);
-        if (!arc) return std::unexpected(std::move(arc.error()));
-        parsed.push_back(std::move(*arc));
+      if (offered_quests) {
+        parsed.reserve(offered_quests->size());
+        for (auto const& quest : *offered_quests) {
+          auto arc = QuestArcDescriptor::from_json(root(), quest);
+          if (!arc) return std::unexpected(std::move(arc.error()));
+          parsed.push_back(std::move(*arc));
+        }
       }
       m_offered_quests.set(std::move(parsed));
       return {};
@@ -2057,7 +2061,7 @@ std::optional<EntityAnchorState> Npc::lounging_in() const {
   return {};
 }
 
-std::expected<List<QuestArcDescriptor>, StarException> Npc::offered_quests() const {
+QuestOfferSnapshot Npc::offered_quests() const noexcept {
   return m_offered_quests.get();
 }
 

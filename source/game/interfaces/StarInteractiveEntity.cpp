@@ -25,6 +25,34 @@ import star.interactive_entity;
 import star.rect;
 namespace Star {
 
+namespace {
+QuestOfferSnapshot freeze_offers(List<QuestArcDescriptor>&& offers) {
+  if (offers.empty())
+    return {};
+  return std::make_shared<List<QuestArcDescriptor> const>(std::move(offers));
+}
+}
+
+void QuestOfferField::set(List<QuestArcDescriptor> offers) {
+  auto const& current = get();
+  if (current ? *current == offers : offers.empty())
+    return;
+  push(freeze_offers(std::move(offers)));
+}
+
+std::expected<void, StarException> QuestOfferField::read_data(DataStream& ds, QuestOfferSnapshot& offers) const {
+  List<QuestArcDescriptor> decoded;
+  if (auto loaded = ds.read_container(decoded); !loaded)
+    return std::unexpected(std::move(loaded.error()));
+  offers = freeze_offers(std::move(decoded));
+  return {};
+}
+
+std::expected<void, StarException> QuestOfferField::write_data(DataStream& ds, QuestOfferSnapshot const& offers) const {
+  // The field still encodes the list directly, with no presence flag.
+  return offers ? ds.write_container(*offers) : ds.write_container(List<QuestArcDescriptor>{});
+}
+
 RectF InteractiveEntity::interactive_bound_box() const {
   return meta_bound_box();
 }
@@ -33,8 +61,8 @@ bool InteractiveEntity::is_interactive() const {
   return true;
 }
 
-std::expected<List<QuestArcDescriptor>, StarException> InteractiveEntity::offered_quests() const {
-  return List<QuestArcDescriptor>{};
+QuestOfferSnapshot InteractiveEntity::offered_quests() const noexcept {
+  return {};
 }
 
 std::expected<StringSet, StarException> InteractiveEntity::turn_in_quests() const {

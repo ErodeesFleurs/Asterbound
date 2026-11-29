@@ -34,7 +34,6 @@ import star.light_source;
 import star.entity;
 import star.interaction_types;
 import star.item_descriptor;
-import star.quest_descriptor;
 import star.interactive_entity;
 import star.world;
 import star.physics_entity;
@@ -182,7 +181,7 @@ public:
 
   std::optional<EntityAnchorState> lounging_in() const override;
 
-  [[nodiscard]] std::expected<List<QuestArcDescriptor>, StarException> offered_quests() const override;
+  [[nodiscard]] QuestOfferSnapshot offered_quests() const noexcept override;
   [[nodiscard]] std::expected<StringSet, StarException> turn_in_quests() const override;
   [[nodiscard]] std::expected<Vec2F, StarException> quest_indicator_position() const override;
 
@@ -366,7 +365,7 @@ private:
 
   NetElementBool m_is_interactive;
 
-  NetElementData<List<QuestArcDescriptor>> m_offered_quests;
+  QuestOfferField m_offered_quests;
   NetElementData<StringSet> m_turn_in_quests;
 
   Vec2F m_quest_indicator_offset;

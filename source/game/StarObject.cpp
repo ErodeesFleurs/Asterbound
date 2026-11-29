@@ -259,8 +259,9 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     return std::unexpected(std::move(offered_result.error()));
   auto offered = std::move(*offered_result);
   List<QuestArcDescriptor> quests;
+  quests.reserve(offered.size());
   for (auto const& entry : offered) {
-    auto quest_result = QuestArcDescriptor::fromJson(root(), entry);
+    auto quest_result = QuestArcDescriptor::from_json(root(), entry);
     if (!quest_result)
       return std::unexpected(std::move(quest_result.error()));
     auto quest = std::move(*quest_result);
@@ -276,7 +277,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     return std::unexpected(std::move(turn_in_result.error()));
   auto turn_in = std::move(*turn_in_result);
   m_turn_in_quests.set(std::move(turn_in));
-  if (!m_offered_quests.get().empty() || !m_turn_in_quests.get().empty())
+  if (m_offered_quests.get() || !m_turn_in_quests.get().empty())
     m_interactive.set(true);
   auto color_config_result = config_value("color", "default");
   if (!color_config_result)
@@ -1450,7 +1451,7 @@ std::expected<void, StarException> Object::set_net_states() {
   return {};
 }
 
-std::expected<List<QuestArcDescriptor>, StarException> Object::offered_quests() const {
+QuestOfferSnapshot Object::offered_quests() const noexcept {
   return m_offered_quests.get();
 }
 
@@ -2022,12 +2023,14 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks() {
     return std::unexpected(std::move(operation35.error()));
   auto operation36 = callbacks.register_callback("setOfferedQuests", [this](std::optional<JsonArray> const& offered_quests) -> std::expected<void, StarException> {
   List<QuestArcDescriptor> quests;
-  for (auto const& entry : offered_quests.value_or(JsonArray{})) {
-    auto quest_result = QuestArcDescriptor::fromJson(root(), entry);
-    if (!quest_result)
-      return std::unexpected(std::move(quest_result.error()));
-    auto quest = std::move(*quest_result);
-    quests.push_back(std::move(quest));
+  if (offered_quests) {
+    quests.reserve(offered_quests->size());
+    for (auto const& entry : *offered_quests) {
+      auto quest_result = QuestArcDescriptor::from_json(root(), entry);
+      if (!quest_result)
+        return std::unexpected(std::move(quest_result.error()));
+      quests.push_back(std::move(*quest_result));
+    }
   }
   m_offered_quests.set(std::move(quests));
   return {};
