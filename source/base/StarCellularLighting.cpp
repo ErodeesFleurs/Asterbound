@@ -92,6 +92,11 @@ Lightmap::operator ImageView() const & {
 namespace {
 template <typename Array>
 concept lighting_array = std::same_as<Array, ScalarCellularLightArray> || std::same_as<Array, ColoredCellularLightArray>;
+
+Vec2F lightmap_position(Vec2F const& world, Vec2I const& origin) {
+  // Subtract before narrowing: the integer tile origin may not fit binary32.
+  return {static_cast<float>(double(world[0]) - origin[0]), static_cast<float>(double(world[1]) - origin[1])};
+}
 }
 
 CellularLightingCalculator::CellularLightingCalculator() = default;
@@ -188,7 +193,7 @@ RectI CellularLightingCalculator::calculation_region() const {
 }
 
 void CellularLightingCalculator::add_spread_light(Vec2F const& position, Vec3F const& light) {
-  Vec2F array_position = position - Vec2F(m_calculation_region.min());
+  auto array_position = lightmap_position(position, m_calculation_region.min());
   if (std::holds_alternative<ScalarCellularLightArray>(m_light_array))
     std::get<ScalarCellularLightArray>(m_light_array).add_spread_light({.position = array_position, .value = light.max()});
   else
@@ -196,7 +201,7 @@ void CellularLightingCalculator::add_spread_light(Vec2F const& position, Vec3F c
 }
 
 void CellularLightingCalculator::add_point_light(Vec2F const& position, Vec3F const& light, float beam, float beam_angle, float beam_ambience, bool as_spread) {
-  auto array_position = position - Vec2F(m_calculation_region.min());
+  auto array_position = lightmap_position(position, m_calculation_region.min());
   auto add = [&]<lighting_array Array>(Array& array, typename Array::LightValue const& value) {
     array.add_point_light({.position = array_position, .value = value, .beam = beam,
                          .beam_angle = beam_angle, .beam_ambience = beam_ambience, .as_spread = as_spread});
@@ -245,8 +250,11 @@ std::expected<void, StarException> CellularLightingCalculator::calculate(Lightma
           light = std::min(light, *m_brightness_limit);
         } else {
           float intensity = ColoredLightTraits::max_intensity(light);
-          if (intensity > *m_brightness_limit)
-            light *= *m_brightness_limit / intensity;
+          if (intensity > *m_brightness_limit) {
+            double scale = static_cast<double>(*m_brightness_limit) / intensity;
+            for (auto& channel : light)
+              channel = static_cast<float>(channel * scale);
+          }
         }
         auto set = output.set(x - array_min[0], y - array_min[1], light);
         if (!set)

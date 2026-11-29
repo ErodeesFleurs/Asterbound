@@ -89,14 +89,8 @@ std::expected<std::shared_ptr<Image const>, StarException> load_geometry_image(
   return assets.image(path);
 }
 
-bool finite_occupancy_input(float const& value) {
-  // xclang -ffast-math folds the nonvolatile exponent check to true.
-  volatile auto bits = std::bit_cast<std::uint32_t>(value);
-  return (bits & 0x7f800000u) != 0x7f800000u;
-}
-
 float occupancy_key_value(float value) {
-  return (std::bit_cast<std::uint32_t>(value) << 1) == 0 ? 0.0f : value;
+  return value == 0.0f ? 0.0f : value;
 }
 
 struct TileSamples {
@@ -107,8 +101,8 @@ struct TileSamples {
 TileSamples sample_axis(std::int64_t tile, float position, unsigned extent, bool flip) {
   TileSamples samples;
   for (int offset = 0; offset < static_cast<int>(tile_pixels); ++offset) {
-    float pixel = std::round(static_cast<float>(tile * static_cast<int>(tile_pixels) + offset) - position);
-    if (pixel >= 0 && static_cast<double>(pixel) < extent) {
+    double pixel = std::round(static_cast<double>(tile * tile_pixels + offset) - position);
+    if (pixel >= 0 && pixel < extent) {
       auto index = static_cast<unsigned>(pixel);
       samples.pixels[samples.count++] = flip ? extent - 1 - index : index;
     }
@@ -120,8 +114,9 @@ std::expected<List<Vec2I>, StarException> scan_spaces(Image const& image, Vec2F 
   std::array<std::int64_t, 2> begin, end;
   auto dimensions = image.size();
   for (unsigned axis = 0; axis < 2; ++axis) {
-    double first = std::floor(position[axis] / tile_pixels);
-    double last = std::ceil((static_cast<float>(dimensions[axis]) + position[axis]) / tile_pixels);
+    double origin = position[axis];
+    double first = std::floor(origin / tile_pixels);
+    double last = std::ceil((origin + dimensions[axis]) / tile_pixels);
     if (last > static_cast<double>(std::numeric_limits<int>::max()) + 1)
       return std::unexpected(StarException("Image occupancy exceeds tile coordinate range"));
     begin[axis] = static_cast<std::int64_t>(first);
@@ -169,7 +164,7 @@ std::expected<List<Vec2I>, StarException> scan_spaces(Image const& image, Vec2F 
 }
 
 std::expected<List<Vec2I>, StarException> ImageMetadataDatabase::image_spaces(AssetPath const& path, Vec2F position, float fill_limit, bool flip) const {
-  if (!finite_occupancy_input(position[0]) || !finite_occupancy_input(position[1]) || !finite_occupancy_input(fill_limit))
+  if (!is_finite(position[0]) || !is_finite(position[1]) || !is_finite(fill_limit))
     return std::unexpected(StarException("Image occupancy requires finite position and fill limit"));
   constexpr double min_position = static_cast<double>(std::numeric_limits<int>::min()) * tile_pixels;
   constexpr double end_position = (static_cast<double>(std::numeric_limits<int>::max()) + 1) * tile_pixels;

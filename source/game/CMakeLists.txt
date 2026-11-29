@@ -511,6 +511,8 @@ target_include_directories (star_game_modules PRIVATE
 target_link_libraries (star_game_modules PUBLIC star_game_module_interfaces PRIVATE star_modules star_build_config)
 set_target_properties (star_game_modules PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
+star_image_math(StarImageMetadataDatabase.cpp StarDrawable.cpp StarEntityRendering.cpp StarCelestialGraphics.cpp)
+
 add_library (star_game OBJECT ${star_game_SOURCES})
 target_include_directories (star_game PRIVATE
     ${STAR_EXTERN_INCLUDES}

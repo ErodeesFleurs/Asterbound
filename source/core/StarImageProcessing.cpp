@@ -52,7 +52,13 @@ std::expected<String, StarException> palette_swap_directives_from_config(Json co
 }
 
 HueShiftImageOperation HueShiftImageOperation::hue_shift_degrees(float degrees) {
-  return HueShiftImageOperation{positive_mod(degrees / 360.0f, 1.0f)};
+  double remainder = degrees;
+  if (remainder <= -360.0 || remainder >= 360.0)
+    remainder = std::fmod(remainder, 360.0);
+  double turns = remainder / 360.0;
+  if (turns < 0)
+    turns += 1.0;
+  return HueShiftImageOperation{static_cast<float>(turns)};
 }
 
 SaturationShiftImageOperation SaturationShiftImageOperation::saturation_shift_100(float amount) {
@@ -63,24 +69,50 @@ BrightnessMultiplyImageOperation BrightnessMultiplyImageOperation::brightness_mu
   return BrightnessMultiplyImageOperation{amount / 100.0f + 1.0f};
 }
 
+namespace {
+std::uint8_t round_image_channel(double value) {
+  return static_cast<std::uint8_t>(std::round(value));
+}
+
+double decode_image_channel(std::uint8_t value) {
+  static auto const linear = [] {
+    std::array<double, 256> values;
+    for (unsigned i = 0; i < values.size(); ++i)
+      values[i] = ColorDetail::srgb_to_linear(i / 255.0);
+    return values;
+  }();
+  return linear[value];
+}
+
+std::uint8_t encode_image_channel(double value) {
+  return round_image_channel(ColorDetail::linear_to_srgb(value) * 255.0);
+}
+}
+
 FadeToColorImageOperation::FadeToColorImageOperation(Vec3B color, float amount)
     : color(color), amount(amount), tables(std::make_shared<ColorLookupTables const>(color, amount)) {}
 
 ColorLookupTables::ColorLookupTables(Vec3B color, float amount) {
-  auto fcl = Color::rgb(color).to_linear();
-  // Decode through the byte Color path once, retaining its exact rounding.
-  static std::array<float, 256> const decoded_gray = [] {
-    std::array<float, 256> values;
-    for (int i = 0; i <= 255; ++i)
-      values[i] = Color::rgb(Vec3B(i, i, i)).to_linear().red_f();
-    return values;
-  }();
-  for (int i = 0; i <= 255; ++i) {
-    float gray = decoded_gray[i];
-    auto r = Color::rgb_f(gray, gray, gray).mix(fcl, amount).to_srgb().to_rgb();
-    r_table[i] = r[0];
-    g_table[i] = r[1];
-    b_table[i] = r[2];
+  double weight = std::clamp<double>(amount, 0.0, 1.0);
+  if (weight == 0.0) {
+    for (unsigned i = 0; i < r_table.size(); ++i)
+      r_table[i] = g_table[i] = b_table[i] = i;
+    return;
+  }
+  if (weight == 1.0) {
+    r_table.fill(color[0]);
+    g_table.fill(color[1]);
+    b_table.fill(color[2]);
+    return;
+  }
+  double red = decode_image_channel(color[0]);
+  double green = decode_image_channel(color[1]);
+  double blue = decode_image_channel(color[2]);
+  for (unsigned i = 0; i < r_table.size(); ++i) {
+    double gray = decode_image_channel(i);
+    r_table[i] = encode_image_channel(std::lerp(gray, red, weight));
+    g_table[i] = encode_image_channel(std::lerp(gray, green, weight));
+    b_table[i] = encode_image_channel(std::lerp(gray, blue, weight));
   }
 }
 
@@ -226,12 +258,23 @@ ImageOperation image_operation_from_string(StringView string) {
                                 .include_transparent = false};
   }
   if (type == "crop") {
-    float values[4]{};
+    int values[4];
     for (unsigned i = 0; i < 4; ++i) {
-      auto value = lexical_cast<float>(bits[i + 1]);
+      auto value = lexical_cast<double>(bits[i + 1]);
       if (!value)
         return error(std::move(value.error()));
-      values[i] = *value;
+      auto invalid_endpoint = [&]() {
+        return error(ImageOperationException::format("Crop coordinate '{}' is outside the integer range", bits[i + 1]));
+      };
+      constexpr std::uint64_t exponent_mask = 0x7ff0000000000000ull;
+      if ((std::bit_cast<std::uint64_t>(*value) & exponent_mask) == exponent_mask)
+        return invalid_endpoint();
+      // Keep fractional coordinates truncating toward zero, but do not
+      // narrow a nonrepresentable value or round adjacent large endpoints.
+      auto endpoint = std::trunc(*value);
+      if (endpoint < std::numeric_limits<int>::min() || endpoint > std::numeric_limits<int>::max())
+        return invalid_endpoint();
+      values[i] = static_cast<int>(endpoint);
     }
     return CropImageOperation{RectI(values[0], values[1], values[2], values[3])};
   }
@@ -445,11 +488,18 @@ static void process_saturation_shift(Image& image, SaturationShiftImageOperation
   RecentColors recent;
   image.for_each_pixel([&](unsigned, unsigned, Vec4B& pixel) {
     if (pixel[3] != 0) {
-      recent.apply(pixel, [&op](Vec4B const& input) {
-        // Retain getter/setter arithmetic: HSV-tuple reuse changes half-byte rounding under fast-math.
-        Color color = Color::rgba(input);
-        color.set_saturation(std::clamp(color.saturation() + op.saturation_shift_amount, 0.0f, 1.0f));
-        return color.to_rgba();
+      recent.apply(pixel, [&op](Vec4B input) {
+        auto [minimum, maximum] = std::minmax({input[0], input[1], input[2]});
+        unsigned chroma = maximum - minimum;
+        double target = std::clamp(chroma + double(maximum) * op.saturation_shift_amount, 0.0, double(maximum));
+        if (chroma == 0) {
+          input[1] = input[2] = round_image_channel(maximum - target);
+        } else {
+          for (unsigned channel = 0; channel != 3; ++channel)
+            input[channel] =
+              round_image_channel((maximum * chroma - (maximum - input[channel]) * target) / chroma);
+        }
+        return input;
       });
     }
   });
@@ -583,7 +633,7 @@ struct PreparedImageReference {
 
 template <int blend_mode>
 concept blend_kernel_mode =
-  blend_mode == BlendImageOperation::Multiply || blend_mode == BlendImageOperation::Screen || blend_mode == -1;
+  blend_mode == BlendImageOperation::Multiply || blend_mode == BlendImageOperation::Screen;
 
 // Resolve only this operation's references, before changing any of its pixels.
 static std::expected<PixelRect, StarException> apply_blend(BlendImageOperation const& op, Image& image,
@@ -615,23 +665,80 @@ static std::expected<PixelRect, StarException> apply_blend(BlendImageOperation c
     changed.x1 = std::max(changed.x1, std::min<std::int64_t>(image.width(), std::int64_t(blend.width) - offset_x));
     changed.y1 = std::max(changed.y1, std::min<std::int64_t>(image.height(), std::int64_t(blend.height) - offset_y));
   }
+  if (changed.empty())
+    return changed;
   auto apply = [&]<int blend_mode>()
     requires blend_kernel_mode<blend_mode>
   {
     auto blend_pixel = [&](unsigned x, unsigned y, Vec4B& pixel) {
       std::int64_t px = std::int64_t(x) + offset_x, py = std::int64_t(y) + offset_y;
-      Vec4F fpixel = Color::rgba_bytes_to_float(pixel);
-      for (auto const& blend : sources) {
-        if (px >= 0 && py >= 0 && px < blend.width && py < blend.height) {
-          Vec4F other = Color::rgba_bytes_to_float(blend.read(px, py));
-          if constexpr (blend_mode == BlendImageOperation::Multiply)
-            fpixel = fpixel.piecewise_multiply(other);
-          else if constexpr (blend_mode == BlendImageOperation::Screen)
-            fpixel =
-              Vec4F::filled(1.0f) - (Vec4F::filled(1.0f) - fpixel).piecewise_multiply(Vec4F::filled(1.0f) - other);
+      constexpr bool screen = blend_mode == BlendImageOperation::Screen;
+      auto factor = [](std::uint8_t value) -> unsigned { return screen ? 255 - value : value; };
+      auto overlaps = [&](PreparedImageReference const& blend) {
+        return px >= 0 && py >= 0 && px < blend.width && py < blend.height;
+      };
+      std::array<std::uint64_t, 4> product;
+      for (unsigned channel = 0; channel != 4; ++channel)
+        product[channel] = factor(pixel[channel]);
+      std::uint64_t denominator = 1;
+      auto blend = sources.begin();
+      for (; blend != sources.end(); ++blend) {
+        if (!overlaps(*blend))
+          continue;
+        // The initial byte and up to seven reference factors fit in uint64_t.
+        if (denominator > std::numeric_limits<std::uint64_t>::max() / (255 * 255))
+          break;
+        auto other = blend->read(px, py);
+        for (unsigned channel = 0; channel != 4; ++channel)
+          product[channel] *= factor(other[channel]);
+        denominator *= 255;
+      }
+      if (blend == sources.end()) {
+        if (denominator == 1)
+          return;
+        auto store = [&](std::uint64_t divisor) {
+          for (unsigned channel = 0; channel != 4; ++channel) {
+            if constexpr (screen)
+              pixel[channel] = 255 - (product[channel] + divisor - 1) / divisor;
+            else
+              pixel[channel] = product[channel] / divisor;
+          }
+        };
+        if (denominator == 255)
+          store(255);
+        else
+          store(denominator);
+        return;
+      }
+
+      // Continue unusually long chains in byte units, with no intervening
+      // quantization. A positive screen residual must keep ceil(residual) >= 1.
+      std::array<double, 4> residual;
+      for (unsigned channel = 0; channel != 4; ++channel) {
+        auto quotient = product[channel] / denominator;
+        auto remainder = product[channel] % denominator;
+        residual[channel] = double(quotient) + double(remainder) / double(denominator);
+      }
+      for (; blend != sources.end(); ++blend) {
+        if (!overlaps(*blend))
+          continue;
+        auto other = blend->read(px, py);
+        for (unsigned channel = 0; channel != 4; ++channel) {
+          auto const current_factor = factor(other[channel]);
+          if (current_factor == 255)
+            continue;
+          if constexpr (screen) {
+            if (residual[channel] > 0.0)
+              residual[channel] = std::max(0.5, residual[channel]);
+          }
+          residual[channel] *= current_factor / 255.0;
         }
       }
-      pixel = Color::rgba_float_to_bytes(fpixel);
+      for (unsigned channel = 0; channel != 4; ++channel)
+        if constexpr (screen)
+          pixel[channel] = 255 - static_cast<unsigned>(std::ceil(residual[channel]));
+        else
+          pixel[channel] = static_cast<std::uint8_t>(residual[channel]);
     };
     if (image.bytes_per_pixel() == 4) {
       auto data = image.span();
@@ -655,8 +762,6 @@ static std::expected<PixelRect, StarException> apply_blend(BlendImageOperation c
     apply.template operator()<BlendImageOperation::Multiply>();
   else if (op.mode == BlendImageOperation::Screen)
     apply.template operator()<BlendImageOperation::Screen>();
-  else
-    apply.template operator()<-1>();
   return changed;
 }
 
@@ -706,10 +811,17 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
     RecentColors recent;
     image.for_each_pixel([&](unsigned, unsigned, Vec4B& pixel) {
       if (pixel[3] != 0) {
-        recent.apply(pixel, [&](Vec4B const& input) {
-          auto hsva = Color::rgba(input).to_hsva();
-          hsva[2] = std::clamp(hsva[2] * op->get().brightness_multiply, 0.0f, 1.0f);
-          return Color::hsva(hsva).to_rgba();
+        recent.apply(pixel, [&](Vec4B input) {
+          unsigned maximum = std::max({input[0], input[1], input[2]});
+          double factor = std::max(0.0, double(op->get().brightness_multiply));
+          if (maximum * factor > 255.0) {
+            for (unsigned channel = 0; channel != 3; ++channel)
+              input[channel] = round_image_channel(input[channel] * 255.0 / maximum);
+          } else {
+            for (unsigned channel = 0; channel != 3; ++channel)
+              input[channel] = round_image_channel(input[channel] * factor);
+          }
+          return input;
         });
       }
     });
@@ -856,25 +968,31 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
         }
 
         if (dist < std::numeric_limits<std::int64_t>::max()) {
-          float percent = (dist - 1) / (2.0f * pixels - 1);
-          if (pixel[3] != 0) {
-            Color color = Color::rgba(op->get().start_color).mix(Color::rgba(op->get().end_color), percent);
-            if (op->get().outline_only) {
-              float pixel_a = byte_to_float(pixel[3]);
-              color.set_alpha_f((1.0f - pixel_a) * std::fminf(pixel_a, 0.5f) * 2.0f);
-            } else {
-              Color pixel_f = Color::rgba(pixel);
-              float pixel_a = pixel_f.alpha_f(), color_a = color.alpha_f();
-              color_a += pixel_a * (1.0f - color_a);
-              pixel_f.convert_to_linear();//Mix in linear color space as it is more perceptually accurate
-              color.convert_to_linear();
-              color = color.mix(pixel_f, pixel_a);
-              color.convert_to_srgb();
-              color.set_alpha_f(color_a);
-            }
-            pixel = color.to_rgba();
+          auto const& start = op->get().start_color;
+          auto const& end = op->get().end_color;
+          // The original zero-radius partial-alpha case chooses the end color.
+          auto steps = std::uint64_t(pixels == 0 ? 1 : 2 * std::int64_t(pixels) - 1);
+          auto step = std::uint64_t(pixels == 0 ? 1 : std::max<std::int64_t>(0, dist - 1));
+          auto interpolated = [&](unsigned channel) {
+            return start[channel] * (steps - step) + end[channel] * step;
+          };
+          unsigned alpha = pixel[3];
+          if (alpha == 0) {
+            for (unsigned channel = 0; channel != 4; ++channel)
+              pixel[channel] = interpolated(channel) / steps;
+          } else if (op->get().outline_only) {
+            for (unsigned channel = 0; channel != 3; ++channel)
+              pixel[channel] = (interpolated(channel) + steps / 2) / steps;
+            pixel[3] = (255 - alpha) * std::min(2 * alpha, 255u) / 255;
           } else {
-            pixel = Vec4B(Vec4F(op->get().start_color) * (1 - percent) + Vec4F(op->get().end_color) * percent);
+            // Keep the border's existing straight-color interpolation and
+            // linear-light blend while computing coverage independently.
+            double weight = alpha / 255.0;
+            for (unsigned channel = 0; channel != 3; ++channel) {
+              double border = ColorDetail::srgb_to_linear(double(interpolated(channel)) / double(steps * 255));
+              pixel[channel] = encode_image_channel(std::lerp(border, decode_image_channel(pixel[channel]), weight));
+            }
+            pixel[3] = (alpha * steps * 255 + interpolated(3) * (255 - alpha)) / (steps * 255);
           }
         }
       } else if (op->get().outline_only) {
@@ -902,7 +1020,12 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
   } else if (auto op = (std::holds_alternative<CropImageOperation>(operation)
                           ? std::optional{std::cref(std::get<CropImageOperation>(operation))}
                           : std::nullopt)) {
-    auto cropped = image.sub_image(Vec2U(op->get().subset.min()), Vec2U(op->get().subset.size()));
+    auto min = op->get().subset.min(), max = op->get().subset.max();
+    // Check signed endpoints before subtraction; even two representable
+    // endpoints can describe an invalid span wider than INT_MAX.
+    if (min[0] < 0 || min[1] < 0 || max[0] < min[0] || max[1] < min[1])
+      return std::unexpected(ImageException(Star::format("invalid crop window from {} to {}", min, max)));
+    auto cropped = image.sub_image(Vec2U(min), Vec2U(max - min));
     if (!cropped)
       return std::unexpected(std::move(cropped.error()));
     image = std::move(*cropped);
@@ -956,13 +1079,10 @@ static bool has_byte_pixels(Image const& image) { return image.bytes_per_pixel()
 static bool scale_enlarges_by_copying(ScaleImageOperation const& scale, Image const& image) {
   // Empty scales synthesize black pixels, rather than copying source pixels.
   // Float images also have different scalar byte-setter semantics.
-  if (image.empty() || !has_byte_pixels(image) || scale.mode != ScaleImageOperation::Nearest
-      || !scaled_crop_fits(image, scale.scale, RectI(0, 0, 0, 0)))
+  if (image.empty() || !has_byte_pixels(image) || scale.mode != ScaleImageOperation::Nearest)
     return false;
-  auto size = Vec2U::round(vmult(Vec2F(image.size()), scale.scale));
-  size[0] = std::max(size[0], 1u);
-  size[1] = std::max(size[1], 1u);
-  return std::uint64_t(size[0]) * size[1] > std::uint64_t(image.width()) * image.height();
+  auto size = scaled_image_size(image.size(), scale.scale);
+  return size && std::uint64_t((*size)[0]) * (*size)[1] > std::uint64_t(image.width()) * image.height();
 }
 
 static bool crop_shrinks(CropImageOperation const& crop, Image const& image) {

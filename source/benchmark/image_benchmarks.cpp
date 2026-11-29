@@ -123,9 +123,8 @@ void copy_bytes(byte_image& destination, Vec2U origin, byte_image const& source)
   }
 }
 
-// Independent integer source-over oracle. Both premultiplies and the remaining
-// destination contribution truncate separately. Even transparent source pixels
-// perform those steps: hidden RGB is not a transparent-copy shortcut.
+// Independent rational source-over oracle. Quantize after adding both
+// premultiplied contributions, including when the source is transparent.
 // Passing destination as source intentionally observes forward pixel feedback.
 void source_over_bytes(byte_image& destination, Vec2U origin, byte_image const& source) {
   auto from = channel_count(source.format), to = channel_count(destination.format);
@@ -139,10 +138,9 @@ void source_over_bytes(byte_image& destination, Vec2U origin, byte_image const& 
       unsigned destination_alpha = to == 4 ? destination.bytes[write + 3] : 255;
       std::array<unsigned, 3> source_channels{source.bytes[read], source.bytes[read + 1], source.bytes[read + 2]};
       for (unsigned channel = 0; channel != 3; ++channel) {
-        unsigned source_premultiplied = source_channels[channel] * source_alpha / 255;
-        unsigned destination_premultiplied = destination.bytes[write + channel] * destination_alpha / 255;
-        destination.bytes[write + channel] =
-          static_cast<std::uint8_t>(source_premultiplied + destination_premultiplied * (255 - source_alpha) / 255);
+        unsigned foreground = source_channels[channel] * source_alpha * 255;
+        unsigned background = destination.bytes[write + channel] * destination_alpha * (255 - source_alpha);
+        destination.bytes[write + channel] = static_cast<std::uint8_t>((foreground + background) / (255 * 255));
       }
       if (to == 4)
         destination.bytes[write + 3] =
@@ -234,6 +232,56 @@ enum class image_work {
   read_alpha,
   write_pixels
 };
+
+// Independent integer oracle for the benchmark's exact scales 3/2 and 5/4.
+// Evaluate the scalar cubic in Horner form, without production's axis weights
+// or its binary64 interpolation. Divide only after evaluating both axes.
+std::int64_t cubic_numerator(std::array<std::int64_t, 4> const& samples, std::int64_t n, std::int64_t d) {
+  auto [a, b, c, e] = samples;
+  return 2 * b * d * d * d
+    + n * (d * d * (c - a) + n * (d * (2 * a - 5 * b + 4 * c - e) + n * (3 * (b - c) + e - a)));
+}
+
+byte_image resampled_bytes(byte_image const& source, image_work work, Vec2U origin, Vec2U extent) {
+  byte_image result{extent, source.format, {}};
+  auto channels = channel_count(source.format);
+  result.bytes.reserve(std::size_t(extent[0]) * extent[1] * channels);
+  bool nearest = work == image_work::nearest || work == image_work::nearest_window;
+  bool cubic = work == image_work::cubic;
+  for (unsigned y = 0; y < extent[1]; ++y) {
+    auto source_y = 4 * (origin[1] + y);
+    for (unsigned x = 0; x < extent[0]; ++x) {
+      auto source_x = 2 * (origin[0] + x);
+      for (unsigned channel = 0; channel < channels; ++channel) {
+        auto at = [&](unsigned sx, unsigned sy) {
+          sx = std::min(sx, source.size[0] - 1);
+          sy = std::min(sy, source.size[1] - 1);
+          return std::int64_t(source.bytes[(std::size_t(sy) * source.size[0] + sx) * channels + channel]);
+        };
+        std::int64_t value;
+        if (nearest) {
+          value = at((2 * source_x + 3) / 6, (2 * source_y + 5) / 10);
+        } else {
+          unsigned ix = source_x / 3, iy = source_y / 5;
+          std::int64_t fx = source_x % 3, fy = source_y % 5;
+          if (cubic) {
+            std::array<std::int64_t, 4> rows;
+            for (unsigned j = 0; j < rows.size(); ++j)
+              rows[j] = cubic_numerator({at(ix, iy + j), at(ix + 1, iy + j), at(ix + 2, iy + j), at(ix + 3, iy + j)}, fx, 3);
+            constexpr std::int64_t divisor = (2 * 3 * 3 * 3) * (2 * 5 * 5 * 5);
+            value = std::clamp(cubic_numerator(rows, fy, 5) / divisor, std::int64_t(0), std::int64_t(255));
+          } else {
+            auto lower = (3 - fx) * at(ix, iy) + fx * at(ix + 1, iy);
+            auto upper = (3 - fx) * at(ix, iy + 1) + fx * at(ix + 1, iy + 1);
+            value = ((5 - fy) * lower + fy * upper) / 15;
+          }
+        }
+        result.bytes.push_back(static_cast<std::uint8_t>(value));
+      }
+    }
+  }
+  return result;
+}
 
 void image_case(benchmark::State& state, image_work work, PixelFormat format) {
   auto side = static_cast<unsigned>(state.range(0));
@@ -373,18 +421,9 @@ void image_case(benchmark::State& state, image_work work, PixelFormat format) {
     bool windowed = work == image_work::nearest_window || work == image_work::linear_window;
     bool nearest = work == image_work::nearest || work == image_work::nearest_window;
     RectI window(side / 3, side / 4, side / 3 + side / 2, side / 4 + side / 3);
-    std::optional<byte_image> oracle;
-    if (windowed) {
-      auto full = nearest ? scale_nearest(input, scale) : scale_bilinear(input, scale);
-      if (!full) {
-        state.SkipWithError(full.error().what());
-        return;
-      }
-      oracle = crop_bytes(snapshot(*full), Vec2U(window.min()), Vec2U(window.size()));
-    }
-    auto output_pixels = windowed
-      ? std::size_t(window.width()) * window.height()
-      : std::size_t(std::round(side * scale[0])) * static_cast<unsigned>(std::round(side * scale[1]));
+    auto extent = windowed ? Vec2U(window.size()) : Vec2U((3 * side + 1) / 2, (5 * side + 2) / 4);
+    std::optional<byte_image> oracle = resampled_bytes(bytes, work, windowed ? Vec2U(window.min()) : Vec2U{}, extent);
+    auto output_pixels = std::size_t(extent[0]) * extent[1];
     measure_image(
       state, {},
       [&](Image& out) {
@@ -681,13 +720,8 @@ bool validate_boundaries() {
   auto nearest = scale_nearest(source, Vec2F(2, 1));
   auto linear = scale_bilinear(source, Vec2F(2, 1));
   byte_image nearest_golden{Vec2U(4, 1), pair.format, {255, 0, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255}};
-  if (!nearest || !linear || !matches(*nearest, nearest_golden))
-    return false;
-  // Packed division under fast-math can land just below later integer sample
-  // boundaries. Check robust hand samples here; complete nonuniform outputs
-  // remain fingerprinted before/after timing and compared across native builds.
-  if (linear->size() != Vec2U(4, 1) || linear->pixel_format() != pair.format
-      || linear->get32(0, 0) != Vec4B(255, 0, 0, 0) || linear->get32(1, 0) != Vec4B(127, 0, 127, 127))
+  byte_image linear_golden{Vec2U(4, 1), pair.format, {255, 0, 0, 0, 127, 0, 127, 127, 0, 0, 255, 255, 0, 0, 255, 255}};
+  if (!nearest || !linear || !matches(*nearest, nearest_golden) || !matches(*linear, linear_golden))
     return false;
   // Cubic's floor..+3 window selects sample +1 at integer coordinates.
   // This ramp keeps all cubic values in range and makes the shifted window visible.
@@ -695,8 +729,10 @@ bool validate_boundaries() {
                   PixelFormat::RGBA32,
                   {16, 16, 16, 16, 48, 48, 48, 48, 80, 80, 80, 80, 112, 112, 112, 112}};
   auto cubic = scale_bicubic(materialize(ramp), Vec2F(1, 1));
-  if (!cubic || cubic->size() != Vec2U(4, 1) || cubic->pixel_format() != ramp.format
-      || cubic->get32(0, 0) != Vec4B(48, 48, 48, 48))
+  byte_image cubic_golden{Vec2U(4, 1),
+                         ramp.format,
+                         {48, 48, 48, 48, 80, 80, 80, 80, 112, 112, 112, 112, 112, 112, 112, 112}};
+  if (!cubic || !matches(*cubic, cubic_golden))
     return false;
   // Binary channels avoid a floating oracle: offset limits coverage to the
   // middle pixel; a self reference must see the preceding newly written pixel.
@@ -767,12 +803,15 @@ void measure_image_blend(benchmark::State& state, Star::BlendImageOperation::Ble
   };
   std::vector<std::uint8_t> expected(original.span().size());
   for (std::size_t i = 0; i < expected.size(); ++i) {
-    float value = original.span()[i] / 255.0f;
+    bool screen = mode == Star::BlendImageOperation::Screen;
+    std::uint64_t product = screen ? 255 - original.span()[i] : original.span()[i];
+    std::uint64_t divisor = 1;
     for (std::size_t j = 0; j < source_count; ++j) {
-      float other = sources[j].span()[i] / 255.0f;
-      value = mode == Star::BlendImageOperation::Multiply ? value * other : 1.0f - (1.0f - value) * (1.0f - other);
+      auto other = sources[j].span()[i];
+      product *= screen ? 255 - other : other;
+      divisor *= 255;
     }
-    expected[i] = static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f);
+    expected[i] = screen ? 255 - (product + divisor - 1) / divisor : product / divisor;
   }
   Star::Image output = original;
   auto validate = [&] {

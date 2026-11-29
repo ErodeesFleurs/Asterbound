@@ -114,6 +114,24 @@ TEST(ImageStorageTest, AliasedPasteAndSourceOverRetainForwardFeedback) {
   EXPECT_EQ(hidden.get32(0, 0), Vec4B(0, 0, 0, 0));
 }
 
+TEST(ImageStorageTest, SourceOverTruncatesOnlyTheFinalPremultipliedChannels) {
+  for (auto format : {PixelFormat::RGBA32, PixelFormat::BGRA32, PixelFormat::RGB24, PixelFormat::BGR24}) {
+    auto target = Image::filled({256, 2}, {11, 127, 255, 253}, format);
+    Image source(256, 1, PixelFormat::BGRA32);
+    for (unsigned alpha = 0; alpha != 256; ++alpha)
+      source.set32(alpha, 0, {11, 127, 255, static_cast<std::uint8_t>(alpha)});
+    ASSERT_TRUE(target.draw_into({0, 1}, source));
+    auto destination_alpha = target.bytes_per_pixel() == 4 ? 253 : 255;
+    for (unsigned alpha = 0; alpha != 256; ++alpha) {
+      auto actual = target.get(alpha, 1);
+      ASSERT_TRUE(actual);
+      auto coverage = alpha * 255 + destination_alpha * (255 - alpha);
+      EXPECT_EQ(*actual, Vec4B(11 * coverage / 65025, 127 * coverage / 65025, coverage / 255, coverage / 255));
+      EXPECT_EQ(*target.get(alpha, 0), Vec4B(11, 127, 255, destination_alpha));
+    }
+  }
+}
+
 TEST(ImageStorageTest, ResetAndFloatOwnershipPreserveTheirStorageContracts) {
   Image image = patterned_image({3, 2}, PixelFormat::RGB24);
   Image snapshot = image;

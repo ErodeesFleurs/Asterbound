@@ -95,11 +95,8 @@ out vec4 fragmentColor;
 
 void main() {
   vec2 screenPosition = (vertexTransform * vec3(vertexPosition, 1.0)).xy;
-  gl_Position = vec4(screenPosition / screenSize * 2.0 - 1.0, 0.0, 1.0);
-  if (((vertexData >> 3) & 0x1) == 1)
-    screenPosition.x = round(screenPosition.x);
-  if (((vertexData >> 4) & 0x1) == 1)
-    screenPosition.y = round(screenPosition.y);
+  vec2 halfScreen = screenSize * 0.5;
+  gl_Position = vec4((screenPosition - halfScreen) / halfScreen, 0.0, 1.0);
   int vertexTextureIndex = vertexData & 0x3;
   if (vertexTextureIndex == 3)
     fragmentTextureCoordinate = vertexTextureCoordinate / textureSize3;

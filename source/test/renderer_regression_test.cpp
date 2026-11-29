@@ -17,6 +17,7 @@ import star.format;
 import star.renderer;
 import star.renderer_opengl;
 import star.renderer_vulkan;
+import star.vulkan_output_shader;
 import star.logging;
 import star.json;
 import star.string;
@@ -63,6 +64,73 @@ T checked(std::expected<T, StarException> result) {
 Json json(char const* text) {
   return checked(Json::parse(String(std::string_view(text))));
 }
+
+String bundledShader(String const& name) {
+  return checked(File::read_file_string(File::relative_to(STAR_BUNDLED_FONTS "/rendering/effects", name)));
+}
+
+Json bundledEffectConfig(String const& name) {
+  return checked(Json::parse(bundledShader(name + ".config")));
+}
+
+using RgbF = std::array<float, 3>;
+static_assert(sizeof(RgbF) == 3 * sizeof(float));
+
+Image floatImage(Vec2U size, std::span<RgbF const> texels) {
+  Image image = Image::for_overwrite(size, PixelFormat::RGB_F);
+  if (image.size_bytes() != texels.size_bytes())
+    GTEST_LOG_(FATAL) << "Invalid float texture fixture extent";
+  std::memcpy(image.span().data(), texels.data(), texels.size_bytes());
+  return image;
+}
+
+unsigned char quantizeByte(double v) {
+  return static_cast<unsigned char>(std::lround(std::clamp(v, 0.0, 1.0) * 255));
+}
+
+double srgbDecodeReference(unsigned char byte) {
+  double encoded = byte / 255.0;
+  return encoded <= 0.04045 ? encoded / 12.92 : std::pow((encoded + 0.055) / 1.055, 2.4);
+}
+
+Pixel sdrReference(std::array<double, 3> rgb, double ev) {
+  for (auto& c : rgb)
+    c = std::max(c, 0.0) * std::exp2(ev);
+  double y = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  double mapped = y <= 0.75 ? y : 0.75 + 0.25 * (y - 0.75) / (0.25 + y - 0.75);
+  for (auto& c : rgb)
+    c *= y == 0.0 ? 0.0 : mapped / y;
+  double largest = std::ranges::max(rgb);
+  Pixel p{0, 0, 0, 255};
+  for (unsigned channel = 0; channel != rgb.size(); ++channel) {
+    double c = rgb[channel];
+    if (largest > 1.0)
+      c = std::lerp(mapped, c, (1.0 - mapped) / (largest - mapped));
+    p[channel] = quantizeByte(c <= 0.0031308 ? 12.92 * c : 1.055 * std::pow(c, 1.0 / 2.4) - 0.055);
+  }
+  return p;
+}
+
+double pqReference(RgbF const& rgb, unsigned channel, double paperWhite) {
+  constexpr double matrix[3][3] = {
+    {0.627403895934699, 0.329283038377883, 0.043313065687418},
+    {0.069097289358232, 0.919540395075459, 0.011362315566309},
+    {0.016391438875150, 0.088013307877226, 0.895595253247624}
+  };
+  double luminance = 0.0;
+  for (unsigned i = 0; i != rgb.size(); ++i)
+    luminance += matrix[channel][i] * std::max(0.0, double(rgb[i])) * paperWhite;
+  double p = std::pow(std::clamp(luminance / 10000.0, 0.0, 1.0), 2610.0 / 16384.0);
+  return std::pow((3424.0 / 4096.0 + (2413.0 / 128.0) * p) / (1 + (2392.0 / 128.0) * p), 2523.0 / 32.0);
+}
+
+constexpr std::array<RgbF, 12> OutputSamples{{
+  {0.0f, 0.0f, 0.0f}, {0.00001f, 0.00313f, 0.005f}, {0.75f, 0.75f, 0.75f},
+  {0.751f, 0.751f, 0.751f}, {1.0f, 1.0f, 1.0f}, {3.0f, 0.0f, 0.0f},
+  {0.0f, 4.0f, 0.0f}, {0.0f, 0.0f, 8.0f}, {-0.25f, 0.03f, 0.1f},
+  {49.25f, 49.25f, 49.25f}, {200.0f, 50.0f, 5.0f}, {65472.0f, 65504.0f, 65440.0f}
+}};
+static_assert(Width % OutputSamples.size() == 0);
 
 // Only active for this executable's explicitly opted-in Vulkan fixture. No
 // renderer API or swapchain TRANSFER_SRC usage is needed for pixel readback.
@@ -342,6 +410,18 @@ protected:
         {{"vertex", String(std::string_view(vulkan() ? VkVertex : GlVertex))}, {"fragment", String(fragment)}}));
   }
 
+  void bundledEffect(String const& name, Json const& config) {
+    auto legacy = checked(config.get("effectShaders"));
+    auto guards = checked(config.get("vulkanLegacySourceGuard"));
+    auto shaders = vulkan() ? checked(config.get("effectShadersVulkan")) : legacy;
+    auto readStage = [&](String const& stage) {
+      auto source = bundledShader(checked(legacy.get_string(stage)));
+      EXPECT_EQ(std::format("{:016x}", legacyShaderSourceFingerprint(source.utf8())), checked(guards.get_string(stage)).utf8());
+      return vulkan() ? bundledShader(checked(shaders.get_string(stage))) : std::move(source);
+    };
+    checked(renderer->loadEffectConfig(name, config, {{"vertex", readStage("vertex")}, {"fragment", readStage("fragment")}}));
+  }
+
   void solid(char const* name, char const* config) {
     effect(name, json(config), "outColor = color;");
   }
@@ -427,6 +507,78 @@ protected:
       for (auto point : {std::pair{4u, 4u}, std::pair{Width / 2, Height / 2}, std::pair{Width - 5, Height - 5}})
         expectPixel(image, Width, point.first, point.second,
             {static_cast<unsigned char>(192 / divisor), static_cast<unsigned char>(128 / divisor), static_cast<unsigned char>(64 / divisor), 255}, 2);
+      if (!vulkan()) checked(renderer->finishFrame());
+    }
+  }
+
+  void bundledWorldLight() {
+    constexpr int lightWidth = 6, lightHeight = 5;
+    constexpr Vec2F offset(16.25f, 11.625f), scale(11.0f, 7.0f);
+    constexpr float multiplier = 0.5f;
+    std::array<RgbF, lightWidth * lightHeight> texels;
+    for (int y = 0; y < lightHeight; ++y)
+      for (int x = 0; x < lightWidth; ++x)
+        texels[y * lightWidth + x] = {(x + y) % 2 ? 1.75f : 0.0625f,
+            (x + 2 * y) % 3 ? 0.875f : 0.125f, (2 * x + y) % 3 ? 2.5f : 0.375f};
+    auto light = floatImage({lightWidth, lightHeight}, texels);
+    auto world = bundledEffectConfig("world");
+    checked(renderer->loadConfig(json(R"({"frameBuffers":{"main":{"hdr":"Disabled"}}})")));
+    bundledEffect("world", world);
+    bundledEffect("worldNearest", checked(world.set_path("effectTextures.lightMap.textureFiltering", "nearest")));
+    bundledEffect("interface", bundledEffectConfig("interface"));
+    auto marker = checked(renderer->createTexture(Image::filled({1, 1}, Vec4B(255, 255, 255, 254))));
+    auto translucent = checked(renderer->createTexture(Image::filled({1, 1}, Vec4B(255, 255, 255, 253))));
+
+    // Independent reference: evaluate the centered basis at each tap's
+    // distance, not the shader's factored, separable polynomial.
+    auto basis = [](double distance) {
+      double d = std::abs(distance);
+      if (d < 1.0) return (4.0 - 6.0 * d * d + 3.0 * d * d * d) / 6.0;
+      return std::pow(std::max(2.0 - d, 0.0), 3.0) / 6.0;
+    };
+    auto reference = [&](unsigned x, unsigned y, double opacity = 1.0) {
+      double sx = (x + 0.5 - offset[0]) / scale[0] - 0.5;
+      double sy = (y + 0.5 - offset[1]) / scale[1] - 0.5;
+      int ix = static_cast<int>(std::floor(sx)), iy = static_cast<int>(std::floor(sy));
+      std::array<double, 3> rgb{};
+      for (int j = iy - 1; j < iy + 3; ++j) {
+        for (int i = ix - 1; i < ix + 3; ++i) {
+          double weight = basis(sx - i) * basis(sy - j);
+          auto const& value = texels[std::clamp(j, 0, lightHeight - 1) * lightWidth + std::clamp(i, 0, lightWidth - 1)];
+          for (unsigned c = 0; c != rgb.size(); ++c)
+            rgb[c] += weight * value[c];
+        }
+      }
+      Pixel out{0, 0, 0, 255};
+      for (unsigned c = 0; c != rgb.size(); ++c) {
+        double v = rgb[c] <= 1.0 ? rgb[c] : 1.0 + (rgb[c] - 1.0) / rgb[c];
+        out[c] = quantizeByte(v * multiplier * opacity);
+      }
+      return out;
+    };
+
+    // The second frame intentionally changes the sampler: exact texel
+    // reconstruction is independent of hardware bilinear weights.
+    for (auto name : {"world", "worldNearest"}) {
+      SCOPED_TRACE(name);
+      checked(renderer->startFrame());
+      select(name);
+      checked(renderer->setEffectTexture("lightMap", ImageView(light)));
+      checked(renderer->setEffectParameter("lightMapOffset", offset));
+      checked(renderer->setEffectParameter("lightMapScale", scale));
+      checked(renderer->setEffectParameter("lightMapMultiplier", multiplier));
+      renderer->render(RenderQuad(RectF(0, 0, Width, Height - 8), Vec4B::filled(255), 1.0f));
+      renderer->render(RenderQuad(marker, RectF(0, Height - 8, 8, Height), Vec4B::filled(255), 1.0f));
+      renderer->render(RenderQuad(translucent, RectF(8, Height - 8, 16, Height), Vec4B::filled(255), 1.0f));
+      select("interface");
+      renderer->render(RenderQuad(RectF(Width - 8, Height - 8, Width, Height), Vec4B(13, 29, 61, 255)));
+      auto image = pixels();
+      for (unsigned y : {0u, 8u, 12u, 15u, 22u, 31u, 41u, 50u, Height - 9})
+        for (unsigned x : {0u, 1u, 11u, 16u, 21u, 22u, 32u, 44u, 59u, 72u, 87u, Width - 1})
+          expectPixel(image, Width, x, y, reference(x, y));
+      expectPixel(image, Width, 4, Height - 4, {255, 255, 255, 255});
+      expectPixel(image, Width, 12, Height - 4, reference(12, Height - 4, 253.0 / 255.0));
+      expectPixel(image, Width, Width - 4, Height - 4, {13, 29, 61, 255});
       if (!vulkan()) checked(renderer->finishFrame());
     }
   }
@@ -926,6 +1078,93 @@ TEST_F(OpenGlRendererRegression, RepeatedPingPongPassesSamplePreviousResult) {
 
 TEST_F(VulkanRendererRegression, RepeatedPingPongPassesSamplePreviousResult) {
   repeatedPasses();
+}
+
+TEST_F(OpenGlRendererRegression, BundledWorldLightMatchesCubicReference) {
+  bundledWorldLight();
+}
+
+TEST_F(VulkanRendererRegression, BundledWorldLightMatchesCubicReference) {
+  bundledWorldLight();
+}
+
+TEST_F(VulkanRendererRegression, BundledSdrMatchesLinearSceneAndTransferReference) {
+  checked(renderer->setMainHDR(false));
+  checked(renderer->loadConfig(json(R"({"frameBuffers":{"main":{"hdr":"Disabled"}}})")));
+  bundledEffect("world", bundledEffectConfig("world"));
+  bundledEffect("interface", bundledEffectConfig("interface"));
+  auto scene = checked(renderer->createTexture(floatImage({OutputSamples.size(), 1}, OutputSamples)));
+  Image blackWhite(2, 1);
+  blackWhite.set32(0, 0, Vec4B(0, 0, 0, 255));
+  blackWhite.set32(1, 0, Vec4B::filled(255));
+  auto filtered = checked(renderer->createTexture(blackWhite, TextureAddressing::Clamp, TextureFiltering::Linear));
+  Vec4B left(10, 11, 12, 255), right(150, 92, 254, 255);
+  std::array<double, 3> midpoint;
+  for (unsigned c = 0; c != midpoint.size(); ++c)
+    midpoint[c] = (srgbDecodeReference(left[c]) + srgbDecodeReference(right[c])) * 0.5;
+
+  for (float ev : {-2.0f, 0.0f, 2.0f}) {
+    SCOPED_TRACE(testing::Message() << "EV " << ev);
+    checked(renderer->setOutputSettings({RenderOutputMode::Sdr, ev}));
+    checked(renderer->startFrame());
+    select("world");
+    renderer->render(RenderQuad(scene, RectF(0, 0, Width, Height / 2)));
+    renderer->render(RenderQuad(filtered, RectF(0, Height / 2, 55, Height)));
+    auto gradient = RenderQuad(RectF(60, Height / 2, 81, Height));
+    gradient.a.color = gradient.d.color = left;
+    gradient.b.color = gradient.c.color = right;
+    renderer->render(std::move(gradient));
+    select("interface");
+    renderer->render(RenderQuad(RectF(Width - 8, Height - 8, Width, Height), Vec4B(128, 80, 16, 255)));
+    auto image = pixels();
+    constexpr unsigned step = Width / OutputSamples.size();
+    for (unsigned i = 0; i != OutputSamples.size(); ++i) {
+      auto [r, g, b] = OutputSamples[i];
+      expectPixel(image, Width, i * step + step / 2, Height / 4, sdrReference({r, g, b}, ev));
+    }
+    expectPixel(image, Width, 27, Height * 3 / 4, sdrReference({0.5, 0.5, 0.5}, ev));
+    expectPixel(image, Width, 70, Height * 3 / 4, sdrReference(midpoint, ev));
+    expectPixel(image, Width, Width - 4, Height - 4, {128, 80, 16, 255});
+  }
+}
+
+TEST_F(VulkanRendererRegression, EmbeddedPqMatchesBt2020AndSt2084Reference) {
+  checked(renderer->loadConfig(json(R"({"frameBuffers":{"pq":{"hdr":"Enabled"}}})")));
+  // Run the production fragment shader against a linear float input without
+  // requesting an HDR swapchain on the isolated test display.
+  std::string fragment(VulkanShaders::OutputFragment);
+  fragment.insert(fragment.find("void main()"), "#define starOutput regressionOutput\n");
+  checked(renderer->loadEffectConfig("pq", json(R"({
+      "frameBuffer":"pq",
+      "effectParameters":{"regressionOutput":{"type":"vec4","uniform":"regressionOutput","default":[0,203,0,2]}}
+    })"), {{"vertex", bundledShader("vulkan/interface.vert")}, {"fragment", String(fragment)}}));
+  // Preserve 10-bit output codes through the fixture's ordinary RGBA8 capture.
+  effect("readPq", json(R"({
+      "includeVBTextures":false,
+      "frameBufferTextures":[{"framebuffer":"pq","texture":"input"}],
+      "effectTextures":{"input":{"textureUniform":"inputTexture"}}
+    })"), R"(
+      int channel = min(int(uv.y * 3.0), 2);
+      int code = int(clamp(texture(inputTexture, uv)[channel], 0.0, 1.0) * 1023.0 + 0.5);
+      outColor = vec4(float(code / 256) / 255.0, float(code % 256) / 255.0, 0.0, 1.0);
+    )", true);
+  auto scene = checked(renderer->createTexture(floatImage({OutputSamples.size(), 1}, OutputSamples)));
+  checked(renderer->startFrame());
+  select("pq");
+  renderer->render(RenderQuad(scene, RectF(0, 0, Width, Height)));
+  select("readPq");
+  quad(Width, Height);
+  auto image = pixels();
+  constexpr unsigned step = Width / OutputSamples.size();
+  for (unsigned i = 0; i != OutputSamples.size(); ++i) {
+    for (unsigned c = 0; c != 3; ++c) {
+      SCOPED_TRACE(testing::Message() << "sample " << i << ", channel " << c);
+      auto sample = image[((2 * c + 1) * Height / 6) * Width + i * step + step / 2];
+      int code = 256 * sample[0] + sample[1];
+      int expected = static_cast<int>(std::lround(1023.0 * pqReference(OutputSamples[i], c, 203.0)));
+      EXPECT_LE(std::abs(code - expected), 1);
+    }
+  }
 }
 
 TEST_F(VulkanRendererRegression, ReleasedAtlasUploadsDoNotOverwriteReusedCells) {

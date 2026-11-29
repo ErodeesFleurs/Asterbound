@@ -249,6 +249,20 @@ void copy_forward_pixels(std::span<std::uint8_t const> input, std::size_t count,
     std::ranges::copy_n(std::next(source, pixel * channel_count), channel_count, std::next(destination, pixel * channel_count));
 }
 
+unsigned source_over_destination_weight(unsigned source_alpha, unsigned destination_alpha) {
+  return (255 - source_alpha) * destination_alpha;
+}
+
+std::uint8_t source_over_channel(unsigned source, unsigned destination, unsigned source_weight,
+                                 unsigned destination_weight) {
+  // The API stores premultiplied RGB. Truncate only after adding both terms.
+  return static_cast<std::uint8_t>((source * source_weight + destination * destination_weight) / (255 * 255));
+}
+
+std::uint8_t source_over_alpha(unsigned source_alpha, unsigned destination_weight) {
+  return static_cast<std::uint8_t>(source_alpha + destination_weight / 255);
+}
+
 template <std::size_t source_channels, std::size_t destination_channels>
   requires(byte_pixel_channels<source_channels> && byte_pixel_channels<destination_channels>)
 void draw_rows(std::span<std::uint8_t const> input, std::span<std::uint8_t> output, std::size_t input_stride,
@@ -259,16 +273,22 @@ void draw_rows(std::span<std::uint8_t const> input, std::span<std::uint8_t> outp
     for (unsigned x = 0; x != width; ++x) {
       auto source = input_row.subspan(std::size_t(x) * source_channels, source_channels);
       auto destination = output_row.subspan(std::size_t(x) * destination_channels, destination_channels);
-      unsigned source_alpha = source_channels == 4 ? source[3] : 255;
-      unsigned destination_alpha = destination_channels == 4 ? destination[3] : 255;
-      for (unsigned channel = 0; channel != 3; ++channel) {
-        unsigned source_premultiplied = unsigned(source[channel]) * source_alpha / 255;
-        unsigned destination_premultiplied = unsigned(destination[channel]) * destination_alpha / 255;
-        destination[channel] =
-          static_cast<std::uint8_t>(source_premultiplied + destination_premultiplied * (255 - source_alpha) / 255);
+      if constexpr (source_channels == 3) {
+        for (unsigned channel = 0; channel != 3; ++channel)
+          destination[channel] = source[channel];
+        if constexpr (destination_channels == 4)
+          destination[3] = 255;
+      } else {
+        unsigned source_alpha = source[3];
+        unsigned destination_alpha = destination_channels == 4 ? destination[3] : 255;
+        auto source_weight = source_alpha * 255;
+        auto destination_weight = source_over_destination_weight(source_alpha, destination_alpha);
+        for (unsigned channel = 0; channel != 3; ++channel)
+          destination[channel] =
+            source_over_channel(source[channel], destination[channel], source_weight, destination_weight);
+        if constexpr (destination_channels == 4)
+          destination[3] = source_over_alpha(source_alpha, destination_weight);
       }
-      if constexpr (destination_channels == 4)
-        destination[3] = static_cast<std::uint8_t>(source_alpha + destination_alpha * (255 - source_alpha) / 255);
     }
   }
 }
@@ -630,12 +650,13 @@ std::expected<void, StarException> Image::draw_into(Vec2U const& pos, Image cons
       auto source = image.get(x, y);
       if (!source)
         return std::unexpected(std::move(source.error()));
-      Vec3U destination_premultiplied =
-        Vec3U((*destination)[0], (*destination)[1], (*destination)[2]) * (*destination)[3] / 255;
-      Vec3U source_premultiplied = Vec3U((*source)[0], (*source)[1], (*source)[2]) * (*source)[3] / 255;
-      auto over = source_premultiplied + destination_premultiplied * (255 - (*source)[3]) / 255;
-      unsigned alpha = (*source)[3] + (*destination)[3] * (255 - (*source)[3]) / 255;
-      auto assigned = set(pos[0] + x, pos[1] + y, Vec4B(over[0], over[1], over[2], alpha));
+      auto source_weight = unsigned((*source)[3]) * 255;
+      auto destination_weight = source_over_destination_weight((*source)[3], (*destination)[3]);
+      Vec4B over;
+      for (unsigned channel = 0; channel != 3; ++channel)
+        over[channel] = source_over_channel((*source)[channel], (*destination)[channel], source_weight, destination_weight);
+      over[3] = source_over_alpha((*source)[3], destination_weight);
+      auto assigned = set(pos[0] + x, pos[1] + y, over);
       if (!assigned)
         return std::unexpected(std::move(assigned.error()));
     }

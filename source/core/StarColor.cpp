@@ -2,13 +2,11 @@ import std;
 import star.text_formatter;
 import star.string;
 import star.format;
-import star.interpolation;
 import star.string_view;
 import star.vector;
 import star.color;
 
 import star.unicode;
-import star.math_common;
 namespace Star {
 
 Color const Color::palette_red = Color::rgba(255, 73, 66, 255);
@@ -55,6 +53,59 @@ constexpr std::array<std::pair<std::string_view, std::reference_wrapper<Color co
   {"pink", std::cref(Color::palette_pink)},
   {"clear", std::cref(Color::palette_clear)}
 }};
+
+std::uint8_t rounded_byte(double value) {
+  return static_cast<std::uint8_t>(std::round(value));
+}
+
+// Measure hue in sixth-turns multiplied by chroma. In byte space this keeps
+// the original hue exact, without dividing by chroma only to multiply it later.
+double hue_numerator(Vec3D const& rgb, double maximum, double chroma) {
+  if (maximum == rgb[0])
+    return rgb[1] - rgb[2];
+  if (maximum == rgb[1])
+    return 2 * chroma + rgb[2] - rgb[0];
+  return 4 * chroma + rgb[0] - rgb[1];
+}
+
+double shifted_hue_numerator(double hue, double chroma, double turns) {
+  if (turns <= -1.0 || turns >= 1.0)
+    turns = std::fmod(turns, 1.0);
+  double period = 6 * chroma;
+  // Wrap the initial red sector before adding a possibly negative shift.
+  if (hue < 0)
+    hue += period;
+  hue += turns * period;
+  if (hue < 0)
+    return hue + period;
+  if (hue >= period)
+    return hue - period;
+  return hue;
+}
+
+Vec3D rgb_from_hue_numerator(double hue, double minimum, double maximum, double chroma) {
+  if (hue < 3 * chroma) {
+    if (hue < chroma)
+      return {maximum, minimum + hue, minimum};
+    if (hue < 2 * chroma)
+      return {maximum - (hue - chroma), maximum, minimum};
+    return {minimum, maximum, minimum + (hue - 2 * chroma)};
+  }
+  if (hue < 4 * chroma)
+    return {minimum, maximum - (hue - 3 * chroma), maximum};
+  if (hue < 5 * chroma)
+    return {minimum + (hue - 4 * chroma), minimum, maximum};
+  return {maximum, minimum, maximum - (hue - 5 * chroma)};
+}
+
+Vec3D shifted_rgb(Vec3D const& rgb, float turns) {
+  auto [minimum, maximum] = std::minmax({rgb[0], rgb[1], rgb[2]});
+  auto chroma = maximum - minimum;
+  if (chroma == 0.0)
+    return rgb;
+  double hue = shifted_hue_numerator(hue_numerator(rgb, maximum, chroma), chroma, turns);
+  return rgb_from_hue_numerator(hue, minimum, maximum, chroma);
+}
 }
 
 Color Color::rgb_f(const Vec3F& c) {
@@ -84,10 +135,10 @@ Color Color::rgb(std::uint8_t r, std::uint8_t g, std::uint8_t b) {
 
 Color Color::rgba(std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a) {
   Color c;
-  c.m_data[0] = r / 255.0f;
-  c.m_data[1] = g / 255.0f;
-  c.m_data[2] = b / 255.0f;
-  c.m_data[3] = a / 255.0f;
+  c.m_data[0] = ColorDetail::normalized_byte(r);
+  c.m_data[1] = ColorDetail::normalized_byte(g);
+  c.m_data[2] = ColorDetail::normalized_byte(b);
+  c.m_data[3] = ColorDetail::normalized_byte(a);
   return c;
 }
 
@@ -103,28 +154,26 @@ Color Color::temperature(float temp) {
   Color c;
   c.set_alpha(255);
 
-  temp = std::clamp<float>(temp, 1000, 40000);
-
-  temp /= 100;
+  double scaled_temperature = std::clamp<double>(temp, 1000, 40000) / 100.0;
 
   double r, g, b;
-  if (temp <= 66) {
+  if (scaled_temperature <= 66) {
     r = 255;
-    g = std::clamp<double>(99.4708025861 * std::log(temp) - 161.1195681661, 0, 255);
-    if (temp <= 19) {
+    g = std::clamp<double>(99.4708025861 * std::log(scaled_temperature) - 161.1195681661, 0, 255);
+    if (scaled_temperature <= 19) {
       b = 0;
     } else {
-      b = std::clamp<double>(138.5177312231 * std::log(temp - 10) - 305.0447927307, 0, 255);
+      b = std::clamp<double>(138.5177312231 * std::log(scaled_temperature - 10) - 305.0447927307, 0, 255);
     }
   } else {
-    r = std::clamp<double>(329.698727446 * std::pow(temp - 60, -0.1332047592), 0, 255);
-    g = std::clamp<double>(288.1221695283 * std::pow(temp - 60, -0.0755148492), 0, 255);
+    r = std::clamp<double>(329.698727446 * std::pow(scaled_temperature - 60, -0.1332047592), 0, 255);
+    g = std::clamp<double>(288.1221695283 * std::pow(scaled_temperature - 60, -0.0755148492), 0, 255);
     b = 255;
   }
 
-  c.set_red_f(static_cast<float>(r) / 255.0f);
-  c.set_green_f(static_cast<float>(g) / 255.0f);
-  c.set_blue_f(static_cast<float>(b) / 255.0f);
+  c.set_red_f(static_cast<float>(r / 255.0));
+  c.set_green_f(static_cast<float>(g / 255.0));
+  c.set_blue_f(static_cast<float>(b / 255.0));
 
   return c;
 }
@@ -143,68 +192,15 @@ Color Color::hsv(float h, float s, float v) {
 }
 
 Color Color::hsva(float h, float s, float v, float a) {
-  h = std::clamp(h, 0.0f, 1.0f);
-  s = std::clamp(s, 0.0f, 1.0f);
-  v = std::clamp(v, 0.0f, 1.0f);
-  a = std::clamp(a, 0.0f, 1.0f);
-
-  Color ret_color;
-  if (s == 0.0f) {
-    ret_color.set_red_f(v);
-    ret_color.set_green_f(v);
-    ret_color.set_blue_f(v);
-    ret_color.set_alpha_f(a);
-  } else {
-    float var_h, var_i, var_1, var_2, var_3, var_r, var_g, var_b;
-
-    var_h = h * 6.0f;
-    if (var_h == 6.0f)
-      var_h = 0.0f; // H must be < 1
-
-    var_i = std::floor(var_h);
-
-    {
-#pragma float_control(precise, on)
-#pragma clang fp contract(off)
-      // Keep the legacy separate multiply/subtract rounding at byte boundaries.
-      // Fusing these terms can move a secondary channel across a half-byte.
-      var_1 = v * (1.0f - s);
-      var_2 = v * (1.0f - s * (var_h - var_i));
-      var_3 = v * (1.0f - s * (1.0f - (var_h - var_i)));
-    }
-
-    if (var_i == 0) {
-      var_r = v;
-      var_g = var_3;
-      var_b = var_1;
-    } else if (var_i == 1) {
-      var_r = var_2;
-      var_g = v;
-      var_b = var_1;
-    } else if (var_i == 2) {
-      var_r = var_1;
-      var_g = v;
-      var_b = var_3;
-    } else if (var_i == 3) {
-      var_r = var_1;
-      var_g = var_2;
-      var_b = v;
-    } else if (var_i == 4) {
-      var_r = var_3;
-      var_g = var_1;
-      var_b = v;
-    } else {
-      var_r = v;
-      var_g = var_1;
-      var_b = var_2;
-    }
-
-    ret_color.set_red_f(var_r);
-    ret_color.set_green_f(var_g);
-    ret_color.set_blue_f(var_b);
-    ret_color.set_alpha_f(a);
-  }
-  return ret_color;
+  double hue = std::clamp(h, 0.0f, 1.0f);
+  double maximum = std::clamp(v, 0.0f, 1.0f);
+  double chroma = maximum * std::clamp(s, 0.0f, 1.0f);
+  if (chroma == 0.0)
+    return rgba_f(v, v, v, a);
+  if (hue == 1.0)
+    hue = 0.0;
+  auto rgb = rgb_from_hue_numerator(hue * (6.0 * chroma), maximum - chroma, maximum, chroma);
+  return rgba_f(Vec4F(Vec3F(rgb), a));
 }
 
 Color Color::hsv(Vec3F const& c) {
@@ -273,19 +269,19 @@ bool Color::is_clear() const {
 }
 
 std::uint8_t Color::red() const {
-  return std::uint8_t(std::round(m_data[0] * 255));
+  return rounded_byte(double(m_data[0]) * 255.0);
 }
 
 std::uint8_t Color::green() const {
-  return std::uint8_t(std::round(m_data[1] * 255));
+  return rounded_byte(double(m_data[1]) * 255.0);
 }
 
 std::uint8_t Color::blue() const {
-  return std::uint8_t(std::round(m_data[2] * 255));
+  return rounded_byte(double(m_data[2]) * 255.0);
 }
 
 std::uint8_t Color::alpha() const {
-  return std::uint8_t(m_data[3] * 255);
+  return ColorDetail::truncated_byte(m_data[3]);
 }
 
 void Color::set_red_f(float r) { m_data[0] = std::clamp(r, 0.0f, 1.0f); }
@@ -297,19 +293,19 @@ void Color::set_blue_f(float b) { m_data[2] = std::clamp(b, 0.0f, 1.0f); }
 void Color::set_alpha_f(float a) { m_data[3] = std::clamp(a, 0.0f, 1.0f); }
 
 void Color::set_red(std::uint8_t r) {
-  m_data[0] = r / 255.0f;
+  m_data[0] = ColorDetail::normalized_byte(r);
 }
 
 void Color::set_green(std::uint8_t g) {
-  m_data[1] = g / 255.0f;
+  m_data[1] = ColorDetail::normalized_byte(g);
 }
 
 void Color::set_blue(std::uint8_t b) {
-  m_data[2] = b / 255.0f;
+  m_data[2] = ColorDetail::normalized_byte(b);
 }
 
 void Color::set_alpha(std::uint8_t a) {
-  m_data[3] = a / 255.0f;
+  m_data[3] = ColorDetail::normalized_byte(a);
 }
 
 std::uint32_t Color::to_argb32() const {
@@ -345,53 +341,13 @@ Vec4F const& Color::rgba_channels() const & {
 }
 
 Vec4F Color::to_hsva() const {
-  float h, s, v;
-
-  float var_r = red_f();
-  float var_g = green_f();
-  float var_b = blue_f();
-
-  // Min. value of RGB
-  float var_min = std::min(std::min(var_r, var_g), var_b);
-
-  // Max. value of RGB
-  float var_max = std::max(std::max(var_r, var_g), var_b);
-
-  // Delta RGB value
-  float del_max = var_max - var_min;
-
-  v = var_max;
-
-  if (del_max == 0.0f) { // This is a gray, no chroma...
-    h = 0.0f;
-    s = 0.0f;
-  } else { // Chromatic data
-    s = del_max / var_max;
-
-    {
-#pragma float_control(precise, on)
-#pragma clang fp contract(off)
-      // Sanitizer instrumentation changes fast reciprocal/reassociation choices.
-      // Keep hue's division and addition rounding stable at half-byte boundaries.
-      float del_r = (((var_max - var_r) / 6.0f) + (del_max / 2.0f)) / del_max;
-      float del_g = (((var_max - var_g) / 6.0f) + (del_max / 2.0f)) / del_max;
-      float del_b = (((var_max - var_b) / 6.0f) + (del_max / 2.0f)) / del_max;
-
-      if (var_r == var_max)
-        h = del_b - del_g;
-      else if (var_g == var_max)
-        h = (1.0f / 3.0f) + del_r - del_b;
-      else
-        /*if (var_b == var_max)*/ h = (2.0f / 3.0f) + del_g - del_r;
-    }
-
-    if (h < 0.0f)
-      h += 1.0f;
-    if (h >= 1.0f)
-      h -= 1.0f;
-  }
-
-  return Vec4F(h, s, v, alpha_f());
+  Vec3D rgb(to_rgb_f());
+  auto [minimum, maximum] = std::minmax({rgb[0], rgb[1], rgb[2]});
+  double chroma = maximum - minimum;
+  if (chroma == 0.0)
+    return Vec4F(0.0f, 0.0f, static_cast<float>(maximum), alpha_f());
+  auto hue = static_cast<float>(shifted_hue_numerator(hue_numerator(rgb, maximum, chroma), chroma, 0.0) / (6 * chroma));
+  return Vec4F(hue < 1.0f ? hue : 0.0f, static_cast<float>(chroma / maximum), static_cast<float>(maximum), alpha_f());
 }
 
 float Color::hue() const {
@@ -399,19 +355,8 @@ float Color::hue() const {
 }
 
 float Color::saturation() const {
-  // Min. value of RGB
-  float var_min = std::min(std::min(m_data[0], m_data[1]), m_data[2]);
-
-  // Max. value of RGB
-  float var_max = std::max(std::max(m_data[0], m_data[1]), m_data[2]);
-
-  // Delta RGB value
-  float del_max = var_max - var_min;
-
-  if (del_max == 0.0f) { // This is a gray, no chroma...
-    return 0.0f;
-  } else
-    return del_max / var_max;
+  auto [minimum, maximum] = std::minmax({m_data[0], m_data[1], m_data[2]});
+  return maximum == 0 ? 0.0f : static_cast<float>((double(maximum) - minimum) / maximum);
 }
 
 float Color::value() const {
@@ -419,22 +364,38 @@ float Color::value() const {
 }
 
 void Color::set_hue(float h) {
-  // Scalar S/V getters preserve fast-math rounding; sharing a full HSV tuple does not.
-  *this = Color::hsva(std::clamp(h, 0.0f, 1.0f), saturation(), value(), alpha_f());
+  auto [minimum, maximum] = std::minmax({m_data[0], m_data[1], m_data[2]});
+  double hue = std::clamp(h, 0.0f, 1.0f);
+  double chroma = double(maximum) - minimum;
+  if (chroma != 0.0) {
+    auto rgb = rgb_from_hue_numerator(hue == 1.0 ? 0.0 : hue * (6 * chroma), minimum, maximum, chroma);
+    *this = rgba_f(Vec4F(Vec3F(rgb), alpha_f()));
+  }
 }
 
 void Color::set_saturation(float s) {
-  auto hsva = to_hsva();
-  *this = Color::hsva(hsva[0], std::clamp(s, 0.0f, 1.0f), hsva[2], alpha_f());
+  auto [minimum, maximum] = std::minmax({m_data[0], m_data[1], m_data[2]});
+  double chroma = double(maximum) - minimum;
+  double target = double(maximum) * std::clamp(s, 0.0f, 1.0f);
+  if (chroma == 0.0) {
+    float low = static_cast<float>(maximum - target);
+    m_data[1] = m_data[2] = low;
+  } else {
+    for (unsigned channel = 0; channel != 3; ++channel)
+      m_data[channel] = static_cast<float>(std::clamp(
+        maximum - (double(maximum) - m_data[channel]) * target / chroma, 0.0, double(maximum)));
+  }
 }
 
 void Color::set_value(float v) {
-  auto hsva = to_hsva();
-  *this = Color::hsva(hsva[0], hsva[1], std::clamp(v, 0.0f, 1.0f), alpha_f());
+  float maximum = value();
+  v = std::clamp(v, 0.0f, 1.0f);
+  for (unsigned channel = 0; channel != 3; ++channel)
+    m_data[channel] = maximum == 0 ? v : static_cast<float>((double(m_data[channel]) / maximum) * v);
 }
 
 void Color::hue_shift(float h) {
-  set_hue(positive_mod(hue() + h, 1.0f));
+  *this = rgba_f(Vec4F(Vec3F(shifted_rgb(Vec3D(to_rgb_f()), h)), alpha_f()));
 }
 
 void Color::fade(float value) {
@@ -455,17 +416,11 @@ void write_text(TextBuffer& buffer, Color const& c) {
 }
 
 float Color::srgb_to_linear(float in) {
-  const float a = 0.055f;
-  if (in <= 0.04045f)
-    return in / 12.92f;
-  return std::powf((in + a) / (1.0f + a), 2.4f);
+  return static_cast<float>(ColorDetail::srgb_to_linear(in));
 }
 
 float Color::linear_to_srgb(float in) {
-  const float a = 0.055f;
-  if (in <= 0.0031308f)
-    return 12.92f * in;
-  return (1.0f + a) * std::powf(in, 1.0f / 2.4f) - a;
+  return static_cast<float>(ColorDetail::linear_to_srgb(in));
 }
 
 String Color::to_hex() const {
@@ -505,7 +460,11 @@ Color Color::to_srgb() const {
 }
 
 Color Color::mix(Color const& c, float amount) const {
-  return Color::rgba_f(lerp(std::clamp(amount, 0.0f, 1.0f), to_rgba_f(), c.to_rgba_f()));
+  double t = std::clamp(amount, 0.0f, 1.0f);
+  Color result;
+  for (unsigned channel = 0; channel != 4; ++channel)
+    result.m_data[channel] = static_cast<float>(std::lerp(double(m_data[channel]), double(c.m_data[channel]), t));
+  return result;
 }
 
 Color Color::multiply(float amount) const {
@@ -527,101 +486,10 @@ Color& Color::operator*=(Color const& c) {
 }
 
 Vec4B Color::hue_shift_rgba(Vec4B color, float hue) {
-  float h, s, v;
-
-  float var_r = color[0] / 255.0f;
-  float var_g = color[1] / 255.0f;
-  float var_b = color[2] / 255.0f;
-
-  // Min. value of RGB
-  float var_min = std::min(std::min(var_r, var_g), var_b);
-
-  // Max. value of RGB
-  float var_max = std::max(std::max(var_r, var_g), var_b);
-
-  // Delta RGB value
-  float del_max = var_max - var_min;
-
-  v = var_max;
-
-  if (del_max == 0.0f) { // This is a gray, no chroma...
-    h = 0.0f;
-    s = 0.0f;
-  } else { // Chromatic data
-    s = del_max / var_max;
-
-    float vd = 1.0f / 6.0f;
-    float dmh = del_max * 0.5f;
-    float dmi = 1.0f / del_max;
-    float del_r = (((var_max - var_r) * vd) + dmh) * dmi;
-    float del_g = (((var_max - var_g) * vd) + dmh) * dmi;
-    float del_b = (((var_max - var_b) * vd) + dmh) * dmi;
-
-    if (var_r == var_max)
-      h = del_b - del_g;
-    else if (var_g == var_max)
-      h = (1.0f / 3.0f) + del_r - del_b;
-    else
-      h = (2.0f / 3.0f) + del_g - del_r;
-
-    if (h < 0.0f)
-      h += 1.0f;
-    if (h >= 1.0f)
-      h -= 1.0f;
-  }
-
-  // Preserve the original add/subtract arithmetic for ordinary normalized shifts.
-  // Normalize larger offsets before adding so every finite shift remains bounded.
-  if (hue < 0.0f || hue >= 1.0f)
-    hue = positive_mod(hue, 1.0f);
-  h += hue;
-  if (h >= 1.0f)
-    h -= 1.0f;
-
-  if (s == 0.0f) {
-    auto c = std::uint8_t(std::round(v * 255));
-    return Vec4B(c, c, c, color[3]);
-  } else {
-    float var_h, var_i, var_1, var_2, var_3, var_r, var_g, var_b;
-
-    var_h = h * 6.0f;
-    if (var_h == 6.0f)
-      var_h = 0.0f; // H must be < 1
-
-    var_i = std::floor(var_h);
-
-    var_1 = v * (1.0f - s);
-    var_2 = v * (1.0f - s * (var_h - var_i));
-    var_3 = v * (1.0f - s * (1.0f - (var_h - var_i)));
-
-    if (var_i == 0) {
-      var_r = v;
-      var_g = var_3;
-      var_b = var_1;
-    } else if (var_i == 1) {
-      var_r = var_2;
-      var_g = v;
-      var_b = var_1;
-    } else if (var_i == 2) {
-      var_r = var_1;
-      var_g = v;
-      var_b = var_3;
-    } else if (var_i == 3) {
-      var_r = var_1;
-      var_g = var_2;
-      var_b = v;
-    } else if (var_i == 4) {
-      var_r = var_3;
-      var_g = var_1;
-      var_b = v;
-    } else {
-      var_r = v;
-      var_g = var_1;
-      var_b = var_2;
-    }
-
-    return Vec4B(std::uint8_t(std::round(var_r * 255)), std::uint8_t(std::round(var_g * 255)), std::uint8_t(std::round(var_b * 255)), color[3]);
-  }
+  if (hue == 0.0f)
+    return color;
+  auto rgb = shifted_rgb(Vec3D(color.vec3()), hue);
+  return Vec4B(rounded_byte(rgb[0]), rounded_byte(rgb[1]), rounded_byte(rgb[2]), color[3]);
 }
 
 std::expected<Vec4B, StarException> Color::parse_rgba_hex(StringView s) {

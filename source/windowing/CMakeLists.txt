@@ -89,3 +89,5 @@ target_include_directories (star_windowing_modules PRIVATE
 target_link_libraries (star_windowing_modules PUBLIC star_windowing_module_interfaces star_game_modules star_rendering_modules PRIVATE star_build_config)
 set_target_properties (star_windowing_modules PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
+star_image_math(StarGuiContext.cpp StarCanvasWidget.cpp StarImageWidget.cpp StarImageStretchWidget.cpp)
+

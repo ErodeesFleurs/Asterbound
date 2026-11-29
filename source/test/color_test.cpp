@@ -193,22 +193,19 @@ TEST(ColorTest, HueShiftsWrapNegativeAndMultipleTurns) {
   }
 }
 
-TEST(ColorTest, HueShiftRetainsNonPrimaryHalfByteBoundaries) {
-  struct HueCase {
-    Vec4B input;
-    float shift;
-    Vec4B expected;
-  };
-  std::array const cases{
-    HueCase{Vec4B(38, 96, 255, 255), 0.25f, Vec4B(255, 38, 204, 255)},
-    HueCase{Vec4B(0, 220, 233, 255), 1.0f / 12.0f, Vec4B(0, 103, 233, 255)},
-    HueCase{Vec4B(0, 220, 233, 255), 0.25f, Vec4B(130, 0, 233, 255)}
-  };
-  for (auto const& test : cases) {
-    Color color = Color::rgba(test.input);
-    color.hue_shift(test.shift);
-    EXPECT_EQ(color.to_rgba(), test.expected);
-  }
+TEST(ColorTest, ByteHueShiftUsesExactChromaAtHalfByteBoundaries) {
+  EXPECT_EQ(Color::hue_shift_rgba(Vec4B(38, 96, 255, 17), 0.25f), Vec4B(255, 38, 205, 17));
+  EXPECT_EQ(Color::hue_shift_rgba(Vec4B(0, 220, 233, 53), 0.25f), Vec4B(130, 0, 233, 53));
+  // This float approximation of 1/12 is above the exact fraction, so
+  // the descending green channel lands just under 103.5.
+  EXPECT_EQ(Color::hue_shift_rgba(Vec4B(0, 220, 233, 101), 1.0f / 12.0f), Vec4B(0, 103, 233, 101));
+
+  auto color = Color::rgba(38, 96, 255, 17);
+  color.hue_shift(0.25f);
+  EXPECT_FLOAT_EQ(color.red_f(), 1.0f);
+  EXPECT_FLOAT_EQ(color.green_f(), static_cast<float>(38.0 / 255.0));
+  EXPECT_FLOAT_EQ(color.blue_f(), static_cast<float>(204.5 / 255.0));
+  EXPECT_EQ(color.alpha(), 17);
 }
 
 TEST(ColorTest, RawHueShiftPreservesEveryAlphaByteAndZeroShiftIdentity) {
@@ -273,6 +270,27 @@ TEST(ColorTest, RgbRoundsWhileAlphaAndFloatHelpersTruncate) {
   EXPECT_EQ(Color::rgba_float_to_bytes(Vec4F(-1.0f, 2.0f, 0.0f, 1.0f)), Vec4B(0, 255, 0, 255));
 }
 
+TEST(ColorTest, ByteCodecsPreserveEveryCanonicalFloatAndItsLowerNeighbor) {
+#pragma float_control(precise, on)
+  for (unsigned byte = 0; byte <= 255; ++byte) {
+    auto normalized = static_cast<float>(byte / 255.0);
+    Vec4B rgba{std::uint8_t(byte), std::uint8_t(byte), std::uint8_t(byte), std::uint8_t(byte)};
+    EXPECT_EQ(Color::rgba_bytes_to_float(rgba), Vec4F::filled(normalized));
+    EXPECT_EQ(Color::rgba_float_to_bytes(Vec4F::filled(normalized)), rgba);
+    EXPECT_EQ(Color::rgba(rgba).to_rgba(), rgba);
+    if (byte == 0)
+      continue;
+    float below = std::nextafter(normalized, 0.0f);
+    EXPECT_EQ(Color::rgba_f(0.0f, 0.0f, 0.0f, below).alpha(), byte - 1);
+    EXPECT_EQ(Color::rgba_float_to_bytes(Vec4F::filled(below)), Vec4B::filled(byte - 1));
+  }
+
+  // The exact binary32 input is below the half-byte, although multiplying
+  // in binary32 rounds the scaled value up to 128.5.
+  EXPECT_EQ(Color::gray_f(0x1.020202p-1f).to_rgb(), Vec3B(128, 128, 128));
+  EXPECT_EQ(Color::gray_f(std::nextafter(0x1.020202p-1f, 1.0f)).to_rgb(), Vec3B(129, 129, 129));
+}
+
 TEST(ColorTest, ConstGammaConversionsPreserveAlphaAndSource) {
   Color const srgb = Color::rgba_f(0.0f, 0.5f, 1.0f, 0.375f);
   Color const linear = srgb.to_linear();
@@ -289,6 +307,18 @@ TEST(ColorTest, ConstGammaConversionsPreserveAlphaAndSource) {
   EXPECT_EQ(half_linear.to_rgba_f(), Vec4F(0.5f, 0.0f, 1.0f, 0.375f));
   EXPECT_NEAR(Color::srgb_to_linear(0.04045f), 0.00313080495f, 0.00000001f);
   EXPECT_NEAR(Color::linear_to_srgb(0.0031308f), 0.040449936f, 0.0000001f);
+}
+
+TEST(ColorTest, GammaMatchesStandardTransferBeforeFloatNarrowing) {
+#pragma float_control(precise, on)
+  for (float in : {0.0f, 0.001f, 0.0031308f, 0.02f, 0.04045f, 0.12f, 0.5f, 0.83f, 1.0f}) {
+    long double v = in;
+    SCOPED_TRACE(in);
+    long double linear = v <= 0.04045L ? v / 12.92L : std::pow((v + 0.055L) / 1.055L, 2.4L);
+    long double encoded = v <= 0.0031308L ? v * 12.92L : 1.055L * std::pow(v, 5.0L / 12.0L) - 0.055L;
+    EXPECT_EQ(Color::srgb_to_linear(in), static_cast<float>(linear));
+    EXPECT_EQ(Color::linear_to_srgb(in), static_cast<float>(encoded));
+  }
 }
 
 TEST(ColorTest, DataBorrowsBoundedLvalueWhileRgbaFloatOwnsItsValue) {

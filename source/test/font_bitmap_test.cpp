@@ -5,7 +5,6 @@ import star.font;
 import star.font_bitmap;
 import star.format;
 import star.image;
-import star.math_common;
 import star.vector;
 import star.string;
 
@@ -28,6 +27,7 @@ void check_border(Image const& image, Vec4B color) {
 // Compare with FreeType's original top-down scanlines rather than a font hash:
 // hinter differences between supported library versions aren't regressions.
 void check_real_glyph(String const& path, String::Char ch, bool colored, std::uint8_t threshold) {
+#pragma float_control(precise, on)
   FT_Library raw_library{};
   ASSERT_EQ(FT_Init_FreeType(&raw_library), 0);
   std::unique_ptr<FT_LibraryRec_, decltype(&FT_Done_FreeType)> library(raw_library, FT_Done_FreeType);
@@ -62,12 +62,9 @@ void check_real_glyph(String const& path, String::Char ch, bool colored, std::ui
       if (colored) {
         auto const* src = row + x * 4;
         expected = {src[0], src[1], src[2], src[3]};
-        if (src[3] != 0 && src[3] != 255) {
-#pragma float_control(precise, on)
-          float const alpha = static_cast<float>(src[3]) / 255.0f;
+        if (src[3] != 0 && src[3] != 255)
           for (unsigned i = 0; i < 3; ++i)
-            expected[i] /= alpha;
-        }
+            expected[i] = static_cast<std::uint8_t>(std::floor(255.0 * src[i] / src[3]));
       } else {
         expected[3] = threshold ? (row[x] >= threshold ? 255 : 0) : row[x];
       }
@@ -109,8 +106,8 @@ TEST(FontBitmapTest, PaddedGrayRowsPreserveOrientationAndTransparentWhite) {
 }
 
 TEST(FontBitmapTest, MisalignedBgraRowsIgnorePaddingAndUnpremultiplyOnlyPartialAlpha) {
-  std::array<std::uint8_t, 19> down{0,0,0,0, 1,64,32,128, 201,202,203, 4,5,6,255, 1,2,3,4};
-  std::array<std::uint8_t, 19> up{4,5,6,255, 1,2,3,4, 201,202,203, 0,0,0,0, 1,64,32,128};
+  std::array<std::uint8_t, 19> down{0,0,0,0, 1,64,128,128, 201,202,203, 4,5,6,255, 1,2,3,4};
+  std::array<std::uint8_t, 19> up{4,5,6,255, 1,2,3,4, 201,202,203, 0,0,0,0, 1,64,128,128};
   for (int pitch : {11, -11}) {
     FT_Bitmap bitmap{};
     bitmap.width = bitmap.rows = 2;
@@ -125,7 +122,7 @@ TEST(FontBitmapTest, MisalignedBgraRowsIgnorePaddingAndUnpremultiplyOnlyPartialA
     EXPECT_EQ(glyph->image.pixel_format(), PixelFormat::BGRA32);
     check_border(glyph->image, {0, 0, 0, 0});
     EXPECT_EQ(glyph->image.get32(1, 2), Vec4B(0, 0, 0, 0));
-    EXPECT_EQ(glyph->image.get32(2, 2), Vec4B(1, 127, 63, 128));
+    EXPECT_EQ(glyph->image.get32(2, 2), Vec4B(1, 127, 255, 128));
     EXPECT_EQ(glyph->image.get32(1, 1), Vec4B(4, 5, 6, 255));
     EXPECT_EQ(glyph->image.get32(2, 1), Vec4B(63, 127, 191, 4));
   }

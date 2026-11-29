@@ -7,13 +7,43 @@ import star.string_view;
 import star.vector;
 import star.format;
 
-import star.math_common;
 namespace Star {
 
 struct ColorExceptionTag {
   static constexpr std::string_view name() { return "ColorException"; }
 };
 using ColorException = StarError<ColorExceptionTag, StarException>;
+
+namespace ColorDetail {
+inline float normalized_byte(unsigned value) noexcept {
+  // Binary64's error is too small to cross any binary32 midpoint for n/255.
+  return static_cast<float>(value * (1.0 / 255.0));
+}
+
+inline std::uint8_t truncated_byte(float value, bool do_clamp = false) {
+#pragma float_control(precise, on)
+  if (do_clamp)
+    value = std::clamp(value, 0.0f, 1.0f);
+  auto byte = static_cast<std::uint8_t>(double(value) * 255.0);
+  // Retain the exact byte->float->byte correspondence, even for an n/255
+  // whose nearest float lies just below the mathematical truncation boundary.
+  return byte + (byte != 255 && value >= normalized_byte(unsigned(byte) + 1));
+}
+
+inline double srgb_to_linear(double value) {
+#pragma float_control(precise, on)
+  if (value <= 0.04045)
+    return value / 12.92;
+  return std::pow((value + 0.055) / 1.055, 2.4);
+}
+
+inline double linear_to_srgb(double value) {
+#pragma float_control(precise, on)
+  if (value <= 0.0031308)
+    return 12.92 * value;
+  return 1.055 * std::pow(value, 1.0 / 2.4) - 0.055;
+}
+}
 
 class Color {
   // Floating-point operations require finite inputs.
@@ -157,19 +187,22 @@ private:
 void write_text(TextBuffer& buffer, Color const& c);
 
 inline Vec3F Color::rgb_bytes_to_float(Vec3B const& b) {
-  return Vec3F(byte_to_float(b[0]), byte_to_float(b[1]), byte_to_float(b[2]));
+  return Vec3F(ColorDetail::normalized_byte(b[0]), ColorDetail::normalized_byte(b[1]), ColorDetail::normalized_byte(b[2]));
 }
 
 inline Vec3B Color::rgb_float_to_bytes(Vec3F const& f, bool do_clamp) {
-  return Vec3B(float_to_byte(f[0], do_clamp), float_to_byte(f[1], do_clamp), float_to_byte(f[2], do_clamp));
+  return Vec3B(ColorDetail::truncated_byte(f[0], do_clamp), ColorDetail::truncated_byte(f[1], do_clamp),
+               ColorDetail::truncated_byte(f[2], do_clamp));
 }
 
 inline Vec4F Color::rgba_bytes_to_float(Vec4B const& b) {
-  return Vec4F(byte_to_float(b[0]), byte_to_float(b[1]), byte_to_float(b[2]), byte_to_float(b[3]));
+  return Vec4F(ColorDetail::normalized_byte(b[0]), ColorDetail::normalized_byte(b[1]), ColorDetail::normalized_byte(b[2]),
+               ColorDetail::normalized_byte(b[3]));
 }
 
 inline Vec4B Color::rgba_float_to_bytes(Vec4F const& f, bool do_clamp) {
-  return Vec4B(float_to_byte(f[0], do_clamp), float_to_byte(f[1], do_clamp), float_to_byte(f[2], do_clamp), float_to_byte(f[3], do_clamp));
+  return Vec4B(ColorDetail::truncated_byte(f[0], do_clamp), ColorDetail::truncated_byte(f[1], do_clamp),
+               ColorDetail::truncated_byte(f[2], do_clamp), ColorDetail::truncated_byte(f[3], do_clamp));
 }
 
 }
@@ -183,4 +216,11 @@ export namespace Star {
   using ::Star::ColorException;
   using ::Star::Color;
   using ::Star::write_text;
+}
+
+export namespace Star::ColorDetail {
+  using ::Star::ColorDetail::normalized_byte;
+  using ::Star::ColorDetail::truncated_byte;
+  using ::Star::ColorDetail::srgb_to_linear;
+  using ::Star::ColorDetail::linear_to_srgb;
 }

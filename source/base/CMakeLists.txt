@@ -36,3 +36,5 @@ target_include_directories (star_base_modules PRIVATE
   )
 target_link_libraries (star_base_modules PUBLIC star_modules PRIVATE star_build_config)
 
+star_image_math(StarCellularLightArray.cpp StarCellularLightArray.cppm StarCellularLighting.cpp StarCellularLighting.cppm)
+

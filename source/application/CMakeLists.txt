@@ -17,7 +17,8 @@ target_sources (star_application_module_interfaces PUBLIC FILE_SET CXX_MODULES F
   )
 
 target_sources(star_application_module_interfaces PUBLIC FILE_SET CXX_MODULES FILES
-  StarRenderer_vulkan.cppm)
+  StarRenderer_vulkan.cppm
+  StarVulkanOutputShader.cppm)
 
 add_library (star_application_modules STATIC
     StarApplication.cpp
@@ -31,6 +32,7 @@ add_library (star_application_modules STATIC
   )
 
 target_sources(star_application_modules PRIVATE StarRenderer_vulkan.cpp)
+star_image_math(StarRenderer.cpp StarRenderer_opengl.cpp StarRenderer_vulkan.cpp StarTextureAtlas.cppm)
 
 if (STAR_ENABLE_STEAM_INTEGRATION)
   add_library (star_steam_dispatch_modules STATIC)

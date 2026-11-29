@@ -537,6 +537,16 @@ const GameTestRegistration metadata_occupancy("AssetsTest", "MetadataOccupancyQu
         }
       }
     }
+    // At this origin the entire 8px image fits between adjacent binary32
+    // positions. Exactly 36 of its 64 pixels are occupied, in one tile.
+    for (float origin : {-0x1p29f, 0x1p29f}) {
+      Vec2F position(origin, 0);
+      List<Vec2I> expected{{static_cast<int>(origin) / 8, 0}};
+      for (bool flip : {false, true}) {
+        EXPECT_EQ(database.image_spaces(path, position, 36.f / 64, flip), expected);
+        EXPECT_EQ(database.image_spaces(path, position, 37.f / 64, flip), List<Vec2I>{});
+      }
+    }
     // Materialize incoming IEEE bytes at runtime even in finite-math builds.
     for (volatile std::uint32_t bits : {0x7fc00000u, 0x7f800000u, 0xff800000u}) {
       auto value = std::bit_cast<float>(static_cast<std::uint32_t>(bits));

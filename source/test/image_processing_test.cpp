@@ -28,16 +28,39 @@ using InjectedReferenceFailure = StarError<InjectedReferenceFailureTag, StarExce
 Vec4B scalarHsv(Vec4B pixel, ImageOperation const& operation) {
   if (pixel[3] == 0)
     return pixel;
-  if (std::holds_alternative<HueShiftImageOperation>(operation))
-    return Color::hue_shift_rgba(pixel, std::get<HueShiftImageOperation>(operation).hue_shift_amount);
-  Color color = Color::rgba(pixel);
-  if (std::holds_alternative<SaturationShiftImageOperation>(operation))
-    color.set_saturation(std::clamp(
-      color.saturation() + std::get<SaturationShiftImageOperation>(operation).saturation_shift_amount, 0.0f, 1.0f));
-  else
-    color.set_value(
-      std::clamp(color.value() * std::get<BrightnessMultiplyImageOperation>(operation).brightness_multiply, 0.0f, 1.0f));
-  return color.to_rgba();
+  double r = pixel[0], g = pixel[1], b = pixel[2];
+  double lo = std::min({r, g, b}), hi = std::max({r, g, b}), delta = hi - lo;
+  double h = 0.0, s = hi == 0.0 ? 0.0 : delta / hi, v = hi;
+  if (auto brightness = std::get_if<BrightnessMultiplyImageOperation>(&operation)) {
+    double factor = std::max(0.0, double(brightness->brightness_multiply));
+    for (unsigned channel = 0; channel != 3; ++channel) {
+      if (hi * factor > 255.0) {
+        unsigned max_byte = static_cast<unsigned>(hi);
+        pixel[channel] = (510 * pixel[channel] + max_byte) / (2 * max_byte);
+      } else {
+        pixel[channel] = std::round(pixel[channel] * factor);
+      }
+    }
+    return pixel;
+  }
+  if (delta != 0.0) {
+    if (hi == r)
+      h = (g - b) / delta;
+    else if (hi == g)
+      h = 2.0 + (b - r) / delta;
+    else
+      h = 4.0 + (r - g) / delta;
+  }
+  if (auto shift = std::get_if<HueShiftImageOperation>(&operation))
+    h += 6.0 * shift->hue_shift_amount;
+  else if (auto shift = std::get_if<SaturationShiftImageOperation>(&operation))
+    s = std::clamp(s + shift->saturation_shift_amount, 0.0, 1.0);
+  h -= 6.0 * std::floor(h / 6.0);
+  auto channel = [&](unsigned offset) {
+    double k = std::fmod(h + offset, 6.0);
+    return static_cast<std::uint8_t>(std::round(v * (1.0 - s * std::max(0.0, std::min({k, 4.0 - k, 1.0})))));
+  };
+  return Vec4B(channel(5), channel(3), channel(1), pixel[3]);
 }
 
 void expectPixels(Image const& actual, Image const& expected) {
@@ -156,6 +179,50 @@ TEST(ImageProcessingTest, ParsedNegativeAndMultipleHueTurnsUseIndependentPixelVa
   }
 }
 
+TEST(ImageProcessingTest, HsvDirectivesQuantizeOnceInByteSpace) {
+  Image image(2, 1);
+  image.set32(0, 0, {101, 77, 1, 61});
+  image.set32(1, 0, {127, 127, 127, 129});
+  ASSERT_TRUE(process_image_operation(SaturationShiftImageOperation{-0.5f}, image));
+  EXPECT_EQ(image.get32(0, 0), Vec4B(101, 89, 52, 61));
+  ASSERT_TRUE(process_image_operation(SaturationShiftImageOperation{0.5f}, image));
+  EXPECT_EQ(image.get32(1, 0), Vec4B(127, 64, 64, 129));
+
+  image.set32(0, 0, {101, 73, 1, 61});
+  image.set32(1, 0, {240, 120, 1, 129});
+  ASSERT_TRUE(process_image_operation(BrightnessMultiplyImageOperation{1.5f}, image));
+  EXPECT_EQ(image.get32(0, 0), Vec4B(152, 110, 2, 61));
+  EXPECT_EQ(image.get32(1, 0), Vec4B(255, 128, 1, 129));
+}
+
+TEST(ImageProcessingTest, FadeKeepsLinearLightPrecisionAtByteBoundaries) {
+  Image image(1, 1);
+  image.set32(0, 0, {0, 3, 11, 73});
+  // The normalized output is just enough below 133.5 in the blue channel
+  // to distinguish quantization from an intermediate binary32 round-up.
+  ASSERT_TRUE(process_image_operation(FadeToColorImageOperation(Vec3B(236, 236, 236), 0x1.1dbc22p-2f), image));
+  EXPECT_EQ(image.get32(0, 0)[2], 133);
+  EXPECT_EQ(image.get32(0, 0)[3], 73);
+
+  image.set32(0, 0, {0, 0, 0, 0});
+  ASSERT_TRUE(process_image_operation(FadeToColorImageOperation(Vec3B(255, 255, 255), 0.5f), image));
+  EXPECT_EQ(image.get32(0, 0), Vec4B(188, 188, 188, 0));
+}
+
+TEST(ImageProcessingTest, BorderGradientAndCoverageUseExactByteFractions) {
+  Image image = Image::filled({1, 1}, {89, 123, 215, 85});
+  BorderImageOperation border{2, Vec4B(89, 123, 215, 153), Vec4B(2, 186, 11, 3), false, true};
+  ASSERT_TRUE(process_image_operation(border, image));
+  EXPECT_EQ(image.get32(2, 2), Vec4B(89, 123, 215, 187));
+  EXPECT_EQ(image.get32(0, 1), Vec4B(31, 165, 79, 53));
+  EXPECT_EQ(image.get32(0, 0), border.end_color);
+
+  image = Image::filled({1, 1}, {89, 123, 215, 65});
+  border.outline_only = true;
+  ASSERT_TRUE(process_image_operation(border, image));
+  EXPECT_EQ(image.get32(2, 2), Vec4B(89, 123, 215, 96));
+}
+
 TEST(ImageProcessingTest, ReplaceThresholdRunsTransparentKeysAndSingleStepChains) {
   Vec4B a(19, 37, 83, 255), b(71, 43, 5, 255), c(11, 113, 79, 127);
   Vec4B transparent(91, 47, 213, 0), hidden(1, 2, 3, 0);
@@ -199,6 +266,7 @@ TEST(ImageProcessingTest, BlendMatchesOrderedFourChannelScalarSemantics) {
   for (auto mode : {BlendImageOperation::Multiply, BlendImageOperation::Screen}) {
     for (auto offset : {Vec2I(0, 0), Vec2I(-1, -2), Vec2I(1, 1), Vec2I(9, -9),
                         Vec2I(std::numeric_limits<int>::min(), 0), Vec2I(0, std::numeric_limits<int>::min()),
+                        Vec2I(std::numeric_limits<int>::max(), 0),
                         Vec2I(std::numeric_limits<int>::max(), std::numeric_limits<int>::max())}) {
       for (auto format : {PixelFormat::RGBA32, PixelFormat::BGRA32, PixelFormat::RGB24, PixelFormat::BGR24}) {
         Image actual = Image::filled(Vec2U(5, 4), Vec4B(97, 181, 43, 113), format);
@@ -209,21 +277,24 @@ TEST(ImageProcessingTest, BlendMatchesOrderedFourChannelScalarSemantics) {
         // Full-image scalar oracle: no bounding-box or cache implementation.
         for (unsigned y = 0; y < expected.height(); ++y) {
           for (unsigned x = 0; x < expected.width(); ++x) {
-            Vec4F result = Color::rgba_bytes_to_float(expected.get32(x, y));
-            for (auto referenceWrapper : references) {
-              auto const& reference = referenceWrapper.get();
-              std::int64_t px = std::int64_t(x) + offset[0], py = std::int64_t(y) + offset[1];
-              if (px < 0 || py < 0 || px >= reference.width() || py >= reference.height())
-                continue;
-              auto pixel = reference.get(Vec2U(px, py));
-              ASSERT_TRUE(pixel);
-              Vec4F other = Color::rgba_bytes_to_float(*pixel);
-              for (unsigned channel = 0; channel < 4; ++channel)
-                result[channel] = mode == BlendImageOperation::Multiply
-                  ? result[channel] * other[channel]
-                  : 1.0f - (1.0f - result[channel]) * (1.0f - other[channel]);
+            Vec4B result = expected.get32(x, y);
+            for (unsigned channel = 0; channel < 4; ++channel) {
+              bool screen = mode == BlendImageOperation::Screen;
+              std::uint64_t numerator = screen ? 255 - result[channel] : result[channel];
+              std::uint64_t denominator = 1;
+              for (auto reference_wrapper : references) {
+                auto const& reference = reference_wrapper.get();
+                std::int64_t px = std::int64_t(x) + offset[0], py = std::int64_t(y) + offset[1];
+                if (px < 0 || py < 0 || px >= reference.width() || py >= reference.height())
+                  continue;
+                auto pixel = reference.get(Vec2U(px, py));
+                ASSERT_TRUE(pixel);
+                numerator *= screen ? 255 - (*pixel)[channel] : (*pixel)[channel];
+                denominator *= 255;
+              }
+              result[channel] = (screen ? 255 * denominator - numerator : numerator) / denominator;
             }
-            expected.set32(x, y, Color::rgba_float_to_bytes(result));
+            expected.set32(x, y, result);
           }
         }
         unsigned calls = 0;
@@ -239,6 +310,28 @@ TEST(ImageProcessingTest, BlendMatchesOrderedFourChannelScalarSemantics) {
       }
     }
   }
+}
+
+TEST(ImageProcessingTest, BlendHandlesIntegralResultsAndPositiveScreenResiduals) {
+  Image reference = Image::filled({1, 1}, {17, 254, 0, 255});
+  auto lookup = [&](String const&) -> std::expected<std::optional<std::reference_wrapper<Image const>>, StarException> {
+    return std::cref(reference);
+  };
+  Image image = Image::filled({1, 1}, {15, 127, 255, 37});
+  ASSERT_TRUE(process_image_operation(BlendImageOperation{BlendImageOperation::Multiply, {"ref"}, {}}, image, lookup));
+  EXPECT_EQ(image.get32(0, 0), Vec4B(1, 126, 0, 37));
+  image.set32(0, 0, {240, 127, 0, 37});
+  reference.set32(0, 0, {238, 0, 255, 0});
+  ASSERT_TRUE(process_image_operation(BlendImageOperation{BlendImageOperation::Screen, {"ref"}, {}}, image, lookup));
+  EXPECT_EQ(image.get32(0, 0), Vec4B(254, 127, 255, 37));
+
+  BlendImageOperation operation{BlendImageOperation::Screen, {}, {}};
+  for (unsigned i = 0; i < 256; ++i)
+    operation.blend_images.emplace_back("ref");
+  reference.set32(0, 0, {254, 0, 255, 254});
+  image.set32(0, 0, {0, 127, 0, 0});
+  ASSERT_TRUE(process_image_operation(operation, image, lookup));
+  EXPECT_EQ(image.get32(0, 0), Vec4B(254, 127, 255, 254));
 }
 
 TEST(ImageProcessingTest, BlendErrorsPrecedeOverlapAndRetainReferenceOrder) {

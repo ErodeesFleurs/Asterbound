@@ -148,9 +148,7 @@ target_link_libraries (star_core PRIVATE star_modules star_build_config star_cor
 # scan too; CMake only turns those on for targets that declare module sources.
 set_target_properties (star_core PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
-if(STAR_COMPILER_CLANG AND STAR_SYSTEM_MACOS)
-  set_source_files_properties(StarColor.cpp PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-fassociative-math;-freciprocal-math")
-endif()
-# Preserve fast contraction elsewhere, but honor hsva's local rounding boundary.
-# Plain -ffp-contract=fast (implied by -ffast-math) overrides source pragmas.
-set_property(SOURCE StarColor.cpp APPEND PROPERTY COMPILE_OPTIONS "-ffp-contract=fast-honor-pragmas")
+star_image_math(
+  StarColor.cpp StarColor.cppm StarImage.cpp StarImage.cppm
+  StarImageProcessing.cpp StarImageProcessing.cppm StarImageScaling.cppm
+  StarFont.cpp StarFontBitmap.cppm)

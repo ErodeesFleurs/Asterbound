@@ -448,23 +448,18 @@ tile-update packets keep their distinct y-outer/x-inner traversal.
 ### Colors and byte codecs
 
 `Color` uses finite straight RGBA floats and defaults to transparent black.
-RGB byte getters round; alpha and the shared float-to-byte helpers truncate.
+RGB getters round; alpha truncates, preserving the canonical float encoding of
+each byte. Simulation and wire codecs keep their own quantization rules.
 Gamma conversion changes RGB only; mixing does not implicitly convert color
-spaces or premultiply alpha. `data()` borrows only from lvalues; `to_rgba_f()`
-returns an owned value.
+spaces or premultiply alpha. `rgba_channels()` borrows only from lvalues;
+`to_rgba_f()` returns an owned value.
 
 HSV hue uses turns: factories and `set_hue` clamp, while shifts wrap.
-Image hue directives take degrees. Placement warnings retain their original
-clamped red hue. Keep getter/setter saturation arithmetic in image kernels:
-reusing the HSV tuple can change half-byte rounding under optimized fast-math.
-Color hue shifts compute hue once and reconstruct through scalar saturation/value
-getters, retaining the old float and byte results without a second HSV conversion.
-The secondary-channel interpolation in `Color::hsva` retains separate
-multiply/subtract rounding: ARM FMA can otherwise change a half-byte result.
-`StarColor.cpp` uses `-ffp-contract=fast-honor-pragmas` so its local precise,
-noncontracting region is honored without disabling fast contraction elsewhere.
-Plain `-ffp-contract=fast` overrides the source pragma, even when LLVM IR lacks
-contraction flags. Keep the non-primary exact-byte regression on ARM and x86.
+Image hue directives take degrees. Placement warnings retain their clamped
+red hue. Color and pixel kernels use the image-specific FP policy rather
+than the simulation's fast-math defaults. Compare colors against independent
+channel values at quantization boundaries; do not use differences caused
+by approximate reciprocals or implicit FMA as reference values.
 
 Angle boundary tests use a precise, non-inlined helper and derive pi from
 `__builtin_acosl(-1.0L)`, rounded to the tested type. Caller pragmas do not

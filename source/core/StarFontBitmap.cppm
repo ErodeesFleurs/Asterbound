@@ -9,7 +9,6 @@ import std;
 import star.font;
 import star.format;
 import star.image;
-import star.math_common;
 import star.vector;
 
 export namespace Star {
@@ -59,14 +58,10 @@ export namespace Star {
       for (unsigned x = 0; x != bitmap.width; ++x) {
         auto const i = std::size_t(x) * 4;
         Vec4B pixel(row[i], row[i + 1], row[i + 2], row[i + 3]);
-        if (pixel[3] != 0 && pixel[3] != 255) {
-#pragma float_control(precise, on)
-          // Keep the legacy float division followed by truncation to a byte.
-          float const a = static_cast<float>(pixel[3]) / 255.0f;
-          pixel[0] /= a;
-          pixel[1] /= a;
-          pixel[2] /= a;
-        }
+        unsigned alpha = pixel[3];
+        if (alpha != 0 && alpha != 255)
+          for (unsigned channel = 0; channel != 3; ++channel)
+            pixel[channel] = std::min(unsigned(pixel[channel]), alpha) * 255 / alpha;
         image.set32(x + 1, y, pixel);
       }
     } else {

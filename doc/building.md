@@ -46,9 +46,12 @@ missing-field initializer diagnostics.
 Optimized profiles retain fast scalar arithmetic through explicit Clang options
 rather than a conflicting `-ffast-math` umbrella. macOS providers share full
 complex arithmetic mode even with caller-selected math flags or Debug builds.
-Color's HSV interpolation and hue divisions retain
-local precise, noncontracting rounding so instrumentation cannot change their
-half-byte regression results; other arithmetic remains optimized.
+Image and color processing, light maps, and CPU raster preparation use
+`star_image_math(...)` in their owning CMake directory: ordinary optimized
+arithmetic without approximate division/functions, reassociation or implicit
+multiply-add contraction. Register new pixel kernels there, including module
+interfaces that define a kernel. This policy does not change the simulation
+build flags, GPU feature requirements, or on-disk pixel formats.
 
 Lua is fetched from the official [`lua/lua`](https://github.com/lua/lua) GitHub repository at the Lua 5.5.1 commit pinned by the [source URL and archive hash](../cmake/dependencies/lua.json), then receives the [project patch](../cmake/patches/lua-openstarbound.patch). Git is required unless using Nix or supplying prepatched Lua sources. Both CMake and Nix use the same lock and patch; prepatched source overrides must expose `lua.h` and the C sources directly at their root.
 

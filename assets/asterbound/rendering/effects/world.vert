@@ -46,5 +46,6 @@ void main() {
 
   fragmentTextureIndex = vertexTextureIndex;
   fragmentColor = vertexColor;
-  gl_Position = vec4(screenPosition / screenSize * 2.0 - 1.0, 0.0, 1.0);
+  vec2 halfScreen = screenSize * 0.5;
+  gl_Position = vec4((screenPosition - halfScreen) / halfScreen, 0.0, 1.0);
 }

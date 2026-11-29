@@ -6,6 +6,7 @@
 #include "imgui_impl_vulkan.h"
 import std;
 import star.renderer_vulkan;
+import star.vulkan_output_shader;
 import star.renderer;
 import star.logging;
 import star.format;
@@ -559,7 +560,8 @@ layout(location=1) flat out int fragmentTextureIndex;
 layout(location=2) out vec4 fragmentColor;
 void main() {
  vec2 p=(vertexTransform*vec3(vertexPosition,1)).xy;
- gl_Position=vec4(p/screenSize*2-1,0,1);
+ vec2 halfScreen = screenSize * 0.5;
+ gl_Position = vec4((p - halfScreen) / halfScreen, 0, 1);
  int i=vertexData&3;
  vec2 s=i==3?textureSize3:i==2?textureSize2:i==1?textureSize1:textureSize0;
  fragmentTextureCoordinate=vertexTextureCoordinate/s;
@@ -582,35 +584,10 @@ layout(location=0) in vec2 fragmentTextureCoordinate;
 layout(location=0) out vec4 outColor;
 void main() { outColor=texture(texture0,fragmentTextureCoordinate); }
 )GLSL";
-// A single output transform, never a material/light-map operation. Scene
-// luminance is unchanged through the knee and approaches the display ceiling
-// monotonically. Scaling RGB together preserves neutral axes and scene hue;
-// out-of-gamut highlights are desaturated toward their mapped luminance.
-constexpr std::string_view OutputFragment = R"GLSL(#version 450
-layout(location=0) in vec2 fragmentTextureCoordinate;
-layout(location=0) out vec4 outColor;
-void main() {
- vec4 c=texture(texture0,fragmentTextureCoordinate);
- vec3 rgb=max(c.rgb,vec3(0));
- if(starOutput.w==1.0) {
-   rgb*=exp2(starOutput.x);
-   float ceiling=starOutput.z;
-   float knee=min(1.0,ceiling*0.75);
-   float y=dot(rgb,vec3(0.2126,0.7152,0.0722));
-   float mapped=y<=knee?y:knee+(ceiling-knee)*(y-knee)/(ceiling-knee+y-knee);
-   rgb*=y>0.0?mapped/y:0.0;
-   float largest=max(rgb.r,max(rgb.g,rgb.b));
-   if(largest>ceiling) rgb=mix(vec3(mapped),rgb,(ceiling-mapped)/(largest-mapped));
-   if(starOutput.y==1.0) rgb=starLinearToSrgb(rgb);
- } else if(starOutput.w==2.0) {
-   // Linear BT.709 relative to paper white -> absolute BT.2020 -> ST2084.
-   rgb=mat3(0.6274039,0.0690973,0.0163914,
-            0.3292830,0.9195404,0.0880133,
-            0.0433131,0.0113623,0.8955953)*rgb*starOutput.y;
-   vec3 p=pow(clamp(rgb/10000.0,vec3(0),vec3(1)),vec3(2610.0/16384.0));
-   rgb=pow((vec3(3424.0/4096.0)+(2413.0/128.0)*p)/(vec3(1)+(2392.0/128.0)*p),vec3(2523.0/32.0));
- }
- outColor=vec4(rgb,c.a);
+constexpr std::string_view SrgbDecode = R"GLSL(
+vec3 starSrgbToLinear(vec3 c) {
+  precise vec3 base = fma(c, vec3(1.0 / 1.055), vec3(0.055 / 1.055));
+  return mix(c / 12.92, pow(base, vec3(2.4)), greaterThan(c, vec3(0.04045)));
 }
 )GLSL";
 constexpr std::string_view GuiHdrVertex = R"GLSL(#version 450
@@ -620,10 +597,10 @@ layout(location=2) in vec4 aColor;
 layout(push_constant) uniform uPushConstant { vec2 uScale; vec2 uTranslate; } pc;
 out gl_PerVertex { vec4 gl_Position; };
 layout(location=0) out struct { vec4 Color; vec2 UV; } Out;
-vec3 decode(vec3 c) { return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),greaterThan(c,vec3(0.04045))); }
 void main() {
- Out.Color=vec4(decode(aColor.rgb),aColor.a); Out.UV=aUV;
- gl_Position=vec4(aPos*pc.uScale+pc.uTranslate,0,1);
+ Out.Color=vec4(starSrgbToLinear(aColor.rgb),aColor.a); Out.UV=aUV;
+ precise vec2 pos = fma(aPos, pc.uScale, pc.uTranslate);
+ gl_Position=vec4(pos,0,1);
 }
 )GLSL";
 constexpr std::string_view GuiHdrFragment = R"GLSL(#version 450
@@ -631,10 +608,9 @@ layout(location=0) out vec4 fColor;
 layout(set=0,binding=0) uniform texture2D _Texture;
 layout(set=1,binding=0) uniform sampler _Sampler;
 layout(location=0) in struct { vec4 Color; vec2 UV; } In;
-vec3 decode(vec3 c) { return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),greaterThan(c,vec3(0.04045))); }
 void main() {
  vec4 t=texture(sampler2D(_Texture,_Sampler),In.UV.st);
- fColor=vec4(In.Color.rgb*decode(t.rgb),In.Color.a*t.a);
+ fColor=vec4(In.Color.rgb*starSrgbToLinear(t.rgb),In.Color.a*t.a);
 }
 )GLSL";
 Result<VkShaderModule> compileShader(std::shared_ptr<Device> const&, String const&, String const&,
@@ -843,7 +819,7 @@ Result<void> VulkanRenderer::State::initialize() {
   immediate.device = device; immediate.white = white;
   RENDER_REQUIRE(loadEffect("internal", JsonObject(), {{"vertex", String(BasicVertex)}, {"fragment", String(BasicFragment)}}));
   RENDER_REQUIRE(loadEffect("internalCopy", JsonObject(), {{"vertex", String(BasicVertex)}, {"fragment", String(CopyFragment)}}));
-  RENDER_REQUIRE(loadEffect("internalOutput", JsonObject(), {{"vertex", String(BasicVertex)}, {"fragment", String(OutputFragment)}}));
+  RENDER_REQUIRE(loadEffect("internalOutput", JsonObject(), {{"vertex", String(BasicVertex)}, {"fragment", String(VulkanShaders::OutputFragment)}}));
   currentEffect = "internal";
   int width = 0, height = 0;
   if (!SDL_GetWindowSizeInPixels(&window, &width, &height))
@@ -1046,10 +1022,10 @@ Result<void> VulkanRenderer::State::initializeGui(VkFormat format, bool hdrOutpu
   }
   if (format == VK_FORMAT_UNDEFINED) format = VK_FORMAT_B8G8R8A8_UNORM;
   if (hdrOutput && guiHdrShader.empty()) {
-    auto shader = compileShader(device, "internalImGuiHdr", String(GuiHdrFragment), {}, shaderc_fragment_shader, std::ref(guiHdrShader));
+    auto shader = compileShader(device, "internalImGuiHdr", String(GuiHdrFragment), SrgbDecode, shaderc_fragment_shader, std::ref(guiHdrShader));
     if (!shader) return std::unexpected(std::move(shader.error()));
     vkDestroyShaderModule(device->logical, *shader, nullptr);
-    auto vertex = compileShader(device, "internalImGuiHdrVertex", String(GuiHdrVertex), {}, shaderc_vertex_shader, std::ref(guiHdrVertexShader));
+    auto vertex = compileShader(device, "internalImGuiHdrVertex", String(GuiHdrVertex), SrgbDecode, shaderc_vertex_shader, std::ref(guiHdrVertexShader));
     if (!vertex) { guiHdrShader.clear(); return std::unexpected(std::move(vertex.error())); }
     vkDestroyShaderModule(device->logical, *vertex, nullptr);
   }
@@ -1261,9 +1237,12 @@ Result<void> VulkanRenderer::State::loadEffect(String const& name, Json const& d
   declarations += std::format("layout(offset={}) vec4 starColorState;\nlayout(offset={}) vec4 starOutput;\n}};\n",
       effect->uniformSize, effect->uniformSize + 16);
   effect->uniformSize += 32;
+  declarations += SrgbDecode;
   declarations += R"GLSL(
-vec3 starSrgbToLinear(vec3 c) { return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),greaterThan(c,vec3(0.04045))); }
-vec3 starLinearToSrgb(vec3 c) { return mix(c*12.92,1.055*pow(max(c,vec3(0)),vec3(1.0/2.4))-0.055,greaterThan(c,vec3(0.0031308))); }
+vec3 starLinearToSrgb(vec3 c) {
+  precise vec3 high = fma(vec3(1.055), pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)), vec3(-0.055));
+  return mix(c * 12.92, high, greaterThan(c, vec3(0.0031308)));
+}
 vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinear(c.rgb):c.rgb,c.a); }
 )GLSL";
   for (unsigned i = 0; i < 4; ++i)

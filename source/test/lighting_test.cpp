@@ -413,6 +413,19 @@ TEST(CellularLightingParameters, InvalidConfigurationAndBoundsPreservePreviousSt
   EXPECT_EQ(intensity.calculation_region(), intensity_region);
 }
 
+TEST(Lightmap, BrightnessLimitPreservesRepresentableChannelsWhenRatioUnderflowsFloat) {
+  CellularLightingCalculator calculator;
+  ASSERT_TRUE(calculator.set_parameters(JsonObject{{"spreadPasses", 0}, {"spreadMaxAir", 1}, {"spreadMaxObstacle", 1},
+      {"pointMaxAir", 1}, {"pointMaxObstacle", 1}, {"pointObstacleBoost", 0}, {"brightnessLimit", 0x1p-60}}));
+  ASSERT_TRUE(calculator.begin(RectI(0, 0, 1, 1)));
+  calculator.set_cell_index(calculator.base_index_for({0, 0}), {0x1p120f, 0x1p119f, 0x1p118f}, false);
+  Lightmap map;
+  ASSERT_TRUE(calculator.calculate(map));
+  auto rgb = map.get(0, 0);
+  ASSERT_TRUE(rgb);
+  EXPECT_EQ(*rgb, Vec3F(0x1p-60f, 0x1p-61f, 0x1p-62f));
+}
+
 TEST(Lightmap, ConstViewBorrowsOnlyLogicalRgbBytes) {
   Lightmap map(8, 3);
   Lightmap smaller(2, 1);
