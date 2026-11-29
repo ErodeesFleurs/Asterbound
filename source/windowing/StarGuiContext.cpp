@@ -443,7 +443,7 @@ std::expected<void, StarException> GuiContext::drawImageStretchSet(ImageStretchS
   return {};
 }
 
-std::expected<bool, StarException> GuiContext::trySetCursor(Drawable const& drawable, Vec2I const& offset, int pixelRatio) {
+std::expected<bool, StarException> GuiContext::trySetCursor(Drawable const& drawable, Vec2I const& offset, float pixelRatio) {
   if (!drawable.is_image())
     return false;
   auto assets = m_root.assets();

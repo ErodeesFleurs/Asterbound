@@ -1130,7 +1130,7 @@ std::expected<void, StarException> TitleScreen::back() {
 }
 
 std::expected<void, StarException> TitleScreen::renderCursor() {
-  Vec2I cursorPos = m_cursorScreenPos;
+  Vec2F cursorPos(m_cursorScreenPos);
   Vec2I cursorSize = m_cursor->size();
   Vec2I cursorOffset = m_cursor->offset();
   float cursorScale = m_cursor->scale(interfaceScale());
@@ -1141,7 +1141,7 @@ std::expected<void, StarException> TitleScreen::renderCursor() {
   auto hardwareCursor = m_guiContext.trySetCursor(*drawable, cursorOffset, cursorScale);
   if (!hardwareCursor) return std::unexpected(std::move(hardwareCursor.error()));
   if (!*hardwareCursor)
-    return m_guiContext.drawDrawable(*drawable, Vec2F(cursorPos), cursorScale);
+    return m_guiContext.drawDrawable(*drawable, cursorPos, cursorScale);
   return {};
 }
 

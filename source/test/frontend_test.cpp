@@ -922,6 +922,26 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
 const GameTestRegistration optional_ui_content("OptionalUiContent", "BadMediaDoesNotInterruptInputOrEscapeOverlay",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_optional_ui_content); });
 
+const GameTestRegistration cursor_ui_scale("InterfaceCursor", "SwitchingToAReticlePreservesLogicalSizeAndHotspot", [](GameTest& fixture) {
+  auto configuration = fixture.root().configuration();
+  ASSERT_TRUE(configuration);
+  ASSERT_TRUE((*configuration)->set("bindings", JsonObject{}));
+  auto context = GuiContext::create(fixture.root(), {}, {});
+  ASSERT_TRUE(context) << context.error().what();
+  auto cursor = InterfaceCursor::create(**context);
+  ASSERT_TRUE(cursor) << cursor.error().what();
+  for (float ui : {1.0f, 2.5f, 3.0f}) {
+    ASSERT_TRUE((*cursor)->resetCursor());
+    auto scale = (*cursor)->scale(ui);
+    EXPECT_EQ(Vec2F((*cursor)->size()) * scale, Vec2F(16, 16) * ui);
+    EXPECT_EQ(Vec2F((*cursor)->offset()) * scale, Vec2F(2, 0) * ui);
+    ASSERT_TRUE((*cursor)->setCursor("/cursors/reticle0.cursor"));
+    scale = (*cursor)->scale(ui);
+    EXPECT_EQ(Vec2F((*cursor)->size()) * scale, Vec2F(30, 30) * ui);
+    EXPECT_EQ(Vec2F((*cursor)->offset()) * scale, Vec2F(15, 15) * ui);
+  }
+});
+
 const GameTestRegistration sail_navigation("AiInterface", "PageSnapshotsAndSpeechReveal", [](GameTest& fixture) {
   run_surface_scenario(fixture, exercise_sail);
 });

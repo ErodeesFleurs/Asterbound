@@ -2326,7 +2326,7 @@ std::expected<void, StarException> MainInterface::renderCursor() {
     context().applicationController()->setCursorVisible(false);
     return {};
   }
-  Vec2I cursorPos = m_cursorScreenIPos;
+  Vec2F cursorPos(m_cursorScreenIPos);
   Vec2I cursorSize = m_cursor->size();
   Vec2I cursorOffset = m_cursor->offset();
   float cursorScale = m_cursor->scale(interfaceScale());
@@ -2337,7 +2337,7 @@ std::expected<void, StarException> MainInterface::renderCursor() {
   auto hardwareCursor = context().trySetCursor(*cursorDrawable, cursorOffset, cursorScale);
   if (!hardwareCursor) return std::unexpected(std::move(hardwareCursor.error()));
   if (!*hardwareCursor) {
-    if (auto r = context().drawDrawable(*cursorDrawable, Vec2F(cursorPos), cursorScale); !r)
+    if (auto r = context().drawDrawable(*cursorDrawable, cursorPos, cursorScale); !r)
       return std::unexpected(std::move(r.error()));
   }
   m_cursorItem->setPosition(Vec2I::round(m_cursorScreenPos / interfaceScale() + Vec2F(m_config->inventoryItemMouseOffset)));

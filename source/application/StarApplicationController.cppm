@@ -61,7 +61,8 @@ public:
   virtual void setCursorVisible(bool cursorVisible) = 0;
   virtual void setCursorPosition(Vec2I cursorPosition) = 0;
   virtual void setCursorHardware(bool cursorHardware) = 0;
-  [[nodiscard]] virtual std::expected<bool, StarException> setCursorImage(const String& id, const std::shared_ptr<Image const>& image, unsigned scale, const Vec2I& offset) = 0;
+  // Offset is the hotspot in source-image pixels, from the top-left.
+  [[nodiscard]] virtual std::expected<bool, StarException> setCursorImage(const String& id, const std::shared_ptr<Image const>& image, float scale, const Vec2I& offset) = 0;
   virtual void setAcceptingTextInput(bool acceptingTextInput) = 0;
   virtual void setTextArea(std::optional<std::pair<RectI, int>> area = {}) = 0;
 

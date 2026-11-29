@@ -52,6 +52,7 @@ import star.random;
 import star.ttl_cache;
 import star.list;
 import star.image_processing;
+import star.image_scaling;
 
 
 
@@ -1396,6 +1397,8 @@ private:
     return result;
   }
 
+  using CursorDescriptor = std::tuple<float, Vec2I, String>;
+
   struct Controller : public ApplicationController {
     Controller(SdlPlatform& parent)
       : parent(parent) {}
@@ -1713,7 +1716,7 @@ private:
       parent.m_dispatcher.wake();
     }
 
-    [[nodiscard]] std::expected<bool, StarException> setCursorImage(const String& id, const std::shared_ptr<Image const>& image, unsigned scale, const Vec2I& offset) override {
+    [[nodiscard]] std::expected<bool, StarException> setCursorImage(const String& id, const std::shared_ptr<Image const>& image, float scale, const Vec2I& offset) override {
       if (m_cursorDescriptor && *m_cursorDescriptor == std::tie(scale, offset, id))
         return m_cursorResult;
       auto result = parent.m_dispatcher.invoke([&]() {
@@ -1834,7 +1837,7 @@ private:
       parent.m_quitRequested = true;
     }
 
-    std::optional<std::tuple<unsigned, Vec2I, String>> m_cursorDescriptor;
+    std::optional<CursorDescriptor> m_cursorDescriptor;
     bool m_cursorResult = false;
     bool m_requestedHardware = true;
     std::optional<bool> m_requestedCursorVisible;
@@ -2123,10 +2126,64 @@ private:
     return {};
   }
 
-  inline static const std::size_t MaxCursorSize = 128;
-  [[nodiscard]] std::expected<bool, StarException> setCursorImage(const String& id, const std::shared_ptr<Image const>& image, unsigned scale, const Vec2I& offset) {
-    auto imageSize = image->size().piecewise_multiply(Vec2U::filled(scale));
-    if (!m_cursorHardware || !scale || imageSize.max() > MaxCursorSize || imageSize.product() > square(MaxCursorSize)) {
+  inline static constexpr unsigned MaxCursorSize = 128;
+
+  static std::expected<Image, StarException> rasterizeCursor(Image const& image, Vec2U size, float scale) {
+    if (scale == std::floor(scale)) {
+      List<ImageOperation> operations;
+      if (scale != 1)
+        operations = {
+          FlipImageOperation{FlipImageOperation::Mode::FlipY},
+          // Preserve the padding and crop that align the legacy integer sampler.
+          BorderImageOperation{1, Vec4B(), Vec4B(), false, false},
+          ScaleImageOperation{ScaleImageOperation::Mode::Nearest, Vec2F::filled(scale)},
+          CropImageOperation{RectI::with_size(Vec2I::filled(std::ceil(scale / 2)), Vec2I(size))}};
+      else
+        operations = {FlipImageOperation{FlipImageOperation::Mode::FlipY}};
+
+      auto processed = process_image_operations(operations, image);
+      if (processed) {
+        // Transparent pixels with nonzero RGB can invert the display on Windows.
+        processed->for_each_pixel([](unsigned, unsigned, Vec4B& pixel) {
+          if (!pixel[3])
+            pixel = Vec4B();
+        });
+      }
+      return processed;
+    }
+
+    auto const channels = image.bytes_per_pixel();
+    if (channels != 3 && channels != 4)
+      return std::unexpected(ApplicationException("Unsupported cursor image format"));
+    auto const format = image.pixel_format();
+    auto result = Image::for_overwrite(size, format == PixelFormat::BGR24 || format == PixelFormat::BGRA32
+        ? PixelFormat::BGRA32 : PixelFormat::RGBA32);
+    // Sample the original texels at destination pixel centers, without the
+    // integer padding/crop that can sample outside an odd-sized fractional cursor.
+    auto sourceIndex = [](unsigned index, unsigned sourceExtent, unsigned destExtent) {
+      return static_cast<unsigned>((2 * std::uint64_t(index) + 1) * sourceExtent / (2 * destExtent));
+    };
+    std::array<unsigned, MaxCursorSize> columns;
+    for (unsigned x = 0; x < size[0]; ++x)
+      columns[x] = sourceIndex(x, image.width(), size[0]);
+    for (unsigned y = 0; y < size[1]; ++y) {
+      auto sy = image.height() - 1 - sourceIndex(y, image.height(), size[1]); // SDL starts at the top.
+      for (unsigned x = 0; x < size[0]; ++x) {
+        auto pixel = channels == 4 ? image.get32(columns[x], sy) : Vec4B(image.get24(columns[x], sy), 255);
+        result.set32(x, y, pixel[3] ? pixel : Vec4B());
+      }
+    }
+    return result;
+  }
+
+  [[nodiscard]] std::expected<bool, StarException> setCursorImage(const String& id, const std::shared_ptr<Image const>& image, float scale, const Vec2I& offset) {
+    Vec2U imageSize;
+    if (m_cursorHardware && scale > 0 && !image->empty()
+        && offset.min() >= 0 && static_cast<unsigned>(offset[0]) < image->width() && static_cast<unsigned>(offset[1]) < image->height()) {
+      if (auto size = scaled_image_size(image->size(), Vec2F::filled(scale)); size)
+        imageSize = *size;
+    }
+    if (!imageSize.min() || imageSize.max() > MaxCursorSize) {
       if (auto defaultCursor = SDL_GetDefaultCursor()) {
         if (SDL_GetCursor() != defaultCursor && !SDL_SetCursor(defaultCursor))
           return std::unexpected(ApplicationException::format("Could not restore default cursor: {}", SDL_GetError()));
@@ -2136,29 +2193,10 @@ private:
 
     auto entryResult = m_cursorCache.get(m_currentCursor = { scale, offset, id }, [&](auto const&) -> std::expected<std::shared_ptr<CursorEntry>, StarException> {
       auto entry = std::make_shared<CursorEntry>();
-      List<ImageOperation> operations;
-      if (scale != 1)
-        operations = {
-          FlipImageOperation{FlipImageOperation::Mode::FlipY},// SDL wants an Australian cursor.
-          BorderImageOperation{
-            1, Vec4B(), Vec4B(), false,
-            false},// Nearest scaling fucks up and clips half off the edges, work around this with border+crop for now.
-          ScaleImageOperation{ScaleImageOperation::Mode::Nearest, Vec2F::filled(scale)},
-          CropImageOperation{
-            RectI::with_size(Vec2I::filled(std::ceilf(static_cast<float>(scale) / 2)), Vec2I(imageSize))}};
-      else
-        operations = { FlipImageOperation{ FlipImageOperation::Mode::FlipY } };
-
-      auto processed = process_image_operations(operations, *image);
+      auto processed = rasterizeCursor(*image, imageSize, scale);
       if (!processed)
         return std::unexpected(std::move(processed.error()));
-      auto newImage = std::make_shared<Image>(std::move(*processed));
-      // Fix fully transparent pixels inverting the underlying display pixel on Windows (allowing this could be made configurable per cursor later!)
-      newImage->for_each_pixel([](unsigned /*x*/, unsigned /*y*/, Vec4B& pixel) {
-        if (!pixel[3])
-          pixel[0] = pixel[1] = pixel[2] = 0;
-      });
-      entry->image = std::move(newImage);
+      entry->image = std::make_shared<Image>(std::move(*processed));
 
 
       auto size = entry->image->size();
@@ -2178,7 +2216,11 @@ private:
                                                     entry->image->bytes_per_pixel() * size[0]));
       if (!entry->sdlSurface)
         return std::unexpected(ApplicationException::format("Could not create cursor surface: {}", SDL_GetError()));
-      entry->sdlCursor.reset(SDL_CreateColorCursor(entry->sdlSurface.get(), offset[0] * scale, offset[1] * scale));
+      auto hotspot = [&](unsigned axis) {
+        // Rounding the final source pixel at a downscale can reach the far edge.
+        return std::min(static_cast<int>(std::round(static_cast<double>(offset[axis]) * scale)), static_cast<int>(size[axis]) - 1);
+      };
+      entry->sdlCursor.reset(SDL_CreateColorCursor(entry->sdlSurface.get(), hotspot(0), hotspot(1)));
       if (!entry->sdlCursor)
         return std::unexpected(ApplicationException::format("Could not create color cursor: {}", SDL_GetError()));
 
@@ -2289,8 +2331,6 @@ private:
 
     CursorEntry() : image(nullptr), sdlSurface(nullptr, SDL_DestroySurface), sdlCursor(nullptr, SDL_DestroyCursor) {};
   };
-
-  using CursorDescriptor = std::tuple<unsigned, Vec2I, String>;
 
   // Native cursor-cache expiry jitter belongs to this platform, not gameplay.
   RandomService m_cursorRandom{0};

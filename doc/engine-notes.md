@@ -370,6 +370,11 @@ with velocity `{0, 0}`.
 
 ### Player interfaces and quest highlights
 
+The bundled 2× cursor atlas uses the same logical size and click point as the
+stock pointer at every interface scale. In `.cursor` files, `pixelDensity`
+(a positive integer, default `1`) divides the interface scale; `offset`
+remains in source-image pixels. An explicit nonzero `scale` remains absolute.
+
 Native C++ calls use `Player::set_render_layer`; Lua mods continue to call
 `player.setRenderLayer`. Native symbol names are not serialized field names.
 

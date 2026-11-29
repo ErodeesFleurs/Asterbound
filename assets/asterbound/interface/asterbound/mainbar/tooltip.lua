@@ -35,9 +35,9 @@ function render()
   local data = storage.tooltip
   if not data or interface.cinematicActive() or not interface.paneVisible("MainBar") then return end
   local cursor = data.cursor
-  -- The old integer-vector operators truncated each scalar before multiplying.
+  -- Keep the background's legacy integer geometry, not the cursor's fractional scale.
   local integerScale = math.modf(scale)
-  local cursorScale = math.modf(cursor.scale)
+  local cursorScale = cursor.scale
   local width, height = imageSize[1] * integerScale, imageSize[2] * integerScale
   local x = cursor.roundedPosition[1] + config.offset[1] * cursorScale
   local y = cursor.roundedPosition[2] + (config.offset[2] - cursor.size[2]) * cursorScale

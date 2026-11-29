@@ -130,10 +130,16 @@ std::expected<void, StarException> InterfaceCursor::loadCursor(String const& con
   auto scale = config->get_uint("scale", 0);
   if (!scale)
     return std::unexpected(std::move(scale.error()));
+  auto density = config->get_uint("pixelDensity", 1);
+  if (!density)
+    return std::unexpected(std::move(density.error()));
+  if (!*density)
+    return std::unexpected(StarException("Cursor pixelDensity must be positive"));
   m_configFile = configFile;
   m_offset = *offset;
   m_size = size;
   m_scale = *scale;
+  m_interfaceScaleFactor = 1.0f / static_cast<float>(*density);
   m_drawable = std::move(drawable);
   return {};
 }
@@ -160,7 +166,7 @@ Vec2I InterfaceCursor::offset() const {
 }
 
 float InterfaceCursor::scale(float interfaceScale) const {
-  return m_scale ? m_scale : interfaceScale;
+  return m_scale ? m_scale : interfaceScale * m_interfaceScaleFactor;
 }
 
 std::expected<void, StarException> InterfaceCursor::update(float dt) {

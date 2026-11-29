@@ -105,7 +105,7 @@ public:
   [[nodiscard]] std::expected<void, StarException> drawInterfaceQuad(AssetPath const& texName, Vec2F const& screenPos, float scale, Vec4B const& color = Vec4B::filled(255));
   [[nodiscard]] std::expected<void, StarException> drawInterfaceQuad(AssetPath const& texName, RectF const& texCoords, RectF const& screenCoords, Vec4B const& color = Vec4B::filled(255));
   [[nodiscard]] std::expected<void, StarException> drawImageStretchSet(ImageStretchSet const& imageSet, RectF const& screenPos, GuiDirection direction = GuiDirection::Horizontal, Vec4B const& color = Vec4B::filled(255));
-  [[nodiscard]] std::expected<bool, StarException> trySetCursor(Drawable const& drawable, Vec2I const& offset, int pixelRatio);
+  [[nodiscard]] std::expected<bool, StarException> trySetCursor(Drawable const& drawable, Vec2I const& offset, float pixelRatio);
   [[nodiscard]] std::expected<RectF, StarException> renderText(String const& s, TextPositioning const& positioning);
   [[nodiscard]] std::expected<RectF, StarException> renderInterfaceText(String const& s, TextPositioning const& positioning);
   [[nodiscard]] std::expected<RectF, StarException> determineTextSize(String const& s, TextPositioning const& positioning);

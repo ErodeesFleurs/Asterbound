@@ -54,6 +54,7 @@ private:
   Vec2I m_offset;
   Vec2I m_size;
   unsigned int m_scale;
+  float m_interfaceScaleFactor = 1.0f;
   std::variant<std::monostate, String, Animation> m_drawable;
 };
 
