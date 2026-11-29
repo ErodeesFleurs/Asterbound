@@ -112,7 +112,8 @@ public:
   PlayerFactory(ConstructionKey, Root& root, std::shared_ptr<PlayerConfig const> config,
                 std::shared_ptr<Rebuilder> rebuilder);
 
-  [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> create() const;
+  [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> create(
+      std::optional<std::reference_wrapper<StringMap<String> const>> script_contexts = {}) const;
   [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> disk_load_player(Json const& disk_store) const;
   [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> net_load_player(ByteArray const& net_store, NetCompatibilityRules rules = {}) const;
 

@@ -145,6 +145,44 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_client_character_ca
         }); !registered)
     return std::unexpected(std::move(registered.error()));
 
+  if (auto registered = callbacks.register_callback("createCharacter",
+        [&universe, lifetime](LuaEngine& engine, Json const& options) -> std::expected<RpcPromise<Json>, StarException> {
+          auto const& script_lifetime = engine.promise_lifetime();
+          if (lifetime.stop_requested() || script_lifetime.stop_requested())
+            return std::unexpected(LuaException("Client character bindings are detached"));
+          auto identity = options.get("identity");
+          if (!identity)
+            return std::unexpected(std::move(identity.error()));
+          if (!identity->is_type(Json::Type::Object))
+            return std::unexpected(LuaException("Expected a humanoid identity object"));
+          Json properties;
+          if (auto provided = options.find("properties"); !provided) {
+            return std::unexpected(std::move(provided.error()));
+          } else if (*provided) {
+            properties = (*provided)->get();
+            if (!properties.is_type(Json::Type::Object))
+              return std::unexpected(LuaException("Expected a character properties object"));
+          }
+          std::optional<StringMap<String>> script_contexts;
+          if (auto provided = options.find("scriptContexts"); !provided) {
+            return std::unexpected(std::move(provided.error()));
+          } else if (*provided) {
+            auto contexts = (*provided)->get().object_ptr();
+            if (!contexts)
+              return std::unexpected(std::move(contexts.error()));
+            script_contexts.emplace();
+            for (auto const& [name, path] : **contexts) {
+              auto script = path.to_string();
+              if (!script)
+                return std::unexpected(std::move(script.error()));
+              script_contexts->set(name, std::move(*script));
+            }
+          }
+          return universe.request_create_character(std::move(*identity), std::move(properties), std::move(script_contexts),
+              script_lifetime.stop_possible() ? script_lifetime : lifetime);
+        }); !registered)
+    return std::unexpected(std::move(registered.error()));
+
   using Operation = UniverseClient::CharacterOperation;
   constexpr std::pair<std::string_view, Operation> operations[] = {
     {"addCharacter", Operation::Add},

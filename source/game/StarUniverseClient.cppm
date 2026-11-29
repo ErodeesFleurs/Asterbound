@@ -222,6 +222,8 @@ public:
   enum class CharacterOperation { Add, Control, Remove, Replace };
   [[nodiscard]] std::expected<JsonArray, StarException> characters() const;
   RpcPromise<Json> request_character(CharacterOperation operation, Uuid uuid, std::stop_token lifetime = {});
+  RpcPromise<Json> request_create_character(Json identity, Json properties = {},
+      std::optional<StringMap<String>> script_contexts = {}, std::stop_token lifetime = {});
   std::span<std::shared_ptr<Player> const> secondary_players() const noexcept;
 
   using Callback = std::function<void()>;
@@ -271,17 +273,29 @@ private:
   [[nodiscard]] std::expected<void, StarException> persist_context_updates(ClientContext& client_context);
   [[nodiscard]] std::expected<void, StarException> reset();
   [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> active_character(Uuid const& uuid) const;
-  [[nodiscard]] std::expected<Json, StarException> character_state(std::shared_ptr<Player> const& player, bool loaded) const;
+  [[nodiscard]] std::expected<Json, StarException> character_state(std::shared_ptr<Player> const& player, bool loaded, bool include_identity = false) const;
   [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> add_character(Uuid const& uuid);
+  struct CharacterCreation {
+    Json identity;
+    Json properties;
+    std::optional<StringMap<String>> script_contexts;
+  };
+  [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> create_character(CharacterCreation creation);
+  [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> join_secondary_character(std::shared_ptr<Player> player);
   [[nodiscard]] std::expected<void, StarException> remove_character(std::shared_ptr<Player> const& player, bool replacing = false);
   [[nodiscard]] std::expected<void, StarException> control_character(std::shared_ptr<Player> const& player, bool replace);
-  [[nodiscard]] std::expected<Json, StarException> execute_character_request(CharacterOperation operation, Uuid const& uuid);
+  struct CharacterSelection {
+    CharacterOperation operation;
+    Uuid uuid;
+  };
+  using CharacterAction = std::variant<CharacterSelection, CharacterCreation>;
+  RpcPromise<Json> queue_character_request(CharacterAction action, std::stop_token lifetime);
+  [[nodiscard]] std::expected<Json, StarException> execute_character_request(CharacterAction action);
   [[nodiscard]] std::expected<void, StarException> process_character_requests();
   [[nodiscard]] std::expected<void, StarException> save_characters();
 
   struct CharacterRequest {
-    CharacterOperation operation;
-    Uuid uuid;
+    CharacterAction action;
     std::stop_token lifetime;
     std::uint64_t world_generation;
     RpcPromiseKeeper<Json> keeper;

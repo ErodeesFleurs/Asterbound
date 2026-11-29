@@ -289,8 +289,9 @@ std::expected<EnumMap<Player::State>, StarException> const Player::state_names =
   {Player::State::Lounge, "lounge"}
 });
 
-std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root, std::shared_ptr<PlayerConfig const> config) {
-  return create(root, std::move(config), Uuid(root.random()));
+std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root, std::shared_ptr<PlayerConfig const> config,
+    std::optional<std::reference_wrapper<StringMap<String> const>> script_contexts) {
+  return create(root, std::move(config), Uuid(root.random()), script_contexts);
 }
 
 Player::Player(Root& root_owner) : Entity(root_owner), m_net_humanoid([&root_owner] { return NetHumanoid::create(root_owner); }), m_scripted_animator(root_owner) {}
@@ -302,15 +303,17 @@ Player::~Player() {
     m_quest_manager->detachPlayer();
 }
 
-std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root, std::shared_ptr<PlayerConfig const> config, Uuid uuid) {
+std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root, std::shared_ptr<PlayerConfig const> config, Uuid uuid,
+    std::optional<std::reference_wrapper<StringMap<String> const>> script_contexts) {
   auto player = std::shared_ptr<Player>(new Player(root));
-  auto initialized = player->initialize(std::move(config), std::move(uuid));
+  auto initialized = player->initialize(std::move(config), std::move(uuid), script_contexts);
   if (!initialized)
     return std::unexpected(std::move(initialized.error()));
   return player;
 }
 
-std::expected<void, StarException> Player::initialize(std::shared_ptr<PlayerConfig const> config, Uuid uuid) {
+std::expected<void, StarException> Player::initialize(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
+    std::optional<std::reference_wrapper<StringMap<String> const>> script_contexts) {
   auto assets_result = root().assets();
   if (!assets_result)
     return std::unexpected(std::move(assets_result.error()));
@@ -351,7 +354,8 @@ std::expected<void, StarException> Player::initialize(std::shared_ptr<PlayerConf
   m_armor = std::move(armor);
   m_companions = std::make_shared<PlayerCompanions>(root(), m_config->companions_config);
 
-  for (auto&& p : m_config->generic_script_contexts) {
+  auto const& contexts = script_contexts ? script_contexts->get() : m_config->generic_script_contexts;
+  for (auto const& p : contexts) {
     auto script_component = std::make_shared<GenericScriptComponent>(root());
     if (auto result = script_component->set_script(p.second); !result)
       return std::unexpected(std::move(result.error()));
@@ -592,7 +596,7 @@ std::expected<void, StarException> Player::initialize(std::shared_ptr<PlayerConf
 }
 
 std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root_owner, std::shared_ptr<PlayerConfig const> config, ByteArray const& net_store, NetCompatibilityRules rules) {
-  auto player = create(root_owner, std::move(config));
+  auto player = create(root_owner, std::move(config), std::nullopt);
   if (!player)
     return std::unexpected(std::move(player.error()));
   auto loaded = (*player)->net_load(net_store, rules);
@@ -655,7 +659,7 @@ std::expected<void, StarException> Player::reset_humanoid_movement_parameters() 
 
 
 std::expected<std::shared_ptr<Player>, StarException> Player::create(Root& root_owner, std::shared_ptr<PlayerConfig const> config, Json const& disk_store) {
-  auto player = create(root_owner, std::move(config));
+  auto player = create(root_owner, std::move(config), std::nullopt);
   if (!player)
     return std::unexpected(std::move(player.error()));
   auto loaded = (*player)->disk_load(disk_store);
@@ -669,6 +673,8 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
   if (!id_result)
     return std::unexpected(std::move(id_result.error()));
   auto id = std::move(*id_result);
+  if (m_temporary && uniqueId() != id)
+    return std::unexpected(PlayerException("Cannot change a temporary character's UUID"));
   set_unique_id(std::move(id));
   auto description_result = disk_store.get_string("description");
   if (!description_result)

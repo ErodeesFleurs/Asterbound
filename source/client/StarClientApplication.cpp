@@ -1413,6 +1413,10 @@ std::expected<void, StarException> ClientApplication::teardownTransition(MainApp
     if (m_mainInterface)
       remember(m_mainInterface->close());
     m_mainInterface.reset();
+    if (m_player && m_player->is_temporary()) {
+      m_cinematicOverlay->setPlayer({});
+      m_player.reset();
+    }
     m_voice->clearSpeakers();
     if (auto service = app->p2pNetworkingService()) {
       remember(service->setJoinUnavailable());

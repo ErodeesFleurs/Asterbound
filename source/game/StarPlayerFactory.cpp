@@ -237,8 +237,9 @@ std::expected<std::shared_ptr<PlayerFactory>, StarException> PlayerFactory::crea
   return std::make_shared<PlayerFactory>(ConstructionKey{}, root, std::move(*config), std::move(*rebuilder));
 }
 
-std::expected<std::shared_ptr<Player>, StarException> PlayerFactory::create() const {
-  return Player::create(m_root, m_config);
+std::expected<std::shared_ptr<Player>, StarException> PlayerFactory::create(
+    std::optional<std::reference_wrapper<StringMap<String> const>> script_contexts) const {
+  return Player::create(m_root, m_config, script_contexts);
 }
 
 std::expected<std::shared_ptr<Player>, StarException> PlayerFactory::disk_load_player(Json const& disk_store) const {

@@ -10,6 +10,7 @@ client = {}
 ---@field loaded boolean Joined to the client session, even if dead and out of world.
 ---@field inWorld boolean Has an entity in the current world.
 ---@field controlled boolean Selected for physical input.
+---@field temporary boolean Session-only character without a local save.
 ---@field entityId? EntityId Current world entity ID, not a persistent identifier.
 ---@field dead boolean
 
@@ -20,6 +21,7 @@ client = {}
 ---@field loaded boolean Joined to the client session, even if dead and out of world.
 ---@field inWorld boolean Has an entity in the current world.
 ---@field controlled boolean Selected for physical input.
+---@field temporary boolean Session-only character without a local save.
 ---@field entityId? EntityId Current world entity ID, not a persistent identifier.
 ---@field dead? boolean Only known for loaded characters.
 
@@ -32,12 +34,17 @@ function client.characters() end
 ---@return RpcPromise<ClientCharacterState>
 function client.addCharacter(uuid) end
 
+--- Queue a fresh temporary player in the current world. Only appearance is copied.
+---@param options {identity: Json, properties?: table<string, Json>, scriptContexts?: table<string, string>} Identity is required; scriptContexts replaces the complete generic script set.
+---@return RpcPromise<ClientCharacterState>
+function client.createCharacter(options) end
+
 --- Queue a handoff to a loaded, living character; keep the outgoing character loaded.
 ---@param uuid string
 ---@return RpcPromise<ClientCharacterState>
 function client.controlCharacter(uuid) end
 
---- Queue saving and unloading a secondary character; does not delete its save.
+--- Queue unloading a secondary character. Only saved characters are written back.
 ---@param uuid string
 ---@return RpcPromise<ClientCharacterState>
 function client.removeCharacter(uuid) end

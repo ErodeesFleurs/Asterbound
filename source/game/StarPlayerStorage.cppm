@@ -49,6 +49,7 @@ public:
   [[nodiscard]] std::expected<std::optional<Uuid>, StarException> player_uuid_by_name(String const& name, std::optional<Uuid> except = {}) const;
   [[nodiscard]] std::expected<List<Uuid>, StarException> player_uuid_list_by_name(String const& name, std::optional<Uuid> except = {}) const;
 
+  // Temporary players are not serialized or indexed; their result is null.
   [[nodiscard]] std::expected<Json, StarException> save_player(Player& player);
 
   std::optional<Json> maybe_get_player_data(Uuid const& uuid) const;

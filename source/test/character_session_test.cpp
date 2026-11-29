@@ -9,6 +9,7 @@ import star.file;
 import star.format;
 import star.game_test;
 import star.game_types;
+import star.humanoid;
 import star.item;
 import star.item_database;
 import star.item_descriptor;
@@ -176,6 +177,178 @@ std::expected<String, StarException> saved_marker(TestUniverse const& universe, 
       .and_then([](VersionedJson const& save) { return save.content.get("genericProperties"); })
       .and_then([](Json const& properties) { return properties.get_string("characterSessionMarker", ""); });
 }
+
+void expect_no_saved_character(TestUniverse const& universe, Uuid const& uuid) {
+  auto storage = universe.client()->player_storage();
+  EXPECT_FALSE(storage->player_snapshot(uuid));
+  auto player_dir = File::relative_to(universe.storage_directory(), "player");
+  auto files = File::directory_entries(player_dir);
+  ASSERT_TRUE(files) << files.error().what();
+  auto hex = uuid.hex();
+  for (auto const& entry : *files)
+    EXPECT_FALSE(entry.first.utf8().starts_with(hex.utf8())) << entry.first.utf8();
+}
+
+const GameTestRegistration create_temporary("CharacterSession", "CreateTemporaryReplicatesAndDiscardsWithoutSaving", [](GameTest& fixture) {
+  CharacterSession session;
+  auto started = session.start(fixture.root());
+  ASSERT_TRUE(started) << started.error().what();
+  auto& universe = *session.universe;
+  auto client = universe.client();
+  auto original = client->mainPlayer();
+  auto original_uuid = client->client_context()->player_uuid();
+  auto saved_count = client->player_storage()->player_count();
+  auto identity = original->identity().to_json();
+  ASSERT_TRUE(identity) << identity.error().what();
+  auto item = ItemDescriptor::create("bandage", 3, JsonObject{{"characterSessionOriginal", true}});
+  ASSERT_TRUE(item) << item.error().what();
+  ASSERT_TRUE(original->give_item(*item));
+  ASSERT_TRUE(original->has_item(*item, true));
+  original->set_generic_property("characterSessionMarker", "original only");
+
+  auto lua = LuaRoot::create(fixture.root());
+  ASSERT_TRUE(lua) << lua.error().what();
+  auto context = (*lua)->create_context(StringList{});
+  ASSERT_TRUE(context) << context.error().what();
+  auto callbacks = LuaBindings::make_client_character_callbacks(*client);
+  ASSERT_TRUE(callbacks) << callbacks.error().what();
+  ASSERT_TRUE(context->set_callbacks("client", *callbacks));
+  ASSERT_TRUE(context->set_path("appearance", *identity));
+  ASSERT_TRUE(context->set_path("originalUuid", original_uuid.hex()));
+  auto queued = context->eval<bool>(R"lua(
+    assert(not pcall(client.createCharacter, {identity = "human"}))
+    assert(not pcall(client.createCharacter, {identity = appearance, properties = true}))
+    assert(not pcall(client.createCharacter, {identity = appearance, scriptContexts = "all"}))
+    assert(not pcall(client.createCharacter, {identity = appearance, scriptContexts = {actor = false}}))
+    first = client.createCharacter({identity = appearance, properties = {characterSessionRole = {enabled = true}}})
+    second = client.createCharacter({identity = appearance,
+      scriptContexts = {actor = "/scripts/asterbound/player/player.lua"}})
+    return first:status() == "pending" and second:status() == "pending"
+  )lua");
+  ASSERT_EQ(queued, true) << (queued ? "Creates must be queued" : queued.error().what());
+  EXPECT_TRUE(client->secondary_players().empty());
+  auto settled = update_until(universe, "the temporary character creation promises", [&] {
+    return context->eval<bool>("return first:finished() and second:finished()");
+  });
+  ASSERT_TRUE(settled) << settled.error().what();
+  ASSERT_EQ(context->eval<bool>(R"lua(
+    local a, b = first:result(), second:result()
+    assert(a.temporary and b.temporary and a.loaded and a.inWorld and not a.controlled)
+    assert(a.uuid ~= b.uuid and a.uuid ~= originalUuid and b.uuid ~= originalUuid)
+    function state(uuid)
+      for _, row in ipairs(client.characters()) do
+        if row.uuid == uuid then return row end
+      end
+    end
+    assert(state(originalUuid).temporary == false)
+    assert(state(a.uuid).name == appearance.name and state(a.uuid).species == appearance.species)
+    return state(a.uuid).temporary and state(a.uuid).entityId == a.entityId and state(b.uuid).temporary
+  )lua"), true);
+  auto id = context->eval<String>("return first:result().uuid").and_then([](String const& hex) { return Uuid::from_hex(hex.utf8()); });
+  ASSERT_TRUE(id) << id.error().what();
+  auto temporary = secondary(*client, *id);
+  ASSERT_TRUE(temporary);
+  EXPECT_TRUE(temporary->isMaster());
+  EXPECT_TRUE(temporary->is_temporary());
+  EXPECT_FALSE(temporary->has_item(*item, true));
+  EXPECT_FALSE(temporary->log().intro_complete());
+  EXPECT_TRUE(temporary->get_generic_property("characterSessionMarker").is_null());
+  EXPECT_EQ(temporary->get_generic_property("characterSessionRole").get_bool("enabled"), true);
+  auto created_identity = temporary->identity().to_json();
+  ASSERT_TRUE(created_identity) << created_identity.error().what();
+  EXPECT_EQ(*created_identity, *identity);
+  auto entity_id = temporary->entityId();
+  auto replicated = wait_for_server(universe, "the temporary Player slave", [&](WorldServer& world, Player& selected) {
+    return selected.entityId() == original->entityId() && has_server_replica(world, entity_id, *id);
+  });
+  ASSERT_TRUE(replicated) << replicated.error().what();
+
+  auto removed = run_request(universe, Operation::Remove, *id);
+  ASSERT_TRUE(removed) << removed.error().what();
+  EXPECT_EQ(removed->get_bool("temporary"), true);
+  EXPECT_EQ(removed->get_bool("loaded"), false);
+  EXPECT_EQ(removed->get_bool("inWorld"), false);
+  EXPECT_EQ(context->eval<bool>("return state(first:result().uuid) == nil and state(second:result().uuid).temporary"), true);
+  EXPECT_FALSE(temporary->inWorld());
+  EXPECT_EQ(client->player_storage()->player_count(), saved_count);
+  expect_no_saved_character(universe, *id);
+  auto despawned = wait_for_server(universe, "temporary Player removal", [&](WorldServer& world, Player&) {
+    return !world.entity(entity_id);
+  });
+  ASSERT_TRUE(despawned) << despawned.error().what();
+});
+
+const GameTestRegistration control_temporary("CharacterSession", "TemporaryControlWarpAndDisconnectNeverPersistTemporaryPlayer", [](GameTest& fixture) {
+  CharacterSession session;
+  auto started = session.start(fixture.root());
+  ASSERT_TRUE(started) << started.error().what();
+  auto& universe = *session.universe;
+  auto client = universe.client();
+  auto original = client->mainPlayer();
+  auto original_uuid = client->client_context()->player_uuid();
+  auto storage = client->player_storage();
+  auto saved_count = storage->player_count();
+  auto order = storage->get_metadata("order");
+  auto metadata_path = File::relative_to(universe.storage_directory(), "player/metadata");
+  auto metadata = File::read_file_string(metadata_path);
+  ASSERT_TRUE(metadata) << metadata.error().what();
+  auto identity = original->identity().to_json();
+  ASSERT_TRUE(identity) << identity.error().what();
+  auto creating = client->request_create_character(*identity);
+  auto settled = update_until(universe, "the temporary character to control", [&] { return creating.finished(); });
+  ASSERT_TRUE(settled) << settled.error().what();
+  auto created = completed(creating);
+  ASSERT_TRUE(created) << created.error().what();
+  auto id = created->get_string("uuid").and_then([](String const& hex) { return Uuid::from_hex(hex.utf8()); });
+  ASSERT_TRUE(id) << id.error().what();
+  auto temporary = secondary(*client, *id);
+  ASSERT_TRUE(temporary);
+  auto controlled = run_request(universe, Operation::Control, *id);
+  ASSERT_TRUE(controlled) << controlled.error().what();
+  EXPECT_EQ(controlled->get_bool("controlled"), true);
+  EXPECT_EQ(controlled->get_bool("temporary"), true);
+  EXPECT_EQ(client->mainPlayer(), temporary);
+  EXPECT_EQ(client->client_context()->player_uuid(), original_uuid);
+  EXPECT_EQ(client->switchPlayer(original_uuid), true);
+  EXPECT_EQ(client->mainPlayer(), original);
+  EXPECT_EQ(secondary(*client, *id), temporary);
+  controlled = run_request(universe, Operation::Control, *id);
+  ASSERT_TRUE(controlled) << controlled.error().what();
+  auto skipped = storage->save_player(*temporary);
+  ASSERT_TRUE(skipped) << skipped.error().what();
+  EXPECT_TRUE(skipped->is_null());
+  auto original_save = storage->get_player_data(original_uuid);
+  ASSERT_TRUE(original_save) << original_save.error().what();
+  EXPECT_FALSE(temporary->disk_load(*original_save));
+  EXPECT_EQ(temporary->uuid(), *id);
+
+  auto arrival = warp_to(universe, InstanceWorldId("outpost"));
+  ASSERT_TRUE(arrival) << arrival.error().what();
+  EXPECT_EQ(client->mainPlayer(), temporary);
+  EXPECT_TRUE(temporary->is_temporary());
+  expect_no_saved_character(universe, *id);
+  original->set_generic_property("characterSessionMarker", "persistent while secondary");
+  auto closed_world = universe.worldClient();
+  auto cancelled = client->request_create_character(*identity);
+  auto disconnected = client->disconnect();
+  ASSERT_TRUE(disconnected) << disconnected.error().what();
+  EXPECT_EQ(cancelled.status(), RpcPromiseStatus::Cancelled);
+  EXPECT_FALSE(client->mainPlayer());
+  EXPECT_TRUE(client->secondary_players().empty());
+  EXPECT_FALSE(temporary->inWorld());
+  EXPECT_FALSE(client->setMainPlayer(temporary));
+  std::weak_ptr<Player> retired = temporary;
+  temporary.reset();
+  EXPECT_TRUE(retired.expired());
+  EXPECT_FALSE(closed_world->inWorld());
+  EXPECT_EQ(storage->player_count(), saved_count);
+  EXPECT_EQ(storage->get_metadata("order"), order);
+  auto stored_metadata = File::read_file_string(metadata_path);
+  ASSERT_TRUE(stored_metadata) << stored_metadata.error().what();
+  EXPECT_EQ(*stored_metadata, *metadata);
+  EXPECT_EQ(saved_marker(universe, original_uuid), String("persistent while secondary"));
+  expect_no_saved_character(universe, *id);
+});
 
 const GameTestRegistration add_control_remove("CharacterSession", "AddControlRemoveReplicatesAndPersistsIndependently", [](GameTest& fixture) {
   CharacterSession session;

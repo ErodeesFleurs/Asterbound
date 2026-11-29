@@ -348,6 +348,9 @@ std::expected<List<Uuid>, StarException> PlayerStorage::player_uuid_list_by_name
 }
 
 std::expected<Json, StarException> PlayerStorage::save_player(Player& player) {
+  if (player.is_temporary())
+    return Json();
+
   auto entity_factory = m_root.entityFactory();
   if (!entity_factory)
     return std::unexpected(std::move(entity_factory.error()));

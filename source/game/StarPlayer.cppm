@@ -157,8 +157,10 @@ public:
   };
   static std::expected<EnumMap<State>, StarException> const state_names;
 
-  [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException> create(Root& root, std::shared_ptr<PlayerConfig const> config);
-  [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException> create(Root& root, std::shared_ptr<PlayerConfig const> config, Uuid uuid);
+  [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException> create(Root& root, std::shared_ptr<PlayerConfig const> config,
+      std::optional<std::reference_wrapper<StringMap<String> const>> script_contexts = {});
+  [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException> create(Root& root, std::shared_ptr<PlayerConfig const> config, Uuid uuid,
+      std::optional<std::reference_wrapper<StringMap<String> const>> script_contexts = {});
   [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException> create(Root& root, std::shared_ptr<PlayerConfig const> config, ByteArray const& net_store, NetCompatibilityRules rules = {});
   [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException> create(Root& root, std::shared_ptr<PlayerConfig const> config, Json const& disk_store);
 
@@ -175,6 +177,9 @@ public:
 
   void set_universe_client(std::optional<std::reference_wrapper<UniverseClient>> universe_client);
   std::optional<std::reference_wrapper<UniverseClient>> universe_client() const;
+
+  // Session-only ownership; neither disk nor wire data can assign this flag.
+  bool is_temporary() const noexcept { return m_temporary; }
 
   std::shared_ptr<QuestManager> quest_manager() const;
 
@@ -633,10 +638,12 @@ public:
   [[nodiscard]] std::expected<void, StarException> set_animation_parameter(String name, Json value);
 
 private:
+  friend class UniverseClient;
   explicit Player(Root& root);
   [[nodiscard]] std::expected<std::optional<String>, StarException> process_radio_message(Json const& config, float delay);
   void enqueue_radio_message(RadioMessage&& message);
-  [[nodiscard]] std::expected<void, StarException> initialize(std::shared_ptr<PlayerConfig const> config, Uuid uuid);
+  [[nodiscard]] std::expected<void, StarException> initialize(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
+      std::optional<std::reference_wrapper<StringMap<String> const>> script_contexts);
   [[nodiscard]] std::expected<void, StarException> net_load(ByteArray const& store, NetCompatibilityRules rules);
   [[nodiscard]] std::expected<void, StarException> install_humanoid();
   [[nodiscard]] std::expected<ActorMovementParameters, StarException> decode_humanoid_movement_parameters() const;
@@ -690,6 +697,7 @@ private:
   PlayerLog m_log;
 
   std::optional<std::reference_wrapper<UniverseClient>> m_client; // local client services for player scripts
+  bool m_temporary = false;
   StringMap<std::shared_ptr<Player::GenericScriptComponent>> m_generic_script_contexts;
   JsonObject m_generic_properties;
 
