@@ -3039,7 +3039,6 @@ std::expected<void, StarException> Player::dispatch_use_interaction(std::shared_
   }
   if (any_turned_in)
     return {};
-      m_use_edge_ready = false;
   if (auto offers = entity->offered_quests()) {
     for (auto const& arc : *offers) {
       auto can_start = m_quest_manager->can_start(arc);

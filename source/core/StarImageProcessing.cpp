@@ -64,7 +64,7 @@ BrightnessMultiplyImageOperation BrightnessMultiplyImageOperation::brightness_mu
 }
 
 FadeToColorImageOperation::FadeToColorImageOperation(Vec3B color, float amount)
-  : color(color), amount(amount), tables(std::make_shared<ColorLookupTables const>(color, amount)) {}
+    : color(color), amount(amount), tables(std::make_shared<ColorLookupTables const>(color, amount)) {}
 
 ColorLookupTables::ColorLookupTables(Vec3B color, float amount) {
   auto fcl = Color::rgb(color).to_linear();
@@ -138,8 +138,8 @@ ImageOperation image_operation_from_string(StringView string) {
   auto type = bits[0];
   std::size_t required = 0;
   if (type == "hueshift" || type == "saturation" || type == "brightness" || type == "setcolor" || type == "multiply"
-      || type == "addmask" || type == "submask" || type == "blendmult" || type == "blendscreen"
-      || type == "scale" || type == "scalenearest" || type == "scalebilinear" || type == "scalebicubic")
+      || type == "addmask" || type == "submask" || type == "blendmult" || type == "blendscreen" || type == "scale"
+      || type == "scalenearest" || type == "scalebilinear" || type == "scalebicubic")
     required = 1;
   else if (type == "fade" || type == "border" || type == "outline")
     required = 2;
@@ -235,8 +235,8 @@ ImageOperation image_operation_from_string(StringView string) {
     }
     return CropImageOperation{RectI(values[0], values[1], values[2], values[3])};
   }
-  if (type == "hueshift" || type == "saturation" || type == "brightness" || type == "scale"
-      || type == "scalenearest" || type == "scalebilinear" || type == "scalebicubic") {
+  if (type == "hueshift" || type == "saturation" || type == "brightness" || type == "scale" || type == "scalenearest"
+      || type == "scalebilinear" || type == "scalebicubic") {
     auto value = lexical_cast<float>(bits[1]);
     if (!value)
       return error(std::move(value.error()));
@@ -250,7 +250,8 @@ ImageOperation image_operation_from_string(StringView string) {
     if (!second)
       return error(std::move(second.error()));
     auto mode = type == "scalenearest" ? ScaleImageOperation::Nearest
-      : type == "scalebicubic" ? ScaleImageOperation::Bicubic : ScaleImageOperation::Bilinear;
+      : type == "scalebicubic"         ? ScaleImageOperation::Bicubic
+                                       : ScaleImageOperation::Bilinear;
     return ScaleImageOperation{.mode = mode, .scale = Vec2F(*value, *second)};
   }
   return NullImageOperation{};
@@ -264,51 +265,83 @@ String color_replace_operation_to_string(ColorReplaceMap const& swaps) {
 }
 
 String image_operation_to_string(ImageOperation const& operation) {
-  if (auto op = (std::holds_alternative<HueShiftImageOperation>(operation) ? std::optional{std::cref(std::get<HueShiftImageOperation>(operation))} : std::nullopt)) {
+  if (auto op = (std::holds_alternative<HueShiftImageOperation>(operation)
+                   ? std::optional{std::cref(std::get<HueShiftImageOperation>(operation))}
+                   : std::nullopt)) {
     return Star::format("hueshift={}", op->get().hue_shift_amount * 360.0f);
-  } else if (auto op = (std::holds_alternative<SaturationShiftImageOperation>(operation) ? std::optional{std::cref(std::get<SaturationShiftImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<SaturationShiftImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<SaturationShiftImageOperation>(operation))}
+                          : std::nullopt)) {
     return Star::format("saturation={}", op->get().saturation_shift_amount * 100.0f);
-  } else if (auto op = (std::holds_alternative<BrightnessMultiplyImageOperation>(operation) ? std::optional{std::cref(std::get<BrightnessMultiplyImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<BrightnessMultiplyImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<BrightnessMultiplyImageOperation>(operation))}
+                          : std::nullopt)) {
     return Star::format("brightness={}", (op->get().brightness_multiply - 1.0f) * 100.0f);
-  } else if (auto op = (std::holds_alternative<FadeToColorImageOperation>(operation) ? std::optional{std::cref(std::get<FadeToColorImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<FadeToColorImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<FadeToColorImageOperation>(operation))}
+                          : std::nullopt)) {
     return Star::format("fade={}={}", Color::rgb(op->get().color).to_hex(), op->get().amount);
-  } else if (auto op = (std::holds_alternative<ScanLinesImageOperation>(operation) ? std::optional{std::cref(std::get<ScanLinesImageOperation>(operation))} : std::nullopt)) {
-    return Star::format("scanlines={}={}={}={}",
-        Color::rgb(op->get().fade1.color).to_hex(),
-        op->get().fade1.amount,
-        Color::rgb(op->get().fade2.color).to_hex(),
-        op->get().fade2.amount);
-  } else if (auto op = (std::holds_alternative<SetColorImageOperation>(operation) ? std::optional{std::cref(std::get<SetColorImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<ScanLinesImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<ScanLinesImageOperation>(operation))}
+                          : std::nullopt)) {
+    return Star::format("scanlines={}={}={}={}", Color::rgb(op->get().fade1.color).to_hex(), op->get().fade1.amount,
+                        Color::rgb(op->get().fade2.color).to_hex(), op->get().fade2.amount);
+  } else if (auto op = (std::holds_alternative<SetColorImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<SetColorImageOperation>(operation))}
+                          : std::nullopt)) {
     return Star::format("setcolor={}", Color::rgb(op->get().color).to_hex());
-  } else if (auto op = (std::holds_alternative<ColorReplaceImageOperation>(operation) ? std::optional{std::cref(std::get<ColorReplaceImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<ColorReplaceImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<ColorReplaceImageOperation>(operation))}
+                          : std::nullopt)) {
     return color_replace_operation_to_string(op->get().color_replace_map);
-  } else if (auto op = (std::holds_alternative<AlphaMaskImageOperation>(operation) ? std::optional{std::cref(std::get<AlphaMaskImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<AlphaMaskImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<AlphaMaskImageOperation>(operation))}
+                          : std::nullopt)) {
     if (op->get().mode == AlphaMaskImageOperation::Additive)
-      return Star::format("addmask={};{};{}", op->get().mask_images.join("+"), op->get().offset[0], op->get().offset[1]);
+      return Star::format("addmask={};{};{}", op->get().mask_images.join("+"), op->get().offset[0],
+                          op->get().offset[1]);
     else if (op->get().mode == AlphaMaskImageOperation::Subtractive)
-      return Star::format("submask={};{};{}", op->get().mask_images.join("+"), op->get().offset[0], op->get().offset[1]);
-  } else if (auto op = (std::holds_alternative<BlendImageOperation>(operation) ? std::optional{std::cref(std::get<BlendImageOperation>(operation))} : std::nullopt)) {
+      return Star::format("submask={};{};{}", op->get().mask_images.join("+"), op->get().offset[0],
+                          op->get().offset[1]);
+  } else if (auto op = (std::holds_alternative<BlendImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<BlendImageOperation>(operation))}
+                          : std::nullopt)) {
     if (op->get().mode == BlendImageOperation::Multiply)
-      return Star::format("blendmult={};{};{}", op->get().blend_images.join("+"), op->get().offset[0], op->get().offset[1]);
+      return Star::format("blendmult={};{};{}", op->get().blend_images.join("+"), op->get().offset[0],
+                          op->get().offset[1]);
     else if (op->get().mode == BlendImageOperation::Screen)
-      return Star::format("blendscreen={};{};{}", op->get().blend_images.join("+"), op->get().offset[0], op->get().offset[1]);
-  } else if (auto op = (std::holds_alternative<MultiplyImageOperation>(operation) ? std::optional{std::cref(std::get<MultiplyImageOperation>(operation))} : std::nullopt)) {
+      return Star::format("blendscreen={};{};{}", op->get().blend_images.join("+"), op->get().offset[0],
+                          op->get().offset[1]);
+  } else if (auto op = (std::holds_alternative<MultiplyImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<MultiplyImageOperation>(operation))}
+                          : std::nullopt)) {
     return Star::format("multiply={}", Color::rgba(op->get().color).to_hex());
-  } else if (auto op = (std::holds_alternative<BorderImageOperation>(operation) ? std::optional{std::cref(std::get<BorderImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<BorderImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<BorderImageOperation>(operation))}
+                          : std::nullopt)) {
     if (op->get().outline_only)
-      return Star::format("outline={};{};{}", op->get().pixels, Color::rgba(op->get().start_color).to_hex(), Color::rgba(op->get().end_color).to_hex());
+      return Star::format("outline={};{};{}", op->get().pixels, Color::rgba(op->get().start_color).to_hex(),
+                          Color::rgba(op->get().end_color).to_hex());
     else
-      return Star::format("border={};{};{}", op->get().pixels, Color::rgba(op->get().start_color).to_hex(), Color::rgba(op->get().end_color).to_hex());
-  } else if (auto op = (std::holds_alternative<ScaleImageOperation>(operation) ? std::optional{std::cref(std::get<ScaleImageOperation>(operation))} : std::nullopt)) {
+      return Star::format("border={};{};{}", op->get().pixels, Color::rgba(op->get().start_color).to_hex(),
+                          Color::rgba(op->get().end_color).to_hex());
+  } else if (auto op = (std::holds_alternative<ScaleImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<ScaleImageOperation>(operation))}
+                          : std::nullopt)) {
     if (op->get().mode == ScaleImageOperation::Nearest)
       return Star::format("scalenearest={}", op->get().scale);
     else if (op->get().mode == ScaleImageOperation::Bilinear)
       return Star::format("scalebilinear={}", op->get().scale);
     else if (op->get().mode == ScaleImageOperation::Bicubic)
       return Star::format("scalebicubic={}", op->get().scale);
-  } else if (auto op = (std::holds_alternative<CropImageOperation>(operation) ? std::optional{std::cref(std::get<CropImageOperation>(operation))} : std::nullopt)) {
-    return Star::format("crop={};{};{};{}", op->get().subset.x_min(), op->get().subset.x_max(), op->get().subset.y_min(), op->get().subset.y_max());
-  } else if (auto op = (std::holds_alternative<FlipImageOperation>(operation) ? std::optional{std::cref(std::get<FlipImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<CropImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<CropImageOperation>(operation))}
+                          : std::nullopt)) {
+    return Star::format("crop={};{};{};{}", op->get().subset.x_min(), op->get().subset.x_max(),
+                        op->get().subset.y_min(), op->get().subset.y_max());
+  } else if (auto op = (std::holds_alternative<FlipImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<FlipImageOperation>(operation))}
+                          : std::nullopt)) {
     if (op->get().mode == FlipImageOperation::FlipX)
       return "flipx";
     else if (op->get().mode == FlipImageOperation::FlipY)
@@ -359,9 +392,13 @@ String print_image_operations(List<ImageOperation> const& list) {
 }
 
 void add_image_operation_references(ImageOperation const& operation, StringList& out) {
-  if (auto op = (std::holds_alternative<AlphaMaskImageOperation>(operation) ? std::optional{std::cref(std::get<AlphaMaskImageOperation>(operation))} : std::nullopt))
+  if (auto op = (std::holds_alternative<AlphaMaskImageOperation>(operation)
+                   ? std::optional{std::cref(std::get<AlphaMaskImageOperation>(operation))}
+                   : std::nullopt))
     out.append_range(op->get().mask_images);
-  else if (auto op = (std::holds_alternative<BlendImageOperation>(operation) ? std::optional{std::cref(std::get<BlendImageOperation>(operation))} : std::nullopt))
+  else if (auto op = (std::holds_alternative<BlendImageOperation>(operation)
+                        ? std::optional{std::cref(std::get<BlendImageOperation>(operation))}
+                        : std::nullopt))
     out.append_range(op->get().blend_images);
 }
 
@@ -545,7 +582,8 @@ struct PreparedImageReference {
 };
 
 template <int blend_mode>
-concept blend_kernel_mode = blend_mode == BlendImageOperation::Multiply || blend_mode == BlendImageOperation::Screen || blend_mode == -1;
+concept blend_kernel_mode =
+  blend_mode == BlendImageOperation::Multiply || blend_mode == BlendImageOperation::Screen || blend_mode == -1;
 
 // Resolve only this operation's references, before changing any of its pixels.
 static std::expected<PixelRect, StarException> apply_blend(BlendImageOperation const& op, Image& image,
@@ -599,8 +637,8 @@ static std::expected<PixelRect, StarException> apply_blend(BlendImageOperation c
       auto data = image.span();
       auto stride = std::size_t(image.width()) * 4;
       for (auto y = changed.y0; y < changed.y1; ++y) {
-        auto row = data.subspan(std::size_t(y) * stride + std::size_t(changed.x0) * 4,
-                                std::size_t(changed.x1 - changed.x0) * 4);
+        auto row =
+          data.subspan(std::size_t(y) * stride + std::size_t(changed.x0) * 4, std::size_t(changed.x1 - changed.x0) * 4);
         auto destination = row.begin();
         for (auto x = changed.x0; x < changed.x1; ++x, std::advance(destination, 4)) {
           Vec4B pixel;
@@ -634,13 +672,17 @@ std::expected<Vec2U, StarException> bordered_image_size(Vec2U const& size, unsig
 
 std::expected<void, StarException> process_image_operation(ImageOperation const& operation, Image& image,
                                                            ImageReferenceCallback ref_callback) {
-  if (auto error = (std::holds_alternative<ErrorImageOperation>(operation) ? std::optional{std::cref(std::get<ErrorImageOperation>(operation))} : std::nullopt))
+  if (auto error = (std::holds_alternative<ErrorImageOperation>(operation)
+                      ? std::optional{std::cref(std::get<ErrorImageOperation>(operation))}
+                      : std::nullopt))
     return std::unexpected(error->get().cause);
   if (image.bytes_per_pixel() == 3) {
     // Convert to an image format that has alpha so certain operations function properly
     image = image.convert(image.pixel_format() == PixelFormat::BGR24 ? PixelFormat::BGRA32 : PixelFormat::RGBA32);
   }
-  if (auto op = (std::holds_alternative<HueShiftImageOperation>(operation) ? std::optional{std::cref(std::get<HueShiftImageOperation>(operation))} : std::nullopt)) {
+  if (auto op = (std::holds_alternative<HueShiftImageOperation>(operation)
+                   ? std::optional{std::cref(std::get<HueShiftImageOperation>(operation))}
+                   : std::nullopt)) {
     // Exact identities preserve the input bytes, rather than round-tripping HSV.
     // Keep these after the 24-to-32-bit conversion above.
     if (op->get().hue_shift_amount == 0.0f)
@@ -648,12 +690,17 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
     RecentColors recent;
     image.for_each_pixel([&](unsigned, unsigned, Vec4B& pixel) {
       if (pixel[3] != 0)
-        recent.apply(pixel, [&](Vec4B const& input) { return Color::hue_shift_rgba(input, op->get().hue_shift_amount); });
+        recent.apply(pixel,
+                     [&](Vec4B const& input) { return Color::hue_shift_rgba(input, op->get().hue_shift_amount); });
     });
-  } else if (auto op = (std::holds_alternative<SaturationShiftImageOperation>(operation) ? std::optional{std::cref(std::get<SaturationShiftImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<SaturationShiftImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<SaturationShiftImageOperation>(operation))}
+                          : std::nullopt)) {
     if (op->get().saturation_shift_amount != 0.0f)
       process_saturation_shift(image, op->get());
-  } else if (auto op = (std::holds_alternative<BrightnessMultiplyImageOperation>(operation) ? std::optional{std::cref(std::get<BrightnessMultiplyImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<BrightnessMultiplyImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<BrightnessMultiplyImageOperation>(operation))}
+                          : std::nullopt)) {
     if (op->get().brightness_multiply == 1.0f)
       return {};
     RecentColors recent;
@@ -666,14 +713,18 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
         });
       }
     });
-  } else if (auto op = (std::holds_alternative<FadeToColorImageOperation>(operation) ? std::optional{std::cref(std::get<FadeToColorImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<FadeToColorImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<FadeToColorImageOperation>(operation))}
+                          : std::nullopt)) {
     auto const& tables = op->get().color_tables();
     image.for_each_pixel([&tables](unsigned, unsigned, Vec4B& pixel) {
       pixel[0] = tables.r_table[pixel[0]];
       pixel[1] = tables.g_table[pixel[1]];
       pixel[2] = tables.b_table[pixel[2]];
     });
-  } else if (auto op = (std::holds_alternative<ScanLinesImageOperation>(operation) ? std::optional{std::cref(std::get<ScanLinesImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<ScanLinesImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<ScanLinesImageOperation>(operation))}
+                          : std::nullopt)) {
     auto const& even_tables = op->get().fade1.color_tables();
     auto const& odd_tables = op->get().fade2.color_tables();
     image.for_each_pixel([&even_tables, &odd_tables](unsigned, unsigned y, Vec4B& pixel) {
@@ -682,13 +733,17 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
       pixel[1] = tables.g_table[pixel[1]];
       pixel[2] = tables.b_table[pixel[2]];
     });
-  } else if (auto op = (std::holds_alternative<SetColorImageOperation>(operation) ? std::optional{std::cref(std::get<SetColorImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<SetColorImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<SetColorImageOperation>(operation))}
+                          : std::nullopt)) {
     image.for_each_pixel([&op](unsigned, unsigned, Vec4B& pixel) {
       pixel[0] = op->get().color[0];
       pixel[1] = op->get().color[1];
       pixel[2] = op->get().color[2];
     });
-  } else if (auto op = (std::holds_alternative<ColorReplaceImageOperation>(operation) ? std::optional{std::cref(std::get<ColorReplaceImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<ColorReplaceImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<ColorReplaceImageOperation>(operation))}
+                          : std::nullopt)) {
     auto const& replace_map = op->get().color_replace_map;
     if (replace_map.empty())
       return {};
@@ -700,7 +755,9 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
           pixel = *replacement;
       });
 
-  } else if (auto op = (std::holds_alternative<AlphaMaskImageOperation>(operation) ? std::optional{std::cref(std::get<AlphaMaskImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<AlphaMaskImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<AlphaMaskImageOperation>(operation))}
+                          : std::nullopt)) {
     if (op->get().mask_images.empty())
       return {};
 
@@ -749,19 +806,25 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
       image.for_each_pixel([&](unsigned x, unsigned y, Vec4B& pixel) { pixel[3] = mask_alpha(x, y, pixel[3]); });
     }
 
-  } else if (auto op = (std::holds_alternative<BlendImageOperation>(operation) ? std::optional{std::cref(std::get<BlendImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<BlendImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<BlendImageOperation>(operation))}
+                          : std::nullopt)) {
     auto blended = apply_blend(op->get(), image, ref_callback);
     if (!blended)
       return std::unexpected(std::move(blended.error()));
 
-  } else if (auto op = (std::holds_alternative<MultiplyImageOperation>(operation) ? std::optional{std::cref(std::get<MultiplyImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<MultiplyImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<MultiplyImageOperation>(operation))}
+                          : std::nullopt)) {
     image.for_each_pixel([&op](unsigned, unsigned, Vec4B& pixel) {
       pixel = pixel.combine(op->get().color, [](std::uint8_t a, std::uint8_t b) -> std::uint8_t {
         return static_cast<std::uint8_t>((static_cast<int>(a) * static_cast<int>(b)) / 255);
       });
     });
 
-  } else if (auto op = (std::holds_alternative<BorderImageOperation>(operation) ? std::optional{std::cref(std::get<BorderImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<BorderImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<BorderImageOperation>(operation))}
+                          : std::nullopt)) {
     auto border_size = bordered_image_size(image.size(), op->get().pixels);
     if (!border_size)
       return std::unexpected(std::move(border_size.error()));
@@ -778,7 +841,8 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
         auto dist = std::numeric_limits<std::int64_t>::max();
         for (std::int64_t j = -std::int64_t(pixels); j <= pixels; ++j) {
           for (std::int64_t i = -std::int64_t(pixels); i <= pixels; ++i) {
-            if (i + x >= pixels && j + y >= pixels && i + x < border_image_size[0] - pixels && j + y < border_image_size[1] - pixels) {
+            if (i + x >= pixels && j + y >= pixels && i + x < border_image_size[0] - pixels
+                && j + y < border_image_size[1] - pixels) {
               Vec4B remote_pixel = image.get32(i + x - pixels, j + y - pixels);
               if (remote_pixel[3] != 0) {
                 dist = std::min(dist, std::abs(i) + std::abs(j));
@@ -798,12 +862,11 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
             if (op->get().outline_only) {
               float pixel_a = byte_to_float(pixel[3]);
               color.set_alpha_f((1.0f - pixel_a) * std::fminf(pixel_a, 0.5f) * 2.0f);
-            }
-            else {
+            } else {
               Color pixel_f = Color::rgba(pixel);
               float pixel_a = pixel_f.alpha_f(), color_a = color.alpha_f();
               color_a += pixel_a * (1.0f - color_a);
-              pixel_f.convert_to_linear(); //Mix in linear color space as it is more perceptually accurate
+              pixel_f.convert_to_linear();//Mix in linear color space as it is more perceptually accurate
               color.convert_to_linear();
               color = color.mix(pixel_f, pixel_a);
               color.convert_to_srgb();
@@ -821,7 +884,9 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
 
     image = std::move(border_image);
 
-  } else if (auto op = (std::holds_alternative<ScaleImageOperation>(operation) ? std::optional{std::cref(std::get<ScaleImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<ScaleImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<ScaleImageOperation>(operation))}
+                          : std::nullopt)) {
     auto scale = op->get().scale;
     if (scale[0] < 0.0f || scale[1] < 0.0f) {
       EmergencyLog::warn("Negative scale in ScaleImageOperation ({})", scale);
@@ -834,13 +899,17 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
       return std::unexpected(std::move(scaled.error()));
     image = std::move(*scaled);
 
-  } else if (auto op = (std::holds_alternative<CropImageOperation>(operation) ? std::optional{std::cref(std::get<CropImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<CropImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<CropImageOperation>(operation))}
+                          : std::nullopt)) {
     auto cropped = image.sub_image(Vec2U(op->get().subset.min()), Vec2U(op->get().subset.size()));
     if (!cropped)
       return std::unexpected(std::move(cropped.error()));
     image = std::move(*cropped);
 
-  } else if (auto op = (std::holds_alternative<FlipImageOperation>(operation) ? std::optional{std::cref(std::get<FlipImageOperation>(operation))} : std::nullopt)) {
+  } else if (auto op = (std::holds_alternative<FlipImageOperation>(operation)
+                          ? std::optional{std::cref(std::get<FlipImageOperation>(operation))}
+                          : std::nullopt)) {
     if (op->get().mode == FlipImageOperation::FlipX || op->get().mode == FlipImageOperation::FlipXY) {
       for (std::size_t y = 0; y < image.height(); ++y) {
         for (std::size_t x_left = 0; x_left < image.width() / 2; ++x_left) {
@@ -1153,7 +1222,8 @@ std::expected<void, StarException>
 process_image_operations(std::span<std::reference_wrapper<ImageOperation const> const> operations, Image& image,
                          ImageReferenceCallback ref_callback) {
   return process_image_operation_sequence(
-    operations.size(), [&](std::size_t i) -> ImageOperation const& { return operations[i].get(); }, image, ref_callback);
+    operations.size(), [&](std::size_t i) -> ImageOperation const& { return operations[i].get(); }, image,
+    ref_callback);
 }
 
 std::expected<Image, StarException> process_image_operations(List<ImageOperation> const& operations, Image image,
@@ -1164,4 +1234,4 @@ std::expected<Image, StarException> process_image_operations(List<ImageOperation
     return std::unexpected(std::move(processed.error()));
   return image;
 }
-}
+}// namespace Star

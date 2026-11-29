@@ -287,15 +287,14 @@ TEST(ImageDirectivePipelineTest, LongSharedOperationsPublishStableValuesAcrossTh
       for (unsigned pass = 0; pass < 8; ++pass) {
         copy.load_operations();
         auto operations = copy.operations();
-        matches &= operations.size() == entries.size()
-          && std::holds_alternative<NullImageOperation>(operations.front())
+        matches &= operations.size() == entries.size() && std::holds_alternative<NullImageOperation>(operations.front())
           && std::holds_alternative<ErrorImageOperation>(operations.back())
-          && operations.data() == owner.operations().data()
-          && group.hash() == expected_hash;
+          && operations.data() == owner.operations().data() && group.hash() == expected_hash;
         for (std::size_t i = 1; i <= 96; ++i) {
           matches &= std::holds_alternative<BrightnessMultiplyImageOperation>(operations[i]);
           if (std::holds_alternative<BrightnessMultiplyImageOperation>(operations[i]))
-            matches &= std::abs(std::get<BrightnessMultiplyImageOperation>(operations[i]).brightness_multiply - 1.01f) < 1e-6f;
+            matches &=
+              std::abs(std::get<BrightnessMultiplyImageOperation>(operations[i]).brightness_multiply - 1.01f) < 1e-6f;
         }
       }
       valid[thread] = matches;
@@ -334,9 +333,8 @@ TEST(ImageDirectivePipelineTest, ErrorReportsRetryFailuresAndShareSuccessfulSupp
     ++calls;
     // Reentry on a different error also exercises callback invocation without
     // holding the publication or suppression lock.
-    return owner.report_error(entries[0], []() -> std::expected<void, StarException> {
-      return std::unexpected(DirectiveReferenceFailure());
-    });
+    return owner.report_error(
+      entries[0], []() -> std::expected<void, StarException> { return std::unexpected(DirectiveReferenceFailure()); });
   }));
   EXPECT_EQ(calls, 3u);
   ASSERT_TRUE(owner.report_error(entries[2], [&]() -> std::expected<void, StarException> {
