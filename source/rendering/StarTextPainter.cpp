@@ -272,7 +272,6 @@ std::expected<bool, StarException> TextPainter::processWrapText(StringView text,
   auto lineStartIterator = iterator, splitIterator = end;
   unsigned linePixelWidth = 0, splitPixelWidth = 0;
   std::size_t commandStart = npos, commandEnd = npos;
-  bool finished = true;
 
   auto slice = [&](std::size_t a, std::size_t b) -> StringView {
     return StringView(text.utf8().substr(a, b - a));
@@ -283,7 +282,6 @@ std::expected<bool, StarException> TextPainter::processWrapText(StringView text,
     if (!decoded)
       return std::unexpected(std::move(decoded.error()));
     auto character = *decoded;
-    finished = false; // assume at least one character if we get here
     bool noMoreCommands = commandStart != npos && commandEnd == npos;
     if (!noMoreCommands && (character == '^' || character == '\x1b')) {
       std::size_t index = iterator;
@@ -317,7 +315,6 @@ std::expected<bool, StarException> TextPainter::processWrapText(StringView text,
       // next line starts after the CR with no characters in it and no known splits.
       linePixelWidth = 0;
       splitIterator = end;
-      finished = true;
     } else {
       auto measured = m_fontTextureGroup.glyph_width(fonts.current, character, m_renderSettings.font_size);
       if (!measured)
@@ -352,7 +349,6 @@ std::expected<bool, StarException> TextPainter::processWrapText(StringView text,
           // include that character on the next line
           lineStartIterator = iterator;  
           linePixelWidth = characterWidth;
-          finished = false;
         }
       } else {
         linePixelWidth += characterWidth;
@@ -365,8 +361,7 @@ std::expected<bool, StarException> TextPainter::processWrapText(StringView text,
     iterator = cursorBase + cursor.offset();
   };
 
-  // if we hit the end of the string before hitting the end of the line
-  if (finished)
+  if (lineStartIterator == end)
     return true;
   return textFunc(slice(lineStartIterator, end), lines);
 }

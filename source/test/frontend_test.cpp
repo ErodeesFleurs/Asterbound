@@ -2989,6 +2989,28 @@ const GameTestRegistration replace_fixed_fonts("FontTextureGroup", "AbsentFixedR
     EXPECT_FALSE(group.glyph_width(U'☀', 32)); // Cold-start missing-emoji behavior.
   });
 
+const GameTestRegistration trailing_wrap_separator("TextPainter", "TrailingWrapSeparatorDoesNotAddALine",
+  [](GameTest& fixture) {
+    auto painter = TextPainter::create(fixture.root(), {}, {});
+    ASSERT_TRUE(painter) << painter.error().what();
+    auto width = (*painter)->stringWidth("Tip");
+    ASSERT_TRUE(width);
+    TextPositioning position;
+    position.wrapWidth = *width;
+    auto single_line = (*painter)->determineLineSize("Tip", position);
+    ASSERT_TRUE(single_line);
+    for (StringView text : {StringView("Tip "), StringView("Tip\t")}) {
+      auto block = (*painter)->determineTextSize(text, position);
+      ASSERT_TRUE(block) << block.error().what();
+      EXPECT_EQ(*block, *single_line);
+    }
+    auto lines = (*painter)->wrapTextViews("Tip\n\nTip ", position.wrapWidth);
+    ASSERT_TRUE(lines);
+    ASSERT_EQ(lines->size(), 3u);
+    EXPECT_TRUE((*lines)[1].empty());
+    EXPECT_EQ(lines->back().utf8(), "Tip");
+  });
+
 const GameTestRegistration measurement_fonts("TextPainter", "MeasurementCommandsDoNotMutateTheActiveOrSavedStyle",
   [](GameTest& fixture) {
     // No renderer or texture group: even layered directives may only measure.

@@ -121,6 +121,7 @@ commits identify upstream sources; they are not cross-platform validation report
 ### Text layout
 
 - [Chat bubbles](https://github.com/OpenStarbound/OpenStarbound/commit/9f412531) measure text with the final per-message style and the same scaled wrap positioning used for drawing, keeping custom font sizes inside their backgrounds.
+- A trailing space or tab that crosses the wrap width ends the current line without adding an empty line to the text bounds. Explicit blank lines are preserved.
 - The bundled chat pane stores received messages oldest first, but still draws the newest message at the bottom. Unversioned pane checkpoints are converted when opened. The separately persisted input history keeps its original order.
 - Chat packet field order and mode ordinals are unchanged. A truncated v4/v5 message leaves the destination unchanged; reading v4 into a reused message clears v5 metadata. A supplied JSON `fromConnection` must be an exact integer in `0–65535`, not a value to truncate or wrap.
 - Native [right-aligned TextBox overflow](https://github.com/OpenStarbound/OpenStarbound/commit/be262918) scrolls toward the cursor correctly. The existing cursor-offset calculation and Lua-managed chat input are unchanged.
