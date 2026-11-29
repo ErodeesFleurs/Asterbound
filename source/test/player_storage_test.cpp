@@ -487,8 +487,11 @@ const GameTestRegistration factory_repair("PlayerFactory", "RepairsOnlyChangedSa
   })")) && write_asset("first-repair.lua", R"(
     function error(store, message)
       assert(message:find("description", 1, true), "wrong initial failure")
+      if store.probe == "stop" then return nil end
       if store.probe == "unchanged" then return store end
       if store.probe == "broken-handler" then assert(false, "fixture handler refused") end
+      root.repair_marker = true
+      sb.repair_marker = true
       store.description = "repaired"
       store.modeType = nil
       return store
@@ -496,6 +499,7 @@ const GameTestRegistration factory_repair("PlayerFactory", "RepairsOnlyChangedSa
   )") && write_asset("second-repair.lua", R"(
     function error(store, message)
       assert(message:find("modeType", 1, true), "handler did not receive the retry failure")
+      assert(root.repair_marker == nil and sb.repair_marker == nil, "handlers share a callback table")
       if store.probe == "exhausted" then return store end
       store.modeType = "casual"
       return store
@@ -528,8 +532,9 @@ const GameTestRegistration factory_repair("PlayerFactory", "RepairsOnlyChangedSa
   auto uuid = (*player)->uuid();
   if (!fixture.check(uuid && (*recovered)->uuid() == *uuid && (*recovered)->name() == String("Recovered explorer"),
       "repaired player retains the original identity")) return;
-  for (auto const& [mode, diagnostic] : std::array<std::pair<std::string_view, std::string_view>, 3>{{
-      {"unchanged", "description"}, {"exhausted", "modeType"}, {"broken-handler", "fixture handler refused"}}}) {
+  for (auto const& [mode, diagnostic] : std::array<std::pair<std::string_view, std::string_view>, 4>{{
+      {"unchanged", "description"}, {"stop", "description"},
+      {"exhausted", "modeType"}, {"broken-handler", "fixture handler refused"}}}) {
     auto result = attempt(mode);
     fixture.check(!result && std::string_view(result.error().what()).contains(diagnostic),
         result ? "invalid save unexpectedly accepted" : result.error().what());

@@ -905,15 +905,12 @@ std::expected<std::shared_ptr<Object>, StarException> ObjectDatabase::disk_load_
   };
   auto loaded = [&]() -> std::expected<void, StarException> {
     if (*original_name == "perfectlygenericitem") {
-      auto contains = original_params->contains("genericItemStorage");
-      if (!contains)
-        return std::unexpected(std::move(contains.error()));
-      if (*contains) {
-        auto stored = disk_store.get("genericItemStorage");
-        if (!stored)
-          return std::unexpected(std::move(stored.error()));
-        new_store = std::move(*stored);
-      }
+      auto stored = original_params->find("genericItemStorage");
+      if (!stored)
+        // Keep the non-object diagnostic seen by recovery handlers.
+        return std::unexpected(JsonException("contains() called on improper json type"));
+      if (*stored)
+        new_store = (*stored)->get();
     }
     return attempt(new_store);
   }();

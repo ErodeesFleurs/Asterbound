@@ -805,31 +805,16 @@ std::expected<std::shared_ptr<Npc>, StarException> NpcDatabase::create_npc(NpcVa
 }
 
 std::expected<std::shared_ptr<Npc>, StarException> NpcDatabase::disk_load_npc(Json const& disk_store) const {
-  auto attempt = [&, &database = *this](Json const& store) -> std::expected<std::shared_ptr<Npc>, StarException> {
+  return m_rebuilder->load_with_repair(disk_store, [&database = *this](Json const& store)
+      -> std::expected<std::shared_ptr<Npc>, StarException> {
     auto encoded = store.get("npcVariant");
-    if (!encoded) return std::unexpected(std::move(encoded.error()));
+    if (!encoded)
+      return std::unexpected(std::move(encoded.error()));
     auto variant = database.read_npc_variant_from_json(*encoded);
-    if (!variant) return std::unexpected(std::move(variant.error()));
+    if (!variant)
+      return std::unexpected(std::move(variant.error()));
     return Npc::create(database.m_root, std::move(*variant), store);
-  };
-  auto npc = attempt(disk_store);
-  if (npc)
-    return npc;
-  StarException last_error = std::move(npc.error());
-  auto rebuilt = m_rebuilder->rebuild(disk_store, last_error, [&](Json const& store) -> std::expected<void, StarException> {
-    auto replacement = attempt(store);
-    if (!replacement) {
-      last_error = std::move(replacement.error());
-      return std::unexpected(last_error);
-    }
-    npc = std::move(replacement);
-    return {};
   });
-  if (!rebuilt)
-    return std::unexpected(std::move(rebuilt.error()));
-  if (!*rebuilt)
-    return std::unexpected(std::move(last_error));
-  return npc;
 }
 
 std::expected<std::shared_ptr<Npc>, StarException> NpcDatabase::net_load_npc(ByteArray const& net_store, NetCompatibilityRules rules) const {

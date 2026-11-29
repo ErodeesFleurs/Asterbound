@@ -243,19 +243,10 @@ std::expected<std::shared_ptr<Player>, StarException> PlayerFactory::create(
 }
 
 std::expected<std::shared_ptr<Player>, StarException> PlayerFactory::disk_load_player(Json const& disk_store) const {
-  auto player = Player::create(m_root, m_config, disk_store);
-  if (player)
-    return player;
-  auto rebuilt = m_rebuilder->rebuild(disk_store, player.error(),
-      [&](Json const& store) -> std::expected<void, StarException> {
-    player = Player::create(m_root, m_config, store);
-    if (!player)
-      return std::unexpected(player.error());
-    return {};
+  return m_rebuilder->load_with_repair(disk_store, [&root = m_root, &config = m_config](Json const& store)
+      -> std::expected<std::shared_ptr<Player>, StarException> {
+    return Player::create(root, config, store);
   });
-  if (!rebuilt)
-    return std::unexpected(std::move(rebuilt.error()));
-  return player;
 }
 
 std::expected<std::shared_ptr<Player>, StarException> PlayerFactory::net_load_player(ByteArray const& net_store, NetCompatibilityRules rules) const {

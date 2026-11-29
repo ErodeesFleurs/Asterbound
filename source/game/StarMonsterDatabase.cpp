@@ -492,27 +492,10 @@ std::expected<std::shared_ptr<Monster>, StarException> MonsterDatabase::create_m
 }
 
 std::expected<std::shared_ptr<Monster>, StarException> MonsterDatabase::disk_load_monster(Json const& disk_store) const {
-  auto attempt = [root = std::ref(m_root)](Json const& store) -> std::expected<std::shared_ptr<Monster>, StarException> {
-    return Monster::create(root.get(), store);
-  };
-  auto monster = attempt(disk_store);
-  if (monster)
-    return monster;
-  StarException last_error = std::move(monster.error());
-  auto rebuilt = m_rebuilder->rebuild(disk_store, last_error, [&](Json const& store) -> std::expected<void, StarException> {
-    auto replacement = attempt(store);
-    if (!replacement) {
-      last_error = std::move(replacement.error());
-      return std::unexpected(last_error);
-    }
-    monster = std::move(replacement);
-    return {};
+  return m_rebuilder->load_with_repair(disk_store, [&root = m_root](Json const& store)
+      -> std::expected<std::shared_ptr<Monster>, StarException> {
+    return Monster::create(root, store);
   });
-  if (!rebuilt)
-    return std::unexpected(std::move(rebuilt.error()));
-  if (!*rebuilt)
-    return std::unexpected(std::move(last_error));
-  return monster;
 }
 
 std::expected<std::shared_ptr<Monster>, StarException> MonsterDatabase::net_load_monster(ByteArray const& net_store, NetCompatibilityRules rules) const {

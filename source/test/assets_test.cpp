@@ -1079,6 +1079,93 @@ const GameTestRegistration object_effective_orientation("ObjectDatabase", "Custo
   EXPECT_EQ(entity_hint->front().position, Vec2F(3, 0));
 });
 
+const GameTestRegistration object_placeholder_recovery("ObjectDatabase", "RestoresMissingModObjectFromSavedPlaceholder",
+    [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create temporary object recovery fixture")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove object recovery fixture"); });
+  auto overlay = File::relative_to(*directory, "mod");
+  if (!fixture.check(bool(File::create_directory(overlay)), "create object mod directory")) return;
+  if (!fixture.check(File::write_file(String(R"({"name":"object_recovery_fixture"})"), File::relative_to(overlay, "_metadata"))
+      && File::write_file(String(R"({
+        "objectName":"object-recovery-probe",
+        "hasObjectItem":false,
+        "orientations":[{"imageLayers":[]}]
+      })"), File::relative_to(overlay, "recovery.object")), "write the object mod")) return;
+
+  auto open_root = [&](bool with_mod) {
+    auto settings = fixture.rootSettings();
+    if (with_mod)
+      settings.assetSources.push_back(overlay);
+    settings.storageDirectory = File::relative_to(*directory, "storage");
+    settings.runtimeConfigFile = {};
+    settings.logDirectory = {};
+    settings.logFile = {};
+    settings.includeUGC = false;
+    return Root::create(std::move(settings));
+  };
+  String const object_name = "object-recovery-probe";
+  String const placeholder_name = "perfectlygenericitem";
+  Vec2I const position(37, 91);
+  Json original_store;
+  {
+    auto root = open_root(true);
+    if (!fixture.check(bool(root), root ? "open root with the object mod" : root.error().what())) return;
+    auto database = (*root)->object_database();
+    if (!fixture.check(bool(database), database ? "load object catalog" : database.error().what())) return;
+    auto object = (*database)->create_object(object_name, JsonObject{{"shortdescription", "Recovery fixture instance"}});
+    if (!fixture.check(bool(object), object ? "instantiate the mod object" : object.error().what())) return;
+    (*object)->set_unique_id(String("object-recovery-identity"));
+    (*object)->set_direction(Direction::Right);
+    if (!fixture.check(bool((*object)->set_tile_position(position)), "set original object position")) return;
+    auto saved = (*object)->disk_store();
+    if (!fixture.check(bool(saved), saved ? "save the original object" : saved.error().what())) return;
+    original_store = std::move(*saved);
+  }
+
+  Json placeholder_store;
+  {
+    auto root = open_root(false);
+    if (!fixture.check(bool(root), root ? "open root without the object mod" : root.error().what())) return;
+    auto database = (*root)->object_database();
+    if (!fixture.check(bool(database), database ? "load object catalog without the mod" : database.error().what())) return;
+    if (!fixture.check(!(*database)->is_object(object_name), "the original object asset is absent")) return;
+    auto placeholder = (*database)->disk_load_object(original_store);
+    if (!fixture.check(bool(placeholder), placeholder ? "load missing object as a placeholder" : placeholder.error().what())) return;
+    if (!fixture.check((*placeholder)->config()->name == placeholder_name, "missing object loads as a PGI")) return;
+    auto saved = (*placeholder)->disk_store();
+    if (!fixture.check(bool(saved), saved ? "save the placeholder" : saved.error().what())) return;
+    placeholder_store = std::move(*saved);
+    auto parameters = placeholder_store.get("parameters");
+    if (!fixture.check(parameters && parameters->get("genericItemStorage") == original_store
+        && placeholder_store.contains("genericItemStorage") == false,
+        "the placeholder stores the complete original save only inside parameters")) return;
+
+    for (bool explicit_null : {false, true}) {
+      JsonObject pgi_parameters;
+      if (explicit_null)
+        pgi_parameters["genericItemStorage"] = Json();
+      auto generic = (*database)->create_object(placeholder_name, std::move(pgi_parameters));
+      if (!fixture.check(generic && (*generic)->set_tile_position(position), "prepare a PGI with saved position")) return;
+      auto generic_store = (*generic)->disk_store();
+      if (!fixture.check(bool(generic_store), "save the PGI")) return;
+      auto loaded = (*database)->disk_load_object(*generic_store);
+      if (!fixture.check(loaded && ((*loaded)->tile_position() == position) != explicit_null,
+          explicit_null ? "a null payload takes the fallback path, not the ordinary PGI load"
+                        : "a PGI without a payload loads its own stored state")) return;
+    }
+  }
+
+  auto root = open_root(true);
+  if (!fixture.check(bool(root), root ? "reopen root with the restored mod" : root.error().what())) return;
+  auto database = (*root)->object_database();
+  if (!fixture.check(bool(database), database ? "load object catalog with the restored mod" : database.error().what())) return;
+  auto restored = (*database)->disk_load_object(placeholder_store);
+  if (!fixture.check(bool(restored), restored ? "restore the saved placeholder" : restored.error().what())) return;
+  if (!fixture.check((*restored)->config()->name == object_name, "restore the mod object rather than the PGI")) return;
+  fixture.check((*restored)->disk_store() == original_store, "restore the original object's complete state and parameters");
+});
+
 const GameTestRegistration object_catalog_retry("ObjectDatabase", "ConcurrentReadersShareRetriedConfig", [](GameTest& fixture) {
   auto directory = File::temporary_directory(fixture.root().random());
   ASSERT_TRUE(directory);

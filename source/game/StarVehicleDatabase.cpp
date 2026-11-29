@@ -165,41 +165,25 @@ std::expected<Json, StarException> VehicleDatabase::diskStore(std::shared_ptr<Ve
   };
 }
 
-std::expected<std::shared_ptr<Vehicle>, StarException> VehicleDatabase::diskLoad(Json const& diskStore) const {
-  std::shared_ptr<Vehicle> vehicle;
-  auto load = [&, self = std::cref(*this)](Json const& store) -> std::expected<void, StarException> {
+std::expected<std::shared_ptr<Vehicle>, StarException> VehicleDatabase::diskLoad(Json const& disk_store) const {
+  return m_rebuilder->load_with_repair(disk_store, [&database = *this](Json const& store)
+      -> std::expected<std::shared_ptr<Vehicle>, StarException> {
     auto name = store.get_string("name");
     if (!name)
       return std::unexpected(std::move(name.error()));
     auto config = store.get("dynamicConfig");
     if (!config)
       return std::unexpected(std::move(config.error()));
-    auto candidate = self.get().create(*name, *config);
+    auto candidate = database.create(*name, *config);
     if (!candidate)
       return std::unexpected(std::move(candidate.error()));
     auto state = store.get("state");
     if (!state)
       return std::unexpected(std::move(state.error()));
-    if (auto result = (*candidate)->diskLoad(std::move(*state)); !result)
-      return result;
-    vehicle = std::move(*candidate);
-    return {};
-  };
-  auto result = load(diskStore);
-  if (result)
-    return vehicle;
-  StarException lastError = std::move(result.error());
-  auto rebuilt = m_rebuilder->rebuild(diskStore, lastError, [&](Json const& store) -> std::expected<void, StarException> {
-    auto attempt = load(store);
-    if (!attempt)
-      lastError = attempt.error();
-    return attempt;
+    if (auto loaded = (*candidate)->diskLoad(std::move(*state)); !loaded)
+      return std::unexpected(std::move(loaded.error()));
+    return candidate;
   });
-  if (!rebuilt)
-    return std::unexpected(std::move(rebuilt.error()));
-  if (!*rebuilt)
-    return std::unexpected(std::move(lastError));
-  return vehicle;
 }
 
 }
