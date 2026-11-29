@@ -405,6 +405,17 @@ each call, while `root.questConfig` returns the full, unmodified template JSON.
 `requiredShipLevel` and `updateDelta` must fit their native unsigned fields;
 out-of-range values are asset errors, not wrapped levels or update intervals.
 
+Quests in one arc share its original descriptors, but Lua parameter changes
+belong to the current quest. A follow-up starts with its own descriptor's
+parameters, not the previous quest's overrides.
+
+Completing a quest a second time does not grant its rewards again. If delivery
+stops, the save records confirmed rewards, any remaining pickup spill, and the
+original follow-up choice. Retrying continues from that point. If a callback
+may already have applied an effect before reporting an error, the quest keeps
+the error instead of replaying that effect. Saving from inside an in-flight
+delivery callback is rejected.
+
 A blueprint's identity for learning and crafting is its item name and complete
 parameters, not its stack count. A failed unlock notification leaves an unknown
 blueprint unknown and the blueprint item unconsumed. Silently relearning a

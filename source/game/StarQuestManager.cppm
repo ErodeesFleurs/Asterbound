@@ -102,6 +102,14 @@ public:
   [[nodiscard]] std::expected<void, StarException> update(float dt);
 
 private:
+  friend class Quest;
+  struct OfferFailure {
+    StarException error;
+    bool retryable;
+  };
+  [[nodiscard]] std::expected<void, OfferFailure>
+  publish_offer(std::shared_ptr<Quest> const& quest,
+                std::optional<std::reference_wrapper<Quest const>> completing = {});
   [[nodiscard]] static std::expected<StringMap<std::shared_ptr<Quest>>, StarException> read_quests(Root& root,
                                                                                                    Json const& json);
   using TemplateRef = std::optional<std::reference_wrapper<QuestTemplate const>>;
@@ -121,6 +129,7 @@ private:
   std::optional<std::reference_wrapper<Player>> m_player;
   std::optional<std::reference_wrapper<World>> m_world;
   std::optional<std::reference_wrapper<UniverseClient>> m_client;
+  bool m_publishing_followup = false;
 
   StringMap<std::shared_ptr<Quest>> m_quests;
   using QuestList = List<std::shared_ptr<Quest>>;

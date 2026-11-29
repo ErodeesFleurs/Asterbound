@@ -2575,6 +2575,12 @@ std::expected<std::uint64_t, StarException> Player::items_can_hold(std::shared_p
 
 std::expected<std::shared_ptr<Item>, StarException> Player::pickup_items(std::shared_ptr<Item> const& items,
                                                                          bool silent) {
+  return pickup_items_impl(items, silent, {});
+}
+
+std::expected<std::shared_ptr<Item>, StarException>
+Player::pickup_items_impl(std::shared_ptr<Item> const& items, bool silent,
+                          std::optional<std::reference_wrapper<bool>> effects_started) {
   if (is_dead() || !items)
     return items;
   auto capacity_result = m_inventory->items_can_fit(items);
@@ -2583,6 +2589,9 @@ std::expected<std::shared_ptr<Item>, StarException> Player::pickup_items(std::sh
   auto capacity = std::move(*capacity_result);
   if (capacity == 0)
     return items;
+  // Pickup events and inventory insertion can both fail after committing part of their work.
+  if (effects_started)
+    effects_started->get() = true;
   if (auto result = trigger_pickup_events(items); !result)
     return std::unexpected(std::move(result.error()));
   if (!silent) {
@@ -2623,18 +2632,18 @@ std::expected<void, StarException> Player::give_item(std::shared_ptr<Item> const
   if (!spill_result)
     return std::unexpected(std::move(spill_result.error()));
   auto spill = std::move(*spill_result);
-  if (spill) {
-    auto current_world_result = world();
-    if (!current_world_result)
-      return std::unexpected(std::move(current_world_result.error()));
-    auto& current_world = current_world_result->get();
-    auto drop_result = ItemDrop::create_randomized_drop(root(), spill->descriptor(), position());
-    if (!drop_result)
-      return std::unexpected(std::move(drop_result.error()));
-    auto drop = std::move(*drop_result);
-    return current_world.addEntity(std::move(drop));
-  }
-  return {};
+  return spill ? drop_item(spill->descriptor()) : std::expected<void, StarException>{};
+}
+
+std::expected<void, StarException> Player::drop_item(ItemDescriptor const& item) {
+  auto current_world = world();
+  if (!current_world)
+    return std::unexpected(std::move(current_world.error()));
+  auto drop = ItemDrop::create_randomized_drop(root(), item, position());
+  if (!drop)
+    return std::unexpected(std::move(drop.error()));
+  // A rejected ItemDrop is not published; clients commit it when the spawn packet is queued.
+  return current_world->get().addEntity(std::move(*drop));
 }
 
 std::expected<void, StarException> Player::trigger_pickup_events(std::shared_ptr<Item> const& source) {
@@ -2689,13 +2698,13 @@ std::expected<void, StarException> Player::trigger_pickup_events(std::shared_ptr
   if (!quests_result)
     return std::unexpected(std::move(quests_result.error()));
   auto quests = std::move(*quests_result);
-  for (auto const& arc : quests) {
+  for (auto& arc : quests) {
     auto can_start_result = m_quest_manager->can_start(arc);
     if (!can_start_result)
       return std::unexpected(std::move(can_start_result.error()));
     auto can_start = std::move(*can_start_result);
     if (can_start) {
-      auto quest_result = Quest::create(root(), arc, 0, *this);
+      auto quest_result = Quest::create(root(), std::move(arc), 0, *this);
       if (!quest_result)
         return std::unexpected(std::move(quest_result.error()));
       auto quest = std::move(*quest_result);
@@ -3006,8 +3015,8 @@ std::expected<void, StarException> Player::dispatch_use_interaction(std::shared_
         auto quest = Quest::create(root(), arc, 0, *this);
         if (!quest)
           return std::unexpected(std::move(quest.error()));
-        (*quest)->setWorldId(client_context()->player_world_id());
-        (*quest)->setServerUuid(client_context()->server_uuid());
+        (*quest)->set_world_id(client_context()->player_world_id());
+        (*quest)->set_server_uuid(client_context()->server_uuid());
         if (auto result = (*quest)->set_entity_parameter("questGiver", entity); !result)
           return std::unexpected(std::move(result.error()));
         m_use_edge_ready = false;

@@ -578,7 +578,7 @@ std::expected<String, StarException> ClientCommandProcessor::startQuest(String c
   if (!descriptor) return std::unexpected(std::move(descriptor.error()));
   auto arc = QuestArcDescriptor::from_json(m_context.root(), *descriptor);
   if (!arc) return std::unexpected(std::move(arc.error()));
-  auto quest = Quest::create(m_context.root(), *arc, 0, *m_universeClient->mainPlayer());
+  auto quest = Quest::create(m_context.root(), std::move(*arc), 0, *m_universeClient->mainPlayer());
   if (!quest) return std::unexpected(std::move(quest.error()));
   if (auto offered = m_universeClient->questManager()->offer(std::move(*quest)); !offered)
     return std::unexpected(std::move(offered.error()));

@@ -117,6 +117,7 @@ class Statistics;
 class StatusController;
 class PlayerCodexes;
 class QuestManager;
+class Quest;
 class InteractiveEntity;
 class PlayerUniverseMap;
 class UniverseClient;
@@ -639,6 +640,11 @@ public:
 
 private:
   friend class UniverseClient;
+  friend class Quest;
+  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
+  pickup_items_impl(std::shared_ptr<Item> const& items, bool silent,
+                    std::optional<std::reference_wrapper<bool>> effects_started);
+  [[nodiscard]] std::expected<void, StarException> drop_item(ItemDescriptor const& item);
   explicit Player(Root& root);
   [[nodiscard]] std::expected<std::optional<String>, StarException> process_radio_message(Json const& config, float delay);
   void enqueue_radio_message(RadioMessage&& message);

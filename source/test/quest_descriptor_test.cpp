@@ -26,6 +26,7 @@ import star.object;
 import star.object_database;
 import star.player;
 import star.player_factory;
+import star.player_inventory;
 import star.quest_descriptor;
 import star.quest_manager;
 import star.quests;
@@ -150,6 +151,32 @@ std::expected<std::unique_ptr<Root>, StarException> test_root(GameTest& test, St
   settings.includeUGC = false;
   settings.mix_random_entropy = false;
   return Root::create(std::move(settings));
+}
+
+std::expected<std::shared_ptr<Player>, StarException> attach_quest_player(Root& root, WorldServer& world,
+                                                                          String const& directory) {
+  auto factory = root.player_factory();
+  if (!factory)
+    return std::unexpected(std::move(factory.error()));
+  auto player = (*factory)->create();
+  if (!player)
+    return std::unexpected(std::move(player.error()));
+  auto statistics = Statistics::create(root, directory);
+  if (!statistics)
+    return std::unexpected(std::move(statistics.error()));
+  (*player)->set_statistics(std::move(*statistics));
+  if (auto finalized = (*player)->finalize_creation(); !finalized)
+    return std::unexpected(std::move(finalized.error()));
+  auto uuid = (*player)->uuid();
+  if (!uuid)
+    return std::unexpected(std::move(uuid.error()));
+  auto context = ClientContext::create(root.logger(), Uuid(root.random()), *uuid, 1, {});
+  if (!context)
+    return std::unexpected(std::move(context.error()));
+  (*player)->set_client_context(std::move(*context));
+  if (auto attached = (*player)->init(world, 100, EntityMode::Master); !attached)
+    return std::unexpected(std::move(attached.error()));
+  return player;
 }
 
 const GameTestRegistration offer_identity("QuestManagerTest", "OfferAndRetirementIdentity", [](GameTest& test) {
@@ -369,6 +396,8 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
      {"descriptor-proof.questtemplate",
       R"({"id":"descriptor-proof","script":"/descriptor-proof.lua","showAcceptDialog":false,"scriptConfig":{"nested":{"revision":1}},"modField":"before"})"},
      {"descriptor-required.questtemplate", R"({"id":"descriptor-required", "requiredItems":[["copperbar",17]]})"},
+     {"descriptor-preview.questtemplate",
+      R"({"id":"descriptor-preview","parameters":{"sample":{"type":"noDetail","example":{}}}})"},
      {"descriptor-proof.lua", R"(
         function init()
           quest.setIndicators({"target"})
@@ -376,6 +405,28 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
         function sees_new_template()
           return config.getParameter("nested.revision") == 2
              and root.questConfig("descriptor-proof").modField == "after"
+        end
+        function ordered_indicators()
+          quest.setIndicators(player.getProperty("questIndicatorProbe"))
+          return true
+        end
+        function check_portraits()
+          local id = quest.questId()
+          local absent = player.questLogDetails(id)
+          assert(absent.portrait == nil and player.questPortrait(id, "Objective") == nil)
+          quest.setPortrait("Objective", jarray())
+          local empty = player.questLogDetails(id)
+          local layers = player.questPortrait(id, "Objective")
+          assert(type(empty.portrait) == "table" and #empty.portrait == 0)
+          assert(type(layers) == "table" and #layers == 0)
+          assert(empty.portraitRevision ~= absent.portraitRevision)
+          assert(player.questLogDetails(id, nil, empty.portraitRevision).portrait == nil)
+          quest.setPortrait("Objective", nil)
+          assert(player.questLogDetails(id).portrait == nil)
+          assert(player.questPortrait(id, "Objective") == nil)
+          quest.setPortrait("Objective", jarray())
+          quest.setPortrait("QuestStarted", jarray())
+          return true
         end
         function check_descriptor()
           assert(quest.seed() == 731 and quest.questArcPosition() == 0)
@@ -402,24 +453,8 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
   if (!check_result(test, world, "create real standalone world"))
     return;
   auto close = make_scope_exit([&] { check_result(test, (*world)->close(), "close standalone world"); });
-  auto factory = root.player_factory();
-  if (!check_result(test, factory, "load player factory"))
-    return;
-  auto player = (*factory)->create();
-  auto statistics = Statistics::create(root, *directory);
-  if (!check_result(test, player, "create player") || !check_result(test, statistics, "create pickup statistics"))
-    return;
-  (*player)->set_statistics(*statistics);
-  if (!check_result(test, (*player)->finalize_creation(), "finalize player"))
-    return;
-  auto uuid = (*player)->uuid();
-  if (!check_result(test, uuid, "obtain player UUID"))
-    return;
-  auto context = ClientContext::create(root.logger(), Uuid(root.random()), *uuid, 1, {});
-  if (!check_result(test, context, "create client context"))
-    return;
-  (*player)->set_client_context(*context);
-  if (!check_result(test, (*player)->init(**world, 100, EntityMode::Master), "attach player to world"))
+  auto player = attach_quest_player(root, **world, *directory);
+  if (!check_result(test, player, "attach the runtime player to the world"))
     return;
   auto detach = make_scope_exit([&] { check_result(test, (*player)->uninit(), "detach player"); });
   auto manager = (*player)->quest_manager();
@@ -478,11 +513,16 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
   test.check(offered_image == *image && offered_position == *position,
              "offer picks the expected image and object anchor");
 
+  auto initial = arc->to_json();
   auto quest = Quest::create(root, *arc, 0, **player);
-  if (!check_result(test, quest, "make quest from eligible descriptor")
-      || !check_result(test, manager->offer(*quest), "start real quest script"))
+  if (!check_result(test, initial, "snapshot the supplied quest arc")
+      || !check_result(test, quest, "make quest from eligible descriptor"))
     return;
-  auto lua = (*quest)->callScript("check_descriptor", {});
+  arc->quests.front().quest_id = "caller-edited";
+  arc->quests.back().seed = 1;
+  if (!check_result(test, manager->offer(*quest), "start quest after editing the caller's arc"))
+    return;
+  auto lua = (*quest)->call_script("check_descriptor", {});
   if (!check_result(test, lua, "invoke legacy Lua names"))
     return;
   test.check(lua->has_value() && std::holds_alternative<LuaBoolean>(**lua) && std::get<LuaBoolean>(**lua),
@@ -499,11 +539,9 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
     return;
   auto original = (*loaded)->quest_arc_descriptor().to_json();
   auto runtime_param = (*loaded)->parameters().find_ref("payload");
-  auto initial = arc->to_json();
   auto changed = runtime_param ? runtime_param->get().to_json()
                                : std::expected<Json, StarException>(std::unexpected(StarException("missing payload")));
-  test.check(original && initial && *original == *initial && changed
-               && changed->get_string("value") == String("runtime changed"),
+  test.check(original && *original == *initial && changed && changed->get_string("value") == String("runtime changed"),
              "disk stores authoritative arc and current parameters independently");
 
   auto items = root.itemDatabase();
@@ -533,6 +571,74 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
     test.check(marker->has_value() == (value == "matching"),
                "drop matching distinguishes parameters, ignoring quantity");
   }
+
+  // The old set traversal, not the Lua array order, decides which lookup or match wins.
+  StringList lua_order{"order-a", "order-b", "order-c"};
+  StringList order;
+  for (;;) {
+    order = StringSet::from(lua_order).values();
+    if (order.front() != lua_order.front())
+      break;
+    if (!std::ranges::next_permutation(lua_order).found) {
+      test.check(false, "the indicator fixture needs differing set and Lua array orders");
+      return;
+    }
+  }
+  (*player)->set_generic_property("questIndicatorProbe", JsonArray{lua_order[0], lua_order[1], lua_order[2]});
+  auto ordered = (*quest)->call_script("ordered_indicators", {});
+  if (!check_result(test, ordered, "install legacy indicator set")
+      || !test.check(*ordered && std::holds_alternative<LuaBoolean>(**ordered) && std::get<LuaBoolean>(**ordered),
+                     "Lua installed the three indicators"))
+    return;
+  (*quest)->set_parameter(order[1], QuestParam{QuestItem{"woodenchair", JsonObject{}}, {}, {}, "/second.png"});
+  test.check(!(*quest)->custom_indicator(*chair), "missing parameter before a match aborts the ordered scan");
+  (*quest)->set_parameter(order[0], QuestParam{QuestItem{"woodenchair", JsonObject{}}, {}, {}, "/first.png"});
+  auto first_match = (*quest)->custom_indicator(*chair);
+  if (!check_result(test, first_match, "scan two matches before a missing parameter"))
+    return;
+  test.check(*first_match == String("/first.png"), "first match wins and the later missing parameter is not read");
+
+  auto portraits = (*quest)->call_script("check_portraits", {});
+  if (!check_result(test, portraits, "exercise Lua portrait snapshots"))
+    return;
+  test.check(*portraits && std::holds_alternative<LuaBoolean>(**portraits) && std::get<LuaBoolean>(**portraits),
+             "Lua distinguishes absent and explicitly empty layers and honors the portrait revision");
+  auto preview = create_preview_quest(root, "descriptor-preview", "next", "human", **player);
+  if (!check_result(test, preview, "create an actual preview quest")
+      || !test.check(bool(*preview), "find preview template"))
+    return;
+  auto sample = (*preview)->quest_descriptor().parameters.find_ref("sample");
+  auto giver = (*preview)->parameters().find_ref("questGiver");
+  auto preview_player = (*preview)->parameters().find_ref("player");
+  if (!test.check(sample && giver && preview_player && sample->get().portrait,
+                  "preview fills the example and both actors"))
+    return;
+  auto layers = sample->get().portrait->to_array();
+  if (!check_result(test, layers, "decode preview portrait layers"))
+    return;
+  test.check(!layers->empty() && sample->get().portrait == giver->get().portrait
+               && sample->get().portrait == preview_player->get().portrait,
+             "preview exports the same full-player portrait for the example and both actors");
+  if (!check_result(test, manager->preview_dialog(*preview, "offer"), "lease the preview without custom portraits"))
+    return;
+  auto preview_view = manager->pending_dialog("preview");
+  if (!check_result(test, preview_view, "export the preview dialog"))
+    return;
+  test.check(preview_view->get_array("portrait") == JsonArray{}
+               && preview_view->get_array("objectivePortrait") == JsonArray{},
+             "preview dialog keeps both absent layers as empty arrays");
+  auto preview_token = preview_view->get_uint("token");
+  if (!check_result(test, preview_token, "read absent-portrait preview token")
+      || !check_result(test, manager->finish_dialog(*preview_token, "close"), "close the first preview")
+      || !check_result(test, manager->preview_dialog(*quest, "offer"), "lease the explicitly empty portraits"))
+    return;
+  auto empty_view = manager->pending_dialog("preview");
+  if (!check_result(test, empty_view, "export explicitly empty preview layers"))
+    return;
+  test.check(empty_view->get_string("id") == String("runtime-0") && empty_view->get_array("portrait") == JsonArray{}
+               && empty_view->get_array("objectivePortrait") == JsonArray{},
+             "preview dialog keeps explicitly empty layers as arrays too");
+
   auto replacement = File::write_file(
     String(
       R"({"id":"descriptor-proof","script":"/descriptor-proof.lua","scriptConfig":{"nested":{"revision":2}},"modField":"after"})"),
@@ -540,12 +646,253 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
   if (!check_result(test, replacement, "replace private quest template")
       || !check_result(test, root.reload(), "reload the active quest's catalog"))
     return;
-  auto reloaded = (*quest)->callScript("sees_new_template", {});
+  auto reloaded = (*quest)->call_script("sees_new_template", {});
   if (!check_result(test, reloaded, "query configuration from the existing quest script"))
     return;
   test.check(reloaded->has_value() && std::holds_alternative<LuaBoolean>(**reloaded)
                && std::get<LuaBoolean>(**reloaded),
              "existing Lua quest reads the new script configuration and unfiltered mod fields");
+});
+
+const GameTestRegistration reward_completion("QuestInstanceTest", "RewardsResumeWithoutReplay", [](GameTest& test) {
+  auto directory = File::temporary_directory(test.root().random());
+  if (!check_result(test, directory, "create private quest completion fixture"))
+    return;
+  auto cleanup =
+    make_scope_exit([&] { check_result(test, File::remove_all(*directory), "remove completion fixture"); });
+  if (!check_result(test, File::create_directories(File::relative_to(*directory, "assets/quests")),
+                    "create initial quest patch directory"))
+    return;
+  auto root_result =
+    test_root(test, *directory,
+              {{"player.config.patch", R"([{"op":"replace","path":"/genericScriptContexts","value":{}}])"},
+               {"quests/quests.config.patch", R"([{"op":"add","path":"/initialquests/human","value":[]}])"},
+               {"currencies.config.patch", R"([{"op":"add","path":"/money/playerMax","value":"blocked"}])"},
+               {"reward-main.questtemplate", R"({
+      "id":"reward-main", "script":"/reward-proof.lua", "showAcceptDialog":false, "showCompleteDialog":false,
+      "ephemeral":true, "moneyRange":[13,13], "rewards":[[["bandage",2],["copperbar",3]]]
+    })"},
+               {"reward-intermediate.questtemplate", R"({"id":"reward-intermediate","rewards":[[]]})"},
+               {"reward-last.questtemplate", R"({"id":"reward-last","rewards":[[null]]})"},
+               {"reward-proof.lua", R"(
+      local function increment(key)
+        local value = player.getProperty(key, 0) + 1
+        player.setProperty(key, value)
+        return value
+      end
+      function check_add_reward()
+        quest.addReward({"money", 4})
+        local null_ok, null_error = pcall(quest.addReward, nil)
+        -- Legacy ItemDescriptor decodes the signed count -1 as UINT64_MAX.
+        local overflow_ok, overflow_error = pcall(quest.addReward, {"money", -1})
+        return not null_ok and tostring(null_error):find("resolved to null", 1, true) ~= nil
+           and not overflow_ok and tostring(overflow_error):find("overflows the total", 1, true) ~= nil
+      end
+      function questComplete()
+        if increment("completionCalls") == 1 then
+          assert(quest.state() == "Complete")
+          quest.complete(1)
+          quest.fail()
+          quest.abandon()
+          quest.addReward({"copperbar", 1})
+          quest.setParameter("probe", {type = "json", value = "updated"})
+          player.setProperty("completionReentered", quest.state() == "Complete")
+        end
+      end
+      function uninit()
+        if quest.questId() == "reward-first" and quest.state() == "Complete" then
+          increment("completionTeardowns")
+        end
+      end
+      function questStart()
+        if quest.questId() == "reward-third" then
+          increment("completionFollowups")
+        end
+      end
+    )"}});
+  if (!check_result(test, root_result, "create isolated completion Root"))
+    return;
+  auto& root = **root_result;
+  auto file = File::ephemeral_file(root.random());
+  if (!check_result(test, file, "create completion world backing file"))
+    return;
+  auto world = WorldServer::create(root, Vec2U(128, 128), *file);
+  if (!check_result(test, world, "create completion world"))
+    return;
+  auto close = make_scope_exit([&] { check_result(test, (*world)->close(), "close completion world"); });
+  auto player = attach_quest_player(root, **world, *directory);
+  if (!check_result(test, player, "attach reward recipient to the world"))
+    return;
+  auto detach = make_scope_exit([&] { check_result(test, (*player)->uninit(), "detach reward recipient"); });
+  auto manager = (*player)->quest_manager();
+  auto inventory = (*player)->inventory();
+  QuestParam const probe{Json(JsonObject{{"type", "json"}, {"value", "original"}}), {}, {}, {}};
+  QuestArcDescriptor const arc{{QuestDescriptor{"reward-first", "reward-main", {{"probe", probe}}, 73},
+                                QuestDescriptor{"reward-second", "reward-intermediate", {}, 83},
+                                QuestDescriptor{"reward-third", "reward-last", {{"probe", probe}}, 93}},
+                               String("completion-stagehand")};
+  auto empty = Quest::create(root, arc, 1, **player);
+  auto invalid = Quest::create(root, arc, 2, **player);
+  auto quest = Quest::create(root, arc, 0, **player);
+  if (!check_result(test, empty, "accept a selected empty reward option")
+      || !test.check((*empty)->rewards().empty(), "empty option has no reward slots")
+      || !test.check(!invalid && std::string_view(invalid.error().what()).contains("resolved to null"),
+                     "reject an actual null in a selected reward option")
+      || !check_result(test, quest, "create the real completion quest")
+      || !check_result(test, manager->offer(*quest), "start completion quest"))
+    return;
+  manager->set_as_tracked((*quest)->quest_id());
+  auto reward_revision = (*quest)->rewards_revision();
+  auto lua = (*quest)->call_script("check_add_reward", {});
+  if (!check_result(test, lua, "invoke real Lua reward API")
+      || !test.check(*lua && std::holds_alternative<LuaBoolean>(**lua) && std::get<LuaBoolean>(**lua),
+                     "Lua raises specific null and overflow errors rather than accepting either reward")
+      || !test.check((*quest)->money() == 17 && (*quest)->rewards().size() == 2
+                       && (*quest)->rewards_revision() == reward_revision,
+                     "rejected additions leave the accumulated total and item snapshot intact"))
+    return;
+
+  auto record = (*quest)->disk_store().and_then(VersionedJson::fromJson);
+  if (!check_result(test, record, "read saved active quest payload"))
+    return;
+  auto saved_rewards = record->content.get_array("rewards");
+  if (!check_result(test, saved_rewards, "read saved reward slots")
+      || !test.check(saved_rewards->size() == 2, "disk store contains both reward slots"))
+    return;
+  saved_rewards->insert(saved_rewards->begin() + 1, Json{});
+  auto legacy_content = record->content.set("rewards", std::move(*saved_rewards));
+  if (!check_result(test, legacy_content, "add a real legacy null slot"))
+    return;
+  record->content = std::move(*legacy_content);
+  auto legacy = Quest::disk_load(root, record->toJson());
+  if (!check_result(test, legacy, "load quest record with historical null reward slot"))
+    return;
+  test.check((*legacy)->rewards().size() == 2 && (*legacy)->rewards()[0] && (*legacy)->rewards()[1]
+               && (*legacy)->rewards()[0]->descriptor() == (*quest)->rewards()[0]->descriptor()
+               && (*legacy)->rewards()[1]->descriptor() == (*quest)->rewards()[1]->descriptor(),
+             "legacy null is filtered without losing or reordering neighboring items");
+  auto versions = root.versioningDatabase();
+  if (!check_result(test, versions, "load item versioning for the malformed reward"))
+    return;
+  auto encoded_null = ItemDescriptor{}.disk_store(**versions);
+  if (!check_result(test, encoded_null, "wrap an empty descriptor as a non-null item record"))
+    return;
+  auto invalid_content = record->content.set("rewards", JsonArray{std::move(*encoded_null)});
+  if (!check_result(test, invalid_content, "replace rewards with a wrapped empty item"))
+    return;
+  record->content = std::move(*invalid_content);
+  test.check(!Quest::disk_load(root, record->toJson()), "reject a non-null item record that resolves to null");
+
+  auto bandage = ItemDescriptor::create("bandage", 1);
+  auto copper = ItemDescriptor::create("copperbar", 1);
+  if (!check_result(test, bandage, "construct first inventory probe")
+      || !check_result(test, copper, "construct second inventory probe"))
+    return;
+  auto bandage_before = (*player)->has_count_of_item(*bandage);
+  auto copper_before = (*player)->has_count_of_item(*copper);
+  auto money_before = inventory->currency("money");
+  auto count_is = [&](String const& property, int count) {
+    return (*player)->get_generic_property(property) == Json(count);
+  };
+  auto granted_items_once = [&] {
+    return (*player)->has_count_of_item(*bandage) == bandage_before + 2
+      && (*player)->has_count_of_item(*copper) == copper_before + 4;
+  };
+  auto callbacks_ran_once = [&] {
+    return count_is("completionCalls", 1) && count_is("completionTeardowns", 1)
+      && (*player)->get_generic_property("completionReentered") == Json(true);
+  };
+
+  auto wallet_fault = (*quest)->complete(2);
+  if (!test.check(!wallet_fault, "invalid native wallet config escapes completion")
+      || !test.check(granted_items_once() && inventory->currency("money") == money_before,
+                     "native wallet failure occurs after real item payout but before currency")
+      || !test.check(callbacks_ran_once() && (*quest)->state() == QuestState::Complete,
+                     "reentrant complete, fail and abandon leave the outer transition in control")
+      || !check_result(test, manager->update(0), "update while an ephemeral completion is pending")
+      || !test.check(manager->find_quest("reward-first") == *quest
+                       && manager->tracked_quest_id() == String("reward-first"),
+                     "pending ephemeral quest retains its allocation and tracking"))
+    return;
+
+  auto repaired_wallet =
+    File::write_file(String("[]"), File::relative_to(*directory, "assets/currencies.config.patch"));
+  if (!check_result(test, repaired_wallet, "repair only the wallet asset")
+      || !check_result(test, root.reload(), "reload the repaired wallet"))
+    return;
+  auto followup_fault = (*quest)->complete();
+  if (!test.check(!followup_fault && std::string_view(followup_fault.error().what()).contains("resolved to null"),
+                  "in-process retry advances to the chosen follow-up and propagates its construction failure")
+      || !test.check(granted_items_once() && inventory->currency("money") == money_before + 17 && callbacks_ran_once(),
+                     "in-process retry pays currency but neither regifts items nor reruns callbacks")
+      || !test.check(!manager->find_quest("reward-second") && !manager->find_quest("reward-third"),
+                     "no follow-up was published by either attempt"))
+    return;
+
+  auto pending = manager->disk_store();
+  auto repaired_followup =
+    File::write_file(String(R"({"id":"reward-last","script":"/reward-proof.lua","showAcceptDialog":false})"),
+                     File::relative_to(*directory, "assets/reward-last.questtemplate"));
+  if (!check_result(test, pending, "save the pending completion after both payouts")
+      || !check_result(test, repaired_followup, "repair the selected follow-up asset")
+      || !check_result(test, root.reload(), "reload the repaired follow-up")
+      || !check_result(test, manager->uninit(), "detach saved quest instances")
+      || !check_result(test, manager->disk_load(*pending), "restore the pending completion from disk")
+      || !check_result(test, manager->init(**player, **world), "attach the reloaded quests"))
+    return;
+  auto resumed = manager->find_quest("reward-first");
+  if (!test.check(resumed && resumed != *quest, "reload constructs a new quest instance")
+      || !check_result(test, resumed->complete(), "resume the reloaded completion")
+      || !check_result(test, resumed->complete(1), "repeat the completed quest with a different follow-up"))
+    return;
+  auto followup = manager->find_quest("reward-third");
+  if (!test.check(followup && followup->state() == QuestState::Active && followup->quest_arc_position() == 2,
+                  "restore and start exactly the originally chosen follow-up"))
+    return;
+  test.check(!manager->find_quest("reward-second") && manager->tracked_quest_id() == String("reward-third"),
+             "repeat does not publish a different successor or steal tracking");
+  test.check(granted_items_once() && inventory->currency("money") == money_before + 17 && callbacks_ran_once()
+               && count_is("completionFollowups", 1),
+             "reloaded and repeated completion do not replay payout or callbacks");
+  auto restored_arc = followup->quest_arc_descriptor().to_json();
+  auto expected_arc = arc.to_json();
+  if (!check_result(test, restored_arc, "encode the restored arc")
+      || !check_result(test, expected_arc, "encode the original arc"))
+    return;
+  test.check(&resumed->quest_arc_descriptor() == &followup->quest_arc_descriptor() && *restored_arc == *expected_arc,
+             "the restored quest and its follow-up own the same authoritative arc");
+  auto first_param = resumed->parameters().find_ref("probe");
+  auto next_param = followup->parameters().find_ref("probe");
+  if (!test.check(first_param && next_param, "provide independent live parameters for both advances of a shared arc"))
+    return;
+  auto first_value = first_param->get().to_json().and_then([](Json const& param) { return param.get_string("value"); });
+  auto next_value = next_param->get().to_json();
+  auto expected_value = probe.to_json();
+  if (!check_result(test, next_value, "encode the live successor parameter")
+      || !check_result(test, expected_value, "encode the original successor parameter"))
+    return;
+  test.check(first_value == String("updated") && *next_value == *expected_value,
+             "a completion script edit persists on its own stage without changing the follow-up");
+
+  auto finished = resumed->disk_store().and_then(VersionedJson::fromJson);
+  if (!check_result(test, finished, "save the fully completed quest"))
+    return;
+  auto progress = finished->content.find("completionProgress");
+  if (!check_result(test, progress, "inspect the finalized save shape")
+      || !test.check(!*progress, "finished quest uses the legacy completed shape"))
+    return;
+  auto reloaded_complete = Quest::disk_load(root, finished->toJson());
+  if (!check_result(test, reloaded_complete, "load the legacy-shaped completed quest")
+      || !check_result(test, (*reloaded_complete)->init(**player, **world, {}), "attach the completed quest"))
+    return;
+  auto detach_complete =
+    make_scope_exit([&] { check_result(test, (*reloaded_complete)->uninit(), "detach the completed quest"); });
+  if (!check_result(test, (*reloaded_complete)->complete(1), "repeat a completed quest after a second load"))
+    return;
+  test.check(granted_items_once() && inventory->currency("money") == money_before + 17 && callbacks_ran_once()
+               && count_is("completionFollowups", 1) && manager->find_quest("reward-third") == followup
+               && !manager->find_quest("reward-second"),
+             "a saved completed quest is terminal, not an unpaid legacy quest");
 });
 
 const GameTestRegistration

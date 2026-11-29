@@ -6286,9 +6286,9 @@ const GameTestRegistration questTrackerPresentation(
     ASSERT_TRUE(quest) << quest.error().what();
     JsonArray objectives{JsonArray{"Done <literal>", true}, JsonArray{"First pending", false},
                          JsonArray{"Later pending", false}};
-    (*quest)->setObjectiveList(objectives);
-    (*quest)->setProgress(0.0f);
-    (*quest)->setCompassDirection(0.0f);
+    (*quest)->set_objective_list(objectives);
+    (*quest)->set_progress(0.0f);
+    (*quest)->set_compass_direction(0.0f);
     auto player_callbacks = LuaBindings::make_player_callbacks(root, **player);
     ASSERT_TRUE(player_callbacks) << player_callbacks.error().what();
     auto probe = (*luaRoot)->create_context(StringList{});
@@ -6385,13 +6385,13 @@ const GameTestRegistration questTrackerPresentation(
     EXPECT_EQ((*expanded)->size()[1], 85);
     EXPECT_EQ((*expanded)->relativePosition()[1], -85);
     EXPECT_EQ((*progressFrame)->drawingOffset(), (Vec2I{0, -85}));
-    (*quest)->setObjectiveList(JsonArray{});
+    (*quest)->set_objective_list(JsonArray{});
     ASSERT_TRUE(pane->tick(1.0f / 60));
     EXPECT_FALSE((*label)->visibility());
     EXPECT_EQ((*expanded)->size()[1], 85);// Empty is not absent.
-    (*quest)->setObjectiveList({});
-    (*quest)->setProgress({});
-    (*quest)->setCompassDirection({});
+    (*quest)->set_objective_list({});
+    (*quest)->set_progress({});
+    (*quest)->set_compass_direction({});
     ASSERT_TRUE(pane->tick(1.0f / 60));
     EXPECT_EQ((*label)->getText(), String(""));
     EXPECT_FALSE((*progress)->visibility());
@@ -6399,7 +6399,7 @@ const GameTestRegistration questTrackerPresentation(
     auto absent = probe->eval<Json>("return player.currentQuestView()");
     ASSERT_TRUE(absent) << absent.error().what();
     EXPECT_EQ(*absent, (Json(JsonObject{{"id", "zztracker"}})));
-    (*quest)->setObjectiveList(JsonArray{JsonArray{"First complete", true}, JsonArray{"Second complete", true}});
+    (*quest)->set_objective_list(JsonArray{JsonArray{"First complete", true}, JsonArray{"Second complete", true}});
     ASSERT_TRUE(pane->tick(1.0f / 60));
     ASSERT_TRUE(pane->evaluate("storage.expanded = false"));
     ASSERT_TRUE(pane->tick(1.0f / 60));
@@ -6408,7 +6408,7 @@ const GameTestRegistration questTrackerPresentation(
     ASSERT_TRUE(close) << close.error().what();
     EXPECT_FALSE(*close);
     EXPECT_FALSE(pane->isDismissed());
-    (*quest)->setCompassDirection(0.0f);
+    (*quest)->set_compass_direction(0.0f);
     ASSERT_TRUE(pane->tick(1.0f / 60));
     auto compactCompass = (*compassFrame)->image();
     ASSERT_TRUE(compactCompass) << compactCompass.error().what();
@@ -6419,7 +6419,7 @@ const GameTestRegistration questTrackerPresentation(
     ASSERT_TRUE(acceleration && friction);
     float direction = 0, speed = 0;
     for (float target : {6.2f, 0.01f, 3.2f, -3.2f, 0.0f}) {
-      (*quest)->setCompassDirection(target);
+      (*quest)->set_compass_direction(target);
       for (int step = 0; step < 13; ++step) {
         float diff = positive_mod(target - direction, static_cast<float>(std::numbers::pi) * 2);
         if (std::abs(diff) < *acceleration && std::abs(speed) < *acceleration) {
@@ -6451,7 +6451,7 @@ const GameTestRegistration questTrackerPresentation(
         EXPECT_EQ(**state, (Json(JsonArray{direction, speed})));
       }
     }
-    (*quest)->setCompassDirection({});
+    (*quest)->set_compass_direction({});
     ASSERT_TRUE(pane->evaluate("storage.expanded = true"));
     ASSERT_TRUE(pane->tick(1.0f / 60));
     auto spring = pane->evaluate("return {storage.compassDirection, storage.compassSpeed}");
@@ -6824,23 +6824,23 @@ const GameTestRegistration questLogPresentation(
       ASSERT_TRUE(failingQuest);
       ASSERT_TRUE((*failingQuest)->init(**player, **world, {}));
       auto uninitFailingQuest = make_scope_exit([&] { EXPECT_TRUE((*failingQuest)->uninit()); });
-      ASSERT_TRUE((*failingQuest)->callScript("enableAbandonError", {}));
+      ASSERT_TRUE((*failingQuest)->call_script("enableAbandonError", {}));
       ASSERT_TRUE(probe->eval<LuaValue>("player.abandonQuest('zzlog-side')"));
       EXPECT_EQ((*failingQuest)->state(), QuestState::Failed);
       ASSERT_EQ(errors->messages.size(), 1u);
       EXPECT_NE(errors->messages.front().find("questlog abandon regression"), std::string::npos);
-      auto before = (*lockedQuest)->presentationRevision();
-      ASSERT_TRUE((*lockedQuest)->callScript("mutate", {}));
-      EXPECT_NE((*lockedQuest)->presentationRevision(), before);
+      auto before = (*lockedQuest)->presentation_revision();
+      ASSERT_TRUE((*lockedQuest)->call_script("mutate", {}));
+      EXPECT_NE((*lockedQuest)->presentation_revision(), before);
       ASSERT_TRUE(pane->tick(1.0f / 60));
       EXPECT_EQ((*body)->getText(), String("Changed body"));
       EXPECT_EQ((*portraitTitle)->getText(), String("Changed portrait"));
-      auto after = (*lockedQuest)->presentationRevision();
-      ASSERT_TRUE((*lockedQuest)->callScript("unchanged", {}));
-      EXPECT_EQ((*lockedQuest)->presentationRevision(), after);
+      auto after = (*lockedQuest)->presentation_revision();
+      ASSERT_TRUE((*lockedQuest)->call_script("unchanged", {}));
+      EXPECT_EQ((*lockedQuest)->presentation_revision(), after);
       ASSERT_TRUE(pane->tick(1.0f / 60));
       ASSERT_TRUE(probe->eval<LuaValue>("prior = player.questLogDetails('zzlog-a')"));
-      ASSERT_TRUE((*lockedQuest)->callScript("textOnly", {}));
+      ASSERT_TRUE((*lockedQuest)->call_script("textOnly", {}));
       ASSERT_TRUE(pane->tick(1.0f / 60));
       EXPECT_EQ((*body)->getText(), String("Text-only change"));
       auto delta = probe->eval<Json>(
@@ -6857,7 +6857,7 @@ const GameTestRegistration questLogPresentation(
       ASSERT_TRUE(parsed) << parsed.error().what();
       EXPECT_EQ(*parsed, (Json(JsonArray{JsonArray{JsonArray{1, 2}, JsonArray{5, 9}}, "Changed portrait"})));
       ASSERT_TRUE(probe->eval<LuaValue>("prior = player.questLogDetails('zzlog-a')"));
-      ASSERT_TRUE((*lockedQuest)->callScript("clearPortrait", {}));
+      ASSERT_TRUE((*lockedQuest)->call_script("clearPortrait", {}));
       ASSERT_TRUE(pane->tick(1.0f / 60));
       auto polaroid = pane->fetchChild("imgPolaroid");
       ASSERT_TRUE(polaroid && *polaroid);
@@ -6884,11 +6884,11 @@ const GameTestRegistration questLogPresentation(
     ASSERT_TRUE(replacementA);
     storedQuests.set("zzlog-a", replacementA->toJson());
     domain->set_as_tracked("zzlog-b");
-    auto oldRevision = (*lockedQuest)->presentationRevision();
+    auto oldRevision = (*lockedQuest)->presentation_revision();
     ASSERT_TRUE(domain->disk_load(JsonObject{{"quests", storedQuests}, {"currentQuest", "zzlog-b"}}));
     auto newA = domain->get_quest("zzlog-a");
     ASSERT_TRUE(newA);
-    EXPECT_NE((*newA)->presentationRevision(), oldRevision);
+    EXPECT_NE((*newA)->presentation_revision(), oldRevision);
     ASSERT_TRUE(pane->call("filter", {}));
     ASSERT_TRUE((*main)->selectedWidget());
     EXPECT_EQ((*main)->selectedWidget()->data(), Json("zzlog-a"));
@@ -7232,8 +7232,8 @@ const GameTestRegistration
     ASSERT_TRUE(panes.displayPane(PaneLayer::ModalWindow, *blocker, {}));
     ASSERT_TRUE(update());
     EXPECT_FALSE(pane);
-    EXPECT_TRUE((*failed)->showDialog());
-    EXPECT_TRUE((*complete)->showDialog());
+    EXPECT_TRUE((*failed)->show_dialog());
+    EXPECT_TRUE((*complete)->show_dialog());
     ASSERT_TRUE(panes.dismissPane(*blocker));
     auto check_result = []<typename T>(std::expected<T, StarException> const& result, std::string_view operation,
                                        std::source_location at = std::source_location::current()) {
@@ -7268,15 +7268,15 @@ const GameTestRegistration
     )LUA");
     if (!check_result(priority_result, "poll dialogs with explicit Lua priorities")
         || !fixture.check((*offered)->state() == QuestState::Offer, "polling and previews leave the offer pending")
-        || !fixture.check((*failed)->showDialog(), "polling leaves the failure dialog pending")
-        || !fixture.check((*complete)->showDialog(), "polling leaves the completion dialog pending"))
+        || !fixture.check((*failed)->show_dialog(), "polling leaves the failure dialog pending")
+        || !fixture.check((*complete)->show_dialog(), "polling leaves the completion dialog pending"))
       return;
     ASSERT_TRUE(update());
     ASSERT_TRUE(pane);
     EXPECT_EQ(text("marker"), String("failed"));
     EXPECT_EQ(text("lblQuestBody"), String("Failure body"));
-    EXPECT_FALSE((*failed)->showDialog());
-    EXPECT_TRUE((*complete)->showDialog());
+    EXPECT_FALSE((*failed)->show_dialog());
+    EXPECT_TRUE((*complete)->show_dialog());
     auto failurePane = pane;
     ASSERT_TRUE(update());
     EXPECT_EQ(pane, failurePane);
@@ -7284,7 +7284,7 @@ const GameTestRegistration
     ASSERT_TRUE(update());
     EXPECT_EQ(text("marker"), String("complete"));
     EXPECT_EQ(text("lblMoneyAmount"), String("12345"));
-    EXPECT_FALSE((*complete)->showDialog());
+    EXPECT_FALSE((*complete)->show_dialog());
     // Acknowledgment can remove an ephemeral quest without invalidating its
     // captured completion transaction.
     auto completionToken = token();
@@ -7406,7 +7406,7 @@ const GameTestRegistration
     ASSERT_TRUE(priorOffer);
     auto reoffered = domain->get_quest("zzdialog-reused");
     ASSERT_TRUE(reoffered);
-    ASSERT_TRUE((*reoffered)->cancelOffer());
+    ASSERT_TRUE((*reoffered)->cancel_offer());
     ASSERT_TRUE((*reoffered)->offer());
     EXPECT_EQ((*reoffered)->state(), QuestState::Offer);
     EXPECT_FALSE(domain->dialog_valid(*priorOffer));

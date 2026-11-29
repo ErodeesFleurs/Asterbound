@@ -185,7 +185,7 @@ const GameTestRegistration world_tracking_order("QuestManagerTest", "WorldTracki
     if (quest != expected && !unique_match)
       unique_match = quest;
     else
-      quest->setWorldId(away);
+      quest->set_world_id(away);
   }
   if (!GameTest::check(bool(unique_match), "the world still has one different matching quest")
       || !check_result(manager->update(0), "update after the current quest leaves the monitored world"))
