@@ -73,6 +73,45 @@ TEST(ImageDirectivePipelineTest, ColorTerminatorDoesNotTruncateFollowingDirectiv
   }
 }
 
+TEST(ImageDirectivePipelineTest, GeneratedEquipmentCanAddressEveryPixelByItsLegacyColor) {
+  // This encoding constructs a 22x22 lookup table from one pixel. The RGB
+  // under alpha zero in the border is data, not padding or a visible color.
+  DirectivesGroup group(String("?crop=0;0;1;1?multiply=0000?replace;0000=4444?border=1;ccc0;0000"
+                               "?scale=.8;.6?replace;0000=007575;4440=008b75;8881=008b8b;9990=00758b"
+                               "?scale=1;21.499989?crop=0;0;2;22?scale=21.499989;1?crop=0;0;22;22"));
+  Image source = directive_source();
+  auto coordinates = group.apply_new_image(source);
+  ASSERT_TRUE(coordinates) << coordinates.error().what();
+  ASSERT_EQ(coordinates->size(), Vec2U(22, 22));
+  for (unsigned y = 0; y < 22; ++y)
+    for (unsigned x = 0; x < 22; ++x)
+      ASSERT_EQ(coordinates->get32(x, y), Vec4B(0, 117 + y, 117 + x, 255)) << x << "," << y;
+
+  group.append(Directives("?replace;007579=000;008a8a=001?multiply=fff0?replace;0000=151515;0010=6ee7ff37"));
+  ASSERT_TRUE(group.apply_existing_image(source));
+  EXPECT_EQ(source.get32(4, 0), Vec4B(21, 21, 21, 255));
+  EXPECT_EQ(source.get32(21, 21), Vec4B(110, 231, 255, 55));
+  EXPECT_EQ(source.get32(0, 0), Vec4B(0, 117, 117, 0));
+}
+
+TEST(ImageDirectivePipelineTest, GeneratedFrameSelectorsKeepLegacyGradientAndScreenKeys) {
+  Image source(1, 1, PixelFormat::RGBA32);
+  source.fill(Vec4B(0, 255, 0, 255));
+  DirectivesGroup border(String("?border=2;f00;00f?replace;a90055fe=112233;5400aaff=445566"));
+  auto expanded = border.apply_new_image(source);
+  ASSERT_TRUE(expanded) << expanded.error().what();
+  EXPECT_EQ(expanded->get32(0, 2), Vec4B(17, 34, 51, 255));
+  EXPECT_EQ(expanded->get32(0, 1), Vec4B(68, 85, 102, 255));
+
+  Image mask(1, 1, PixelFormat::RGBA32);
+  mask.fill(Vec4B(1, 2, 3, 0));
+  source.fill(Vec4B(0, 0, 0, 0));
+  DirectivesGroup screen(String("?blendscreen=/mask.png?replace;00010200=abcdef"));
+  auto selected = screen.apply_new_image(source, [&](String const&) { return std::cref(mask); });
+  ASSERT_TRUE(selected) << selected.error().what();
+  EXPECT_EQ(selected->get32(0, 0), Vec4B(171, 205, 239, 255));
+}
+
 TEST(ImageDirectivePipelineTest, OptimizationCrossesGroupsWithoutChangingPixelsOrSource) {
   for (auto [format, bilinear] : {std::pair{PixelFormat::RGB24, false}, std::pair{PixelFormat::BGR24, true},
                                   std::pair{PixelFormat::RGBA32, true}, std::pair{PixelFormat::BGRA32, false}}) {

@@ -111,20 +111,56 @@ TEST(ImageScalingTest, ExtentsRoundExactBinaryFactorsBeforeCheckingRange) {
   EXPECT_FALSE(scaled_image_size(Vec2U(1, 1), Vec2F(std::bit_cast<float>(0x80000001u), 1)));
 }
 
-TEST(ImageScalingTest, DirectivesUseTheExactRoundedExtentForCropBounds) {
+TEST(ImageScalingTest, DirectivesRetainBinary32ExtentsForScaleAndCrop) {
   auto source = patternedImage(Vec2U(3, 1), PixelFormat::RGB24);
-  // 3 * binary32(0.8333333) is just below 2.5; a binary32 product
-  // erroneously made the third destination column available to the crop.
-  DirectivesGroup valid(String("?scalenearest=0.8333333;1?crop=1;0;2;1"));
-  auto result = valid.apply_new_image(source);
-  ASSERT_TRUE(result);
-  EXPECT_EQ(result->size(), Vec2U(1, 1));
-  EXPECT_EQ(result->pixel_format(), PixelFormat::RGBA32);
+  // The exact binary-factor product is below 2.5, but the historical
+  // binary32 product is 2.5. Textual crops can name that third column.
+  auto exact = scale_nearest(source, Vec2F(0.8333333f, 1));
+  ASSERT_TRUE(exact);
+  EXPECT_EQ(exact->size(), Vec2U(2, 1));
+  for (auto mode : {"scale", "scalenearest", "scalebilinear", "scalebicubic"}) {
+    SCOPED_TRACE(mode);
+    auto scale = std::format("?{}=0.8333333;1", mode);
+    DirectivesGroup full{String(scale)};
+    auto scaled = full.apply_new_image(source);
+    ASSERT_TRUE(scaled);
+    ASSERT_EQ(scaled->size(), Vec2U(3, 1));
+    EXPECT_EQ(scaled->pixel_format(), PixelFormat::RGBA32);
 
-  DirectivesGroup invalid(String("?scalenearest=0.8333333;1?crop=0;0;3;1"));
-  auto rejected = invalid.apply_new_image(source);
-  ASSERT_FALSE(rejected);
-  EXPECT_TRUE(rejected.error().is<ImageException>());
+    DirectivesGroup valid{String(scale + "?crop=2;0;3;1")};
+    auto cropped = valid.apply_new_image(source);
+    ASSERT_TRUE(cropped);
+    auto expected = scaled->sub_image(Vec2U(2, 0), Vec2U(1, 1));
+    ASSERT_TRUE(expected);
+    expectSameImage(*cropped, *expected);
+
+    DirectivesGroup overshoot{String(scale + "?crop=2;0;4;1")};
+    auto rejected = overshoot.apply_new_image(source);
+    ASSERT_FALSE(rejected);
+    EXPECT_TRUE(rejected.error().is<ImageException>());
+  }
+}
+
+TEST(ImageScalingTest, DirectiveExtentPolicyKeepsAdjacentLargeCoordinatesExact) {
+  constexpr auto legacy = ImageScaleExtent::LegacyDirective;
+  // The first axis must not round the input; the second must not round the
+  // product (3 * 5592405.5 = 16777216.5) before taking its half-up extent.
+  auto size = scaled_image_size(Vec2U(16777217, 3), Vec2F(1, 5592405.5f), legacy);
+  ASSERT_TRUE(size);
+  EXPECT_EQ(*size, Vec2U(16777217, 16777217));
+
+  auto source = patternedImage(Vec2U(3, 1), PixelFormat::RGBA32);
+  Vec2F scale(5592409, 1);
+  // The exact extent is 16777227, not the binary32 product 16777228.
+  RectI last(16777226, 0, 16777227, 1);
+  ASSERT_TRUE(scaled_crop_fits(source, scale, last, legacy));
+  auto cropped = scale_nearest_cropped(source, scale, last, legacy);
+  ASSERT_TRUE(cropped);
+  EXPECT_EQ(cropped->get32(0, 0), source.get32(2, 0));
+  RectI overshoot(16777227, 0, 16777228, 1);
+  EXPECT_FALSE(scaled_crop_fits(source, scale, overshoot, legacy));
+  EXPECT_FALSE(scale_bilinear_cropped(source, scale, overshoot, legacy));
+  EXPECT_FALSE(scaled_image_size(Vec2U(2, 1), Vec2F(2147483648.0f, 1), legacy));
 }
 
 TEST(ImageScalingTest, DirectiveCropPreservesAdjacentLargeEndpointsAndFractionalTruncation) {
@@ -194,9 +230,9 @@ TEST(ImageScalingTest, NearestRoundsHalfUpAndClampsLastPixel) {
   }
 }
 
-TEST(ImageScalingTest, NearestDivisionBoundarySurvivesDirectivesConsumer) {
-  // The supplied float is above 2/13, so positions 1 and 3 are strictly
-  // below 6.5 and 19.5. Binary32 division rounds the latter to a false tie.
+TEST(ImageScalingTest, DirectiveNearestRetainsLegacyDivisionHalfBoundary) {
+  // The exact quotient at position 3 is just below 19.5; the textual
+  // directive rounds the binary32 quotient of 19.5 up to source index 20.
   for (auto format : {PixelFormat::RGB24, PixelFormat::BGR24, PixelFormat::RGBA32, PixelFormat::BGRA32}) {
     Image source = patternedImage(Vec2U(27, 27), format);
     auto expected = scalarNearest(source, Vec2F(0.15384616f, 0.15384616f));
@@ -219,13 +255,23 @@ TEST(ImageScalingTest, NearestDivisionBoundarySurvivesDirectivesConsumer) {
     DirectivesGroup directives(String("?scalenearest=0.15384616;0.15384616"));
     auto processed = directives.apply_new_image(source);
     ASSERT_TRUE(processed);
-    // Directive processing promotes 24-bit input before executing operations.
-    Image promoted = source.convert(format == PixelFormat::RGB24     ? PixelFormat::RGBA32
-                                      : format == PixelFormat::BGR24 ? PixelFormat::BGRA32
-                                                                     : format);
-    auto expectedProcessed = scalarNearest(promoted, Vec2F(0.15384616f, 0.15384616f));
-    ASSERT_TRUE(expectedProcessed);
-    expectSameImage(*processed, *expectedProcessed);
+    constexpr std::array<unsigned, 4> legacy_indices{0, 6, 13, 20};
+    ASSERT_EQ(processed->size(), Vec2U(4, 4));
+    for (unsigned y = 0; y < legacy_indices.size(); ++y) {
+      for (unsigned x = 0; x < legacy_indices.size(); ++x) {
+        auto selected = source.get_rgb(legacy_indices[x], legacy_indices[y]);
+        auto actual = processed->get_rgb(x, y);
+        ASSERT_TRUE(selected);
+        ASSERT_TRUE(actual);
+        EXPECT_EQ(*actual, *selected) << "pixel " << x << "," << y;
+      }
+    }
+    DirectivesGroup fused(String("?scalenearest=0.15384616;0.15384616?crop=3;3;4;4"));
+    auto cropped = fused.apply_new_image(source);
+    auto last = processed->sub_image(Vec2U(3, 3), Vec2U(1, 1));
+    ASSERT_TRUE(cropped);
+    ASSERT_TRUE(last);
+    expectSameImage(*cropped, *last);
   }
 }
 
@@ -378,12 +424,19 @@ TEST(ImageScalingTest, BilinearCombinesBothRationalWeightsBeforeTruncating) {
   auto expected = Vec4B(90, 85, 9, 136);
   EXPECT_EQ(scaled->get32(1, 1), expected);
   EXPECT_EQ(scaled->get32(2, 2), Vec4B(105, 0, 9, 255));
+}
 
-  DirectivesGroup group(String("?scalebilinear=1.5;1.25?crop=1;1;2;2"));
-  auto cropped = group.apply_new_image(source);
+TEST(ImageScalingTest, DirectiveBilinearCropUsesTheSameSamplesAsFullScale) {
+  auto source = patternedImage(Vec2U(7, 5), PixelFormat::RGBA32);
+  DirectivesGroup full(String("?scalebilinear=1.5;1.25"));
+  auto scaled = full.apply_new_image(source);
+  ASSERT_TRUE(scaled);
+  DirectivesGroup fused(String("?scalebilinear=1.5;1.25?crop=1;1;9;5"));
+  auto cropped = fused.apply_new_image(source);
+  auto expected = scaled->sub_image(Vec2U(1, 1), Vec2U(8, 4));
   ASSERT_TRUE(cropped);
-  ASSERT_EQ(cropped->size(), Vec2U(1, 1));
-  EXPECT_EQ(cropped->get32(0, 0), expected);
+  ASSERT_TRUE(expected);
+  expectSameImage(*cropped, *expected);
 }
 
 TEST(ImageScalingTest, BicubicRetainsShiftedTapsSignedOvershootAndChannelIndependence) {
@@ -393,8 +446,7 @@ TEST(ImageScalingTest, BicubicRetainsShiftedTapsSignedOvershootAndChannelIndepen
     for (unsigned x = 0; x < 4; ++x)
       source.set32(x, y, Vec4B(overshoot[x], 255 - overshoot[x], 5 + 10 * x + 20 * y + 4 * x * y, overshoot[y]));
 
-  DirectivesGroup group(String("?scalebicubic=2;2"));
-  auto scaled = group.apply_new_image(source);
+  auto scaled = scale_bicubic(source, Vec2F(2, 2));
   ASSERT_TRUE(scaled);
   ASSERT_EQ(scaled->size(), Vec2U(8, 8));
   EXPECT_EQ(scaled->pixel_format(), PixelFormat::BGRA32);

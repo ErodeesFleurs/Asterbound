@@ -382,7 +382,7 @@ struct ImageLayoutAdjust {
   bool operator()(ScaleImageOperation const& scale) {
     if (needs_crop)
       return false;
-    auto result = scaled_image_size(size, scale.scale);
+    auto result = scaled_image_size(size, scale.scale, ImageScaleExtent::LegacyDirective);
     if (!result)
       return false;
     size = *result;

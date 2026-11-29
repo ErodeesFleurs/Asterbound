@@ -44,6 +44,7 @@ struct SaturationShiftImageOperation {
 
   // value here is normalized to 1.0
   float saturation_shift_amount;
+  bool directive_rounding = false;
 };
 
 struct BrightnessMultiplyImageOperation {
@@ -95,10 +96,7 @@ struct ColorReplaceImageOperation {
 };
 
 struct AlphaMaskImageOperation {
-  enum MaskMode {
-    Additive,
-    Subtractive
-  };
+  enum MaskMode { Additive, Subtractive };
 
   MaskMode mode;
   StringList mask_images;
@@ -106,14 +104,12 @@ struct AlphaMaskImageOperation {
 };
 
 struct BlendImageOperation {
-  enum BlendMode {
-    Multiply,
-    Screen
-  };
+  enum BlendMode { Multiply, Screen };
 
   BlendMode mode;
   StringList blend_images;
   Vec2I offset;
+  bool directive_rounding = false;
 };
 
 struct MultiplyImageOperation {
@@ -126,16 +122,13 @@ struct BorderImageOperation {
   Vec4B end_color;
   bool outline_only;
   bool include_transparent;
+  bool directive_rounding = false;
 };
 
 [[nodiscard]] std::expected<Vec2U, StarException> bordered_image_size(Vec2U const& size, unsigned pixels);
 
 struct ScaleImageOperation {
-  enum Mode {
-    Nearest,
-    Bilinear,
-    Bicubic
-  };
+  enum Mode { Nearest, Bilinear, Bicubic };
 
   Mode mode;
   Vec2F scale;
@@ -146,11 +139,7 @@ struct CropImageOperation {
 };
 
 struct FlipImageOperation {
-  enum Mode {
-    FlipX,
-    FlipY,
-    FlipXY
-  };
+  enum Mode { FlipX, FlipY, FlipXY };
   Mode mode;
 };
 
@@ -195,7 +184,7 @@ process_image_operations(List<ImageOperation> const& operations, Image input, Im
 [[nodiscard]] std::expected<void, StarException>
 process_image_operations(std::span<std::reference_wrapper<ImageOperation const> const> operations, Image& image,
                          ImageReferenceCallback ref_callback = {});
-}
+}// namespace Star
 
 export module star.image_processing;
 
@@ -203,8 +192,8 @@ export namespace Star {
 using ::Star::add_image_operation_references;
 using ::Star::AlphaMaskImageOperation;
 using ::Star::BlendImageOperation;
-using ::Star::BorderImageOperation;
 using ::Star::bordered_image_size;
+using ::Star::BorderImageOperation;
 using ::Star::BrightnessMultiplyImageOperation;
 using ::Star::color_directives_from_config;
 using ::Star::color_replace_operation_to_string;
@@ -235,4 +224,4 @@ using ::Star::SaturationShiftImageOperation;
 using ::Star::ScaleImageOperation;
 using ::Star::ScanLinesImageOperation;
 using ::Star::SetColorImageOperation;
-}
+}// namespace Star

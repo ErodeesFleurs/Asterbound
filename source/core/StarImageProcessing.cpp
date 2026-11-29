@@ -70,9 +70,7 @@ BrightnessMultiplyImageOperation BrightnessMultiplyImageOperation::brightness_mu
 }
 
 namespace {
-std::uint8_t round_image_channel(double value) {
-  return static_cast<std::uint8_t>(std::round(value));
-}
+std::uint8_t round_image_channel(double value) { return static_cast<std::uint8_t>(std::round(value)); }
 
 double decode_image_channel(std::uint8_t value) {
   static auto const linear = [] {
@@ -87,7 +85,7 @@ double decode_image_channel(std::uint8_t value) {
 std::uint8_t encode_image_channel(double value) {
   return round_image_channel(ColorDetail::linear_to_srgb(value) * 255.0);
 }
-}
+}// namespace
 
 FadeToColorImageOperation::FadeToColorImageOperation(Vec3B color, float amount)
     : color(color), amount(amount), tables(std::make_shared<ColorLookupTables const>(color, amount)) {}
@@ -239,7 +237,8 @@ ImageOperation image_operation_from_string(StringView string) {
     return BlendImageOperation{.mode =
                                  type == "blendmult" ? BlendImageOperation::Multiply : BlendImageOperation::Screen,
                                .blend_images = std::move(references),
-                               .offset = offset};
+                               .offset = offset,
+                               .directive_rounding = true};
   }
   if (type == "border" || type == "outline") {
     auto pixels = lexical_cast<unsigned>(bits[1]);
@@ -255,7 +254,8 @@ ImageOperation image_operation_from_string(StringView string) {
                                 .start_color = start->to_rgba(),
                                 .end_color = end->to_rgba(),
                                 .outline_only = type == "outline",
-                                .include_transparent = false};
+                                .include_transparent = false,
+                                .directive_rounding = true};
   }
   if (type == "crop") {
     int values[4];
@@ -285,8 +285,11 @@ ImageOperation image_operation_from_string(StringView string) {
       return error(std::move(value.error()));
     if (type == "hueshift")
       return HueShiftImageOperation::hue_shift_degrees(*value);
-    if (type == "saturation")
-      return SaturationShiftImageOperation::saturation_shift_100(*value);
+    if (type == "saturation") {
+      auto operation = SaturationShiftImageOperation::saturation_shift_100(*value);
+      operation.directive_rounding = true;
+      return operation;
+    }
     if (type == "brightness")
       return BrightnessMultiplyImageOperation::brightness_multiply_100(*value);
     auto second = bits.size() > 2 ? lexical_cast<float>(bits[2]) : value;
@@ -484,11 +487,53 @@ struct RecentColors {
 };
 }// namespace
 
+// Generated humanoid frame IDs depend on the intermediate binary32 HSV
+// values, not just the mathematically equivalent RGB after saturation.
+static Vec4B directive_saturation(Vec4B pixel, float shift) {
+  constexpr float unit = 1.0f / 255.0f;
+  float r = pixel[0] * unit, g = pixel[1] * unit, b = pixel[2] * unit;
+  float v = std::max({r, g, b}), delta = v - std::min({r, g, b});
+  float h = 0, s = 0;
+  if (delta != 0) {
+    s = delta / v;
+    float inverse = 1.0f / delta;
+    auto offset = [&](float c) { return ((v - c) * (1.0f / 6.0f) + delta * 0.5f) * inverse; };
+    if (r == v)
+      h = offset(b) - offset(g);
+    else if (g == v)
+      h = 1.0f / 3.0f + offset(r) - offset(b);
+    else
+      h = 2.0f / 3.0f + offset(g) - offset(r);
+    if (h < 0)
+      h += 1;
+    if (h >= 1)
+      h -= 1;
+  }
+  s = std::clamp(s + shift, 0.0f, 1.0f);
+  float sector = h * 6;
+  if (sector == 6)
+    sector = 0;
+  int i = static_cast<int>(sector);
+  float fraction = sector - i;
+  float low = v * (1 - s), down = v * (1 - s * fraction), up = v * (1 - s * (1 - fraction));
+  auto byte = [](float c) { return static_cast<std::uint8_t>(std::round(std::clamp(c, 0.0f, 1.0f) * 255.0f)); };
+  switch (i) {
+  case 0: return {byte(v), byte(up), byte(low), pixel[3]};
+  case 1: return {byte(down), byte(v), byte(low), pixel[3]};
+  case 2: return {byte(low), byte(v), byte(up), pixel[3]};
+  case 3: return {byte(low), byte(down), byte(v), pixel[3]};
+  case 4: return {byte(up), byte(low), byte(v), pixel[3]};
+  default: return {byte(v), byte(low), byte(down), pixel[3]};
+  }
+}
+
 static void process_saturation_shift(Image& image, SaturationShiftImageOperation const& op) {
   RecentColors recent;
   image.for_each_pixel([&](unsigned, unsigned, Vec4B& pixel) {
     if (pixel[3] != 0) {
       recent.apply(pixel, [&op](Vec4B input) {
+        if (op.directive_rounding)
+          return directive_saturation(input, op.saturation_shift_amount);
         auto [minimum, maximum] = std::minmax({input[0], input[1], input[2]});
         unsigned chroma = maximum - minimum;
         double target = std::clamp(chroma + double(maximum) * op.saturation_shift_amount, 0.0, double(maximum));
@@ -496,8 +541,7 @@ static void process_saturation_shift(Image& image, SaturationShiftImageOperation
           input[1] = input[2] = round_image_channel(maximum - target);
         } else {
           for (unsigned channel = 0; channel != 3; ++channel)
-            input[channel] =
-              round_image_channel((maximum * chroma - (maximum - input[channel]) * target) / chroma);
+            input[channel] = round_image_channel((maximum * chroma - (maximum - input[channel]) * target) / chroma);
         }
         return input;
       });
@@ -632,8 +676,7 @@ struct PreparedImageReference {
 };
 
 template <int blend_mode>
-concept blend_kernel_mode =
-  blend_mode == BlendImageOperation::Multiply || blend_mode == BlendImageOperation::Screen;
+concept blend_kernel_mode = blend_mode == BlendImageOperation::Multiply || blend_mode == BlendImageOperation::Screen;
 
 // Resolve only this operation's references, before changing any of its pixels.
 static std::expected<PixelRect, StarException> apply_blend(BlendImageOperation const& op, Image& image,
@@ -677,6 +720,21 @@ static std::expected<PixelRect, StarException> apply_blend(BlendImageOperation c
       auto overlaps = [&](PreparedImageReference const& blend) {
         return px >= 0 && py >= 0 && px < blend.width && py < blend.height;
       };
+      if (op.directive_rounding) {
+        // The byte normalization and each blend round to binary32 before the
+        // final truncation. These intermediate bytes can be ?replace keys.
+        constexpr float unit = 1.0f / 255.0f;
+        auto channels = Vec4F(pixel) * unit;
+        for (auto const& blend : sources) {
+          if (!overlaps(blend))
+            continue;
+          auto other = Vec4F(blend.read(px, py)) * unit;
+          for (unsigned c = 0; c != 4; ++c)
+            channels[c] = screen ? 1 - (1 - channels[c]) * (1 - other[c]) : channels[c] * other[c];
+        }
+        pixel = Vec4B(channels * 255.0f);
+        return;
+      }
       std::array<std::uint64_t, 4> product;
       for (unsigned channel = 0; channel != 4; ++channel)
         product[channel] = factor(pixel[channel]);
@@ -973,11 +1031,13 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
           // The original zero-radius partial-alpha case chooses the end color.
           auto steps = std::uint64_t(pixels == 0 ? 1 : 2 * std::int64_t(pixels) - 1);
           auto step = std::uint64_t(pixels == 0 ? 1 : std::max<std::int64_t>(0, dist - 1));
-          auto interpolated = [&](unsigned channel) {
-            return start[channel] * (steps - step) + end[channel] * step;
-          };
+          auto interpolated = [&](unsigned channel) { return start[channel] * (steps - step) + end[channel] * step; };
           unsigned alpha = pixel[3];
-          if (alpha == 0) {
+          if (alpha == 0 && op->get().directive_rounding) {
+            float t = static_cast<float>(step) / static_cast<float>(steps);
+            for (unsigned c = 0; c != 4; ++c)
+              pixel[c] = static_cast<std::uint8_t>(start[c] * (1 - t) + end[c] * t);
+          } else if (alpha == 0) {
             for (unsigned channel = 0; channel != 4; ++channel)
               pixel[channel] = interpolated(channel) / steps;
           } else if (op->get().outline_only) {
@@ -1010,9 +1070,10 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
       EmergencyLog::warn("Negative scale in ScaleImageOperation ({})", scale);
       scale = scale.piecewise_max(Vec2F::filled(0.f));
     }
-    auto scaled = op->get().mode == ScaleImageOperation::Nearest ? scale_nearest(image, scale)
-      : op->get().mode == ScaleImageOperation::Bicubic           ? scale_bicubic(image, scale)
-                                                                 : scale_bilinear(image, scale);
+    constexpr auto policy = ImageScaleExtent::LegacyDirective;
+    auto scaled = op->get().mode == ScaleImageOperation::Nearest ? scale_nearest(image, scale, policy)
+      : op->get().mode == ScaleImageOperation::Bicubic           ? scale_bicubic(image, scale, policy)
+                                                                 : scale_bilinear(image, scale, policy);
     if (!scaled)
       return std::unexpected(std::move(scaled.error()));
     image = std::move(*scaled);
@@ -1081,7 +1142,7 @@ static bool scale_enlarges_by_copying(ScaleImageOperation const& scale, Image co
   // Float images also have different scalar byte-setter semantics.
   if (image.empty() || !has_byte_pixels(image) || scale.mode != ScaleImageOperation::Nearest)
     return false;
-  auto size = scaled_image_size(image.size(), scale.scale);
+  auto size = scaled_image_size(image.size(), scale.scale, ImageScaleExtent::LegacyDirective);
   return size && std::uint64_t((*size)[0]) * (*size)[1] > std::uint64_t(image.width()) * image.height();
 }
 
@@ -1095,14 +1156,16 @@ static bool crop_shrinks(CropImageOperation const& crop, Image const& image) {
 
 static std::expected<bool, StarException> process_scale_crop(ScaleImageOperation const& scale,
                                                              CropImageOperation const& crop, Image& image) {
+  constexpr auto policy = ImageScaleExtent::LegacyDirective;
   // Leave invalid crops/scales and float formats to the sequential error path.
   if (!has_byte_pixels(image) || scale.mode == ScaleImageOperation::Bicubic
-      || !scaled_crop_fits(image, scale.scale, crop.subset))
+      || !scaled_crop_fits(image, scale.scale, crop.subset, policy))
     return false;
   if (image.bytes_per_pixel() == 3)
     image = image.convert(image.pixel_format() == PixelFormat::BGR24 ? PixelFormat::BGRA32 : PixelFormat::RGBA32);
-  auto scaled = scale.mode == ScaleImageOperation::Nearest ? scale_nearest_cropped(image, scale.scale, crop.subset)
-                                                           : scale_bilinear_cropped(image, scale.scale, crop.subset);
+  auto scaled = scale.mode == ScaleImageOperation::Nearest
+    ? scale_nearest_cropped(image, scale.scale, crop.subset, policy)
+    : scale_bilinear_cropped(image, scale.scale, crop.subset, policy);
   if (!scaled)
     return std::unexpected(std::move(scaled.error()));
   image = std::move(*scaled);
