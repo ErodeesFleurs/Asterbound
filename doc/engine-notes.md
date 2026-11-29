@@ -379,6 +379,20 @@ inside a handler does not invalidate that traversal. Object names from all
 responses are merged into a new set. A malformed response leaves the last
 published highlights intact; a successful empty result clears them.
 
+Quest offers are visible during script initialization so a quest can find
+itself. If native preparation fails, the manager restores the previous entry
+only if the failed instance still owns the ID. It does not replay a dispatched
+`questStart` or `questOffer`. Retiring a quest likewise removes the exact
+instance, not a replacement its shutdown callback published under the same ID.
+Stable ticks and message dispatches share a read-only snapshot of task
+membership. Replacing or removing a task invalidates it for the next pass;
+an in-flight pass keeps its own snapshot and still reads live quest state.
+
+Loading the quest manager publishes the quest table and saved tracking choice
+together. A rejected save leaves existing dialog tokens live. Automatic
+world tracking and a user's saved tracking choice remain distinct; the Lua
+`currentQuestId()` continues to report the saved choice.
+
 A blueprint's identity for learning and crafting is its item name and complete
 parameters, not its stack count. A failed unlock notification leaves an unknown
 blueprint unknown and the blueprint item unconsumed. Silently relearning a

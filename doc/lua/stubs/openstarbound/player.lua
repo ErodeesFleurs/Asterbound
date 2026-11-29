@@ -574,6 +574,12 @@ function player.abandonQuest(questId) end
 ---@return QuestDialogView?
 function player.pendingQuestDialog(kind) end
 
+--- Acquires/reuses a lease for the first available kind in a dense 1-based priority array, without acknowledging it.
+--- Omitted kinds are not queried; repeated kinds use their first position.
+---@param priority ("preview"|"failed"|"complete"|"offer")[]
+---@return QuestDialogView?
+function player.nextQuestDialog(priority) end
+
 --- Rejects replaced quests and state cycles; acknowledged ephemeral quests may outlive the map entry.
 ---@param token integer
 ---@return boolean

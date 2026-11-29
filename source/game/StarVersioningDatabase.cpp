@@ -450,6 +450,12 @@ std::expected<Json, StarException> VersioningDatabase::loadVersionedJson(Version
   return loadVersionedJson(json, expectedIdentifier, std::nullopt);
 }
 std::expected<Json, StarException> VersioningDatabase::loadVersionedJson(VersionedJson const& json, String const& expectedIdentifier, std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const {
+  return loadVersionedJson(json, expectedIdentifier, itemCatalog, std::nullopt);
+}
+std::expected<Json, StarException> VersioningDatabase::loadVersionedJson(
+    VersionedJson const& json, String const& expectedIdentifier,
+    std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog,
+    std::optional<std::reference_wrapper<bool>> migration_used) const {
   auto identifier = json.expectIdentifier(expectedIdentifier);
   if (!identifier) return std::unexpected(std::move(identifier.error()));
   auto current = versionedJsonCurrent(json);
@@ -457,6 +463,8 @@ std::expected<Json, StarException> VersioningDatabase::loadVersionedJson(Version
   if (*current) return json.content;
   auto updated = updateVersionedJson(json, itemCatalog);
   if (!updated) return std::unexpected(std::move(updated.error()));
+  if (migration_used)
+    migration_used->get() = true;
   return std::move(updated->content);
 }
 std::expected<LuaCallbacks, StarException> VersioningDatabase::makeVersioningCallbacks(std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const {

@@ -767,7 +767,7 @@ const GameTestRegistration quest_focus("PlayerQuestFocus", "RetainsPublishesAndS
   // The callback replaces its own quest while the pass holds the old quest.
   // Its old result and the peer's result both land; the replacement waits a tick.
   if (!check_tick("replaceQuest", {true, false, true})) return;
-  auto replacement = manager->getQuest("zz-focus-driver");
+  auto replacement = manager->get_quest("zz-focus-driver");
   if (!fixture.check(replacement && (*replacement)->template_id() == "zz-focus-replacement", "Lua replaced the active quest")) return;
   check_tick("replaceQuest", {false, true, true});
 });

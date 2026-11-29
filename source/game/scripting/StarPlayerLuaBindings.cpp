@@ -277,6 +277,20 @@ struct LuaConverter<TechLuaList> {
   }
 };
 
+struct QuestDialogPriority {
+  LuaStackValue array;
+};
+
+template <>
+struct LuaConverter<QuestDialogPriority> {
+  [[nodiscard]] static std::expected<std::optional<QuestDialogPriority>, StarException> to(LuaStackValue value) {
+    if (!value.is<LuaTable>())
+      return std::nullopt;
+    // This synchronous callback reads the argument in place without retaining a Lua table handle.
+    return std::optional{QuestDialogPriority{value}};
+  }
+};
+
 static bool control_name_matches(std::string_view value, std::string_view lower_name) {
   return std::ranges::equal(value, lower_name, {}, [](char byte) {
     return byte >= 'A' && byte <= 'Z' ? static_cast<char>(byte + ('a' - 'A')) : byte;
@@ -1400,116 +1414,110 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("questIds", [&player]() -> std::expected<StringList, StarException> {
-    return player.quest_manager()->quests().keys();
+    return player.quest_manager()->quest_ids();
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("serverQuestIds", [&player]() -> std::expected<StringList, StarException> {
-    return player.quest_manager()->serverQuests().keys();
+    return player.quest_manager()->server_quest_ids();
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("quest", [&player](String const& quest_id) -> std::expected<Json, StarException> {
-    if (!player.quest_manager()->hasQuest(quest_id)) return {};
-    auto quest = player.quest_manager()->getQuest(quest_id);
-    if (!quest) return std::unexpected(std::move(quest.error()));
-    return (*quest)->diskStore();
+    if (auto quest = player.quest_manager()->find_quest(quest_id))
+      return quest->disk_store();
+    return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("questPortrait", [&player](String const& quest_id, String const& portrait_name) -> std::expected<std::optional<List<Drawable>>, StarException> {
-    if (!player.quest_manager()->hasQuest(quest_id)) return {};
-    auto quest = player.quest_manager()->getQuest(quest_id);
-    if (!quest) return std::unexpected(std::move(quest.error()));
-    return (*quest)->portrait(portrait_name);
+    if (auto quest = player.quest_manager()->find_quest(quest_id))
+      return quest->portrait(portrait_name);
+    return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
 
   if (auto registered = callbacks.register_callback("questState", [&player](String const& quest_id) -> std::expected<std::optional<String>, StarException> {
-    if (!player.quest_manager()->hasQuest(quest_id)) return {};
-    auto quest = player.quest_manager()->getQuest(quest_id);
-    if (!quest) return std::unexpected(std::move(quest.error()));
+    auto quest = player.quest_manager()->find_quest(quest_id);
+    if (!quest) return {};
     if (!QuestStateNames) return std::unexpected(QuestStateNames.error());
-    auto state = QuestStateNames->get_right((*quest)->state());
+    auto state = QuestStateNames->get_right(quest->state());
     if (!state) return std::unexpected(std::move(state.error()));
     return state->get();
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("questObjectives", [&player](String const& quest_id) -> std::expected<std::optional<JsonArray>, StarException> {
-    auto quest = player.quest_manager()->getQuest(quest_id);
+    auto quest = player.quest_manager()->get_quest(quest_id);
     if (!quest) return std::unexpected(std::move(quest.error()));
     return (*quest)->objectiveList();
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("callQuest", [&player](String const& quest_id, String const& func, LuaVariadic<LuaValue> const& args) -> std::expected<std::optional<LuaValue>, StarException> {
-    if (!player.quest_manager()->hasQuest(quest_id)) return {};
-    auto quest = player.quest_manager()->getQuest(quest_id);
-    if (!quest) return std::unexpected(std::move(quest.error()));
-    return (*quest)->callScript(func, args);
+    if (auto quest = player.quest_manager()->find_quest(quest_id))
+      return quest->callScript(func, args);
+    return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("hasQuest", [&player](String const& quest_id) -> std::expected<bool, StarException> {
-    return player.quest_manager()->hasQuest(quest_id);
+    return player.quest_manager()->has_quest(quest_id);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("hasAcceptedQuest", [&player](String const& quest_id) -> std::expected<bool, StarException> {
-    return player.quest_manager()->hasAcceptedQuest(quest_id);
+    return player.quest_manager()->has_accepted_quest(quest_id);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("hasActiveQuest", [&player](String const& quest_id) -> std::expected<bool, StarException> {
-    return player.quest_manager()->isActive(quest_id);
+    return player.quest_manager()->is_active(quest_id);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("hasCompletedQuest", [&player](String const& quest_id) -> std::expected<bool, StarException> {
-    return player.quest_manager()->hasCompleted(quest_id);
+    return player.quest_manager()->has_completed(quest_id);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("trackedQuestId", [&player]() -> std::expected<std::optional<String>, StarException> {
-    return player.quest_manager()->trackedQuestId();
+    return player.quest_manager()->tracked_quest_id();
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("setTrackedQuest", [&player](String const& quest_id) -> std::expected<void, StarException> {
-    if (!player.quest_manager()->isCurrent(quest_id))
-      player.quest_manager()->setAsTracked(quest_id);
+    if (!player.quest_manager()->is_current(quest_id))
+      player.quest_manager()->set_as_tracked(quest_id);
     else
-      player.quest_manager()->setAsTracked({});
+      player.quest_manager()->set_as_tracked({});
     return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("canTurnInQuest", [&player](String const& quest_id) -> std::expected<bool, StarException> {
-    return player.quest_manager()->canTurnIn(quest_id);
+    return player.quest_manager()->can_turn_in(quest_id);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("currentQuestId", [&player]() -> std::expected<std::optional<String>, StarException> {
-    return player.quest_manager()->currentQuestId();
+    return player.quest_manager()->tracked_quest_id();
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("currentQuest", [&player]() -> std::expected<Json, StarException> {
-    auto maybe_quest = player.quest_manager()->currentQuest();
-    if (maybe_quest) {
-      return (*maybe_quest)->diskStore();
-    }
+    if (auto quest = player.quest_manager()->current_quest())
+      return quest->disk_store();
     return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("currentQuestView", [&player]() -> Json {
-    auto current = player.quest_manager()->currentQuest();
+    auto current = player.quest_manager()->current_quest();
     if (!current)
       return {};
-    auto const& quest = **current;
+    auto const& quest = *current;
     JsonObject view;
     view.reserve(4);
     view.set("id", quest.quest_id());
@@ -1524,42 +1532,56 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("pendingQuestDialog", [&player](String const& kind) {
-    return player.quest_manager()->pendingDialog(kind);
+    return player.quest_manager()->pending_dialog(kind);
+  }); !registered)
+    return std::unexpected(std::move(registered.error()));
+  if (auto registered = callbacks.register_callback("nextQuestDialog", [&player](QuestDialogPriority priority) -> std::expected<Json, StarException> {
+    auto length = priority.array.raw_length();
+    if (!length)
+      return std::unexpected(std::move(length.error()));
+    SmallList<String, 4> ordered;
+    for (LuaInt index = 0; index < *length; ++index) {
+      auto kind = priority.array.raw_get<String>(index + 1);
+      if (!kind)
+        return std::unexpected(std::move(kind.error()));
+      ordered.emplace_back(std::move(*kind));
+    }
+    return player.quest_manager()->pending_dialog(std::span<String const>(ordered.data(), ordered.size()));
   }); !registered)
     return std::unexpected(std::move(registered.error()));
   if (auto registered = callbacks.register_callback("questDialogValid", [&player](std::uint64_t token) {
-    return player.quest_manager()->dialogValid(token);
+    return player.quest_manager()->dialog_valid(token);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
   if (auto registered = callbacks.register_callback("acknowledgeQuestDialog", [&player](std::uint64_t token) {
-    return player.quest_manager()->acknowledgeDialog(token);
+    return player.quest_manager()->acknowledge_dialog(token);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
   if (auto registered = callbacks.register_callback("questDialogCinema", [&player](std::uint64_t token) {
-    return player.quest_manager()->dialogCinema(token);
+    return player.quest_manager()->dialog_cinema(token);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
   if (auto registered = callbacks.register_callback("finishQuestDialog", [&player](std::uint64_t token, String const& decision) {
-    return player.quest_manager()->finishDialog(token, decision);
+    return player.quest_manager()->finish_dialog(token, decision);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("questLogEntries", [&player](bool completed) -> Json {
     auto manager = player.quest_manager();
-    auto quests = completed ? manager->listCompletedQuests() : manager->list_active_quests();
+    auto quests = completed ? manager->list_completed_quests() : manager->list_active_quests();
     auto player_world = player.client_context() ? player.client_context()->player_world_id() : WorldId{};
     JsonArray entries;
     entries.reserve(quests.size());
     for (auto const& quest : quests) {
-      auto world = quest->worldId();
+      auto const& world = quest->world_id();
       entries.emplace_back(JsonObject{
           {"id", quest->quest_id()}, {"title", quest->title()}, {"main", quest->mainQuest()},
-          {"unread", quest->unread()}, {"tracked", manager->isCurrent(quest->quest_id())},
+          {"unread", quest->unread()}, {"tracked", manager->is_current(quest->quest_id())},
           {"currentWorld", world && player_world == *world},
           {"portraitRevision", quest->portraitRevision()}});
     }
     JsonObject result{{"entries", std::move(entries)}};
-    if (auto current = manager->currentQuest()) result.set("current", (*current)->quest_id());
+    if (auto current = manager->current_quest()) result.set("current", current->quest_id());
     return result;
   }); !registered)
     return std::unexpected(std::move(registered.error()));
@@ -1568,18 +1590,17 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
       std::optional<std::uint64_t> known_revision, std::optional<std::uint64_t> known_portrait_revision,
       std::optional<std::uint64_t> known_rewards_revision) -> std::expected<Json, StarException> {
     auto manager = player.quest_manager();
-    if (!manager->hasQuest(id)) return Json{};
-    auto found = manager->getQuest(id);
-    if (!found) return std::unexpected(std::move(found.error()));
-    auto const& quest = **found;
-    bool active = manager->isActive(id);
+    auto found = manager->find_quest(id);
+    if (!found) return Json{};
+    auto const& quest = *found;
+    bool active = quest.state() == QuestState::Active;
     bool abandonable = false;
     if (active) {
       auto allowed = quest.canBeAbandoned();
       if (!allowed) return std::unexpected(std::move(allowed.error()));
       abandonable = *allowed;
     }
-    JsonObject result{{"active", active}, {"tracked", manager->isCurrent(id)},
+    JsonObject result{{"active", active}, {"tracked", manager->is_current(id)},
         {"canAbandon", abandonable}, {"revision", quest.presentationRevision()},
         {"portraitRevision", quest.portraitRevision()}, {"rewardsRevision", quest.rewardsRevision()}};
     if (!known_revision || *known_revision != quest.presentationRevision()) {
@@ -1606,30 +1627,29 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("markQuestRead", [&player](String const& id) {
-    player.quest_manager()->markAsRead(id);
+    player.quest_manager()->mark_as_read(id);
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("abandonQuest", [&player](String const& id) -> std::expected<bool, StarException> {
     auto manager = player.quest_manager();
-    if (!manager->isActive(id)) return false;
-    auto quest = manager->getQuest(id);
-    if (!quest) return std::unexpected(std::move(quest.error()));
-    auto allowed = (*quest)->canBeAbandoned();
+    auto quest = manager->find_quest(id);
+    if (!quest || quest->state() != QuestState::Active) return false;
+    auto allowed = quest->canBeAbandoned();
     if (!allowed) return std::unexpected(std::move(allowed.error()));
     if (!*allowed) return false;
-    auto abandoned = (*quest)->abandon();
+    auto abandoned = quest->abandon();
     if (!abandoned) return std::unexpected(std::move(abandoned.error()));
     return true;
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("currentQuestWorld", [&player]() -> std::expected<std::optional<String>, StarException> {
-    if (auto quest = player.quest_manager()->currentQuest()) {
-      if (auto world_id = (*quest)->worldId()) {
+    if (auto quest = player.quest_manager()->current_quest()) {
+      if (auto const& world_id = quest->world_id()) {
         auto id = Star::print_world_id(*world_id);
-    if (!id) return std::unexpected(std::move(id.error()));
-    return std::move(*id);
+        if (!id) return std::unexpected(std::move(id.error()));
+        return std::move(*id);
       }
     }
     return {};
@@ -1638,13 +1658,13 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
 
   if (auto registered = callbacks.register_callback("questWorlds", [&player]() -> std::expected<List<std::pair<String, bool>>, StarException> {
     List<std::pair<String, bool>> result;
-    auto current = player.quest_manager()->currentQuest();
+    auto current = player.quest_manager()->current_quest();
     for (auto const& quest : player.quest_manager()->list_active_quests()) {
-      if (auto world_id = quest->worldId()) {
+      if (auto const& world_id = quest->world_id()) {
         auto id = Star::print_world_id(*world_id);
-    if (!id) return std::unexpected(std::move(id.error()));
-    bool selected = current && (*current)->quest_id() == quest->quest_id();
-    result.push_back({std::move(*id), selected});
+        if (!id) return std::unexpected(std::move(id.error()));
+        bool selected = current && current->quest_id() == quest->quest_id();
+        result.push_back({std::move(*id), selected});
       }
     }
     return result;
@@ -1652,8 +1672,8 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     return std::unexpected(std::move(registered.error()));
 
   if (auto registered = callbacks.register_callback("currentQuestLocation", [&player]() -> std::expected<Json, StarException> {
-    if (auto quest = player.quest_manager()->currentQuest()) {
-      if (auto location = (*quest)->location()) {
+    if (auto quest = player.quest_manager()->current_quest()) {
+      if (auto location = quest->location()) {
         return JsonObject{{"system", json_from_vec3i(location->first)}, {"location", jsonFromSystemLocation(location->second)}};
       }
     }
@@ -1663,11 +1683,11 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
 
   if (auto registered = callbacks.register_callback("questLocations", [&player]() -> std::expected<List<std::pair<Json, bool>>, StarException> {
     List<std::pair<Json, bool>> result;
-    auto current = player.quest_manager()->currentQuest();
+    auto current = player.quest_manager()->current_quest();
     for (auto const& quest : player.quest_manager()->list_active_quests()) {
       if (auto location = quest->location()) {
         Json location_json = JsonObject{{"system", json_from_vec3i(location->first)}, {"location", jsonFromSystemLocation(location->second)}};
-        bool selected = current && (*current)->quest_id() == quest->quest_id();
+        bool selected = current && current->quest_id() == quest->quest_id();
         result.push_back({std::move(location_json), selected});
       }
     }

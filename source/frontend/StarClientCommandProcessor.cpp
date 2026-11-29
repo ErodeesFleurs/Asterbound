@@ -283,7 +283,7 @@ std::expected<String, StarException> ClientCommandProcessor::previewQuestDialog(
   auto quest = createPreviewQuest(m_context.root(), arguments[0], arguments[1], arguments[2], *m_universeClient->mainPlayer());
   if (!quest) return std::unexpected(std::move(quest.error()));
   if (*quest) {
-    auto previewed = m_universeClient->questManager()->previewDialog(std::move(*quest), kind);
+    auto previewed = m_universeClient->questManager()->preview_dialog(std::move(*quest), kind);
     if (!previewed) return std::unexpected(std::move(previewed.error()));
     return "Previewed quest";
   }
@@ -593,7 +593,7 @@ std::expected<String, StarException> ClientCommandProcessor::completeQuest(Strin
   if (!*allowed) return "You must be an admin to use this command.";
   auto argument = arguments->at(0);
   if (!argument) return std::unexpected(std::move(argument.error()));
-  auto quest = m_universeClient->questManager()->getQuest(argument->get());
+  auto quest = m_universeClient->questManager()->get_quest(argument->get());
   if (!quest) return std::unexpected(std::move(quest.error()));
   if (auto complete = (*quest)->complete(); !complete) return std::unexpected(std::move(complete.error()));
   return Star::format("Quest {} complete", argument->get());
@@ -607,7 +607,7 @@ std::expected<String, StarException> ClientCommandProcessor::failQuest(String co
   if (!*allowed) return "You must be an admin to use this command.";
   auto argument = arguments->at(0);
   if (!argument) return std::unexpected(std::move(argument.error()));
-  auto quest = m_universeClient->questManager()->getQuest(argument->get());
+  auto quest = m_universeClient->questManager()->get_quest(argument->get());
   if (!quest) return std::unexpected(std::move(quest.error()));
   if (auto failed = (*quest)->fail(); !failed) return std::unexpected(std::move(failed.error()));
   return Star::format("Quest {} failed", argument->get());

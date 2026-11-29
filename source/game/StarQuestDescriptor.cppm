@@ -154,6 +154,11 @@ struct QuestArcDescriptor {
 
   List<QuestDescriptor> quests;
   std::optional<String> stagehand_unique_id;
+
+private:
+  friend class Quest;
+  [[nodiscard]] static std::expected<QuestArcDescriptor, StarException> disk_load(
+      Root& root, Json const& json, List<std::size_t>& default_seed_indices, bool& migration_used);
 };
 
 [[nodiscard]] std::expected<StringMap<QuestParam>, StarException> quest_params_from_json(Json const& json);

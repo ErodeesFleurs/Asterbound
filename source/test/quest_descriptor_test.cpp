@@ -1,3 +1,6 @@
+#include "gtest/gtest-spi.h"
+
+import star.logging;
 import std;
 import star.algorithm;
 import star.assets;
@@ -133,7 +136,7 @@ const GameTestRegistration legacy_wire("QuestDescriptorTest", "IndependentLegacy
 std::expected<std::unique_ptr<Root>, StarException> test_root(GameTest& test, String const& directory,
                                                               List<std::pair<String, String>> const& files = {}) {
   auto overlay = File::relative_to(directory, "assets");
-  if (auto made = File::create_directory(overlay); !made)
+  if (auto made = File::create_directories(overlay); !made)
     return std::unexpected(std::move(made.error()));
   for (auto const& [name, contents] : files)
     if (auto written = File::write_file(contents, File::relative_to(overlay, name)); !written)
@@ -148,6 +151,119 @@ std::expected<std::unique_ptr<Root>, StarException> test_root(GameTest& test, St
   settings.mix_random_entropy = false;
   return Root::create(std::move(settings));
 }
+
+const GameTestRegistration offer_identity("QuestManagerTest", "OfferAndRetirementIdentity", [](GameTest& test) {
+  auto directory = File::temporary_directory(test.root().random());
+  if (!check_result(test, directory, "create isolated quest world"))
+    return;
+  auto cleanup = make_scope_exit([&] { check_result(test, File::remove_all(*directory), "remove quest world"); });
+  auto root_result = test_root(
+    test, *directory,
+    {{"player.config.patch", R"([{"op":"replace","path":"/genericScriptContexts","value":{}}])"},
+     {"identity.questtemplate",
+      R"({"id":"identity","script":"/identity.lua","ephemeral":true,"showAcceptDialog":false,"showFailDialog":false})"},
+     {"successor.questtemplate", R"({"id":"successor","showAcceptDialog":false})"},
+     {"identity.lua", R"(
+      local function successor(id)
+        return player.startQuest({quests = {{questId = id, templateId = "successor", parameters = jobject()}}})
+      end
+      function init()
+        local mode = player.getProperty("identityMode")
+        if mode == "replace" then successor(quest.questId()) end
+        if mode == "reject" or mode == "replace" then sb.logInfo("reject quest preparation") end
+      end
+      function questFail()
+        sb.logInfo("retire during questFail")
+      end
+      function uninit()
+        if quest.state() == "Failed" then
+          successor("new-during-retirement")
+          successor(quest.questId())
+        end
+      end
+    )"}});
+  if (!check_result(test, root_result, "create isolated Root"))
+    return;
+  auto& root = **root_result;
+  auto file = File::ephemeral_file(root.random());
+  if (!check_result(test, file, "create world file"))
+    return;
+  auto world = WorldServer::create(root, Vec2U(128, 128), *file);
+  if (!check_result(test, world, "create quest world"))
+    return;
+  auto close = make_scope_exit([&] { check_result(test, (*world)->close(), "close quest world"); });
+  auto factory = root.player_factory();
+  if (!check_result(test, factory, "load player factory"))
+    return;
+  auto player = (*factory)->create();
+  if (!check_result(test, player, "create player")
+      || !check_result(test, (*player)->finalize_creation(), "finalize player"))
+    return;
+  auto uuid = (*player)->uuid();
+  if (!check_result(test, uuid, "read player identity"))
+    return;
+  auto context = ClientContext::create(root.logger(), Uuid(root.random()), *uuid, 1, {});
+  if (!check_result(test, context, "create client context"))
+    return;
+  (*player)->set_client_context(*context);
+  if (!check_result(test, (*player)->init(**world, 100, EntityMode::Master), "attach player"))
+    return;
+  auto detach = make_scope_exit([&] { check_result(test, (*player)->uninit(), "detach player"); });
+  auto manager = (*player)->quest_manager();
+  class QuestSink final : public LogSink {
+  public:
+    explicit QuestSink(QuestManager& manager) : m_manager(manager) {}
+    std::expected<void, StarException> log(std::string_view message, LogLevel level) override {
+      if (level == LogLevel::Info && message.contains("reject quest preparation"))
+        return std::unexpected(StarException("quest preparation unavailable"));
+      if (level == LogLevel::Info && message.contains("retire during questFail"))
+        return m_manager.update(0);
+      return {};
+    }
+
+  private:
+    QuestManager& m_manager;
+  };
+  auto sink = std::make_shared<QuestSink>(*manager);
+  root.logger().add_sink(sink);
+  auto remove = make_scope_exit([&] { root.logger().remove_sink(sink); });
+  auto make_quest = [&](String id, String template_id) {
+    QuestArcDescriptor arc{{QuestDescriptor{std::move(id), std::move(template_id), {}, 41}}, {}};
+    return Quest::create(root, arc, 0, **player);
+  };
+  auto old = make_quest("same", "successor");
+  auto candidate = make_quest("same", "identity");
+  if (!check_result(test, old, "create original") || !check_result(test, candidate, "create candidate")
+      || !check_result(test, manager->offer(*old), "publish original"))
+    return;
+  auto reject = [&](String mode) {
+    (*player)->set_generic_property("identityMode", mode);
+    testing::TestPartResultArray errors;
+    testing::ScopedFakeTestPartResultReporter silence(
+      testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &errors);
+    return manager->offer(*candidate);
+  };
+  auto rejected = reject("reject");
+  if (!test.check(!rejected && std::string_view(rejected.error().what()).contains("quest preparation unavailable"),
+                  "native initialization error escapes offer")
+      || !test.check(manager->find_quest("same") == *old && (*candidate)->state() == QuestState::New,
+                     "failed publication restores original allocation and candidate state"))
+    return;
+  auto replaced = reject("replace");
+  auto successor = manager->find_quest("same");
+  if (!test.check(!replaced && successor && successor != *old && successor != *candidate
+                    && successor->template_id() == "successor",
+                  "rollback preserves reentrant same-ID replacement"))
+    return;
+  (*player)->set_generic_property("identityMode", "retire");
+  if (!check_result(test, manager->offer(*candidate), "retry same candidate")
+      || !check_result(test, (*candidate)->fail(), "run nested retirement from failure hook"))
+    return;
+  auto surviving = manager->find_quest("same");
+  test.check(surviving && surviving->template_id() == "successor" && surviving->state() == QuestState::Active
+               && manager->is_active("new-during-retirement"),
+             "retirement preserves inserted and same-ID replacement tasks");
+});
 
 const GameTestRegistration disk_rng("QuestDescriptorTest", "NestedDiskWrappersAndLegacySeedDraws", [](GameTest& test) {
   auto directory = File::temporary_directory(test.root().random());
@@ -369,10 +485,10 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
   if (!check_result(test, after_offer, "scan retired offer"))
     return;
   test.check(!*after_offer, "started quest retires the repeated offer");
-  auto store = (*quest)->diskStore();
+  auto store = (*quest)->disk_store();
   if (!check_result(test, store, "persist live quest"))
     return;
-  auto loaded = Quest::create(root, *store);
+  auto loaded = Quest::disk_load(root, *store);
   if (!check_result(test, loaded, "restore live quest"))
     return;
   auto original = (*loaded)->quest_arc_descriptor().to_json();
@@ -412,5 +528,229 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
                "drop matching distinguishes parameters, ignoring quantity");
   }
 });
+
+const GameTestRegistration
+  manager_disk("QuestDescriptorTest", "ManagerDiskLoadTransactionAndLegacySeeds", [](GameTest& test) {
+    auto directory = File::temporary_directory(test.root().random());
+    if (!check_result(test, directory, "create private manager disk fixture"))
+      return;
+    auto cleanup =
+      make_scope_exit([&] { check_result(test, File::remove_all(*directory), "remove manager disk fixture"); });
+    if (!check_result(test, File::create_directories(File::relative_to(*directory, "assets/versioning")),
+                      "create private versioning asset directory"))
+      return;
+    auto base_versions = test.root().versioningDatabase();
+    if (!check_result(test, base_versions, "load baseline versioning"))
+      return;
+    auto base_item = (*base_versions)->makeCurrentVersionedJson("Item", JsonObject{});
+    if (!check_result(test, base_item, "read existing Item version"))
+      return;
+    auto migration_script = String(std::format("versioning/Item_{}_questdiskproof_0_1.lua", base_item->version));
+    auto root_result = test_root(
+      test, *directory,
+      {{"player.config.patch", R"([{"op":"replace","path":"/genericScriptContexts","value":{}}])"},
+       {"manager-disk.questtemplate", R"({"id":"manager-disk"})"},
+       {"versioning/subVersioning.config.patch", R"([{"op":"add","path":"/Item","value":{"questdiskproof":1}}])"},
+       {std::move(migration_script), R"(
+        function update(item)
+          item.parameters.questDiskProof = sb.makeUuid()
+          return item
+        end
+      )"}});
+    if (!check_result(test, root_result, "create manager disk Root"))
+      return;
+    auto& root = **root_result;
+    auto factory = root.player_factory();
+    if (!check_result(test, factory, "load player factory"))
+      return;
+    auto player = (*factory)->create();
+    if (!check_result(test, player, "create player"))
+      return;
+    auto manager = (*player)->quest_manager();
+    auto versions = root.versioningDatabase();
+    if (!check_result(test, versions, "load fixture versioning"))
+      return;
+    auto items = root.itemDatabase();
+    if (!check_result(test, items, "warm the Item database before recording RNG"))
+      return;
+
+    auto wrap = [&](String const& identifier, Json const& fields) {
+      return (*versions)->makeCurrentVersionedJson(identifier, fields).transform(&VersionedJson::toJson);
+    };
+    auto stage = [&](String const& id, String const& template_id, std::optional<Json> seed = {},
+                     Json parameters = JsonObject{}) {
+      JsonObject fields{{"questId", id}, {"templateId", template_id}, {"parameters", std::move(parameters)}};
+      if (seed)
+        fields.set("seed", std::move(*seed));
+      return wrap("QuestDescriptor", std::move(fields));
+    };
+    auto quest_record = [&](JsonArray stages, Json state,
+                            std::size_t arc_position = 0) -> std::expected<Json, StarException> {
+      auto arc =
+        wrap("QuestArcDescriptor", JsonObject{{"quests", std::move(stages)}, {"stagehandUniqueId", "fixture"}});
+      if (!arc)
+        return std::unexpected(std::move(arc.error()));
+      return wrap("Quest",
+                  JsonObject{{"state", std::move(state)},
+                             {"arc", std::move(*arc)},
+                             {"arcPos", arc_position},
+                             {"parameters", JsonObject{}},
+                             {"money", 0},
+                             {"rewards", JsonArray{}},
+                             {"lastUpdatedOn", 31}});
+    };
+    auto explicit_stage = stage("tracked", "manager-disk", Json(723u));
+    auto missing_seed = stage("implicit", "manager-disk");
+    auto null_seed = stage("null", "manager-disk", Json{});
+    auto secondary_stage = stage("secondary", "manager-disk");
+    auto missing_template = stage("removed", "removed-manager-disk-template");
+    if (!check_result(test, explicit_stage, "wrap explicitly seeded stage")
+        || !check_result(test, missing_seed, "wrap implicitly seeded stage")
+        || !check_result(test, null_seed, "wrap null-seeded stage")
+        || !check_result(test, secondary_stage, "wrap secondary stage")
+        || !check_result(test, missing_template, "wrap missing-template stage"))
+      return;
+    auto tracked_record = quest_record(JsonArray{*explicit_stage, *missing_seed, *null_seed}, "Active");
+    auto secondary_record = quest_record(JsonArray{*secondary_stage}, "Active");
+    auto skipped_record = quest_record(JsonArray{*missing_seed, *missing_template}, false, 99);
+    if (!check_result(test, tracked_record, "wrap tracked quest")
+        || !check_result(test, secondary_record, "wrap secondary quest")
+        || !check_result(test, skipped_record, "wrap skipped quest"))
+      return;
+    Json const input = JsonObject{
+      {"quests",
+       JsonObject{{"tracked", *tracked_record}, {"secondary", *secondary_record}, {"removed", *skipped_record}}},
+      {"currentQuest", "tracked"}};
+    auto input_records = input.get("quests").and_then([](Json const& value) { return value.iterate_object(); });
+    if (!check_result(test, input_records, "read actual record iteration order"))
+      return;
+
+    constexpr std::uint64_t seed = 0xac4b1938562971u;
+    RandomService expected(seed);
+    std::uint64_t implicit_seed = 0, null_seed_draw = 0, secondary_seed = 0;
+    for (auto const& entry : *input_records) {
+      auto const& id = entry.first;
+      if (id == "tracked") {
+        for (int i = 0; i != 4; ++i)
+          (void)expected.next_u64();
+        implicit_seed = expected.next_u64();
+        null_seed_draw = expected.next_u64();
+      } else if (id == "secondary") {
+        (void)expected.next_u64();
+        secondary_seed = expected.next_u64();
+      } else {
+        // Includes the stage after the first valid template and stops before
+        // state validation or the second round of default draws.
+        (void)expected.next_u64();
+        (void)expected.next_u64();
+      }
+    }
+    root.random().seed(seed);
+    auto loaded = manager->disk_load(input);
+    if (!check_result(test, loaded, "restore manager disk fixture"))
+      return;
+    test.check(root.random().next_u64() == expected.next_u64(), "successful load preserves legacy RNG order");
+    auto tracked = manager->find_quest("tracked");
+    auto secondary = manager->find_quest("secondary");
+    if (!test.check(tracked && secondary, "restore both valid quests"))
+      return;
+    test.check(!manager->find_quest("removed"), "skip missing template despite invalid saved state");
+    test.check(manager->tracked_quest_id() == String("tracked"), "restore tracked ID");
+    auto const& arc = tracked->quest_arc_descriptor();
+    if (!test.check(arc.quests.size() == 3, "restore all three arc stages"))
+      return;
+    test.check(arc.stagehand_unique_id == String("fixture"), "restore the arc stagehand");
+    test.check(arc.quests[0].seed == 723u, "preserve explicit seed");
+    test.check(arc.quests[1].seed == implicit_seed, "absent seed takes the second-pass draw");
+    test.check(arc.quests[2].seed == null_seed_draw, "null seed takes the second-pass draw");
+    test.check(secondary->quest_descriptor().seed == secondary_seed, "preserve draw order across records");
+
+    if (!check_result(test, manager->preview_dialog(tracked, "complete"), "retain a preview lease"))
+      return;
+    auto preview = manager->pending_dialog("preview");
+    if (!check_result(test, preview, "read the pending preview"))
+      return;
+    auto token = preview->get_uint("token");
+    if (!check_result(test, token, "read preview lease token"))
+      return;
+    auto before = manager->disk_store();
+    if (!check_result(test, before, "save the starting manager state"))
+      return;
+    test.check(before->get_string("currentQuest") == String("tracked"), "preserve the currentQuest disk field");
+    root.random().seed(seed);
+    expected.seed(seed);
+    for (int i = 0; i != 6; ++i)
+      (void)expected.next_u64();
+    auto invalid_current =
+      manager->disk_load(JsonObject{{"quests", JsonObject{{"tracked", *tracked_record}}}, {"currentQuest", true}});
+    test.check(!invalid_current, "reject a non-string currentQuest");
+    test.check(root.random().next_u64() == expected.next_u64(), "validate currentQuest after the legacy draws");
+    test.check(manager->find_quest("tracked") == tracked && manager->find_quest("secondary") == secondary,
+               "invalid currentQuest preserves both original quest allocations");
+    test.check(manager->tracked_quest_id() == String("tracked"), "invalid currentQuest preserves tracking");
+    test.check(manager->dialog_valid(*token), "invalid currentQuest preserves dialog lease");
+    auto after = manager->disk_store();
+    if (!check_result(test, after, "save the retained manager"))
+      return;
+    test.check(*after == *before, "invalid currentQuest preserves subsequent disk output");
+
+    auto invalid_state = quest_record(JsonArray{*missing_seed}, false);
+    auto invalid_position = quest_record(JsonArray{*missing_seed}, "Active", 1);
+    auto malformed_stage = stage("malformed", "manager-disk", {}, false);
+    if (!check_result(test, invalid_state, "wrap malformed-state quest")
+        || !check_result(test, invalid_position, "wrap out-of-range-position quest")
+        || !check_result(test, malformed_stage, "wrap stage with malformed parameters"))
+      return;
+    auto invalid_arc = quest_record(JsonArray{*missing_template, *malformed_stage}, "Active");
+    if (!check_result(test, invalid_arc, "wrap malformed arc containing a removed template"))
+      return;
+    for (auto const& [record, draws] :
+         {std::pair{*invalid_state, 1}, std::pair{*invalid_arc, 1}, std::pair{*invalid_position, 2}}) {
+      root.random().seed(seed);
+      expected.seed(seed);
+      for (int i = 0; i != draws; ++i)
+        (void)expected.next_u64();
+      test.check(!manager->disk_load(JsonObject{{"quests", JsonObject{{"bad", record}}}}), "reject malformed quest");
+      test.check(root.random().next_u64() == expected.next_u64(),
+                 "malformed quest preserves legacy RNG error boundary");
+      test.check(manager->find_quest("tracked") == tracked && manager->dialog_valid(*token),
+                 "malformed quest leaves the old quest and lease intact");
+    }
+
+    auto legacy_item = (*versions)->makeCurrentVersionedJson(
+      "Item", JsonObject{{"name", "bandage"}, {"count", 1}, {"parameters", JsonObject{}}});
+    if (!check_result(test, legacy_item, "write current nested Item wrapper")
+        || !test.check(legacy_item->subVersions.value("questdiskproof") == 1u, "fixture installs Item migration"))
+      return;
+    legacy_item->subVersions["questdiskproof"] = 0;
+    auto migrating_stage = stage("migration", "manager-disk", {},
+                                 JsonObject{{"probe", JsonObject{{"type", "item"}, {"item", legacy_item->toJson()}}}});
+    if (!check_result(test, migrating_stage, "wrap stage containing legacy Item"))
+      return;
+    auto migrating_record = quest_record(JsonArray{*migrating_stage}, "Active");
+    if (!check_result(test, migrating_record, "wrap quest containing the migrating stage"))
+      return;
+    root.random().seed(seed);
+    expected.seed(seed);
+    (void)Uuid(expected);
+    (void)expected.next_u64();
+    auto second_uuid = Uuid(expected).hex();
+    auto second_seed = expected.next_u64();
+    auto migrated_load = manager->disk_load(JsonObject{{"quests", JsonObject{{"migration", *migrating_record}}}});
+    if (!check_result(test, migrated_load, "restore quest with nested Item migration"))
+      return;
+    test.check(root.random().next_u64() == expected.next_u64(), "nested migration replays both RNG passes");
+    auto migrated = manager->find_quest("migration");
+    if (!test.check(static_cast<bool>(migrated), "publish the migrated quest"))
+      return;
+    test.check(migrated->quest_descriptor().seed == second_seed, "migrated arc retains the second seed draw");
+    auto probe = migrated->quest_descriptor().parameters.find_ref("probe");
+    if (!test.check(probe && std::holds_alternative<QuestItem>(probe->get().detail), "restore nested Item parameter"))
+      return;
+    test.check(std::get<QuestItem>(probe->get().detail).parameters.get_string("questDiskProof") == second_uuid,
+               "restore the result of the second nested Item migration");
+    test.check(!manager->tracked_quest_id() && !manager->dialog_valid(*token) && !manager->find_quest("tracked"),
+               "successful replacement clears prior tracking, leases, and quests");
+  });
 
 }// namespace

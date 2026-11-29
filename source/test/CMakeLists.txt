@@ -284,6 +284,7 @@ set (star_game_tests_SOURCES
       platformer_astar_test.cpp
       player_storage_test.cpp
       quest_descriptor_test.cpp
+      quest_manager_test.cpp
       root_test.cpp
       server_test.cpp
       spawn_test.cpp

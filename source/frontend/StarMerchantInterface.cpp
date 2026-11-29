@@ -639,7 +639,7 @@ std::expected<void, StarException> MerchantPane::buildItemList() {
         if (!optStringResult644)
           return std::unexpected(std::move(optStringResult644.error()));
         if (auto prerequisite = std::move(*optStringResult644)) {
-          if (!m_player->quest_manager()->hasCompleted(*prerequisite))
+          if (!m_player->quest_manager()->has_completed(*prerequisite))
             return false;
         }
       }
@@ -654,7 +654,7 @@ std::expected<void, StarException> MerchantPane::buildItemList() {
               auto toStringResult646 = quest.to_string();
               if (!toStringResult646)
                 return std::unexpected(std::move(toStringResult646.error()));
-              if (m_player->quest_manager()->hasQuest(std::move(*toStringResult646)))
+              if (m_player->quest_manager()->has_quest(*toStringResult646))
                 return false;
             }
           }

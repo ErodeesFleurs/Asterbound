@@ -7,6 +7,7 @@ import star.bi_map;
 import star.json;
 import star.json_extra;
 import star.casting;
+import star.set;
 import star.string;
 import star.format;
 import star.quests;
@@ -23,82 +24,79 @@ import star.entity;
 import star.interactive_entity;
 import star.universe_client;
 import star.world;
+import star.warping;
 import star.drawable;
 import star.item;
 namespace Star {
-QuestManager::QuestManager(Root& root, Player& player)
-  : m_root(root), m_player(player), m_trackOnWorldQuests(false) {}
-std::expected<std::shared_ptr<QuestManager>, StarException> QuestManager::create(Root& root, Player& player) {
-  return std::shared_ptr<QuestManager>(new QuestManager(root, player));
-}
-[[nodiscard]] static std::expected<StringMap<std::shared_ptr<Quest>>, StarException> read_quests(Root& root, Json const& json) {
+QuestManager::QuestManager(Root& root, Player& player) : m_root(root), m_player(player) {}
+std::expected<StringMap<std::shared_ptr<Quest>>, StarException> QuestManager::read_quests(Root& root,
+                                                                                          Json const& json) {
   auto versions = root.versioningDatabase();
-  if (!versions) return std::unexpected(std::move(versions.error()));
+  if (!versions)
+    return std::unexpected(std::move(versions.error()));
   auto templates = root.questTemplateDatabase();
-  if (!templates) return std::unexpected(std::move(templates.error()));
+  if (!templates)
+    return std::unexpected(std::move(templates.error()));
   auto entries = json.iterate_object();
-  if (!entries) return std::unexpected(std::move(entries.error()));
+  if (!entries)
+    return std::unexpected(std::move(entries.error()));
   StringMap<std::shared_ptr<Quest>> result;
-  for (auto const& entry : *entries) {
-    auto versioned = VersionedJson::fromJson(entry.second);
-    if (!versioned) return std::unexpected(std::move(versioned.error()));
-    auto store = (*versions)->loadVersionedJson(*versioned, "Quest");
-    if (!store) return std::unexpected(std::move(store.error()));
-    auto arc_json = store->get("arc");
-    if (!arc_json) return std::unexpected(std::move(arc_json.error()));
-    auto arc = QuestArcDescriptor::disk_load(root, *arc_json);
-    if (!arc) return std::unexpected(std::move(arc.error()));
-    bool valid = true;
-    for (auto const& descriptor : arc->quests) {
-      auto quest_template = (*templates)->questTemplate(descriptor.template_id);
-      if (!quest_template) return std::unexpected(std::move(quest_template.error()));
-      if (!*quest_template) { valid = false; break; }
-    }
-    if (valid) {
-      auto quest = Quest::create(root, entry.second);
-      if (!quest) return std::unexpected(std::move(quest.error()));
-      result[entry.first] = *quest;
-    }
+  Quest::DiskCatalogs const catalogs{**versions, **templates};
+  for (auto const& [id, record] : *entries) {
+    auto quest = Quest::disk_load(root, record, catalogs);
+    if (!quest)
+      return std::unexpected(std::move(quest.error()));
+    if (*quest)
+      result.insert(id, std::move(*quest));
   }
   return result;
 }
-std::expected<void, StarException> QuestManager::diskLoad(Json const& quests) {
+std::expected<void, StarException> QuestManager::disk_load(Json const& quests) {
   auto json = quests.get("quests", JsonObject{});
-  if (!json) return std::unexpected(std::move(json.error()));
+  if (!json)
+    return std::unexpected(std::move(json.error()));
   auto loaded = read_quests(m_root, *json);
-  if (!loaded) return std::unexpected(std::move(loaded.error()));
-  m_quests = std::move(*loaded);
-  m_dialogs.clear();
+  if (!loaded)
+    return std::unexpected(std::move(loaded.error()));
   auto current = quests.opt_string("currentQuest");
-  if (!current) return std::unexpected(std::move(current.error()));
-  m_trackedQuestId = std::move(*current);
+  if (!current)
+    return std::unexpected(std::move(current.error()));
+  m_quests = std::move(*loaded);
+  m_snapshot.reset();
+  m_dialogs.clear();
+  m_tracked_quest_id = std::move(*current);
   return {};
 }
-std::expected<Json, StarException> QuestManager::diskStore() {
-  auto quests = json_from_map_v(m_quests, [](std::shared_ptr<Quest> const& quest) { return quest->diskStore(); });
-  if (!quests) return std::unexpected(std::move(quests.error()));
-  return JsonObject{{"quests", *quests}, {"currentQuest", json_from_optional(m_trackedQuestId)}};
+std::expected<Json, StarException> QuestManager::disk_store() const {
+  auto quests = json_from_map_v(m_quests, [](std::shared_ptr<Quest> const& quest) { return quest->disk_store(); });
+  if (!quests)
+    return std::unexpected(std::move(quests.error()));
+  return JsonObject{{"quests", std::move(*quests)}, {"currentQuest", json_from_optional(m_tracked_quest_id)}};
 }
-void QuestManager::setUniverseClient(std::optional<std::reference_wrapper<UniverseClient>> client) { m_client = client; }
+void QuestManager::set_universe_client(std::optional<std::reference_wrapper<UniverseClient>> client) {
+  m_client = client;
+}
 std::expected<void, StarException> QuestManager::init(Player& player, World& world) {
   m_player = player;
   m_world = world;
   m_client = player.universe_client();
   for (auto const& quest : m_quests.values()) {
-    if (!questValidOnServer(quest)) continue;
+    if (!quest_valid_on_server(*quest))
+      continue;
     auto initialized = quest->init(player, world, m_client);
     if (!initialized) {
       auto error = std::move(initialized.error());
       auto shutdown = uninit();
-      if (!shutdown) error = error.with_related(shutdown.error(), "Error rolling back quest manager");
+      if (!shutdown)
+        error = error.with_related(shutdown.error(), "Error rolling back quest manager");
       return std::unexpected(std::move(error));
     }
   }
-  m_trackOnWorldQuests = true;
-  if (m_trackedQuestId) {
-    if (auto quest = m_quests.find_ref(*m_trackedQuestId)) {
-      if (quest->get()->hideCrossServer() && quest->get()->serverUuid() && *quest->get()->serverUuid() != m_player->get().client_context()->server_uuid()) m_trackedQuestId.reset();
-    }
+  m_track_on_world_quests = true;
+  if (m_tracked_quest_id) {
+    auto quest = m_quests.find_ref(*m_tracked_quest_id);
+    if (quest && !quest_valid_on_server(*quest->get()))
+      m_tracked_quest_id.reset();
   }
   return {};
 }
@@ -106,333 +104,519 @@ std::expected<void, StarException> QuestManager::uninit() {
   std::optional<StarException> error;
   // Expiring a domain decision lease is cancellation, never acceptance.
   while (!m_dialogs.empty()) {
-    auto cancelled = finishDialog(m_dialogs.begin()->first, "cancel");
-    if (!cancelled && !error) error = std::move(cancelled.error());
+    auto cancelled = finish_dialog(m_dialogs.begin()->first, "cancel");
+    if (!cancelled && !error)
+      error = std::move(cancelled.error());
   }
   for (auto const& quest : m_quests.values()) {
     auto result = quest->uninit();
-    if (!result && !error) error = std::move(result.error());
+    if (!result && !error)
+      error = std::move(result.error());
   }
-  detachPlayer();
-  if (error) return std::unexpected(std::move(*error));
+  detach_player();
+  if (error)
+    return std::unexpected(std::move(*error));
   return {};
 }
-void QuestManager::detachPlayer() {
-  for (auto const& quest : m_quests.values())
-    quest->detachPlayer();
+void QuestManager::detach_player() {
+  for (auto const& [id, quest] : m_quests)
+    quest->detach_player();
   m_dialogs.clear();
   m_world.reset();
   m_player.reset();
   m_client.reset();
-  m_trackOnWorldQuests = false;
+  m_track_on_world_quests = false;
 }
 std::expected<bool, StarException> QuestManager::can_start(QuestArcDescriptor const& arc) const {
-  if (!m_player || arc.quests.empty()) return false;
+  if (!m_player || arc.quests.empty())
+    return false;
   auto database = m_root.questTemplateDatabase();
-  if (!database) return std::unexpected(std::move(database.error()));
+  if (!database)
+    return std::unexpected(std::move(database.error()));
   auto first = first_template_if_startable(arc, **database);
-  if (!first) return std::unexpected(std::move(first.error()));
+  if (!first)
+    return std::unexpected(std::move(first.error()));
   return static_cast<bool>(*first);
 }
 
-std::expected<std::shared_ptr<QuestTemplate const>, StarException> QuestManager::first_template_if_startable(
-    QuestArcDescriptor const& arc, QuestTemplateDatabase const& database) const {
-  if (!m_player) return nullptr;
+std::expected<std::shared_ptr<QuestTemplate const>, StarException>
+QuestManager::first_template_if_startable(QuestArcDescriptor const& arc, QuestTemplateDatabase const& database) const {
+  if (!m_player)
+    return nullptr;
   std::shared_ptr<QuestTemplate const> first;
   for (auto const& descriptor : arc.quests) {
     auto config = database.questTemplate(descriptor.template_id);
-    if (!config) return std::unexpected(std::move(config.error()));
-    if (!*config) return nullptr;
+    if (!config)
+      return std::unexpected(std::move(config.error()));
+    if (!*config)
+      return nullptr;
     if (auto quest = m_quests.find_ref(descriptor.quest_id))
       if (quest->get()->state() != QuestState::Failed)
         return nullptr;
     auto const& quest_template = **config;
     for (auto const& prerequisite : quest_template.prerequisiteQuests)
-      if (!hasCompleted(prerequisite)) return nullptr;
+      if (!has_completed(prerequisite))
+        return nullptr;
     if (!quest_template.requiredItems.empty()) {
       auto inventory = m_player->get().inventory();
       for (auto const& item : quest_template.requiredItems)
-        if (!inventory->has_item(item)) return nullptr;
+        if (!inventory->has_item(item))
+          return nullptr;
     }
-    if (quest_template.requiredShipLevel && m_player->get().ship_upgrades().ship_level < *quest_template.requiredShipLevel)
+    if (quest_template.requiredShipLevel
+        && m_player->get().ship_upgrades().ship_level < *quest_template.requiredShipLevel)
       return nullptr;
     if (!first)
       first = std::move(*config);
   }
   return first;
 }
-std::expected<void, StarException> QuestManager::offer(std::shared_ptr<Quest> const& quest) {
+std::expected<void, StarException> QuestManager::offer(std::shared_ptr<Quest> quest) {
   if (!m_player || !m_world)
     return std::unexpected(StarException("Cannot offer a quest without an attached player world"));
-  m_quests[quest->quest_id()] = quest;
+  auto const& id = quest->quest_id();
+  auto previous = std::exchange(m_quests[id], quest);
+  m_snapshot.reset();
+  auto still_published = [&] {
+    auto current = m_quests.find_ref(id);
+    return current && current->get() == quest;
+  };
+  auto target = quest->showAcceptDialog() ? QuestState::Offer : QuestState::Active;
   auto initialized = quest->init(m_player->get(), m_world->get(), m_client);
-  if (!initialized) return std::unexpected(std::move(initialized.error()));
-  return quest->offer();
+  if (initialized && still_published())
+    initialized = quest->prepare_offer(target);
+  if (!initialized) {
+    if (still_published()) {
+      if (previous)
+        m_quests[id] = std::move(previous);
+      else
+        m_quests.remove(id);
+      m_snapshot.reset();
+    }
+    if (!still_published())
+      quest->detach_player();
+    return std::unexpected(std::move(initialized.error()));
+  }
+  // Once dispatched, scripts may have committed effects; never replay their decision.
+  return still_published() ? quest->dispatch_offer(target) : std::expected<void, StarException>{};
 }
-StringMap<std::shared_ptr<Quest>> QuestManager::quests() const { return m_quests; }
-StringMap<std::shared_ptr<Quest>> QuestManager::serverQuests() const {
-  StringMap<std::shared_ptr<Quest>> result;
-  for (auto const& p : m_quests) if (questValidOnServer(p.second)) result.insert(p.first, p.second);
+StringList QuestManager::quest_ids() const { return m_quests.keys(); }
+
+StringList QuestManager::server_quest_ids() const {
+  // Legacy Lua observed the filtered map's bucket order, not the source map's.
+  // Replay only its keys with the same hash and growth policy.
+  HashSet<std::reference_wrapper<String const>, ValueHash<String>, std::equal_to<String>> visible;
+  for (auto const& [id, quest] : m_quests)
+    if (quest_valid_on_server(*quest))
+      visible.add(std::cref(id));
+  StringList result;
+  result.reserve(visible.size());
+  for (auto id : visible)
+    result.push_back(id.get());
   return result;
 }
-std::expected<std::shared_ptr<Quest>, StarException> QuestManager::getQuest(String const& id) const {
+
+std::expected<std::shared_ptr<Quest>, StarException> QuestManager::get_quest(String const& id) const {
   auto result = m_quests.get(id);
-  if (!result) return std::unexpected(std::move(result.error()));
+  if (!result)
+    return std::unexpected(std::move(result.error()));
   return result->get();
 }
-bool QuestManager::hasQuest(String const& id) const { return m_quests.contains(id); }
-bool QuestManager::hasAcceptedQuest(String const& id) const {
+
+std::shared_ptr<Quest> QuestManager::find_quest(String const& id) const {
   auto quest = m_quests.find_ref(id);
-  return quest && quest->get()->state() != QuestState::New && quest->get()->state() != QuestState::Offer;
+  return quest ? quest->get() : nullptr;
 }
-bool QuestManager::isActive(String const& id) const {
+
+bool QuestManager::has_quest(String const& id) const { return m_quests.contains(id); }
+bool QuestManager::has_accepted_quest(String const& id) const {
   auto quest = m_quests.find_ref(id);
-  return quest && quest->get()->state() == QuestState::Active;
+  if (!quest)
+    return false;
+  auto const state = quest->get()->state();
+  return state != QuestState::New && state != QuestState::Offer;
 }
-bool QuestManager::isCurrent(String const& id) const { return (m_onWorldQuestId ? m_onWorldQuestId : m_trackedQuestId) == id; }
-bool QuestManager::isTracked(String const& id) const { return m_trackedQuestId == id; }
-void QuestManager::setAsTracked(std::optional<String> const& id) {
-  if (id && isActive(*id)) {
-    m_trackedQuestId = id;
-    if (m_onWorldQuestId) { m_onWorldQuestId.reset(); m_trackOnWorldQuests = false; }
-  } else { m_trackedQuestId.reset(); m_trackOnWorldQuests = true; }
+
+QuestManager::QuestRef QuestManager::find_active_quest(String const& id) const {
+  auto quest = m_quests.find_ref(id);
+  return quest && quest->get()->state() == QuestState::Active ? quest : QuestRef{};
 }
-void QuestManager::markAsRead(String const& id) {
+
+bool QuestManager::is_active(String const& id) const { return find_active_quest(id).has_value(); }
+
+std::optional<String> const& QuestManager::effective_quest_id() const {
+  return m_on_world_quest_id ? m_on_world_quest_id : m_tracked_quest_id;
+}
+
+bool QuestManager::is_current(String const& id) const { return effective_quest_id() == id; }
+bool QuestManager::is_tracked(String const& id) const { return m_tracked_quest_id == id; }
+void QuestManager::set_as_tracked(std::optional<String> id) {
+  if (id && is_active(*id)) {
+    m_tracked_quest_id = std::move(id);
+    if (m_on_world_quest_id) {
+      m_on_world_quest_id.reset();
+      m_track_on_world_quests = false;
+    }
+  } else {
+    m_tracked_quest_id.reset();
+    m_track_on_world_quests = true;
+  }
+}
+
+void QuestManager::mark_as_read(String const& id) {
   if (auto quest = m_quests.find_ref(id))
     quest->get()->markAsRead();
 }
-bool QuestManager::hasCompleted(String const& id) const {
+
+bool QuestManager::has_completed(String const& id) const {
   auto quest = m_quests.find_ref(id);
   return quest && quest->get()->state() == QuestState::Complete;
 }
-bool QuestManager::canTurnIn(String const& id) const {
-  auto quest = m_quests.find_ref(id);
-  return quest && quest->get()->state() == QuestState::Active && quest->get()->canTurnIn();
+
+QuestManager::QuestRef QuestManager::find_turn_in_quest(String const& id) const {
+  auto quest = find_active_quest(id);
+  return quest && quest->get()->canTurnIn() ? quest : QuestRef{};
 }
-std::optional<std::shared_ptr<Quest>> QuestManager::getFirstNewQuest() {
-  for (auto const& q : m_quests) if (questValidOnServer(q.second) && q.second->state() == QuestState::Offer) return q.second;
-  return {};
-}
-std::optional<std::shared_ptr<Quest>> QuestManager::getFirstCompletableQuest() {
-  for (auto const& q : m_quests) if (questValidOnServer(q.second) && q.second->state() == QuestState::Complete && q.second->showDialog()) return q.second;
-  return {};
-}
-std::optional<std::shared_ptr<Quest>> QuestManager::getFirstFailableQuest() {
-  for (auto const& q : m_quests) if (questValidOnServer(q.second) && q.second->state() == QuestState::Failed && q.second->showDialog()) return q.second;
-  return {};
+
+bool QuestManager::can_turn_in(String const& id) const { return find_turn_in_quest(id).has_value(); }
+
+std::shared_ptr<Quest> QuestManager::turn_in_quest(String const& id) const {
+  auto quest = find_turn_in_quest(id);
+  return quest ? quest->get() : nullptr;
 }
 namespace {
-std::uint64_t nextQuestDialogToken() {
+std::uint64_t next_quest_dialog_token() {
   static std::atomic<std::uint64_t> token{0};
   return token.fetch_add(1, std::memory_order_relaxed) + 1;
 }
-bool questDialogKind(String const& kind) {
-  return kind == "offer" || kind == "complete" || kind == "failed";
-}
+}// namespace
+
+std::optional<QuestManager::DialogKind> QuestManager::parse_dialog_kind(std::string_view kind) {
+  auto found = std::ranges::find(dialog_kind_names, kind);
+  if (found == dialog_kind_names.end())
+    return {};
+  return static_cast<DialogKind>(found - dialog_kind_names.begin());
 }
 
-std::expected<Json, StarException> QuestManager::dialogView(std::uint64_t token, DialogLease const& lease) const {
+std::expected<Json, StarException> QuestManager::dialog_view(std::uint64_t token, DialogLease const& lease) const {
   auto const& quest = *lease.quest;
-  auto qt = quest.getTemplate();
-  if (!qt) return std::unexpected(std::move(qt.error()));
-  auto objective = lease.kind == "offer" ? quest.portrait("Objective") : std::optional<List<Drawable>>{};
-  auto const& override = lease.kind == "offer" ? (*qt)->newQuestGuiConfig
-      : lease.kind == "complete" ? (*qt)->questCompleteGuiConfig : (*qt)->questFailedGuiConfig;
-  String portraitName = lease.kind == "offer" ? String("QuestStarted") : lease.kind == "complete" ? String("QuestComplete") : String("QuestFailed");
-  auto portrait = json_from_list(quest.portrait(portraitName).value_or(List<Drawable>{}),
-      [](Drawable const& drawable) { return drawable.to_json(); });
-  if (!portrait) return std::unexpected(std::move(portrait.error()));
-  auto objectiveJson = json_from_list(std::move(objective).value_or(List<Drawable>{}),
-      [](Drawable const& drawable) { return drawable.to_json(); });
-  if (!objectiveJson) return std::unexpected(std::move(objectiveJson.error()));
+  auto quest_template = quest.getTemplate();
+  if (!quest_template)
+    return std::unexpected(std::move(quest_template.error()));
+  bool offer = lease.kind == DialogKind::Offer;
+  bool complete = lease.kind == DialogKind::Complete;
+  auto objective = offer ? quest.portrait("Objective") : std::optional<List<Drawable>>{};
+  auto const& gui_config = offer ? (*quest_template)->newQuestGuiConfig
+    : complete                   ? (*quest_template)->questCompleteGuiConfig
+                                 : (*quest_template)->questFailedGuiConfig;
+  String portrait_name = offer ? String("QuestStarted") : complete ? String("QuestComplete") : String("QuestFailed");
+  auto portrait = json_from_list(quest.portrait(portrait_name).value_or(List<Drawable>{}),
+                                 [](Drawable const& drawable) { return drawable.to_json(); });
+  if (!portrait)
+    return std::unexpected(std::move(portrait.error()));
+  auto objective_json = json_from_list(std::move(objective).value_or(List<Drawable>{}),
+                                       [](Drawable const& drawable) { return drawable.to_json(); });
+  if (!objective_json)
+    return std::unexpected(std::move(objective_json.error()));
   JsonArray rewards;
   rewards.reserve(quest.rewards().size());
-  for (auto const& item : quest.rewards()) rewards.emplace_back(item->descriptor().to_json());
-  bool canDecline = false;
-  if (lease.kind == "offer") {
+  for (auto const& item : quest.rewards())
+    rewards.emplace_back(item->descriptor().to_json());
+  bool can_decline = false;
+  if (offer) {
     auto allowed = quest.canBeAbandoned();
-    if (!allowed) return std::unexpected(std::move(allowed.error()));
-    canDecline = *allowed;
+    if (!allowed)
+      return std::unexpected(std::move(allowed.error()));
+    can_decline = *allowed;
   }
-  JsonObject view{{"id", quest.quest_id()}, {"token", token}, {"kind", lease.kind},
-      {"title", quest.title()}, {"text", lease.kind == "offer" ? quest.text()
-          : lease.kind == "complete" ? quest.completionText() : quest.failureText()},
-      {"portrait", std::move(*portrait)}, {"portraitTitle", quest.portraitTitle(portraitName).value_or("")},
-      {"objectivePortrait", std::move(*objectiveJson)}, {"objectivePortraitTitle", lease.kind == "offer" ? quest.portraitTitle("Objective").value_or("") : String{}},
-      {"rewards", std::move(rewards)}, {"money", quest.money()},
-      {"canDecline", canDecline}, {"preview", lease.preview}};
-  if (override) view.set("guiConfig", *override);
+  JsonObject view{{"id", quest.quest_id()},
+                  {"token", token},
+                  {"kind", dialog_kind_names[std::to_underlying(lease.kind)]},
+                  {"title", quest.title()},
+                  {"text",
+                   offer        ? quest.text()
+                     : complete ? quest.completionText()
+                                : quest.failureText()},
+                  {"portrait", std::move(*portrait)},
+                  {"portraitTitle", quest.portraitTitle(portrait_name).value_or("")},
+                  {"objectivePortrait", std::move(*objective_json)},
+                  {"objectivePortraitTitle", offer ? quest.portraitTitle("Objective").value_or("") : String{}},
+                  {"rewards", std::move(rewards)},
+                  {"money", quest.money()},
+                  {"canDecline", can_decline},
+                  {"preview", lease.preview}};
+  if (gui_config)
+    view.set("guiConfig", *gui_config);
   return view;
 }
 
-std::expected<Json, StarException> QuestManager::pendingDialog(String const& kind) {
-  std::erase_if(m_dialogs, [this](auto const& entry) { return !dialogValid(entry.first); });
-  if (kind == "preview") {
-    for (auto const& [token, lease] : m_dialogs)
-      if (lease.preview && !lease.acknowledged) return dialogView(token, lease);
+std::expected<Json, StarException> QuestManager::pending_dialog(String const& kind) {
+  return pending_dialog(std::span{std::addressof(kind), 1});
+}
+
+std::expected<Json, StarException> QuestManager::pending_dialog(std::span<String const> priority) {
+  auto preview = m_dialogs.end();
+  for (auto it = m_dialogs.begin(); it != m_dialogs.end();) {
+    auto const& lease = it->second;
+    if (!dialog_lease_valid(lease)) {
+      it = m_dialogs.erase(it);
+      continue;
+    }
+    if (preview == m_dialogs.end() && lease.preview && !lease.acknowledged)
+      preview = it;
+    ++it;
+  }
+
+  auto unlisted = priority.size();
+  std::array<std::size_t, dialog_kind_names.size()> ranks;
+  ranks.fill(unlisted);
+  for (std::size_t rank = 0; rank < priority.size(); ++rank) {
+    auto kind = parse_dialog_kind(priority[rank].utf8());
+    if (!kind)
+      return std::unexpected(StarException("Unknown quest dialog kind"));
+    auto& slot = ranks[std::to_underlying(*kind)];
+    if (slot == unlisted)
+      slot = rank;
+  }
+
+  auto best_rank = preview == m_dialogs.end() ? unlisted : ranks[std::to_underlying(DialogKind::Preview)];
+  auto first_quest_rank =
+    std::min({ranks[std::to_underlying(DialogKind::Offer)], ranks[std::to_underlying(DialogKind::Complete)],
+              ranks[std::to_underlying(DialogKind::Failed)]});
+  auto selected = m_quests.end();
+  DialogKind selected_kind = DialogKind::Offer;
+  if (first_quest_rank < best_rank) {
+    // Only a better category may displace the first eligible quest in map order.
+    for (auto it = m_quests.begin(); it != m_quests.end(); ++it) {
+      auto const& quest = *it->second;
+      DialogKind kind;
+      switch (quest.state()) {
+      case QuestState::Offer: kind = DialogKind::Offer; break;
+      case QuestState::Complete: kind = DialogKind::Complete; break;
+      case QuestState::Failed: kind = DialogKind::Failed; break;
+      default: continue;
+      }
+      auto rank = ranks[std::to_underlying(kind)];
+      if (rank >= best_rank || (kind != DialogKind::Offer && !quest.showDialog()) || !quest_valid_on_server(quest))
+        continue;
+      selected = it;
+      selected_kind = kind;
+      best_rank = rank;
+      if (rank == first_quest_rank)
+        break;
+    }
+  }
+  if (selected == m_quests.end()) {
+    if (best_rank != unlisted)
+      return dialog_view(preview->first, preview->second);
     return Json{};
   }
-  if (!questDialogKind(kind)) return std::unexpected(StarException("Unknown quest dialog kind"));
-  auto quest = kind == "failed" ? getFirstFailableQuest() : kind == "complete" ? getFirstCompletableQuest() : getFirstNewQuest();
-  if (!quest) return Json{};
+
+  auto const& quest = selected->second;
   for (auto const& [token, lease] : m_dialogs)
-    if (!lease.preview && lease.quest == *quest && lease.kind == kind) return dialogView(token, lease);
-  auto token = nextQuestDialogToken();
-  auto stateRevision = (*quest)->stateRevision();
-  DialogLease lease{std::move(*quest), kind, stateRevision, false};
-  auto view = dialogView(token, lease);
-  if (!view) return std::unexpected(std::move(view.error()));
+    if (!lease.preview && lease.quest == quest && lease.kind == selected_kind)
+      return dialog_view(token, lease);
+  auto token = next_quest_dialog_token();
+  DialogLease lease{quest, selected_kind, quest->stateRevision(), false};
+  auto view = dialog_view(token, lease);
+  if (!view)
+    return std::unexpected(std::move(view.error()));
   m_dialogs.emplace(token, std::move(lease));
   return view;
 }
 
-std::expected<void, StarException> QuestManager::previewDialog(std::shared_ptr<Quest> quest, String const& kind) {
-  if (!questDialogKind(kind)) return std::unexpected(StarException("Unknown quest dialog kind"));
-  auto stateRevision = quest->stateRevision();
-  m_dialogs.emplace(nextQuestDialogToken(), DialogLease{std::move(quest), kind, stateRevision, true});
+std::expected<void, StarException> QuestManager::preview_dialog(std::shared_ptr<Quest> quest, String const& kind) {
+  auto parsed_kind = parse_dialog_kind(kind.utf8());
+  if (!parsed_kind || *parsed_kind == DialogKind::Preview)
+    return std::unexpected(StarException("Unknown quest dialog kind"));
+  auto state_revision = quest->stateRevision();
+  m_dialogs.emplace(next_quest_dialog_token(), DialogLease{std::move(quest), *parsed_kind, state_revision, true});
   return {};
 }
 
-bool QuestManager::dialogValid(std::uint64_t token) const {
+bool QuestManager::dialog_valid(std::uint64_t token) const {
   auto found = m_dialogs.find(token);
-  if (found == m_dialogs.end()) return false;
-  auto const& lease = found->second;
-  if (lease.preview) return true;
-  if (lease.stateRevision != lease.quest->stateRevision()) return false;
-  auto current = m_quests.find_ref(lease.quest->quest_id());
-  if (current && current->get() != lease.quest) return false;
-  if (!current && !(lease.acknowledged && lease.quest->ephemeral() && lease.kind != "offer")) return false;
-  auto state = lease.quest->state();
-  return questValidOnServer(lease.quest) && (lease.kind == "offer" ? state == QuestState::Offer
-      : lease.kind == "complete" ? state == QuestState::Complete : state == QuestState::Failed);
+  return found != m_dialogs.end() && dialog_lease_valid(found->second);
 }
 
-bool QuestManager::acknowledgeDialog(std::uint64_t token) {
-  if (!dialogValid(token)) return false;
-  auto& lease = m_dialogs.at(token);
+bool QuestManager::dialog_lease_valid(DialogLease const& lease) const {
+  if (lease.preview)
+    return true;
+  if (lease.state_revision != lease.quest->stateRevision())
+    return false;
+  auto current = m_quests.find_ref(lease.quest->quest_id());
+  if (current && current->get() != lease.quest)
+    return false;
+  if (!current && !(lease.acknowledged && lease.quest->ephemeral() && lease.kind != DialogKind::Offer))
+    return false;
+  auto state = lease.quest->state();
+  return quest_valid_on_server(*lease.quest)
+    && (lease.kind == DialogKind::Offer        ? state == QuestState::Offer
+          : lease.kind == DialogKind::Complete ? state == QuestState::Complete
+                                               : state == QuestState::Failed);
+}
+
+bool QuestManager::acknowledge_dialog(std::uint64_t token) {
+  auto found = m_dialogs.find(token);
+  if (found == m_dialogs.end() || !dialog_lease_valid(found->second))
+    return false;
+  auto& lease = found->second;
   lease.acknowledged = true;
-  if (!lease.preview && lease.kind != "offer") lease.quest->setDialogShown();
+  if (!lease.preview && lease.kind != DialogKind::Offer)
+    lease.quest->setDialogShown();
   return true;
 }
 
-std::expected<Json, StarException> QuestManager::dialogCinema(std::uint64_t token) const {
-  if (!dialogValid(token)) return Json{};
-  auto const& lease = m_dialogs.at(token);
-  if (lease.preview || lease.kind != "complete" || !m_player) return Json{};
+std::expected<Json, StarException> QuestManager::dialog_cinema(std::uint64_t token) const {
+  auto found = m_dialogs.find(token);
+  if (found == m_dialogs.end() || !dialog_lease_valid(found->second))
+    return Json{};
+  auto const& lease = found->second;
+  if (lease.preview || lease.kind != DialogKind::Complete || !m_player)
+    return Json{};
   auto cinema = lease.quest->completionCinema();
-  if (!cinema) return std::unexpected(std::move(cinema.error()));
-  if (!*cinema) return Json{};
+  if (!cinema)
+    return std::unexpected(std::move(cinema.error()));
+  if (!*cinema)
+    return Json{};
   auto gender = enum_name<gender_names>(m_player->get().gender());
-  if (!gender) return std::unexpected(std::move(gender.error()));
+  if (!gender)
+    return std::unexpected(std::move(gender.error()));
   auto path =
     (**cinema).replace_tags(StringMap<String>{{"species", m_player->get().species()}, {"gender", String(*gender)}});
   auto assets = m_root.assets();
-  if (!assets) return std::unexpected(std::move(assets.error()));
+  if (!assets)
+    return std::unexpected(std::move(assets.error()));
   return (*assets)->fetch_json(path);
 }
 
-std::expected<bool, StarException> QuestManager::finishDialog(std::uint64_t token, String const& decision) {
+std::expected<bool, StarException> QuestManager::finish_dialog(std::uint64_t token, String const& decision) {
   if (decision != "accept" && decision != "decline" && decision != "cancel" && decision != "close")
     return std::unexpected(StarException("Unknown quest dialog decision"));
-  bool valid = dialogValid(token);
   auto found = m_dialogs.find(token);
-  if (found == m_dialogs.end()) return false;
+  if (found == m_dialogs.end())
+    return false;
+  bool valid = dialog_lease_valid(found->second);
   auto lease = std::move(found->second);
   // Retire before invoking quest scripts, which may reenter or replace quests.
   m_dialogs.erase(found);
-  if (!valid) return false;
-  if (lease.preview || lease.kind != "offer") return true;
+  if (!valid)
+    return false;
+  if (lease.preview || lease.kind != DialogKind::Offer)
+    return true;
   std::expected<void, StarException> result;
   if (decision == "accept") {
     result = lease.quest->start();
   } else if (decision == "decline") {
     auto allowed = lease.quest->canBeAbandoned();
-    if (!allowed) return std::unexpected(std::move(allowed.error()));
+    if (!allowed)
+      return std::unexpected(std::move(allowed.error()));
     result = *allowed ? lease.quest->declineOffer() : lease.quest->cancelOffer();
   } else {
     result = lease.quest->cancelOffer();
   }
-  if (!result) return std::unexpected(std::move(result.error()));
+  if (!result)
+    return std::unexpected(std::move(result.error()));
   return true;
 }
 
-std::optional<std::shared_ptr<Quest>> QuestManager::getFirstMainQuest() {
-  for (auto const& q : m_quests) if (questValidOnServer(q.second) && q.second->state() == QuestState::Active && q.second->mainQuest()) return q.second;
+std::shared_ptr<Quest> QuestManager::first_main_quest() const {
+  for (auto const& [id, quest] : m_quests)
+    if (quest->state() == QuestState::Active && quest->mainQuest() && quest_valid_on_server(*quest))
+      return quest;
   return {};
 }
-void sortQuests(List<std::shared_ptr<Quest>>& quests) {
-  std::sort(quests.begin(), quests.end(), [](auto const& left, auto const& right) {
-    auto left_updated = left->lastUpdatedOn();
-    auto right_updated = right->lastUpdatedOn();
-    return std::tie(left_updated, left->template_id()) < std::tie(right_updated, right->template_id());
-  });
+
+static std::strong_ordering compare_quest_order(Quest const& left, Quest const& right) {
+  auto const by_update = left.lastUpdatedOn() <=> right.lastUpdatedOn();
+  return by_update != 0 ? by_update : left.template_id() <=> right.template_id();
 }
-List<std::shared_ptr<Quest>> QuestManager::list_active_quests() const {
+
+List<std::shared_ptr<Quest>> QuestManager::list_log_quests(QuestState state) const {
   List<std::shared_ptr<Quest>> result;
   for (auto const& [id, quest] : m_quests)
-    if (quest->state() == QuestState::Active && quest->showInLog() && questValidOnServer(quest))
+    if (quest->state() == state && quest->showInLog() && quest_valid_on_server(*quest))
       result.push_back(quest);
-  sortQuests(result);
+  std::sort(result.begin(), result.end(),
+            [](auto const& left, auto const& right) { return compare_quest_order(*left, *right) < 0; });
   return result;
 }
-List<std::shared_ptr<Quest>> QuestManager::listCompletedQuests() const {
-  List<std::shared_ptr<Quest>> result;
-  for (auto const& [id, quest] : m_quests)
-    if (quest->state() == QuestState::Complete && quest->showInLog() && questValidOnServer(quest))
-      result.push_back(quest);
-  sortQuests(result);
-  return result;
+
+List<std::shared_ptr<Quest>> QuestManager::list_active_quests() const { return list_log_quests(QuestState::Active); }
+
+List<std::shared_ptr<Quest>> QuestManager::list_completed_quests() const {
+  return list_log_quests(QuestState::Complete);
 }
-List<std::shared_ptr<Quest>> QuestManager::listFailedQuests() const {
-  auto result = serverQuests().values();
-  result.filter([](auto const& quest) { return quest->state() == QuestState::Failed && quest->showInLog(); });
-  sortQuests(result);
-  return result;
-}
-std::optional<String> QuestManager::currentQuestId() const { return m_trackedQuestId; }
-std::optional<std::shared_ptr<Quest>> QuestManager::currentQuest() const {
-  auto id = m_onWorldQuestId ? m_onWorldQuestId : m_trackedQuestId;
-  if (id && isActive(*id)) {
-    if (auto quest = m_quests.find_ref(*id))
-      if (quest->get()->showInLog())
-        return quest->get();
+
+std::shared_ptr<Quest> QuestManager::visible_active_quest(std::optional<String> const& id) const {
+  if (id) {
+    auto quest = find_active_quest(*id);
+    if (quest && quest->get()->showInLog())
+      return quest->get();
   }
   return {};
 }
-std::optional<String> QuestManager::trackedQuestId() const { return m_trackedQuestId; }
-std::optional<std::shared_ptr<Quest>> QuestManager::trackedQuest() const {
-  if (m_trackedQuestId && isActive(*m_trackedQuestId)) {
-    if (auto quest = m_quests.find_ref(*m_trackedQuestId))
-      if (quest->get()->showInLog())
-        return quest->get();
+
+std::shared_ptr<Quest> QuestManager::current_quest() const { return visible_active_quest(effective_quest_id()); }
+std::optional<String> QuestManager::tracked_quest_id() const { return m_tracked_quest_id; }
+std::shared_ptr<Quest> QuestManager::tracked_quest() const { return visible_active_quest(m_tracked_quest_id); }
+
+void QuestManager::select_on_world_quest(WorldId const& world) {
+  std::optional<std::reference_wrapper<Quest const>> latest;
+  bool tied = false;
+  for (auto const& [id, quest] : m_quests) {
+    if (quest->state() != QuestState::Active || !quest->showInLog() || quest->world_id() != world
+        || !quest_valid_on_server(*quest))
+      continue;
+    auto const order = latest ? compare_quest_order(*quest, latest->get()) : std::strong_ordering::greater;
+    if (order > 0) {
+      latest = std::cref(*quest);
+      tied = false;
+    } else if (order == 0) {
+      tied = true;
+    }
   }
-  return {};
+  if (tied) {
+    // The log sort is unstable. Nonmatching quests can affect the order of tied
+    // matches, so reproduce the original selection from the entire sorted log.
+    auto active = list_active_quests();
+    for (auto const& quest : std::views::reverse(active)) {
+      if (quest->world_id() == world) {
+        m_on_world_quest_id = quest->quest_id();
+        return;
+      }
+    }
+  } else if (latest) {
+    m_on_world_quest_id = latest->get().quest_id();
+  }
 }
-std::expected<std::optional<QuestIndicator>, StarException> QuestManager::get_quest_indicator(std::shared_ptr<Entity> const& entity) const {
+std::expected<std::optional<QuestIndicator>, StarException>
+QuestManager::get_quest_indicator(std::shared_ptr<Entity> const& entity) const {
   std::optional<String> type;
   Vec2F position = entity->position() + Vec2F(0, 2.75);
-  auto giver = as<InteractiveEntity>(entity);
+  auto giver = as_ref<InteractiveEntity>(*entity);
   if (giver) {
-    auto turn_ins = giver->turn_in_quests();
-    if (!turn_ins) return std::unexpected(std::move(turn_ins.error()));
+    auto turn_ins = giver->get().turn_in_quests();
+    if (!turn_ins)
+      return std::unexpected(std::move(turn_ins.error()));
     for (auto const& id : *turn_ins) {
-      if (!isActive(id)) continue;
-      auto quest = getQuest(id);
-      if (!quest) return std::unexpected(std::move(quest.error()));
-      if ((*quest)->canTurnIn()) {
-        auto indicator = (*quest)->questReceiverIndicator();
-        if (!indicator) return std::unexpected(std::move(indicator.error()));
-        type = *indicator;
+      if (auto quest = find_turn_in_quest(id)) {
+        auto indicator = quest->get()->questReceiverIndicator();
+        if (!indicator)
+          return std::unexpected(std::move(indicator.error()));
+        type = std::move(*indicator);
         break;
       }
     }
     if (!type) {
       auto templates = m_root.questTemplateDatabase();
-      if (!templates) return std::unexpected(std::move(templates.error()));
-      if (auto arcs = giver->offered_quests()) {
+      if (!templates)
+        return std::unexpected(std::move(templates.error()));
+      if (auto arcs = giver->get().offered_quests()) {
         for (auto const& arc : *arcs) {
           auto first = first_template_if_startable(arc, **templates);
-          if (!first) return std::unexpected(std::move(first.error()));
+          if (!first)
+            return std::unexpected(std::move(first.error()));
           if (*first) {
             type = (*first)->questGiverIndicator;
             break;
@@ -443,28 +627,36 @@ std::expected<std::optional<QuestIndicator>, StarException> QuestManager::get_qu
   }
   if (type) {
     auto assets = m_root.assets();
-    if (!assets) return std::unexpected(std::move(assets.error()));
+    if (!assets)
+      return std::unexpected(std::move(assets.error()));
     auto indicators = (*assets)->json("/quests/quests.config:indicators");
-    if (!indicators) return std::unexpected(std::move(indicators.error()));
+    if (!indicators)
+      return std::unexpected(std::move(indicators.error()));
     auto indicator = indicators->get(*type);
-    if (!indicator) return std::unexpected(std::move(indicator.error()));
+    if (!indicator)
+      return std::unexpected(std::move(indicator.error()));
     auto image = indicator->get_string("image");
-    if (!image) return std::unexpected(std::move(image.error()));
+    if (!image)
+      return std::unexpected(std::move(image.error()));
     if (giver) {
-      auto indicator_position = giver->quest_indicator_position();
-      if (!indicator_position) return std::unexpected(std::move(indicator_position.error()));
+      auto indicator_position = giver->get().quest_indicator_position();
+      if (!indicator_position)
+        return std::unexpected(std::move(indicator_position.error()));
       position = *indicator_position;
     }
     return std::optional<QuestIndicator>(QuestIndicator{std::move(*image), position});
   }
   for (auto const& pair : m_quests) {
-    if (pair.second->state() != QuestState::Active) continue;
+    if (pair.second->state() != QuestState::Active)
+      continue;
     auto image = pair.second->custom_indicator(entity);
-    if (!image) return std::unexpected(std::move(image.error()));
+    if (!image)
+      return std::unexpected(std::move(image.error()));
     if (*image) {
       if (giver) {
-        auto indicator_position = giver->quest_indicator_position();
-        if (!indicator_position) return std::unexpected(std::move(indicator_position.error()));
+        auto indicator_position = giver->get().quest_indicator_position();
+        if (!indicator_position)
+          return std::unexpected(std::move(indicator_position.error()));
         position = *indicator_position;
       }
       return std::optional<QuestIndicator>(QuestIndicator{std::move(**image), position});
@@ -472,12 +664,20 @@ std::expected<std::optional<QuestIndicator>, StarException> QuestManager::get_qu
   }
   return std::optional<QuestIndicator>();
 }
+std::shared_ptr<QuestManager::QuestList const> QuestManager::quest_snapshot() {
+  if (!m_snapshot)
+    m_snapshot = std::make_shared<QuestList const>(m_quests.values());
+  return m_snapshot;
+}
+
 std::expected<StringSet, StarException> QuestManager::interesting_objects() {
   StringSet result;
-  // Keep the quest snapshot alive across script callbacks that change the active set.
-  for (auto const& quest : m_quests.values()) {
+  if (m_quests.empty())
+    return result;
+  for (auto pinned = quest_snapshot(); auto const& quest : *pinned) {
     auto response = quest->receive_message("interestingObjects", true, JsonArray());
-    if (!response) return std::unexpected(std::move(response.error()));
+    if (!response)
+      return std::unexpected(std::move(response.error()));
     if (!*response || !std::holds_alternative<Json>(**response))
       continue;
     auto entries = std::get<Json>(**response).iterate_array();
@@ -494,82 +694,108 @@ std::expected<StringSet, StarException> QuestManager::interesting_objects() {
 }
 MessageResponseResult QuestManager::receive_message(String const& message, bool local, JsonArray const& args) {
   std::optional<ChainableJsonMessageResponse> result;
-  for (auto const& quest : m_quests.values()) {
+  if (m_quests.empty())
+    return result;
+  for (auto pinned = quest_snapshot(); auto const& quest : *pinned) {
     auto response = quest->receive_message(message, local, args);
-    if (!response) return std::unexpected(std::move(response.error()));
-    if (!result) result = std::move(*response);
+    if (!response)
+      return std::unexpected(std::move(response.error()));
+    if (!result)
+      result = std::move(*response);
   }
   return result;
 }
 std::expected<void, StarException> QuestManager::update(float dt) {
-  if (!m_player || !m_world) return {};
-  auto initial = startInitialQuests();
-  if (!initial) return std::unexpected(std::move(initial.error()));
-  if (m_trackedQuestId && !isActive(*m_trackedQuestId)) m_trackedQuestId.reset();
-  if (m_onWorldQuestId) {
-    auto active = isActive(*m_onWorldQuestId);
-    if (active) {
-      auto quest = getQuest(*m_onWorldQuestId);
-      if (!quest) return std::unexpected(std::move(quest.error()));
-      auto world = (*quest)->worldId();
-      if (!world || m_player->get().client_context()->player_world_id() != *world) active = false;
+  if (!m_player || !m_world)
+    return {};
+  auto initial = start_initial_quests();
+  if (!initial)
+    return std::unexpected(std::move(initial.error()));
+  auto tracked = m_tracked_quest_id ? find_active_quest(*m_tracked_quest_id) : QuestRef{};
+  if (!tracked)
+    m_tracked_quest_id.reset();
+  if (m_on_world_quest_id) {
+    bool still_here = false;
+    if (auto quest = find_active_quest(*m_on_world_quest_id)) {
+      auto const& world = quest->get()->world_id();
+      still_here = world && *world == m_player->get().client_context()->player_world_id();
     }
-    if (!active) m_onWorldQuestId.reset();
-  } else if (m_trackOnWorldQuests && m_client) {
-    auto playerWorld = m_client->get().client_context()->player_world_id();
-    auto trackedWorld = currentQuest().and_then([](std::shared_ptr<Quest> const& quest) { return quest->worldId(); });
-    if (!trackedWorld || playerWorld != *trackedWorld) {
-      for (auto const& quest : list_active_quests()) {
-        if (auto world = quest->worldId()) if (playerWorld == *world) m_onWorldQuestId = quest->quest_id();
-      }
+    if (!still_here)
+      m_on_world_quest_id.reset();
+  } else if (m_track_on_world_quests && m_client) {
+    auto const player_world = m_client->get().client_context()->player_world_id();
+    if (!tracked || !tracked->get()->showInLog() || tracked->get()->world_id() != player_world)
+      select_on_world_quest(player_world);
+  }
+  auto should_retire = [](Quest const& quest) {
+    auto state = quest.state();
+    return state == QuestState::New
+      || ((state == QuestState::Complete || state == QuestState::Failed) && quest.ephemeral() && !quest.showDialog());
+  };
+  List<std::pair<String, std::shared_ptr<Quest>>> expired;
+  for (auto const& [id, quest] : m_quests)
+    if (should_retire(*quest))
+      expired.emplace_back(id, quest);
+  for (auto const& [id, quest] : expired) {
+    auto still_retiring = [&] {
+      auto current = m_quests.find_ref(id);
+      return current && current->get() == quest && should_retire(*quest);
+    };
+    if (!still_retiring())
+      continue;
+    auto uninitialized = quest->uninit();
+    if (!uninitialized)
+      return std::unexpected(std::move(uninitialized.error()));
+    if (still_retiring()) {
+      m_quests.remove(id);
+      m_snapshot.reset();
     }
   }
-  List<String> expired;
-  for (auto const& entry : m_quests) {
-    auto const& quest = entry.second;
-    auto state = quest->state();
-    bool finished = state == QuestState::Complete || state == QuestState::Failed;
-    if (state == QuestState::New || (finished && quest->ephemeral() && !quest->showDialog())) {
-      auto uninitialized = quest->uninit();
-      if (!uninitialized) return std::unexpected(std::move(uninitialized.error()));
-      expired.push_back(entry.first);
-    }
-  }
-  for (auto const& id : expired) m_quests.remove(id);
-  for (auto const& quest : m_quests.values()) {
-    if (!questValidOnServer(quest)) continue;
+  if (m_quests.empty())
+    return {};
+  for (auto pinned = quest_snapshot(); auto const& quest : *pinned) {
+    if (!quest_valid_on_server(*quest))
+      continue;
     auto updated = quest->update(dt);
-    if (!updated) return std::unexpected(std::move(updated.error()));
+    if (!updated)
+      return std::unexpected(std::move(updated.error()));
   }
   return {};
 }
-std::expected<void, StarException> QuestManager::startInitialQuests() {
+std::expected<void, StarException> QuestManager::start_initial_quests() {
   auto assets = m_root.assets();
-  if (!assets) return std::unexpected(std::move(assets.error()));
+  if (!assets)
+    return std::unexpected(std::move(assets.error()));
   auto json = (*assets)->json(Star::format("/quests/quests.config:initialquests.{}", m_player->get().species()));
-  if (!json) return std::unexpected(std::move(json.error()));
-  auto initial = json->to_array();
-  if (!initial) return std::unexpected(std::move(initial.error()));
+  if (!json)
+    return std::unexpected(std::move(json.error()));
+  auto initial = json->iterate_array();
+  if (!initial)
+    return std::unexpected(std::move(initial.error()));
   for (auto const& entry : *initial) {
+    // Decode even already owned quests: descriptor parsing consumes Root RNG
+    // on each visit, including for descriptors with explicit seeds.
     auto arc = QuestArcDescriptor::from_json(m_root, entry);
-    if (!arc) return std::unexpected(std::move(arc.error()));
+    if (!arc)
+      return std::unexpected(std::move(arc.error()));
     auto start = can_start(*arc);
-    if (!start) return std::unexpected(std::move(start.error()));
+    if (!start)
+      return std::unexpected(std::move(start.error()));
     if (*start) {
       auto quest = Quest::create(m_root, *arc, 0, m_player->get());
-      if (!quest) return std::unexpected(std::move(quest.error()));
-      auto offered = offer(*quest);
-      if (!offered) return std::unexpected(std::move(offered.error()));
+      if (!quest)
+        return std::unexpected(std::move(quest.error()));
+      auto offered = offer(std::move(*quest));
+      if (!offered)
+        return std::unexpected(std::move(offered.error()));
     }
   }
   return {};
 }
-void QuestManager::setMostRecentQuestCurrent() {
-  auto active = list_active_quests();
-  if (!active.empty()) setAsTracked(active[active.size() - 1]->quest_id());
+bool QuestManager::quest_valid_on_server(Quest const& quest) const {
+  if (!quest.hideCrossServer())
+    return true;
+  auto const server = quest.serverUuid();
+  return !server || (m_player && *server == m_player->get().client_context()->server_uuid());
 }
-bool QuestManager::questValidOnServer(std::shared_ptr<Quest> const& q) const {
-  return !(q->hideCrossServer() && q->serverUuid()
-      && (!m_player || *q->serverUuid() != m_player->get().client_context()->server_uuid()));
-}
-}
+}// namespace Star

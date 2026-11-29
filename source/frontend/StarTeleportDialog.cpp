@@ -311,7 +311,7 @@ std::expected<void, StarException> TeleportDialog::initialize(Request request) {
   if (!destList) return std::unexpected(std::move(destList.error()));
   (*destList)->registerMemberCallback("editBookmark", [this](Widget& button) { return editBookmark(button); });
   for (auto& dest : request.destinations) {
-    if (dest.prerequisite && !m_client->mainPlayer()->quest_manager()->hasCompleted(*dest.prerequisite)) continue;
+    if (dest.prerequisite && !m_client->mainPlayer()->quest_manager()->has_completed(*dest.prerequisite)) continue;
     if (auto alias = std::get_if<WarpAlias>(&dest.warp); alias && *alias == WarpAlias::OrbitedWorld) {
       auto canBeamDown = m_client->canBeamDown(dest.deploy);
       if (!canBeamDown) return std::unexpected(std::move(canBeamDown.error()));

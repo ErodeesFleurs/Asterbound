@@ -6261,8 +6261,8 @@ const GameTestRegistration questTrackerPresentation(
       quests.set(templateId, storedQuest->toJson());
     }
     auto manager = (*player)->quest_manager();
-    ASSERT_TRUE(manager->diskLoad(JsonObject{{"quests", quests}, {"currentQuest", "zztracker"}}));
-    auto quest = manager->getQuest("zztracker");
+    ASSERT_TRUE(manager->disk_load(JsonObject{{"quests", quests}, {"currentQuest", "zztracker"}}));
+    auto quest = manager->get_quest("zztracker");
     ASSERT_TRUE(quest) << quest.error().what();
     JsonArray objectives{JsonArray{"Done <literal>", true}, JsonArray{"First pending", false},
                          JsonArray{"Later pending", false}};
@@ -6281,12 +6281,12 @@ const GameTestRegistration questTrackerPresentation(
       (Json(
         JsonObject{{"id", "zztracker"}, {"objectives", objectives}, {"progress", 0.0}, {"compassDirection", 0.0}})));
     // A tracked active quest may deliberately be excluded from the effective UI
-    // selection. Do not substitute currentQuestId for QuestManager.currentQuest.
-    manager->setAsTracked("zztracker-hidden");
+    // selection. Do not substitute the manual ID for the effective quest.
+    manager->set_as_tracked("zztracker-hidden");
     auto hidden = probe->eval<Json>("return {player.currentQuestId(), player.currentQuestView() == nil}");
     ASSERT_TRUE(hidden) << hidden.error().what();
     EXPECT_EQ(*hidden, (Json(JsonArray{"zztracker-hidden", true})));
-    manager->setAsTracked("zztracker");
+    manager->set_as_tracked("zztracker");
 
     auto assets = root.assets();
     ASSERT_TRUE(assets) << assets.error().what();
@@ -6658,7 +6658,7 @@ const GameTestRegistration questLogPresentation(
       storedQuests.set(id, stored->toJson());
     }
     auto domain = (*player)->quest_manager();
-    ASSERT_TRUE(domain->diskLoad(JsonObject{{"quests", storedQuests}, {"currentQuest", "zzlog-b"}}));
+    ASSERT_TRUE(domain->disk_load(JsonObject{{"quests", storedQuests}, {"currentQuest", "zzlog-b"}}));
     auto player_callbacks = LuaBindings::make_player_callbacks(root, **player);
     ASSERT_TRUE(player_callbacks) << player_callbacks.error().what();
     auto probe = (*luaRoot)->create_context(StringList{});
@@ -6767,8 +6767,8 @@ const GameTestRegistration questLogPresentation(
     ASSERT_TRUE((*main)->selectedWidget());
     EXPECT_EQ((*main)->selectedWidget()->data(), Json("zzlog-b"));
     EXPECT_EQ((*body)->getText(), String("zzlog-b"));
-    auto selectedQuest = domain->getQuest("zzlog-b");
-    auto lockedQuest = domain->getQuest("zzlog-a");
+    auto selectedQuest = domain->get_quest("zzlog-b");
+    auto lockedQuest = domain->get_quest("zzlog-a");
     ASSERT_TRUE(selectedQuest && lockedQuest);
     EXPECT_FALSE((*selectedQuest)->unread());
     EXPECT_TRUE((*lockedQuest)->unread());
@@ -6784,14 +6784,14 @@ const GameTestRegistration questLogPresentation(
     EXPECT_FALSE((*main)->selectedWidget());
     EXPECT_EQ((*body)->getText(), String("zzlog-side"));
     ASSERT_TRUE(pane->call("btnToggleTracking", {}));
-    EXPECT_EQ(domain->currentQuestId(), std::optional<String>("zzlog-side"));
+    EXPECT_EQ(domain->tracked_quest_id(), std::optional<String>("zzlog-side"));
     ASSERT_TRUE(pane->call("btnToggleTracking", {}));
-    EXPECT_FALSE(domain->currentQuestId());
+    EXPECT_FALSE(domain->tracked_quest_id());
     ASSERT_TRUE((*main)->setSelected(0));
     EXPECT_FALSE((*side)->selectedWidget());
     EXPECT_FALSE((*lockedQuest)->unread());
     ASSERT_TRUE(pane->call("btnAbandon", {}));
-    EXPECT_TRUE(domain->isActive("zzlog-a"));
+    EXPECT_TRUE(domain->is_active("zzlog-a"));
     {
       auto storage = File::ephemeral_file(root.random());
       ASSERT_TRUE(storage) << storage.error().what();
@@ -6800,7 +6800,7 @@ const GameTestRegistration questLogPresentation(
       auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
       ASSERT_TRUE((*lockedQuest)->init(**player, **world, {}));
       auto uninitQuest = make_scope_exit([&] { EXPECT_TRUE((*lockedQuest)->uninit()); });
-      auto failingQuest = domain->getQuest("zzlog-side");
+      auto failingQuest = domain->get_quest("zzlog-side");
       ASSERT_TRUE(failingQuest);
       ASSERT_TRUE((*failingQuest)->init(**player, **world, {}));
       auto uninitFailingQuest = make_scope_exit([&] { EXPECT_TRUE((*failingQuest)->uninit()); });
@@ -6863,10 +6863,10 @@ const GameTestRegistration questLogPresentation(
     auto replacementA = (*versions)->makeCurrentVersionedJson("Quest", *aData);
     ASSERT_TRUE(replacementA);
     storedQuests.set("zzlog-a", replacementA->toJson());
-    domain->setAsTracked("zzlog-b");
+    domain->set_as_tracked("zzlog-b");
     auto oldRevision = (*lockedQuest)->presentationRevision();
-    ASSERT_TRUE(domain->diskLoad(JsonObject{{"quests", storedQuests}, {"currentQuest", "zzlog-b"}}));
-    auto newA = domain->getQuest("zzlog-a");
+    ASSERT_TRUE(domain->disk_load(JsonObject{{"quests", storedQuests}, {"currentQuest", "zzlog-b"}}));
+    auto newA = domain->get_quest("zzlog-a");
     ASSERT_TRUE(newA);
     EXPECT_NE((*newA)->presentationRevision(), oldRevision);
     ASSERT_TRUE(pane->call("filter", {}));
@@ -6901,7 +6901,7 @@ const GameTestRegistration questLogPresentation(
     EXPECT_EQ((*main)->selectedWidget()->data(), Json("zzlog-b"));
     ASSERT_TRUE((*side)->setSelected(0));
     ASSERT_TRUE(pane->call("btnAbandon", {}));
-    EXPECT_FALSE(domain->isActive("zzlog-side"));
+    EXPECT_FALSE(domain->is_active("zzlog-side"));
     EXPECT_EQ((*main)->selectedWidget()->data(), Json("zzlog-b"));
 
     // Production registration and manager retention/scope policy, using the
@@ -7095,7 +7095,7 @@ const GameTestRegistration
       initial.set(entry.first, *stored);
     }
     auto domain = (*player)->quest_manager();
-    ASSERT_TRUE(domain->diskLoad(JsonObject{{"quests", initial}}));
+    ASSERT_TRUE(domain->disk_load(JsonObject{{"quests", initial}}));
     auto storage = File::ephemeral_file(root.random());
     ASSERT_TRUE(storage);
     auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
@@ -7103,9 +7103,9 @@ const GameTestRegistration
     auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
     ASSERT_TRUE(domain->init(**player, **world));
     auto uninitDomain = make_scope_exit([&] { EXPECT_TRUE(domain->uninit()); });
-    auto failed = domain->getQuest("zzdialog-failed");
-    auto complete = domain->getQuest("zzdialog-complete");
-    auto offered = domain->getQuest("zzdialog-offer");
+    auto failed = domain->get_quest("zzdialog-failed");
+    auto complete = domain->get_quest("zzdialog-complete");
+    auto offered = domain->get_quest("zzdialog-offer");
     ASSERT_TRUE(failed && complete && offered);
     auto cinemaFile = "zzdialog-" + (*player)->species() + "-"
       + ((*player)->gender() == Gender::Male ? String("male") : String("female")) + ".cinematic";
@@ -7215,6 +7215,42 @@ const GameTestRegistration
     EXPECT_TRUE((*failed)->showDialog());
     EXPECT_TRUE((*complete)->showDialog());
     ASSERT_TRUE(panes.dismissPane(*blocker));
+    auto check_result = []<typename T>(std::expected<T, StarException> const& result, std::string_view operation,
+                                       std::source_location at = std::source_location::current()) {
+      return result || GameTest::check(false, std::string(operation) + ": " + result.error().what(), at);
+    };
+    if (!check_result(domain->preview_dialog(*offered, "complete"), "queue the completion preview")
+        || !check_result(domain->preview_dialog(*offered, "failed"), "queue the failure preview"))
+      return;
+    auto priority_result = controller->eval<bool>(R"LUA(
+      local priority = {}
+      priority[4], priority[3], priority[2], priority[1] = "preview", "failed", "offer", "offer"
+      local offer = player.nextQuestDialog(priority)
+      assert(offer and offer.kind == "offer" and not offer.preview, "offer wins in numerical Lua priority order")
+      assert(offer.token == player.pendingQuestDialog("offer").token, "legacy offer polling reuses the token")
+      local completion = player.nextQuestDialog({"complete", "failed", "offer"})
+      assert(completion and completion.kind == "complete" and not completion.preview, "completion wins in a different order")
+      assert(completion.token == player.pendingQuestDialog("complete").token, "legacy completion polling reuses the token")
+
+      local preview = player.nextQuestDialog({"preview", "offer"})
+      assert(preview and preview.kind == "complete" and preview.preview, "first queued preview wins")
+      assert(preview.token == player.pendingQuestDialog("preview").token, "legacy preview polling reuses the token")
+      assert(player.acknowledgeQuestDialog(preview.token), "acknowledge the first preview")
+      assert(player.questDialogValid(preview.token), "acknowledged preview remains valid")
+      local nextPreview = player.nextQuestDialog({"preview"})
+      assert(nextPreview and nextPreview.kind == "failed" and nextPreview.preview, "acknowledged preview no longer wins")
+      assert(player.finishQuestDialog(preview.token, "close"), "close the first preview")
+      assert(player.finishQuestDialog(nextPreview.token, "close"), "close the second preview")
+      assert(player.nextQuestDialog({"preview"}) == nil, "preview-only poll does not fall back to offers")
+      assert(player.nextQuestDialog({}) == nil, "an empty priority has no result")
+      assert(not pcall(player.nextQuestDialog, {"offer", "invalid"}), "unknown kinds fail even after a viable one")
+      return true
+    )LUA");
+    if (!check_result(priority_result, "poll dialogs with explicit Lua priorities")
+        || !fixture.check((*offered)->state() == QuestState::Offer, "polling and previews leave the offer pending")
+        || !fixture.check((*failed)->showDialog(), "polling leaves the failure dialog pending")
+        || !fixture.check((*complete)->showDialog(), "polling leaves the completion dialog pending"))
+      return;
     ASSERT_TRUE(update());
     ASSERT_TRUE(pane);
     EXPECT_EQ(text("marker"), String("failed"));
@@ -7234,9 +7270,15 @@ const GameTestRegistration
     auto completionToken = token();
     ASSERT_TRUE(completionToken);
     ASSERT_TRUE(domain->update(0));
-    EXPECT_FALSE(domain->hasQuest("zzdialog-complete"));
-    EXPECT_TRUE(domain->dialogValid(*completionToken));
-    auto resolved = domain->dialogCinema(*completionToken);
+    EXPECT_FALSE(domain->has_quest("zzdialog-complete"));
+    if (!check_result(controller->eval<bool>(R"LUA(
+      local pending = player.nextQuestDialog({"complete", "offer"})
+      assert(pending and pending.kind == "offer", "an acknowledged ephemeral lease is not polled again")
+      return true
+    )LUA"), "poll after the ephemeral quest retires"))
+      return;
+    EXPECT_TRUE(domain->dialog_valid(*completionToken));
+    auto resolved = domain->dialog_cinema(*completionToken);
     ASSERT_TRUE(resolved) << resolved.error().what();
     EXPECT_EQ(resolved->get_bool("suppressInput"), true);
     ASSERT_TRUE(pane->call("close"));
@@ -7251,7 +7293,7 @@ const GameTestRegistration
     EXPECT_EQ(text("marker"), String("portrait"));
     auto offerToken = token();
     ASSERT_TRUE(offerToken);
-    auto repeatView = domain->pendingDialog("offer");
+    auto repeatView = domain->pending_dialog("offer");
     ASSERT_TRUE(repeatView);
     EXPECT_EQ(repeatView->get_uint("token"), *offerToken);
     auto objective = pane->fetchChild<ImageWidget>("objectivePortraitImage");
@@ -7268,7 +7310,7 @@ const GameTestRegistration
     ASSERT_TRUE(pane->tick(0));
     ASSERT_TRUE(root.reload());
     ASSERT_TRUE(pane->tick(0));
-    EXPECT_TRUE(domain->dialogValid(*offerToken));
+    EXPECT_TRUE(domain->dialog_valid(*offerToken));
     EXPECT_EQ((*offered)->state(), QuestState::Offer);
     auto shown = pane->evaluate("return storage.shown and not storage.finished");
     ASSERT_TRUE(shown && *shown);
@@ -7277,7 +7319,7 @@ const GameTestRegistration
     EXPECT_EQ((*offered)->state(), QuestState::Offer);
     ASSERT_TRUE(panes.dismissPane(pane));
     EXPECT_EQ((*offered)->state(), QuestState::Active);
-    auto duplicate = domain->finishDialog(*offerToken, "cancel");
+    auto duplicate = domain->finish_dialog(*offerToken, "cancel");
     ASSERT_TRUE(duplicate);
     EXPECT_FALSE(*duplicate);
     auto decision = controller->eval<Json>("return player.getProperty('zzdialogDecision')");
@@ -7289,7 +7331,7 @@ const GameTestRegistration
       auto stored = storedQuest("zzdialog-reused", templateId, state, portrait);
       if (!stored)
         return std::unexpected(std::move(stored.error()));
-      auto loaded = domain->diskLoad(JsonObject{{"quests", JsonObject{{"zzdialog-reused", *stored}}}});
+      auto loaded = domain->disk_load(JsonObject{{"quests", JsonObject{{"zzdialog-reused", *stored}}}});
       if (!loaded)
         return std::unexpected(std::move(loaded.error()));
       return domain->init(**player, **world);
@@ -7305,19 +7347,19 @@ const GameTestRegistration
     EXPECT_EQ((*unusedMoney)->relativePosition(), (Vec2I{60, 700}));
     auto stale = token();
     ASSERT_TRUE(stale);
-    auto oldQuest = domain->getQuest("zzdialog-reused");
+    auto oldQuest = domain->get_quest("zzdialog-reused");
     ASSERT_TRUE(oldQuest);
     auto lockedStore = storedQuest("zzdialog-reused", "zzdialog-locked", "Offer", false);
     ASSERT_TRUE(lockedStore);
-    auto locked = Quest::create(root, *lockedStore);
+    auto locked = Quest::disk_load(root, *lockedStore);
     ASSERT_TRUE(locked);
     ASSERT_TRUE(domain->offer(*locked));
     ASSERT_TRUE(panes.dismissPane(pane));
-    auto replacement = domain->getQuest("zzdialog-reused");
+    auto replacement = domain->get_quest("zzdialog-reused");
     ASSERT_TRUE(replacement);
     EXPECT_EQ((*replacement)->state(), QuestState::Offer);
     EXPECT_EQ((*oldQuest)->state(), QuestState::Offer);
-    EXPECT_FALSE(domain->dialogValid(*stale));
+    EXPECT_FALSE(domain->dialog_valid(*stale));
     ASSERT_TRUE(update());
     auto declineButton = pane->fetchChild<ButtonWidget>("btnDecline");
     ASSERT_TRUE(declineButton && *declineButton);
@@ -7342,12 +7384,12 @@ const GameTestRegistration
     ASSERT_TRUE(update());
     auto priorOffer = token();
     ASSERT_TRUE(priorOffer);
-    auto reoffered = domain->getQuest("zzdialog-reused");
+    auto reoffered = domain->get_quest("zzdialog-reused");
     ASSERT_TRUE(reoffered);
     ASSERT_TRUE((*reoffered)->cancelOffer());
     ASSERT_TRUE((*reoffered)->offer());
     EXPECT_EQ((*reoffered)->state(), QuestState::Offer);
-    EXPECT_FALSE(domain->dialogValid(*priorOffer));
+    EXPECT_FALSE(domain->dialog_valid(*priorOffer));
     ASSERT_TRUE(pane->call("btnAccept"));
     ASSERT_TRUE(panes.dismissPane(pane));
     EXPECT_EQ((*reoffered)->state(), QuestState::Offer);
@@ -7367,7 +7409,7 @@ const GameTestRegistration
     }
     ASSERT_TRUE(replace("zzdialog-offer", "Offer"));
     ASSERT_TRUE(update());
-    auto expired = domain->getQuest("zzdialog-reused");
+    auto expired = domain->get_quest("zzdialog-reused");
     ASSERT_TRUE(expired);
     ASSERT_TRUE(controller->eval<LuaValue>(
       "manager:suspend({hasPlayer=true,inWorld=true,playerGeneration=1,worldGeneration=2})"));
@@ -7380,16 +7422,16 @@ const GameTestRegistration
     auto escaped = pane->sendEvent(KeyDownEvent{Key::Escape, KeyMod::NoMod});
     ASSERT_TRUE(escaped && *escaped);
     ASSERT_TRUE(panes.dismissPane(pane));
-    EXPECT_FALSE(domain->dialogValid(*escapedToken));
+    EXPECT_FALSE(domain->dialog_valid(*escapedToken));
     EXPECT_EQ(cinemaLoads, 1);
     // Admin previews use the same real Lua layouts but cannot mutate a quest,
     // acknowledge a player's quest, or run its completion cinema.
     for (auto const& kind : {String("offer"), String("complete"), String("failed")}) {
       auto previewStore = storedQuest("zzdialog-preview", "zzdialog-custom", "Offer", false);
       ASSERT_TRUE(previewStore);
-      auto preview = Quest::create(root, *previewStore);
+      auto preview = Quest::disk_load(root, *previewStore);
       ASSERT_TRUE(preview);
-      ASSERT_TRUE(domain->previewDialog(*preview, kind));
+      ASSERT_TRUE(domain->preview_dialog(*preview, kind));
       ASSERT_TRUE(update());
       EXPECT_EQ(text("marker"), String("custom"));
       ASSERT_TRUE(pane->call("btnAccept"));
@@ -7397,8 +7439,8 @@ const GameTestRegistration
       EXPECT_EQ((*preview)->state(), QuestState::Offer);
       EXPECT_EQ(cinemaLoads, 1);
     }
-    EXPECT_FALSE(domain->pendingDialog("invalid"));
-    EXPECT_FALSE(domain->finishDialog(0, "invalid"));
+    EXPECT_FALSE(domain->pending_dialog("invalid"));
+    EXPECT_FALSE(domain->finish_dialog(0, "invalid"));
 
     // Generic dismissal never executes cinema; explicit close propagates both
     // asset-fetch and native Cinematic::load failures without dismissing.
@@ -7406,12 +7448,12 @@ const GameTestRegistration
     ASSERT_TRUE(update());
     auto missingToken = token();
     ASSERT_TRUE(missingToken);
-    EXPECT_FALSE(domain->dialogCinema(*missingToken));
+    EXPECT_FALSE(domain->dialog_cinema(*missingToken));
     auto closeError = pane->evaluate("local ok = pcall(close); return ok");
     ASSERT_TRUE(closeError && *closeError);
     EXPECT_EQ(**closeError, Json(false));
     EXPECT_TRUE(pane->isDisplayed());
-    EXPECT_TRUE(domain->dialogValid(*missingToken));
+    EXPECT_TRUE(domain->dialog_valid(*missingToken));
     ASSERT_TRUE(panes.dismissPane(pane));
     EXPECT_EQ(cinemaLoads, 1);
     ASSERT_TRUE(replace("zzdialog-malformed", "Complete"));
@@ -7423,7 +7465,7 @@ const GameTestRegistration
     ASSERT_TRUE(panes.dismissPane(pane));
     EXPECT_EQ(cinemaLoads, 1);
     ASSERT_TRUE(replace("zzdialog-offer", "Offer"));
-    auto errorView = domain->pendingDialog("offer");
+    auto errorView = domain->pending_dialog("offer");
     ASSERT_TRUE(errorView);
     auto errorToken = errorView->get_uint("token");
     ASSERT_TRUE(errorToken);
@@ -7431,7 +7473,7 @@ const GameTestRegistration
     // A failed quest hook is isolated; the dialog decision and cleanup complete.
     ASSERT_TRUE(controller->eval<LuaValue>(
       Star::format("player.finishQuestDialog({},'cancel')", *errorToken)));
-    EXPECT_FALSE(domain->dialogValid(*errorToken));
+    EXPECT_FALSE(domain->dialog_valid(*errorToken));
     ASSERT_TRUE(controller->eval<LuaValue>("player.setProperty('zzdialogThrow', false)"));
     ASSERT_TRUE(controller->eval<LuaValue>("manager:shutdown()"));
   });

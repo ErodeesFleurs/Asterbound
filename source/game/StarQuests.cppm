@@ -39,6 +39,8 @@ class Root;
 class Player;
 class UniverseClient;
 class QuestTemplate;
+class QuestTemplateDatabase;
+class VersioningDatabase;
 class World;
 class Entity;
 
@@ -57,19 +59,27 @@ enum class QuestState {
 extern std::expected<EnumMap<QuestState>, StarException> const QuestStateNames;
 
 class Quest {
-public:
-  [[nodiscard]] static std::expected<std::shared_ptr<Quest>, StarException> create(Root& root, QuestArcDescriptor const& arc, std::size_t arc_pos, Player& player);
+  struct ConstructionKey { explicit ConstructionKey() = default; };
 
-  [[nodiscard]] static std::expected<std::shared_ptr<Quest>, StarException> create(Root& root, Json const& diskStore);
-  [[nodiscard]] std::expected<Json, StarException> diskStore() const;
+public:
+  explicit Quest(ConstructionKey, Root& root);
+
+  [[nodiscard]] static std::expected<std::shared_ptr<Quest>, StarException>
+  create(Root& root, QuestArcDescriptor const& arc, std::size_t arc_pos, Player& player);
+
+  [[nodiscard]] static std::expected<std::shared_ptr<Quest>, StarException> disk_load(Root& root, Json const& record);
+  [[nodiscard]] std::expected<Json, StarException> disk_store() const;
 
   [[nodiscard]] std::expected<std::shared_ptr<QuestTemplate>, StarException> getTemplate() const;
 
-  [[nodiscard]] std::expected<void, StarException> init(Player& player, World& world, std::optional<std::reference_wrapper<UniverseClient>> client);
+  [[nodiscard]] std::expected<void, StarException> init(Player& player, World& world,
+                                                        std::optional<std::reference_wrapper<UniverseClient>> client);
   [[nodiscard]] std::expected<void, StarException> uninit();
 
-  [[nodiscard]] MessageResponseResult receive_message(String const& message, bool local_message, JsonArray const& args = {});
-  [[nodiscard]] std::expected<std::optional<LuaValue>, StarException> callScript(String const& func, LuaVariadic<LuaValue> const& args);
+  [[nodiscard]] MessageResponseResult receive_message(String const& message, bool local_message,
+                                                      JsonArray const& args = {});
+  [[nodiscard]] std::expected<std::optional<LuaValue>, StarException> callScript(String const& func,
+                                                                                 LuaVariadic<LuaValue> const& args);
   [[nodiscard]] std::expected<void, StarException> update(float dt);
 
   [[nodiscard]] std::expected<void, StarException> offer();
@@ -98,7 +108,8 @@ public:
   bool showDialog() const;
   void setDialogShown();
 
-  [[nodiscard]] std::expected<void, StarException> set_entity_parameter(String const& param_name, std::shared_ptr<Entity const> const& entity);
+  [[nodiscard]] std::expected<void, StarException> set_entity_parameter(String const& param_name,
+                                                                        std::shared_ptr<Entity const> const& entity);
   void setParameter(String const& paramName, QuestParam const& paramValue);
 
   std::optional<List<Drawable>> portrait(String const& portraitName) const;
@@ -108,7 +119,8 @@ public:
   QuestArcDescriptor const& quest_arc_descriptor() const;
   std::size_t quest_arc_position() const;
 
-  std::optional<WorldId> worldId() const;
+  std::optional<WorldId> const& world_id() const&;
+  std::optional<WorldId> const& world_id() const&& = delete;
   std::optional<std::pair<Vec3I, SystemLocation>> location() const;
   std::optional<Uuid> serverUuid() const;
   void setWorldId(std::optional<WorldId> worldId);
@@ -136,7 +148,8 @@ public:
   [[nodiscard]] std::expected<String, StarException> questReceiverIndicator() const;
 
   // The String returned by this method is an image path, not a reference to a configured indicator
-  [[nodiscard]] std::expected<std::optional<String>, StarException> custom_indicator(std::shared_ptr<Entity> const& entity) const;
+  [[nodiscard]] std::expected<std::optional<String>, StarException>
+  custom_indicator(std::shared_ptr<Entity> const& entity) const;
 
   std::optional<JsonArray> const& objectiveList() const;
   std::optional<float> progress() const;
@@ -158,8 +171,15 @@ public:
 
 private:
   friend class QuestManager;
-  void detachPlayer();
-  explicit Quest(Root& root);
+  void detach_player();
+  [[nodiscard]] std::expected<void, StarException> prepare_offer(QuestState target);
+  [[nodiscard]] std::expected<void, StarException> dispatch_offer(QuestState target);
+  struct DiskCatalogs {
+    VersioningDatabase const& versions;
+    QuestTemplateDatabase const& templates;
+  };
+  [[nodiscard]] static std::expected<std::shared_ptr<Quest>, StarException> disk_load(
+      Root& root, Json const& record, std::optional<DiskCatalogs> catalogs);
   Root& m_root;
   struct DisplayParameters {
     bool ephemeral;
@@ -224,25 +244,25 @@ private:
   std::optional<float> m_progress;
   std::optional<float> m_compassDirection;
 
-  LuaActionScript
-      m_scriptComponent;
+  LuaActionScript m_scriptComponent;
 };
 
 // Create an instance of Quest for a specific template with all the parameters filled
 // in with examples. Doesn't necessarily make a valid quest that can be completed, since
 // its purpose is for previewing dialogs only.
-[[nodiscard]] std::expected<std::shared_ptr<Quest>, StarException> createPreviewQuest(
-    Root& root, String const& templateId, String const& position, String const& questGiverSpecies, Player& player);
-}
+[[nodiscard]] std::expected<std::shared_ptr<Quest>, StarException>
+createPreviewQuest(Root& root, String const& templateId, String const& position, String const& questGiverSpecies,
+                   Player& player);
+}// namespace Star
 
 export module star.quests;
 
 export namespace Star {
-using ::Star::Quest;
+using ::Star::createPreviewQuest;
 using ::Star::Player;
-using ::Star::UniverseClient;
-using ::Star::QuestTemplate;
+using ::Star::Quest;
 using ::Star::QuestState;
 using ::Star::QuestStateNames;
-using ::Star::createPreviewQuest;
-}
+using ::Star::QuestTemplate;
+using ::Star::UniverseClient;
+}// namespace Star

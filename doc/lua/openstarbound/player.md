@@ -837,6 +837,18 @@ loading. A state cycle back to Offer does not revive an old token.
 
 ---
 
+#### `Maybe<Json>` player.nextQuestDialog(`Array<String>` priority)
+
+Returns the same view as `player.pendingQuestDialog` for the first available
+kind in the supplied Lua array. Use a dense, 1-based array of `"preview"`,
+`"failed"`, `"complete"` and `"offer"` in the order you want them checked.
+The first occurrence of a repeated kind sets its priority; omitted kinds
+are not queried. Returns `nil` when no listed kind is available, including
+for an empty array. Unknown kinds raise an error. Polling does not
+acknowledge the selected lease.
+
+---
+
 #### `Bool` player.questDialogValid(`Integer` token)
 
 Tests whether a lease still belongs to its captured quest/state. Same-ID

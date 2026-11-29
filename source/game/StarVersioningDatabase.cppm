@@ -81,6 +81,11 @@ public:
   // brings the given versionedJson up to date and returns the content.
   [[nodiscard]] std::expected<Json, StarException> loadVersionedJson(VersionedJson const& versionedJson, String const& expectedIdentifier) const;
   [[nodiscard]] std::expected<Json, StarException> loadVersionedJson(VersionedJson const& versionedJson, String const& expectedIdentifier, std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const;
+  // Accumulates whether any of a caller's related records ran migration scripts.
+  [[nodiscard]] std::expected<Json, StarException> loadVersionedJson(
+      VersionedJson const& versionedJson, String const& expectedIdentifier,
+      std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog,
+      std::optional<std::reference_wrapper<bool>> migration_used) const;
 
 private:
   explicit VersioningDatabase(Root& root) : m_root(root) {}
