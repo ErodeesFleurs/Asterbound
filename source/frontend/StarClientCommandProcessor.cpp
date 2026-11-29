@@ -280,7 +280,7 @@ std::expected<bool, StarException> ClientCommandProcessor::adminCommandAllowed()
 std::expected<String, StarException> ClientCommandProcessor::previewQuestDialog(StringList const& arguments, String const& kind) {
   if (arguments.size() < 3)
     return std::unexpected(StarException("Quest preview requires a template, title, and text"));
-  auto quest = createPreviewQuest(m_context.root(), arguments[0], arguments[1], arguments[2], *m_universeClient->mainPlayer());
+  auto quest = create_preview_quest(m_context.root(), arguments[0], arguments[1], arguments[2], *m_universeClient->mainPlayer());
   if (!quest) return std::unexpected(std::move(quest.error()));
   if (*quest) {
     auto previewed = m_universeClient->questManager()->preview_dialog(std::move(*quest), kind);

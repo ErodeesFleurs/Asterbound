@@ -196,7 +196,7 @@ public:
   [[nodiscard]] std::expected<std::shared_ptr<SpeciesDatabase const>, StarException> speciesDatabase();
   [[nodiscard]] std::expected<std::shared_ptr<ImageMetadataDatabase const>, StarException> image_metadata_database();
   [[nodiscard]] std::expected<std::shared_ptr<VersioningDatabase const>, StarException> versioningDatabase();
-  [[nodiscard]] std::expected<std::shared_ptr<QuestTemplateDatabase const>, StarException> questTemplateDatabase();
+  [[nodiscard]] std::expected<std::shared_ptr<QuestTemplateDatabase const>, StarException> quest_template_database();
   [[nodiscard]] std::expected<std::shared_ptr<AiDatabase const>, StarException> ai_database();
   [[nodiscard]] std::expected<std::shared_ptr<TechDatabase const>, StarException> tech_database();
   [[nodiscard]] std::expected<std::shared_ptr<CodexDatabase const>, StarException> codex_database();
@@ -366,8 +366,8 @@ private:
   std::shared_ptr<VersioningDatabase> m_versioningDatabase;
   std::mutex m_versioningDatabaseMutex;
 
-  std::shared_ptr<QuestTemplateDatabase> m_questTemplateDatabase;
-  std::mutex m_questTemplateDatabaseMutex;
+  std::shared_ptr<QuestTemplateDatabase> m_quest_template_database;
+  std::mutex m_quest_template_database_mutex;
 
   std::shared_ptr<AiDatabase> m_ai_database;
   std::mutex m_ai_database_mutex;

@@ -367,14 +367,20 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
     test, *directory,
     {{"player.config.patch", R"([{"op":"replace","path":"/genericScriptContexts","value":{}}])"},
      {"descriptor-proof.questtemplate",
-      R"({"id":"descriptor-proof", "script":"/descriptor-proof.lua", "showAcceptDialog":false})"},
+      R"({"id":"descriptor-proof","script":"/descriptor-proof.lua","showAcceptDialog":false,"scriptConfig":{"nested":{"revision":1}},"modField":"before"})"},
      {"descriptor-required.questtemplate", R"({"id":"descriptor-required", "requiredItems":[["copperbar",17]]})"},
      {"descriptor-proof.lua", R"(
         function init()
           quest.setIndicators({"target"})
         end
+        function sees_new_template()
+          return config.getParameter("nested.revision") == 2
+             and root.questConfig("descriptor-proof").modField == "after"
+        end
         function check_descriptor()
           assert(quest.seed() == 731 and quest.questArcPosition() == 0)
+          assert(config.getParameter("nested.revision") == 1 and config.getParameter("absent", 19) == 19)
+          assert(root.questConfig("descriptor-proof").modField == "before")
           assert(quest.questDescriptor().questId == "runtime-0")
           assert(quest.questDescriptor().parameters.payload.value == "original")
           assert(quest.questArcDescriptor().stagehandUniqueId == "runtime-stagehand")
@@ -527,6 +533,19 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
     test.check(marker->has_value() == (value == "matching"),
                "drop matching distinguishes parameters, ignoring quantity");
   }
+  auto replacement = File::write_file(
+    String(
+      R"({"id":"descriptor-proof","script":"/descriptor-proof.lua","scriptConfig":{"nested":{"revision":2}},"modField":"after"})"),
+    File::relative_to(*directory, "assets/descriptor-proof.questtemplate"));
+  if (!check_result(test, replacement, "replace private quest template")
+      || !check_result(test, root.reload(), "reload the active quest's catalog"))
+    return;
+  auto reloaded = (*quest)->callScript("sees_new_template", {});
+  if (!check_result(test, reloaded, "query configuration from the existing quest script"))
+    return;
+  test.check(reloaded->has_value() && std::holds_alternative<LuaBoolean>(**reloaded)
+               && std::get<LuaBoolean>(**reloaded),
+             "existing Lua quest reads the new script configuration and unfiltered mod fields");
 });
 
 const GameTestRegistration

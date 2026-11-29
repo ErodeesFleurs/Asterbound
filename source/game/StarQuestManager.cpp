@@ -34,7 +34,7 @@ std::expected<StringMap<std::shared_ptr<Quest>>, StarException> QuestManager::re
   auto versions = root.versioningDatabase();
   if (!versions)
     return std::unexpected(std::move(versions.error()));
-  auto templates = root.questTemplateDatabase();
+  auto templates = root.quest_template_database();
   if (!templates)
     return std::unexpected(std::move(templates.error()));
   auto entries = json.iterate_object();
@@ -130,7 +130,7 @@ void QuestManager::detach_player() {
 std::expected<bool, StarException> QuestManager::can_start(QuestArcDescriptor const& arc) const {
   if (!m_player || arc.quests.empty())
     return false;
-  auto database = m_root.questTemplateDatabase();
+  auto database = m_root.quest_template_database();
   if (!database)
     return std::unexpected(std::move(database.error()));
   auto first = first_template_if_startable(arc, **database);
@@ -139,35 +139,35 @@ std::expected<bool, StarException> QuestManager::can_start(QuestArcDescriptor co
   return static_cast<bool>(*first);
 }
 
-std::expected<std::shared_ptr<QuestTemplate const>, StarException>
+std::expected<QuestManager::TemplateRef, StarException>
 QuestManager::first_template_if_startable(QuestArcDescriptor const& arc, QuestTemplateDatabase const& database) const {
   if (!m_player)
-    return nullptr;
-  std::shared_ptr<QuestTemplate const> first;
+    return std::nullopt;
+  TemplateRef first;
   for (auto const& descriptor : arc.quests) {
-    auto config = database.questTemplate(descriptor.template_id);
+    auto config = database.find_quest_template(descriptor.template_id);
     if (!config)
       return std::unexpected(std::move(config.error()));
     if (!*config)
-      return nullptr;
+      return std::nullopt;
     if (auto quest = m_quests.find_ref(descriptor.quest_id))
       if (quest->get()->state() != QuestState::Failed)
-        return nullptr;
-    auto const& quest_template = **config;
-    for (auto const& prerequisite : quest_template.prerequisiteQuests)
+        return std::nullopt;
+    auto const& quest_template = (*config)->get();
+    for (auto const& prerequisite : quest_template.prerequisite_quests)
       if (!has_completed(prerequisite))
-        return nullptr;
-    if (!quest_template.requiredItems.empty()) {
+        return std::nullopt;
+    if (!quest_template.required_items.empty()) {
       auto inventory = m_player->get().inventory();
-      for (auto const& item : quest_template.requiredItems)
+      for (auto const& item : quest_template.required_items)
         if (!inventory->has_item(item))
-          return nullptr;
+          return std::nullopt;
     }
-    if (quest_template.requiredShipLevel
-        && m_player->get().ship_upgrades().ship_level < *quest_template.requiredShipLevel)
-      return nullptr;
+    if (quest_template.required_ship_level
+        && m_player->get().ship_upgrades().ship_level < *quest_template.required_ship_level)
+      return std::nullopt;
     if (!first)
-      first = std::move(*config);
+      first = *config;
   }
   return first;
 }
@@ -300,15 +300,15 @@ std::optional<QuestManager::DialogKind> QuestManager::parse_dialog_kind(std::str
 
 std::expected<Json, StarException> QuestManager::dialog_view(std::uint64_t token, DialogLease const& lease) const {
   auto const& quest = *lease.quest;
-  auto quest_template = quest.getTemplate();
+  auto quest_template = quest.get_template();
   if (!quest_template)
     return std::unexpected(std::move(quest_template.error()));
   bool offer = lease.kind == DialogKind::Offer;
   bool complete = lease.kind == DialogKind::Complete;
   auto objective = offer ? quest.portrait("Objective") : std::optional<List<Drawable>>{};
-  auto const& gui_config = offer ? (*quest_template)->newQuestGuiConfig
-    : complete                   ? (*quest_template)->questCompleteGuiConfig
-                                 : (*quest_template)->questFailedGuiConfig;
+  auto const& gui_config = offer ? (*quest_template)->new_quest_gui_config
+    : complete                   ? (*quest_template)->quest_complete_gui_config
+                                 : (*quest_template)->quest_failed_gui_config;
   String portrait_name = offer ? String("QuestStarted") : complete ? String("QuestComplete") : String("QuestFailed");
   auto portrait = json_from_list(quest.portrait(portrait_name).value_or(List<Drawable>{}),
                                  [](Drawable const& drawable) { return drawable.to_json(); });
@@ -322,13 +322,6 @@ std::expected<Json, StarException> QuestManager::dialog_view(std::uint64_t token
   rewards.reserve(quest.rewards().size());
   for (auto const& item : quest.rewards())
     rewards.emplace_back(item->descriptor().to_json());
-  bool can_decline = false;
-  if (offer) {
-    auto allowed = quest.canBeAbandoned();
-    if (!allowed)
-      return std::unexpected(std::move(allowed.error()));
-    can_decline = *allowed;
-  }
   JsonObject view{{"id", quest.quest_id()},
                   {"token", token},
                   {"kind", dialog_kind_names[std::to_underlying(lease.kind)]},
@@ -343,7 +336,7 @@ std::expected<Json, StarException> QuestManager::dialog_view(std::uint64_t token
                   {"objectivePortraitTitle", offer ? quest.portraitTitle("Objective").value_or("") : String{}},
                   {"rewards", std::move(rewards)},
                   {"money", quest.money()},
-                  {"canDecline", can_decline},
+                  {"canDecline", offer && (*quest_template)->can_be_abandoned},
                   {"preview", lease.preview}};
   if (gui_config)
     view.set("guiConfig", *gui_config);
@@ -609,7 +602,7 @@ QuestManager::get_quest_indicator(std::shared_ptr<Entity> const& entity) const {
       }
     }
     if (!type) {
-      auto templates = m_root.questTemplateDatabase();
+      auto templates = m_root.quest_template_database();
       if (!templates)
         return std::unexpected(std::move(templates.error()));
       if (auto arcs = giver->get().offered_quests()) {
@@ -618,7 +611,7 @@ QuestManager::get_quest_indicator(std::shared_ptr<Entity> const& entity) const {
           if (!first)
             return std::unexpected(std::move(first.error()));
           if (*first) {
-            type = (*first)->questGiverIndicator;
+            type = (*first)->get().quest_giver_indicator;
             break;
           }
         }

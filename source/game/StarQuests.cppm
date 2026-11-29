@@ -70,7 +70,7 @@ public:
   [[nodiscard]] static std::expected<std::shared_ptr<Quest>, StarException> disk_load(Root& root, Json const& record);
   [[nodiscard]] std::expected<Json, StarException> disk_store() const;
 
-  [[nodiscard]] std::expected<std::shared_ptr<QuestTemplate>, StarException> getTemplate() const;
+  [[nodiscard]] std::expected<std::shared_ptr<QuestTemplate const>, StarException> get_template() const;
 
   [[nodiscard]] std::expected<void, StarException> init(Player& player, World& world,
                                                         std::optional<std::reference_wrapper<UniverseClient>> client);
@@ -251,14 +251,14 @@ private:
 // in with examples. Doesn't necessarily make a valid quest that can be completed, since
 // its purpose is for previewing dialogs only.
 [[nodiscard]] std::expected<std::shared_ptr<Quest>, StarException>
-createPreviewQuest(Root& root, String const& templateId, String const& position, String const& questGiverSpecies,
-                   Player& player);
+create_preview_quest(Root& root, String const& template_id, String const& position, String const& quest_giver_species,
+                     Player& player);
 }// namespace Star
 
 export module star.quests;
 
 export namespace Star {
-using ::Star::createPreviewQuest;
+using ::Star::create_preview_quest;
 using ::Star::Player;
 using ::Star::Quest;
 using ::Star::QuestState;

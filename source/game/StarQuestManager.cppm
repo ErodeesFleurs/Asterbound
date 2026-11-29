@@ -104,7 +104,8 @@ public:
 private:
   [[nodiscard]] static std::expected<StringMap<std::shared_ptr<Quest>>, StarException> read_quests(Root& root,
                                                                                                    Json const& json);
-  [[nodiscard]] std::expected<std::shared_ptr<QuestTemplate const>, StarException>
+  using TemplateRef = std::optional<std::reference_wrapper<QuestTemplate const>>;
+  [[nodiscard]] std::expected<TemplateRef, StarException>
   first_template_if_startable(QuestArcDescriptor const& arc, QuestTemplateDatabase const& database) const;
   Root& m_root;
   [[nodiscard]] std::expected<void, StarException> start_initial_quests();

@@ -398,6 +398,13 @@ together. A rejected save leaves existing dialog tokens live. Automatic
 world tracking and a user's saved tracking choice remain distinct; the Lua
 `currentQuestId()` continues to report the saved choice.
 
+Quest templates are read-only after registration. A synchronous lookup may
+borrow from its catalog; an owning lookup keeps that template alive across
+a Root reload. Quest Lua `config.getParameter` uses the current catalog on
+each call, while `root.questConfig` returns the full, unmodified template JSON.
+`requiredShipLevel` and `updateDelta` must fit their native unsigned fields;
+out-of-range values are asset errors, not wrapped levels or update intervals.
+
 A blueprint's identity for learning and crafting is its item name and complete
 parameters, not its stack count. A failed unlock notification leaves an unknown
 blueprint unknown and the blueprint item unconsumed. Silently relearning a

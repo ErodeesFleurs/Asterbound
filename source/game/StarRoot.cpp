@@ -399,7 +399,7 @@ std::expected<void, StarException> Root::reload() {
     std::lock_guard behavior_database_lock(m_behavior_database_mutex);
     std::lock_guard tech_database_lock(m_tech_database_mutex);
     std::lock_guard ai_database_lock(m_ai_database_mutex);
-    std::lock_guard questTemplateDatabaseLock(m_questTemplateDatabaseMutex);
+    std::lock_guard quest_template_database_lock(m_quest_template_database_mutex);
     std::lock_guard emoteProcessorLock(m_emoteProcessorMutex);
     std::lock_guard terrainDatabaseLock(m_terrainDatabaseMutex);
     std::lock_guard particle_database_lock(m_particle_database_mutex);
@@ -446,7 +446,7 @@ std::expected<void, StarException> Root::reload() {
     m_behavior_database.reset();
     m_tech_database.reset();
     m_ai_database.reset();
-    m_questTemplateDatabase.reset();
+    m_quest_template_database.reset();
     m_emoteProcessor.reset();
     m_terrainDatabase.reset();
     m_particle_database.reset();
@@ -504,7 +504,7 @@ std::expected<void, StarException> Root::fullyLoad() {
   add(&Root::behavior_database);
   add(&Root::tech_database);
   add(&Root::ai_database);
-  add(&Root::questTemplateDatabase);
+  add(&Root::quest_template_database);
   add(&Root::emoteProcessor);
   add(&Root::terrainDatabase);
   add(&Root::particle_database);
@@ -883,9 +883,11 @@ std::expected<std::shared_ptr<VersioningDatabase const>, StarException> Root::ve
   return loadMember(m_versioningDatabase, m_versioningDatabaseMutex, "VersioningDatabase", *this);
 }
 
-std::expected<std::shared_ptr<QuestTemplateDatabase const>, StarException> Root::questTemplateDatabase() {
-  return loadMemberFunction<QuestTemplateDatabase>(m_questTemplateDatabase, m_questTemplateDatabaseMutex, "QuestTemplateDatabase", [this] {
-    return assets().and_then([this](auto const& a) { return QuestTemplateDatabase::create(a, logger()); });
+std::expected<std::shared_ptr<QuestTemplateDatabase const>, StarException> Root::quest_template_database() {
+  return loadMemberFunction<QuestTemplateDatabase>(m_quest_template_database, m_quest_template_database_mutex, "QuestTemplateDatabase", [this] {
+    return assets().and_then([this](std::shared_ptr<Assets const> const& assets) {
+      return QuestTemplateDatabase::create(*assets, logger());
+    });
   });
 }
 

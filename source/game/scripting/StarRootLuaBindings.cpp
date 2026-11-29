@@ -169,7 +169,7 @@ namespace Star::LuaBindings {
     [[nodiscard]] std::expected<JsonArray, StarException> getMatchingTenants(Root& root, StringMap<unsigned> const& colonyTags);
     [[nodiscard]] std::expected<Json, StarException> liquid_status_effects(Root& root, LiquidId liquid_id);
     [[nodiscard]] std::expected<String, StarException> generate_name(Root& root, String const& rules_asset, std::optional<std::uint64_t> seed);
-    [[nodiscard]] std::expected<Json, StarException> questConfig(Root& root, String const& templateId);
+    [[nodiscard]] std::expected<Json, StarException> quest_config(Root& root, String const& template_id);
     [[nodiscard]] std::expected<JsonArray, StarException> npcPortrait(Root& root, std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog,
         String const& portraitMode,
         String const& species,
@@ -379,7 +379,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeRootCallbacks(Root& 
       !r)
     return std::unexpected(std::move(r.error()));
   if (auto r = callbacks.register_callback_with_signature<std::expected<Json, StarException>, String>(
-        "questConfig", [&root](String const& name) { return RootCallbacks::questConfig(root, name); });
+        "questConfig", [&root](String const& name) { return RootCallbacks::quest_config(root, name); });
       !r)
     return std::unexpected(std::move(r.error()));
   if (auto r = callbacks.register_callback_with_signature<std::expected<JsonArray, StarException>, String, String, String,
@@ -1066,13 +1066,13 @@ std::expected<String, StarException> LuaBindings::RootCallbacks::generate_name(R
   return (*generator)->generate_name(rules_asset);
 }
 
-std::expected<Json, StarException> LuaBindings::RootCallbacks::questConfig(Root& root, String const& templateId) {
-  auto database = root.questTemplateDatabase();
+std::expected<Json, StarException> LuaBindings::RootCallbacks::quest_config(Root& root, String const& template_id) {
+  auto database = root.quest_template_database();
   if (!database) return std::unexpected(std::move(database.error()));
-  auto quest = (*database)->questTemplate(templateId);
+  auto quest = (*database)->find_quest_template(template_id);
   if (!quest) return std::unexpected(std::move(quest.error()));
-  if (*quest) return (*quest)->config;
-  return std::unexpected(StarException(Star::format("No quest template found for id '{}'", templateId)));
+  if (*quest) return (*quest)->get().config;
+  return std::unexpected(StarException::format("No quest template found for id '{}'", template_id));
 }
 
 std::expected<JsonArray, StarException> LuaBindings::RootCallbacks::npcPortrait(Root& root, std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog,

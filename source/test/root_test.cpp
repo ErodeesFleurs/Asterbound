@@ -561,7 +561,7 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
     ASSERT_NO_FATAL_FAILURE(expectCatalog("speciesDatabase", root.speciesDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("image_metadata_database", root.image_metadata_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("versioningDatabase", root.versioningDatabase()));
-    ASSERT_NO_FATAL_FAILURE(expectCatalog("questTemplateDatabase", root.questTemplateDatabase()));
+    ASSERT_NO_FATAL_FAILURE(expectCatalog("questTemplateDatabase", root.quest_template_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("aiDatabase", root.ai_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("techDatabase", root.tech_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("codexDatabase", root.codex_database()));
@@ -2494,14 +2494,20 @@ const GameTestRegistration versioning_migrations("VersioningDatabase", "RunsLuaA
   EXPECT_EQ(message->contains("celestial.config"), true) << message->utf8();
 });
 
-const GameTestRegistration questTemplateItemBoundaries("RootTest", "QuestTemplateItemBoundaries", [](GameTest&) {
+const GameTestRegistration quest_template_item_boundaries("RootTest", "QuestTemplateItemBoundaries", [](GameTest& test) {
   for (auto const& config :
        {Json(JsonObject{{"id", "borrowed-quest"}}),
-        Json(JsonObject{{"id", "borrowed-quest"}, {"rewards", Json()}, {"requiredItems", Json()}})}) {
+        Json(JsonObject{{"id", "borrowed-quest"}, {"rewards", Json()}, {"requiredItems", Json()},
+                        {"parameters", Json()}, {"scriptConfig", Json()}, {"requiredShipLevel", Json()},
+                        {"updateDelta", Json()}})}) {
     auto quest = QuestTemplate::create(config);
-    ASSERT_TRUE(quest) << quest.error().what();
-    EXPECT_TRUE((*quest)->rewards.empty());
-    EXPECT_TRUE((*quest)->requiredItems.empty());
+    if (!test.check(quest.has_value(), "accept omitted and nullable fields"))
+      return;
+    auto const& entry = **quest;
+    test.check(entry.rewards.empty() && entry.required_items.empty() && entry.parameter_examples.empty()
+                 && entry.money_range == Vec2U(0, 0) && entry.reward_parameters.empty()
+                 && entry.prerequisite_quests.empty() && entry.script_config == Json(JsonObject{})
+                 && !entry.required_ship_level && entry.update_delta == 10u, "legacy template defaults");
   }
   auto config = Json::parse_json(R"JSON({
     "id": "borrowed-quest",
@@ -2510,36 +2516,136 @@ const GameTestRegistration questTemplateItemBoundaries("RootTest", "QuestTemplat
       "null": {"type": "item", "example": null},
       "value": {"type": "item", "example": {"name": "money", "count": 3}}
     },
+    "scriptConfig": {"probe": {"source": "shared"}},
+    "moneyRange": [3, 8],
+    "rewardParameters": ["reward"],
+    "prerequisites": ["prerequisite"],
+    "requiredShipLevel": 0,
+    "updateDelta": 0,
     "rewards": [[], ["money", ["torch", 2, {"colorIndex": 4}]]],
     "requiredItems": [null, {"name": "money", "count": 5}]
   })JSON");
-  ASSERT_TRUE(config) << config.error().what();
+  if (!test.check(config.has_value(), "parse template with examples")) return;
   auto quest = QuestTemplate::create(*config);
-  ASSERT_TRUE(quest) << quest.error().what();
-  EXPECT_FALSE((*quest)->parameterExamples.contains("absent"));
-  auto nullExample = (*quest)->parameterExamples.get("null");
-  ASSERT_TRUE(nullExample) << nullExample.error().what();
-  EXPECT_TRUE(nullExample->get().is_null());
-  auto valueExample = (*quest)->parameterExamples.get("value");
-  ASSERT_TRUE(valueExample) << valueExample.error().what();
-  EXPECT_EQ(valueExample->get().get_uint("count"), 3u);
-  ASSERT_EQ((*quest)->rewards.size(), 2u);
-  EXPECT_TRUE((*quest)->rewards[0].empty());
-  ASSERT_EQ((*quest)->rewards[1].size(), 2u);
-  EXPECT_EQ((*quest)->rewards[1][0].name(), "money");
-  EXPECT_EQ((*quest)->rewards[1][1].name(), "torch");
-  EXPECT_EQ((*quest)->rewards[1][1].count(), 2u);
-  EXPECT_EQ((*quest)->rewards[1][1].parameters().get_int("colorIndex"), 4);
-  ASSERT_EQ((*quest)->requiredItems.size(), 2u);
-  EXPECT_TRUE((*quest)->requiredItems[0].is_null());
-  EXPECT_EQ((*quest)->requiredItems[1].count(), 5u);
+  if (!test.check(quest.has_value(), "load item-bearing template")) return;
+  auto const& entry = **quest;
+  auto const& examples = entry.parameter_examples;
+  auto null_example = examples.find_ref("null");
+  auto value_example = examples.find_ref("value");
+  test.check(!examples.contains("absent") && null_example && null_example->get().type == "item"
+               && null_example->get().example.is_null(), "distinguish omitted and explicit null examples");
+  test.check(value_example && value_example->get().type == "item"
+               && value_example->get().example.get_uint("count") == 3u, "retain typed item example");
+  test.check(entry.script_config.query("probe.source") == Json("shared"), "script config keeps nested fields");
+  test.check(entry.money_range == Vec2U(3, 8) && entry.reward_parameters == List<String>{"reward"}
+               && entry.prerequisite_quests == List<String>{"prerequisite"} && entry.required_ship_level == 0u
+               && entry.update_delta == 0u, "accept explicit zero and nonempty requirements");
+  test.check(entry.rewards.size() == 2 && entry.rewards[0].empty() && entry.rewards[1].size() == 2
+               && entry.rewards[1][0].name() == "money" && entry.rewards[1][1].name() == "torch"
+               && entry.rewards[1][1].count() == 2 && entry.rewards[1][1].parameters().get_int("colorIndex") == 4,
+             "preserve empty option, item order, counts and item parameters");
+  test.check(entry.required_items.size() == 2 && entry.required_items[0].is_null()
+               && entry.required_items[1].count() == 5, "retain null and nonempty required items");
   for (auto const& fields : {JsonObject{{"rewards", false}}, JsonObject{{"rewards", JsonArray{Json()}}},
                              JsonObject{{"rewards", JsonArray{JsonArray{false}}}}, JsonObject{{"requiredItems", false}},
-                             JsonObject{{"requiredItems", JsonArray{false}}}}) {
+                             JsonObject{{"requiredItems", JsonArray{false}}}, JsonObject{{"parameters", false}},
+                             JsonObject{{"moneyRange", Json()}}, JsonObject{{"rewardParameters", Json()}},
+                             JsonObject{{"prerequisites", Json()}}, JsonObject{{"scriptConfig", false}}}) {
     auto invalid = Json(fields).set("id", "borrowed-quest");
-    ASSERT_TRUE(invalid) << invalid.error().what();
-    EXPECT_FALSE(QuestTemplate::create(*invalid));
+    test.check(invalid && !QuestTemplate::create(*invalid), "reject malformed field or explicit null list");
   }
+
+  // Even a parameter without an example must validate before later fields.
+  auto invalid_type = QuestTemplate::create(JsonObject{
+    {"id", "borrowed-quest"}, {"parameters", JsonObject{{"unused", JsonObject{}}}}, {"moneyRange", Json()}});
+  test.check(!invalid_type && std::string_view(invalid_type.error().what()).contains("No such key in Json::get(\"type\")"),
+             "validate the type of a parameter without an example before moneyRange");
+
+  auto maximum = std::numeric_limits<unsigned>::max();
+  auto bounded = QuestTemplate::create(JsonObject{
+    {"id", "borrowed-quest"}, {"requiredShipLevel", maximum}, {"updateDelta", maximum}});
+  test.check(bounded && (*bounded)->required_ship_level == maximum && (*bounded)->update_delta == maximum,
+             "accept largest representable level and delta");
+  for (String const& key : {String("requiredShipLevel"), String("updateDelta")}) {
+    for (auto const& value : {Json(-1), Json(std::uint64_t(maximum) + 1)}) {
+      auto out_of_range = QuestTemplate::create(JsonObject{{"id", "borrowed-quest"}, {key, value}});
+      test.check(!out_of_range && std::string_view(out_of_range.error().what()).contains(key.utf8()),
+                 "reject rather than wrap out-of-range unsigned fields");
+    }
+  }
+});
+
+const GameTestRegistration quest_template_catalog_boundaries("RootTest", "QuestTemplateCatalogBoundaries", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(directory.has_value(), "allocate private template catalog")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove catalog fixture"); });
+  auto settings = isolation_settings(fixture.rootSettings(), *directory, "quest-template-catalog");
+  if (!fixture.check(settings.has_value(), "prepare isolated template settings")) return;
+  auto overlay = File::relative_to(*directory, "assets");
+  settings->assetSources = {overlay};
+  if (!fixture.check(bool(writeIsolationModules(overlay, {{"preload.config", "[]"},
+        {"catalog-probe.questtemplate", R"({"id":"catalog-probe","scriptConfig":{"value":1}})"}})),
+        "write first template generation")) return;
+  auto root = Root::create(std::move(*settings));
+  if (!fixture.check(root.has_value(), "create isolated Root")) return;
+  auto catalog = (*root)->quest_template_database();
+  if (!fixture.check(catalog.has_value(), "load first template catalog")) return;
+
+  auto owned = (*catalog)->quest_template("catalog-probe");
+  auto borrowed = (*catalog)->find_quest_template("catalog-probe");
+  if (!fixture.check(owned && *owned && borrowed && *borrowed, "both lookup modes find published template")) return;
+
+  class LookupLogSink : public LogSink {
+  public:
+    std::expected<void, StarException> log(std::string_view message, LogLevel level) override {
+      if (message != "No quest template found for id 'missing-catalog-probe'")
+        return {};
+      if (level != LogLevel::Error)
+        return std::unexpected(StarException("Unexpected missing-template log level"));
+      ++misses;
+      if (fail)
+        return std::unexpected(StarException("Quest template sink failed"));
+      return {};
+    }
+
+    unsigned misses = 0;
+    bool fail = false;
+  };
+  auto sink = std::make_shared<LookupLogSink>();
+  sink->set_level(LogLevel::Error);
+  (*root)->logger().add_sink(sink);
+  auto missing_owned = (*catalog)->quest_template("missing-catalog-probe");
+  fixture.check(missing_owned && !*missing_owned && sink->misses == 1, "owning miss logs once and returns null");
+  auto missing_borrowed = (*catalog)->find_quest_template("missing-catalog-probe");
+  fixture.check(missing_borrowed && !*missing_borrowed && sink->misses == 2, "borrowed miss logs once and returns empty");
+  sink->fail = true;
+  fixture.check(!(*catalog)->quest_template("missing-catalog-probe"), "owning lookup propagates logger failure");
+  fixture.check(!(*catalog)->find_quest_template("missing-catalog-probe") && sink->misses == 4,
+                "borrowed lookup propagates logger failure without retry");
+
+  if (!fixture.check(bool(writeIsolationModules(overlay, {
+        {"catalog-probe.questtemplate", R"({"id":"catalog-probe","scriptConfig":{"value":2}})"}}))
+        && bool((*root)->reload()), "publish second generation")) return;
+  auto reloaded = (*root)->quest_template_database();
+  if (!fixture.check(reloaded.has_value(), "load second template catalog")) return;
+  auto current = (*reloaded)->find_quest_template("catalog-probe");
+  fixture.check(current && *current && current->value().get().script_config.get_uint("value") == 2u
+                  && borrowed->value().get().script_config.get_uint("value") == 1u,
+                "each live catalog exposes its own template generation");
+  borrowed->reset();
+  catalog->reset();
+  fixture.check((*owned)->script_config.get_uint("value") == 1u, "owned template outlives released catalog");
+
+  auto overflow = static_cast<std::uint64_t>(std::numeric_limits<unsigned>::max()) + 1;
+  if (!fixture.check(bool(writeIsolationModules(overlay, {{"catalog-probe.questtemplate",
+        String(Star::format(R"({{"id":"catalog-probe","updateDelta":{}}})", overflow))}}))
+        && bool((*root)->reload()), "install malformed catalog generation")) return;
+  auto invalid = (*root)->quest_template_database();
+  if (!fixture.check(!invalid, "reject catalog with unrepresentable update interval")) return;
+  auto const& summary = invalid.error().diagnostic_summary();
+  fixture.check(summary->asset == "/catalog-probe.questtemplate" && summary->operation == "Loading quest template"
+                  && std::string_view(invalid.error().what()).contains("updateDelta"),
+                "numeric failure identifies the template asset, operation and field");
 });
 
 const GameTestRegistration bushShapeBoundaries("RootTest", "BushShapeBoundaries", [](GameTest& fixture) {
