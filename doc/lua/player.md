@@ -374,7 +374,15 @@ Returns whether the player has completed the specified mission.
 
 #### `void` player.radioMessage(`Json` messageConfig, [`float` delay])
 
-Triggers the specified radio message for the player, either immediately or with the specified delay.
+Queues a catalog message by name or a custom configuration with a `messageId`.
+At each level, the ship's `speciesAiMessage` takes precedence over the player's
+`speciesMessage`. A catalog alias keeps the target's message ID. A delayed
+message retains the selection made when it was queued.
+
+`textSpeed = 0` displays the full text immediately. Scrolling text requires
+a positive `portraitSpeed`; zero is allowed when text is immediate.
+`portraitFrames` must fit a positive native `int`. Speeds and `persistTime`
+must be finite and nonnegative.
 
 ---
 

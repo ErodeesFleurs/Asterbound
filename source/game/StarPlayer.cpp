@@ -4680,21 +4680,10 @@ std::expected<std::optional<String>, StarException> Player::process_radio_messag
   auto database = root().radio_message_database();
   if (!database)
     return std::unexpected(std::move(database.error()));
-  auto decoded = (*database)->create_radio_message(config);
-  if (!decoded)
-    return Star::format("invalid radio message: {}", decoded.error().what());
-  // Keep the decoded tree alive until the selected payload has been queued.
-  // Assigning a parent from one of its own descendants would invalidate the source.
-  auto selected = std::ref(*decoded);
-  for (;;) {
-    auto variant = selected.get().species_ai_message.find_ref(m_ship_species);
-    if (!variant)
-      variant = selected.get().species_message.find_ref(m_identity.species);
-    if (!variant)
-      break;
-    selected = *variant;
-  }
-  auto& message = selected.get();
+  auto resolved = (*database)->resolve_radio_message(config, m_ship_species, m_identity.species);
+  if (!resolved)
+    return Star::format("invalid radio message: {}", resolved.error().what());
+  auto& message = *resolved;
   if (message.type == RadioMessageType::Tutorial) {
     auto configuration = root().configuration();
     if (!configuration)

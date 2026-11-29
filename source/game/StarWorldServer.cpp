@@ -1264,13 +1264,12 @@ std::expected<void, StarException> WorldServer::handleIncomingPackets(Connection
         if (!valid)
           messageRejected = true;
       } else if (entityMessagePacket->message == "queueRadioMessage" && !entityMessagePacket->args.empty()) {
-        Json const& configArg = entityMessagePacket->args[0];
         auto radio_database = this->root().radio_message_database();
         if (!radio_database)
           return std::unexpected(std::move(radio_database.error()));
-        auto radio_message = (*radio_database)->create_radio_message(configArg);
-        if (!radio_message) {
-          auto rejected = rejectMessage(Star::format("invalid radio message: {}", radio_message.error().what()));
+        auto validated = (*radio_database)->validate_radio_message(entityMessagePacket->args[0]);
+        if (!validated) {
+          auto rejected = rejectMessage(Star::format("invalid radio message: {}", validated.error().what()));
           if (!rejected)
             return std::unexpected(std::move(rejected.error()));
           continue;

@@ -1195,13 +1195,18 @@ const GameTestRegistration presentation_message_failures("WorldClientTest", "Pre
   ASSERT_TRUE(owner);
 
   String const path = "/sfx/interface/voice_on.ogg";
+  Json const invalid_radio_variant = JsonObject{{"text", JsonArray{}}};
+  Json const invalid_radio = JsonObject{{"messageId", "radio-invalid-unselected"},
+      {"speciesMessage", JsonObject{{"radio-regression-unselected", invalid_radio_variant}}}};
   std::pair<String, JsonArray> const invalid[] = {
     {"playCinematic", {}}, {"playCinematic", {Json{}}}, {"playCinematic", {JsonObject{}, 1}},
     {"playAltMusic", {Json(JsonArray{path, JsonObject{}})}}, {"playAltMusic", {path, "slow"}},
     {"playAltMusic", {path, 0, 1e30}}, {"playAltMusic", {path + ":subpath"}},
     {"stopAltMusic", {Json(JsonArray{})}},
     {"queueRadioMessage", {JsonObject{{"messageId", "radio-invalid"}, {"text", JsonArray{}}}}},
-    {"queueRadioMessage", {JsonObject{{"messageId", "radio-invalid"}, {"speciesMessage", 3}}}}
+    {"queueRadioMessage", {JsonObject{{"messageId", "radio-invalid"}, {"speciesMessage", 3}}}},
+    {"queueRadioMessage", {"radio-regression-missing-name"}},
+    {"queueRadioMessage", {invalid_radio}}
   };
 
   // The relay must answer the original calling client's UUID (even for null
@@ -5051,6 +5056,161 @@ const GameTestRegistration hud_radio_species("HudDomainTest", "RadioSpeciesOverr
   ASSERT_TRUE(next && *next);
   EXPECT_EQ((**next).message_id, "radio-override");
   EXPECT_EQ((**next).text, "player");
+});
+
+std::expected<std::unique_ptr<Root>, StarException> make_radio_test_root(GameTest& fixture, String const& directory) {
+  auto settings = isolation_settings(fixture.rootSettings(), directory, "radio-domain");
+  if (!settings)
+    return std::unexpected(std::move(settings.error()));
+  auto overlay = File::relative_to(directory, "assets");
+  settings->assetSources = {overlay};
+  auto written = writeIsolationModules(overlay, {
+    {"preload.config", "[]"},
+    {"radiomessages.config", R"({
+      "messageDefaults": {
+        "type": "generic", "unique": true, "important": false, "text": "default text",
+        "senderName": "default sender", "portraitImage": "", "portraitFrames": 1,
+        "portraitSpeed": 1, "textSpeed": 2, "persistTime": 1, "chatterSound": "",
+        "speciesAiMessage": {
+          "avian": {"text": "default ship", "speciesMessage": {"floran": {"text": "nested player"}}}
+        },
+        "speciesMessage": {"floran": {"text": "default player"}}
+      }
+    })"},
+    {"radio-test.radiomessages", R"({
+      "radio-target": {
+        "messageId": "ignored-configured-id", "text": "named base", "senderName": "named sender",
+        "speciesAiMessage": {"novakid": {"text": "named ship"}},
+        "speciesMessage": {"apex": {"text": "named player"}}
+      }
+    })"},
+  });
+  if (!written)
+    return std::unexpected(std::move(written.error()));
+  return Root::create(std::move(*settings));
+}
+
+const GameTestRegistration hud_radio_default_variants("HudDomainTest", "RadioDefaultSpeciesAndAliasResolution", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), directory ? "" : directory.error().what())) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove radio catalog fixture"); });
+  auto root = make_radio_test_root(fixture, *directory);
+  if (!fixture.check(bool(root), root ? "" : root.error().what())) return;
+  auto catalog = (*root)->radio_message_database();
+  if (!fixture.check(bool(catalog), catalog ? "" : catalog.error().what())) return;
+
+  auto check_selection = [&](Json const& config, String const& ship, String const& player, String const& text) {
+    auto resolved = (*catalog)->resolve_radio_message(config, ship, player);
+    if (!fixture.check(bool(resolved), resolved ? "" : resolved.error().what())) return;
+    fixture.check(resolved->message_id == "radio-target" && resolved->sender_name == "named sender" && resolved->text == text,
+        Star::format("resolve ship={}, player={} to radio-target with text '{}'; got id='{}', sender='{}', text='{}'",
+            ship, player, text, resolved->message_id, resolved->sender_name, resolved->text));
+  };
+  Json const named("radio-target");
+  fixture.check(bool((*catalog)->validate_radio_message(named)), "validate a known catalog name without species");
+  check_selection(named, "avian", "floran", "nested player");
+  check_selection(named, "avian", "apex", "default ship");
+  check_selection(named, "human", "floran", "default player");
+  check_selection(named, "novakid", "floran", "named ship");
+  check_selection(named, "human", "apex", "named player");
+  check_selection(named, "human", "human", "named base");
+
+  Json const alias = JsonObject{{"messageId", "radio-alias-parent"}, {"senderName", "alias parent sender"},
+      {"speciesAiMessage", JsonObject{{"avian", "radio-target"}}},
+      {"speciesMessage", JsonObject{{"apex", JsonObject{{"text", "alias parent player"}}}}}};
+  fixture.check(bool((*catalog)->validate_radio_message(alias)), "validate a custom species branch that aliases a known name");
+  check_selection(alias, "avian", "floran", "nested player");
+  check_selection(alias, "avian", "apex", "default ship");
+  auto fallback = (*catalog)->resolve_radio_message(alias, "human", "apex");
+  fixture.check(fallback && fallback->message_id == "radio-alias-parent" && fallback->text == "alias parent player",
+      "leave the parent ID and its own player branch intact when the alias does not match");
+});
+
+const GameTestRegistration hud_radio_validation("HudDomainTest", "RadioValidationRejectsUnknownAndUnselectedBranches", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), directory ? "" : directory.error().what())) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove radio validation fixture"); });
+  auto root = make_radio_test_root(fixture, *directory);
+  if (!fixture.check(bool(root), root ? "" : root.error().what())) return;
+  auto catalog = (*root)->radio_message_database();
+  if (!fixture.check(bool(catalog), catalog ? "" : catalog.error().what())) return;
+
+  Json const unknown("radio-regression-missing-name");
+  auto unknown_validation = (*catalog)->validate_radio_message(unknown);
+  auto unknown_resolution = (*catalog)->resolve_radio_message(unknown, "avian", "floran");
+  fixture.check(!unknown_validation && std::string_view(unknown_validation.error().what()).contains("radio-regression-missing-name"),
+      "validate rejects an unknown name and identifies it");
+  fixture.check(!unknown_resolution && std::string_view(unknown_resolution.error().what()).contains("radio-regression-missing-name"),
+      "resolve rejects the same unknown name and identifies it");
+
+  auto with_unselected_text = [](Json text) -> Json {
+    Json const nested = JsonObject{{"text", std::move(text)}};
+    Json const unselected = JsonObject{{"speciesMessage", JsonObject{{"floran", nested}}}};
+    return JsonObject{{"messageId", "radio-validation-probe"}, {"speciesAiMessage", JsonObject{{"apex", unselected}}}};
+  };
+  auto valid = with_unselected_text("unselected nested text");
+  fixture.check(bool((*catalog)->validate_radio_message(valid)), "validate a well-formed unselected nested branch");
+  auto selected = (*catalog)->resolve_radio_message(valid, "avian", "floran");
+  fixture.check(selected && selected->text == "nested player", "the control resolves the default avian/floran path");
+  auto malformed = with_unselected_text(JsonArray{});
+  fixture.check(!(*catalog)->validate_radio_message(malformed), "validation checks the malformed text in an unselected nested branch");
+  fixture.check(!(*catalog)->resolve_radio_message(malformed, "avian", "floran"),
+      "resolve cannot hide a malformed apex branch behind the valid avian/floran path");
+});
+
+const GameTestRegistration hud_radio_numbers("HudDomainTest", "RadioTimingAndFrameDomains", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), directory ? "" : directory.error().what())) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove radio timing fixture"); });
+  auto root = make_radio_test_root(fixture, *directory);
+  if (!fixture.check(bool(root), root ? "" : root.error().what())) return;
+  auto catalog = (*root)->radio_message_database();
+  if (!fixture.check(bool(catalog), catalog ? "" : catalog.error().what())) return;
+
+  constexpr auto max_frames = std::numeric_limits<int>::max();
+  Json const immediate = JsonObject{{"messageId", "radio-immediate"}, {"portraitFrames", max_frames},
+      {"portraitSpeed", 0}, {"textSpeed", 0}, {"persistTime", 0}};
+  fixture.check(bool((*catalog)->validate_radio_message(immediate)), "immediate text permits zero portrait speed and persistence");
+  auto shown = (*catalog)->resolve_radio_message(immediate, "avian", "floran");
+  fixture.check(shown && shown->portrait_frames == max_frames && shown->portrait_speed == 0
+      && shown->text_speed == 0 && shown->persist_time == 0, "immediate text preserves boundary values through species resolution");
+
+  Json const scrolling = JsonObject{{"messageId", "radio-scrolling"}, {"portraitFrames", 1},
+      {"portraitSpeed", 0.5}, {"textSpeed", 2}, {"persistTime", 0}};
+  fixture.check(bool((*catalog)->validate_radio_message(scrolling)), "scrolling accepts a positive portrait speed");
+  auto scrolled = (*catalog)->resolve_radio_message(scrolling, "avian", "floran");
+  fixture.check(scrolled && scrolled->portrait_frames == 1 && scrolled->portrait_speed == 0.5f
+      && scrolled->text_speed == 2 && scrolled->persist_time == 0, "scrolling preserves animation and text rates");
+
+  auto reject = [&](Json const& base, String const& field, Json value, std::string_view reason) {
+    auto invalid = base.set(field, std::move(value));
+    if (!fixture.check(bool(invalid), invalid ? "" : invalid.error().what())) return;
+    fixture.check(!(*catalog)->validate_radio_message(*invalid), Star::format("validate rejects {} ({})", field, reason));
+    fixture.check(!(*catalog)->resolve_radio_message(*invalid, "avian", "floran"), Star::format("resolve rejects {} ({})", field, reason));
+  };
+  reject(scrolling, "portraitSpeed", 0, "zero divisor during scrolling");
+  reject(immediate, "portraitSpeed", -1, "negative speed even when text is immediate");
+  reject(scrolling, "portraitFrames", 0, "zero frame divisor");
+  reject(scrolling, "portraitFrames", -1, "negative frame count");
+  reject(scrolling, "portraitFrames", std::int64_t{max_frames} + 1, "one above the int bound");
+  reject(scrolling, "portraitFrames", (std::int64_t{1} << 32) + 1, "overwide count that would narrow to one");
+  reject(scrolling, "portraitFrames", 1e100, "finite count outside the int64 conversion range");
+  for (String const& field : {String("portraitSpeed"), String("textSpeed"), String("persistTime")}) {
+    reject(scrolling, field, -1, "negative timing");
+    reject(scrolling, field, std::numeric_limits<double>::max(), "finite value overflowing float");
+    reject(scrolling, field, std::numeric_limits<double>::min(), "positive value narrowing to zero");
+  }
+
+  // Preserve the nonfinite binary64 inputs under the Release floating-point flags.
+  for (std::uint64_t bits : {0x7ff0000000000000ULL, 0xfff0000000000000ULL, 0x7ff8000000000000ULL}) {
+    volatile std::uint64_t runtime_bits = bits;
+    Json const nonfinite(std::bit_cast<double>(std::uint64_t(runtime_bits)));
+    auto stored = nonfinite.to_double();
+    if (!fixture.check(stored && std::bit_cast<std::uint64_t>(*stored) == bits, "retain nonfinite radio fixture bits")) return;
+    reject(immediate, "portraitFrames", nonfinite, "nonfinite frame count");
+    for (String const& field : {String("portraitSpeed"), String("textSpeed"), String("persistTime")})
+      reject(immediate, field, nonfinite, "nonfinite timing");
+  }
 });
 
 const GameTestRegistration hudWorldViews("HudDomainTest", "WorldPortraitDeltasFollowNativeEntityIdentity", [](GameTest& fixture) {
