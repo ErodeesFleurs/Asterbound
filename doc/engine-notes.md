@@ -14,12 +14,21 @@ commands and measurement limits, see [tests and benchmarks](testing.md).
   - [Text layout](#text-layout)
 - [Audio playback](#audio-playback)
 - [Network and frame preparation](#network-and-frame-preparation)
+- [Steam game info](#steam-game-info)
 - [Independent simulation and rendering](#independent-simulation-and-rendering)
   - [Thread ownership](#thread-ownership)
   - [Display rate and scheduling](#display-rate-and-scheduling)
   - [Presentation and tick-owned effects](#presentation-and-tick-owned-effects)
   - [Command transport and GPU resources](#command-transport-and-gpu-resources)
   - [Shutdown order](#shutdown-order)
+
+## Steam game info
+
+Steam-enabled clients publish the current menu or the configured
+`discord.activityDetails` text (by default, character and world name) to Steam's
+`status` field, even when Discord is not running. When a player count is available,
+the text ends with `(current/max)`. This field is for **View Game Info**, not the
+inline friends-list status. Publishing it does not enable joining a game.
 
 ## Parametric table thresholds
 

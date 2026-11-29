@@ -165,6 +165,9 @@ private:
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
 
   HashMap<uint64, std::reference_wrapper<SteamP2PSocket>> m_steamOpenSockets;
+  std::string m_steamStatusText;
+  std::optional<std::pair<std::uint16_t, std::uint16_t>> m_steamStatusPlayers;
+  std::chrono::steady_clock::time_point m_steamStatusRetryAfter{};
 
 #endif
 

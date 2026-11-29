@@ -156,6 +156,39 @@ std::expected<void, StarException> Star::PcP2PNetworkingService::setActivityData
 #endif
   std::lock_guard serviceLocker(m_mutex);
 
+#ifdef STAR_ENABLE_STEAM_INTEGRATION
+  if (m_state->steamAvailable) {
+    constexpr std::size_t maxBytes = k_cchMaxRichPresenceValueLength - 1;
+    auto text = details.empty() ? title : details;
+    auto prefix = text.substr(0, maxBytes);
+    if ((prefix != m_steamStatusText || party != m_steamStatusPlayers)
+        && (m_steamStatusRetryAfter == std::chrono::steady_clock::time_point{}
+            || std::chrono::steady_clock::now() >= m_steamStatusRetryAfter)) {
+      // Reserve the actual player-count suffix before truncating the UTF-8 text.
+      char suffix[sizeof(" (65535/65535)")];
+      auto end = party ? std::format_to(suffix, " ({}/{})", party->first, party->second) : suffix;
+      auto suffixSize = static_cast<std::size_t>(end - suffix);
+      auto size = std::min(prefix.size(), maxBytes - suffixSize);
+      while (size && size < text.size() && (static_cast<unsigned char>(text[size]) & 0xc0) == 0x80)
+        --size;
+      char status[k_cchMaxRichPresenceValueLength];
+      std::transform(text.begin(), text.begin() + size, status, [](char c) {
+        return static_cast<unsigned char>(c) < 0x20 ? ' ' : c;
+      });
+      *std::copy(suffix, end, status + size) = '\0';
+      if (SteamAPI_ISteamFriends_SetRichPresence(SteamAPI_SteamFriends(), "status", status)) {
+        m_steamStatusText.assign(prefix);
+        m_steamStatusPlayers = party;
+        m_steamStatusRetryAfter = {};
+      } else {
+        m_steamStatusRetryAfter = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        if (auto logged = m_state->logger.warn("Steam rejected the game info status"); !logged)
+          return std::unexpected(std::move(logged.error()));
+      }
+    }
+  }
+#endif
+
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
   // Presence-only RPC clients can accept activities without exposing a user.
   if (m_state->discordAvailable) {
