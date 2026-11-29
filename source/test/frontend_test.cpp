@@ -752,6 +752,46 @@ void run_surface_scenario(GameTest& fixture, SurfaceScenario& scenario, char con
   }, testing::ExitedWithCode(0), "");
 }
 
+void exercise_fractional_wrap_width(GameTest& fixture, Application const& application) {
+  auto configuration = fixture.root().configuration();
+  ASSERT_TRUE(configuration);
+  ASSERT_TRUE((*configuration)->set("bindings", JsonObject{}));
+  auto context = GuiContext::create(fixture.root(), {}, application.appController());
+  ASSERT_TRUE(context) << context.error().what();
+  auto& gui = **context;
+  ASSERT_TRUE(gui.renderInit(application.renderer()));
+  ASSERT_TRUE(gui.setFont("hobo"));
+  // Keep the pixel font size fixed so only the conversion of wrapWidth changes.
+  ASSERT_TRUE(gui.setFontSize(16, 1.0f));
+  String const first_line = "Here to make your day so";
+  String const text = "Here to make your day so much";
+  auto first_line_width = gui.stringWidth(first_line);
+  ASSERT_TRUE(first_line_width) << first_line_width.error().what();
+  ASSERT_GT(*first_line_width, 0);
+
+  TextPositioning position({12, 48});
+  for (float scale : {1.25f, 1.5f, 2.0f}) {
+    SCOPED_TRACE(scale);
+    gui.setInterfaceScale(scale);
+    ASSERT_EQ(gui.interfaceScale(), scale);
+    // Use the smallest logical width that can hold the entire first line.
+    auto wrapped = position;
+    wrapped.wrapWidth = static_cast<unsigned>(std::ceil(*first_line_width / scale));
+    auto lines = gui.wrapInterfaceText(text, wrapped.wrapWidth);
+    ASSERT_TRUE(lines) << lines.error().what();
+    EXPECT_EQ(*lines, (StringList{first_line, "much"}));
+
+    auto measured = gui.determineInterfaceTextSize(text, wrapped);
+    ASSERT_TRUE(measured) << measured.error().what();
+    auto explicit_lines = gui.determineInterfaceTextSize(lines->join("\n"), position);
+    ASSERT_TRUE(explicit_lines) << explicit_lines.error().what();
+    EXPECT_EQ(*measured, *explicit_lines);
+  }
+}
+
+const GameTestRegistration interface_text_wrap("GuiContext", "FractionalWrapWidthMatchesExplicitLines",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_fractional_wrap_width); });
+
 void exercise_unavailable_audio(GameTest& fixture, Application const& application) {
   ASSERT_FALSE(SDL_WasInit(SDL_INIT_AUDIO));
   auto const& controller = application.appController();

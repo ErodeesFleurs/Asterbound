@@ -463,16 +463,26 @@ std::expected<RectF, StarException> GuiContext::renderText(String const& s, Text
   return painter->get().renderText(s, position);
 }
 
+namespace {
+std::optional<unsigned> pixelWrapWidth(std::optional<unsigned> width, float scale) {
+  return width.transform([scale](unsigned logicalWidth) {
+    double pixels = static_cast<double>(logicalWidth) * scale;
+    return static_cast<unsigned>(std::clamp(pixels, 0.0, static_cast<double>(std::numeric_limits<unsigned>::max())));
+  });
+}
+
+TextPositioning pixelTextPosition(TextPositioning const& position, float scale) {
+  return {position.pos * scale, position.hAnchor, position.vAnchor, pixelWrapWidth(position.wrapWidth, scale),
+          position.charLimit};
+}
+}// namespace
+
 std::expected<RectF, StarException> GuiContext::renderInterfaceText(String const& s, TextPositioning const& position) {
-  auto res = renderText(s,
-                        {position.pos * interfaceScale(), position.hAnchor, position.vAnchor,
-                         position.wrapWidth.transform([scale = interfaceScale()](unsigned width) {
-                           return static_cast<int>(width) * static_cast<int>(scale);
-                         }),
-                         position.charLimit});
+  float scale = interfaceScale();
+  auto res = renderText(s, pixelTextPosition(position, scale));
   if (!res)
     return std::unexpected(std::move(res.error()));
-  return res->scaled(1.0f / interfaceScale());
+  return res->scaled(1.0f / scale);
 }
 
 std::expected<RectF, StarException> GuiContext::determineTextSize(String const& s, TextPositioning const& positioning) {
@@ -482,16 +492,13 @@ std::expected<RectF, StarException> GuiContext::determineTextSize(String const& 
   return painter->get().determineTextSize(s, positioning);
 }
 
-std::expected<RectF, StarException> GuiContext::determineInterfaceTextSize(String const& s, TextPositioning const& positioning) {
-  auto res = determineTextSize(s,
-                               {positioning.pos * interfaceScale(), positioning.hAnchor, positioning.vAnchor,
-                                positioning.wrapWidth.transform([scale = interfaceScale()](unsigned width) {
-                                  return static_cast<int>(width) * static_cast<int>(scale);
-                                }),
-                                positioning.charLimit});
+std::expected<RectF, StarException> GuiContext::determineInterfaceTextSize(String const& s,
+                                                                           TextPositioning const& positioning) {
+  float scale = interfaceScale();
+  auto res = determineTextSize(s, pixelTextPosition(positioning, scale));
   if (!res)
     return std::unexpected(std::move(res.error()));
-  return res->scaled(1.0f / interfaceScale());
+  return res->scaled(1.0f / scale);
 }
 
 std::expected<void, StarException> GuiContext::setFontSize(unsigned size) {
@@ -597,10 +604,9 @@ std::expected<StringList, StarException> GuiContext::wrapText(String const& s, s
   return painter->get().wrapText(s, wrapWidth);
 }
 
-std::expected<StringList, StarException> GuiContext::wrapInterfaceText(String const& s, std::optional<unsigned> wrapWidth) {
-  if (wrapWidth)
-    *wrapWidth *= interfaceScale();
-  return wrapText(s, wrapWidth);
+std::expected<StringList, StarException> GuiContext::wrapInterfaceText(String const& s,
+                                                                       std::optional<unsigned> wrapWidth) {
+  return wrapText(s, pixelWrapWidth(wrapWidth, interfaceScale()));
 }
 
 bool GuiContext::shiftHeld() const {
