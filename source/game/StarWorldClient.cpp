@@ -74,6 +74,7 @@ import star.status_types;
 import star.damage;
 import star.light_source;
 import star.entity;
+import star.projectile;
 import star.interaction_types;
 import star.celestial_coordinate;
 import star.quest_descriptor;
@@ -797,6 +798,7 @@ std::expected<void, StarException> WorldClient::removeEntity(EntityId entityId, 
   m_entityMap->remove_entity(entityId);
   m_entityPresentation.remove(entityId);
   m_hiddenEntityAudio.remove(entityId);
+  m_startupHiddenEntities.remove(entityId);
   if (detached_projectile) {
     m_detached_projectile_effects.push_back(std::move(*detached_projectile));
     return report_projectile_effect_failure(entityId, *projectile_failure);
@@ -1899,11 +1901,17 @@ std::expected<void, StarException> WorldClient::handleIncomingPackets(List<std::
         if (!result104)
           return std::unexpected(std::move(result104.error()));
         
-        // Delay appearance of new slaved entities to match with interplation
-        // state.
+        // Reveal the same replica whose interpolation delay started here.
         m_startupHiddenEntities.add(entityCreate->entity_id);
-        timer(m_interpolation_tracker.interpolation_lead_time(), [&self = *this, entityId = entityCreate->entity_id](World&)  -> std::expected<void, StarException> {
-          self.m_startupHiddenEntities.remove(entityId);
+        if (auto projectile = as<Projectile>(entity))
+          projectile->set_startup_hidden(true);
+        timer(m_interpolation_tracker.interpolation_lead_time(), [&self = *this, id = entityCreate->entity_id, weak = std::weak_ptr(entity)](World&) -> std::expected<void, StarException> {
+          auto spawning = weak.lock();
+          if (!spawning || self.entity(id) != spawning)
+            return {};
+          self.m_startupHiddenEntities.remove(id);
+          if (auto projectile = as<Projectile>(spawning))
+            projectile->set_startup_hidden(false);
           return {};
         });
       }
@@ -3737,6 +3745,7 @@ std::expected<void, StarException> WorldClient::clearWorld() {
   }
   resetPresentation();
   m_hiddenEntityAudio.clear();
+  m_startupHiddenEntities.clear();
   m_detached_plant_effects.clear();
   m_broadcast_verifiers.clear();
   std::optional<StarException> error;

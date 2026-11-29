@@ -1,3 +1,4 @@
+import star.algorithm;
 import star.memory;
 import star.json;
 import star.json_extra;
@@ -199,6 +200,7 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
   m_destroy_phase = DestroyPhase::Live;
   m_render_retry = false;
   m_pending_renderables.clear();
+  m_hidden_one_shots.reset();
   m_render_lights.clear();
   m_movement_controller->init(world);
   m_movement_controller->set_ignore_physics_entities({entity_id});
@@ -634,6 +636,18 @@ std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
 
 std::uint64_t Projectile::presentation_epoch() const {
   return Entity::presentation_epoch() + m_movement_controller->presentation_epoch();
+}
+
+void Projectile::set_startup_hidden(bool hidden) {
+  if (hidden) {
+    m_hidden_one_shots.emplace();
+  } else if (m_hidden_one_shots) {
+    if (!m_hidden_one_shots->empty()) {
+      m_hidden_one_shots->append_range(std::move(m_pending_renderables));
+      m_pending_renderables = std::move(*m_hidden_one_shots);
+    }
+    m_hidden_one_shots.reset();
+  }
 }
 
 std::expected<void, StarException> Projectile::collect_render_events(RenderCallback& render_callback) {
@@ -1819,12 +1833,22 @@ std::expected<void, StarException> Projectile::tick_shared(float dt) {
   if (auto result = process_pending_collisions(); !result)
     return result;
 
+  auto dispatch = [&](Json const& action, bool repeat, ActionProgress& progress) {
+    std::vector<ActionReference> active;
+    if (repeat || !m_hidden_one_shots)
+      return process_action(action, progress, active);
+    // Keep only this one-shot's presentation output, including any successful
+    // prefix before a retry. Gameplay and repeating actions stay on their clocks.
+    m_pending_renderables.swap(*m_hidden_one_shots);
+    auto restore = make_scope_exit([&] { m_pending_renderables.swap(*m_hidden_one_shots); });
+    return process_action(action, progress, active);
+  };
+
   std::optional<std::size_t> resumed;
   if (m_periodic_retry) {
     auto index = m_periodic_retry->index;
     auto& [timer, repeat, action] = m_periodic_actions[index];
-    std::vector<ActionReference> active;
-    if (auto result = process_action(action, m_periodic_retry->progress, active); !result)
+    if (auto result = dispatch(action, repeat, m_periodic_retry->progress); !result)
       return result;
     m_periodic_retry.reset();
     if (repeat)
@@ -1839,8 +1863,7 @@ std::expected<void, StarException> Projectile::tick_shared(float dt) {
       continue;
     }
     ActionProgress progress;
-    std::vector<ActionReference> active;
-    if (auto result = process_action(action, progress, active); !result) {
+    if (auto result = dispatch(action, repeat, progress); !result) {
       m_periodic_retry = std::make_unique<PeriodicActionRetry>(PeriodicActionRetry{index, std::move(progress)});
       return result;
     }

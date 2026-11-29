@@ -98,6 +98,7 @@ public:
   [[nodiscard]] std::expected<void, StarException> update(float dt, std::uint64_t current_step) override;
   std::uint64_t presentation_epoch() const override;
   [[nodiscard]] std::expected<void, StarException> collect_render_events(RenderCallback& render_callback) override;
+  void set_startup_hidden(bool hidden);
   [[nodiscard]] std::expected<void, StarException> render(RenderCallback& render_callback) override;
   [[nodiscard]] std::expected<void, StarException> render_light_sources(RenderCallback& render_callback) override;
 
@@ -235,7 +236,9 @@ private:
   // Native elements stay at fixed addresses after registration: sorted forces, then sorted collisions.
   std::vector<NetElementBool> m_physics_enabled;
 
-  List<std::variant<std::shared_ptr<AudioInstance>, Particle, LightSource>> m_pending_renderables;
+  using Renderables = List<std::variant<std::shared_ptr<AudioInstance>, Particle, LightSource>>;
+  Renderables m_pending_renderables;
+  std::optional<Renderables> m_hidden_one_shots;
   List<LightSource> m_render_lights;
 
   struct ActionProgress {

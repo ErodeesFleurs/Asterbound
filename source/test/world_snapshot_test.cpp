@@ -56,6 +56,7 @@ import star.celestial_coordinate;
 import star.sky_types;
 import star.animation;
 import star.particle;
+import star.mixer;
 import star.weather_types;
 import star.force_regions;
 import star.world_parameters;
@@ -1466,6 +1467,62 @@ struct ProjectileParticleSink : NullRenderCallback {
   bool rejected = false;
   StringList accepted;
 };
+
+const GameTestRegistration projectile_spawn_audio(
+    "ProjectileActions", "ZeroTimeOneShotSurvivesReplicaStartupHiding", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  ASSERT_TRUE(directory);
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+  auto overlay = File::relative_to(*directory, "assets");
+  ASSERT_TRUE(File::create_directory(overlay));
+  // Snap prediction to the injected heartbeat, independently of server uptime.
+  Json interpolation = JsonObject{{"interpolationEnabled", true}, {"stepLead", 7.5},
+      {"stepTrackFactor", 1}, {"stepMaxDistance", 0}};
+  ASSERT_TRUE(write_projectile_action(JsonObject{{"interpolationSettings",
+      JsonObject{{"local", interpolation}, {"normal", interpolation}}}}, File::relative_to(overlay, "client.config.patch")));
+  auto root = Root::create(projectile_dispatch_settings(fixture, *directory, overlay));
+  ASSERT_TRUE(root) << root.error().what();
+  auto universe = TestUniverse::create(**root, Vec2U(100, 100));
+  ASSERT_TRUE(universe) << universe.error().what();
+  (*universe)->client()->mainPlayer()->log().set_intro_complete(true);
+  ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
+  ASSERT_TRUE((*universe)->waitForWorldReady());
+  auto world = (*universe)->worldClient();
+  auto catalog = (*root)->projectile_database();
+  ASSERT_TRUE(world && catalog);
+  constexpr float dt = 1.0f / 32;
+  ASSERT_TRUE(world->handleIncomingPackets({std::make_shared<StepUpdatePacket>(0.0)}));
+  ASSERT_TRUE(world->update(dt));
+
+  auto parameters = Json::parse(R"({
+    "scripts":[], "power":0, "speed":0, "timeToLive":10,
+    "movementSettings":{"collisionEnabled":false,"gravityEnabled":false},
+    "periodicActions":[
+      {"action":"sound","time":0,"repeat":false,"options":["/sfx/interface/voice_on.ogg"]},
+      {"action":"sound","time":0,"repeat":true,"options":["/sfx/interface/voice_on.ogg"]}
+    ]})");
+  ASSERT_TRUE(parameters);
+  auto donor = (*catalog)->create_projectile("grenade", *parameters);
+  ASSERT_TRUE(donor) << donor.error().what();
+  Vec2F origin = Vec2F(world->clientWindow().center()) + Vec2F(0.25f, 0.25f);
+  (*donor)->set_initial_position(origin);
+  (*donor)->set_initial_velocity({});
+  auto store = (*donor)->net_store();
+  auto state = (*donor)->write_net_state();
+  ASSERT_TRUE(store && state);
+  ASSERT_TRUE(world->handleIncomingPackets({std::make_shared<EntityCreatePacket>(
+      EntityType::Projectile, std::move(*store), std::move(state->first), 16319)}));
+  world->pullPendingAudio();
+  // Four ticks of lead: silence before reveal, both cues on reveal, then
+  // only the repeat. Hidden repeating cues must not be replayed as a burst.
+  for (int expected : {0, 0, 0, 2, 1, 1}) {
+    ASSERT_TRUE(world->update(dt));
+    auto sounds = world->pullPendingAudio();
+    EXPECT_EQ(std::ranges::count_if(sounds, [&](auto const& sound) {
+      return sound->position() == origin && sound->loops() == 0;
+    }), expected);
+  }
+});
 
 const GameTestRegistration projectile_render_commit(
     "ProjectileLifecycle", "ClientPublishesAcknowledgedEffectsOnMasterAndReplicaFailure", [](GameTest& fixture) {
