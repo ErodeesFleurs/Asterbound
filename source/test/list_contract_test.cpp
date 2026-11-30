@@ -190,6 +190,37 @@ TEST(ListContract, IndexedBorrowsDistinguishBoundsFromWrapping) {
   check_both(Deque<int>{10, 20, 30});
 }
 
+TEST(ListContract, SortedInsertionFollowsEquivalentKeysInComparatorOrder) {
+  using Entry = std::pair<int, char>;
+  auto check = [](auto&& sequence) {
+    auto descending = [](Entry const& left, Entry const& right) { return left.first > right.first; };
+    if constexpr (std::is_void_v<decltype(sequence.insert_sorted(Entry{2, 'C'}, descending))>) {
+      sequence.insert_sorted(Entry{2, 'C'}, descending);
+    } else {
+      ASSERT_TRUE(sequence.insert_sorted(Entry{2, 'C'}, descending));
+    }
+    std::array<Entry, 5> expected{{{3, 'H'}, {2, 'A'}, {2, 'B'}, {2, 'C'}, {1, 'L'}}};
+    EXPECT_TRUE(std::ranges::equal(sequence, expected));
+  };
+  std::initializer_list<Entry> initial{{3, 'H'}, {2, 'A'}, {2, 'B'}, {1, 'L'}};
+  check(List<Entry>(initial));
+  check(SmallList<Entry, 4>(initial));
+  auto bounded = StaticList<Entry, 5>::create(initial);
+  ASSERT_TRUE(bounded);
+  check(*bounded);
+  check(Deque<Entry>(initial));
+  check(LinkedList<Entry>(initial));
+}
+
+TEST(ListContract, FullSortedInsertionLeavesBoundedSequenceUnchanged) {
+  auto sequence = StaticList<int, 3>::create({1, 3, 5});
+  ASSERT_TRUE(sequence);
+  auto rejected = sequence->insert_sorted(2);
+  ASSERT_FALSE(rejected);
+  EXPECT_TRUE(rejected.error().is<StaticVectorSizeException>());
+  EXPECT_TRUE(std::ranges::equal(*sequence, std::array{1, 3, 5}));
+}
+
 TEST(ListContract, SetRejectsOverflowWithoutMutation) {
   expect_set_overflow_contract<List<int>>();
   expect_set_overflow_contract<SmallList<int, 4>>();

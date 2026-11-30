@@ -148,6 +148,13 @@ std::size_t last_index_of(Sequence const& sequence, Value const& value, std::siz
   return index;
 }
 
+template <typename Storage, typename Value, typename Comparator>
+auto sorted_insert_position(Storage& storage, Value const& value, Comparator& comparator) {
+  return std::upper_bound(storage.begin(), storage.end(), value, [&](auto const& left, auto const& right) {
+    return static_cast<bool>(std::invoke(comparator, left, right));
+  });
+}
+
 template <sequence_set_target Sequence>
 [[nodiscard]] auto set(Sequence& sequence, std::size_t pos, typename Sequence::value_type&& value)
   -> std::expected<void, StarException> {
@@ -814,9 +821,7 @@ public:
   template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
   auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-    auto i = std::upper_bound(m_storage.begin(), m_storage.end(), e, [&](auto const& left, auto const& right) {
-      return static_cast<bool>(std::invoke(comparator, left, right));
-    });
+    auto i = SequenceAlgorithms::sorted_insert_position(m_storage, e, comparator);
     m_storage.insert(i, std::move(e));
   }
 
@@ -1316,9 +1321,7 @@ public:
   template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
   auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-    auto i = std::upper_bound(m_storage.begin(), m_storage.end(), e, [&](auto const& left, auto const& right) {
-      return static_cast<bool>(std::invoke(comparator, left, right));
-    });
+    auto i = SequenceAlgorithms::sorted_insert_position(m_storage, e, comparator);
     auto added = m_storage.insert(i, std::move(e));
     if (!added)
       return std::unexpected(std::move(added.error()));
@@ -1790,9 +1793,7 @@ public:
   template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
   auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-    auto i = std::upper_bound(m_storage.begin(), m_storage.end(), e, [&](auto const& left, auto const& right) {
-      return static_cast<bool>(std::invoke(comparator, left, right));
-    });
+    auto i = SequenceAlgorithms::sorted_insert_position(m_storage, e, comparator);
     m_storage.insert(i, std::move(e));
   }
 
@@ -2265,9 +2266,7 @@ public:
   template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
   auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-    auto i = std::upper_bound(m_storage.begin(), m_storage.end(), e, [&](auto const& left, auto const& right) {
-      return static_cast<bool>(std::invoke(comparator, left, right));
-    });
+    auto i = SequenceAlgorithms::sorted_insert_position(m_storage, e, comparator);
     m_storage.insert(i, std::move(e));
   }
 
@@ -2834,9 +2833,7 @@ public:
   template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
   auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-    auto i = std::upper_bound(m_storage.begin(), m_storage.end(), e, [&](auto const& left, auto const& right) {
-      return static_cast<bool>(std::invoke(comparator, left, right));
-    });
+    auto i = SequenceAlgorithms::sorted_insert_position(m_storage, e, comparator);
     m_storage.insert(i, std::move(e));
   }
 
