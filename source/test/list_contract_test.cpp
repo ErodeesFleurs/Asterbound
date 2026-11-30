@@ -11,26 +11,14 @@ using namespace Star;
 
 namespace {
 
-template <typename Sequence>
-concept mutable_checked_borrow = requires(Sequence& sequence) {
-  sequence.first();
-  sequence.last();
-};
-
-template <typename Sequence>
-concept temporary_checked_borrow = requires(Sequence&& sequence) { std::move(sequence).first(); };
-
-template <typename Sequence>
-concept temporary_indexed_borrow = requires(Sequence&& sequence) {
-  std::move(sequence).at(0);
-  std::move(sequence).wrap(0);
-};
-
-template <typename Sequence>
-concept checked_indexed_borrow = requires(Sequence& sequence) {
-  sequence.at(0);
-  sequence.wrap(0);
-};
+template <typename S>
+concept can_borrow_first = requires { std::declval<S>().first(); };
+template <typename S>
+concept can_borrow_last = requires { std::declval<S>().last(); };
+template <typename S>
+concept can_borrow_at = requires { std::declval<S>().at(0); };
+template <typename S>
+concept can_borrow_wrap = requires { std::declval<S>().wrap(0); };
 
 struct NotAnElement {};
 struct NotAPredicate {
@@ -57,22 +45,26 @@ template <typename T> struct SequenceAllocator {
   template <typename U> bool operator==(SequenceAllocator<U> const& other) const { return identity == other.identity; }
 };
 
-template <typename Sequence>
-constexpr bool checked_borrow_contract =
-  mutable_checked_borrow<Sequence> && !temporary_checked_borrow<Sequence> && !temporary_checked_borrow<Sequence const>;
+template <typename S>
+constexpr bool end_borrow_contract =
+  can_borrow_first<S&> && can_borrow_last<S&> && !can_borrow_first<S&&> && !can_borrow_last<S&&>;
 
-static_assert(checked_borrow_contract<List<int>>);
-static_assert(checked_borrow_contract<SmallList<int, 4>>);
-static_assert(checked_borrow_contract<StaticList<int, 4>>);
-static_assert(checked_borrow_contract<Deque<int>>);
-static_assert(checked_borrow_contract<LinkedList<int>>);
-static_assert(!temporary_indexed_borrow<List<int>>);
-static_assert(!temporary_indexed_borrow<SmallList<int, 4>>);
-static_assert(!temporary_indexed_borrow<StaticList<int, 4>>);
-static_assert(!temporary_indexed_borrow<Deque<int>>);
-static_assert(!mutable_checked_borrow<List<bool>>);
-static_assert(!checked_indexed_borrow<List<bool>>);
-static_assert(mutable_checked_borrow<Deque<bool>>);
+template <typename S>
+constexpr bool indexed_borrow_contract =
+  can_borrow_at<S&> && can_borrow_wrap<S&> && !can_borrow_at<S&&> && !can_borrow_wrap<S&&>;
+
+template <typename S>
+constexpr bool list_borrow_contract = end_borrow_contract<S> && end_borrow_contract<S const>
+  && indexed_borrow_contract<S> && indexed_borrow_contract<S const>;
+
+static_assert(list_borrow_contract<List<int>>);
+static_assert(list_borrow_contract<SmallList<int, 4>>);
+static_assert(list_borrow_contract<StaticList<int, 4>>);
+static_assert(list_borrow_contract<Deque<int>>);
+static_assert(end_borrow_contract<LinkedList<int>> && end_borrow_contract<LinkedList<int> const>);
+static_assert(!can_borrow_first<List<bool>&> && !can_borrow_last<List<bool>&>);
+static_assert(!can_borrow_at<List<bool>&> && !can_borrow_wrap<List<bool>&>);
+static_assert(end_borrow_contract<Deque<bool>>);
 static_assert(!accepts_invalid_emplace<List<int>>);
 static_assert(!accepts_invalid_emplace<SmallList<int, 4>>);
 static_assert(!accepts_invalid_emplace<StaticList<int, 4>>);

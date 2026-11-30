@@ -97,6 +97,27 @@ concept sequence_set_target =
 
 namespace SequenceAlgorithms {
 
+template <typename Sequence, typename Value>
+std::size_t index_of(Sequence const& sequence, Value const& value, std::size_t from) {
+  if (from >= sequence.size())
+    return npos;
+  auto begin = sequence.begin();
+  auto end = sequence.end();
+  auto found = std::find(begin + static_cast<typename Sequence::difference_type>(from), end, value);
+  return found == end ? npos : static_cast<std::size_t>(found - begin);
+}
+
+template <typename Sequence, typename Value>
+std::size_t last_index_of(Sequence const& sequence, Value const& value, std::size_t til) {
+  std::size_t index = npos;
+  auto end = std::min(sequence.size(), til);
+  for (std::size_t i = 0; i < end; ++i) {
+    if (sequence[i] == value)
+      index = i;
+  }
+  return index;
+}
+
 template <sequence_set_target Sequence>
 [[nodiscard]] auto set(Sequence& sequence, std::size_t pos, typename Sequence::value_type&& value)
   -> std::expected<void, StarException> {
@@ -839,23 +860,13 @@ public:
   std::size_t index_of(value_type const& e, std::size_t from = 0) const
     requires sequence_equal<const_reference, value_type const&>
   {
-    if (from >= m_storage.size())
-      return npos;
-    auto end = m_storage.end();
-    auto found = std::find(m_storage.begin() + static_cast<difference_type>(from), end, e);
-    return found == end ? npos : static_cast<std::size_t>(std::distance(m_storage.begin(), found));
+    return SequenceAlgorithms::index_of(*this, e, from);
   }
 
   std::size_t last_index_of(value_type const& e, std::size_t til = npos) const
     requires sequence_equal<const_reference, value_type const&>
   {
-    std::size_t index = npos;
-    std::size_t end = std::min(m_storage.size(), til);
-    for (std::size_t i = 0; i < end; ++i) {
-      if (operator[](i) == e)
-        index = i;
-    }
-    return index;
+    return SequenceAlgorithms::last_index_of(*this, e, til);
   }
 
   auto at(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
@@ -1378,23 +1389,13 @@ public:
   std::size_t index_of(const_reference e, std::size_t from = 0) const
     requires sequence_equal<const_reference, const_reference>
   {
-    if (from >= m_storage.size())
-      return npos;
-    auto end = m_storage.end();
-    auto found = std::find(m_storage.begin() + static_cast<difference_type>(from), end, e);
-    return found == end ? npos : static_cast<std::size_t>(std::distance(m_storage.begin(), found));
+    return SequenceAlgorithms::index_of(*this, e, from);
   }
 
   std::size_t last_index_of(const_reference e, std::size_t til = npos) const
     requires sequence_equal<const_reference, const_reference>
   {
-    std::size_t index = npos;
-    std::size_t end = std::min(m_storage.size(), til);
-    for (std::size_t i = 0; i < end; ++i) {
-      if (operator[](i) == e)
-        index = i;
-    }
-    return index;
+    return SequenceAlgorithms::last_index_of(*this, e, til);
   }
 
   auto at(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
@@ -1881,23 +1882,13 @@ public:
   std::size_t index_of(const_reference e, std::size_t from = 0) const
     requires sequence_equal<const_reference, const_reference>
   {
-    if (from >= m_storage.size())
-      return npos;
-    auto end = m_storage.end();
-    auto found = std::find(m_storage.begin() + static_cast<difference_type>(from), end, e);
-    return found == end ? npos : static_cast<std::size_t>(std::distance(m_storage.begin(), found));
+    return SequenceAlgorithms::index_of(*this, e, from);
   }
 
   std::size_t last_index_of(const_reference e, std::size_t til = npos) const
     requires sequence_equal<const_reference, const_reference>
   {
-    std::size_t index = npos;
-    std::size_t end = std::min(m_storage.size(), til);
-    for (std::size_t i = 0; i < end; ++i) {
-      if (operator[](i) == e)
-        index = i;
-    }
-    return index;
+    return SequenceAlgorithms::last_index_of(*this, e, til);
   }
 
   auto at(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
@@ -2394,23 +2385,13 @@ public:
   std::size_t index_of(const_reference e, std::size_t from = 0) const
     requires sequence_equal<const_reference, const_reference>
   {
-    if (from >= m_storage.size())
-      return npos;
-    auto end = m_storage.end();
-    auto found = std::find(m_storage.begin() + static_cast<difference_type>(from), end, e);
-    return found == end ? npos : static_cast<std::size_t>(std::distance(m_storage.begin(), found));
+    return SequenceAlgorithms::index_of(*this, e, from);
   }
 
   std::size_t last_index_of(const_reference e, std::size_t til = npos) const
     requires sequence_equal<const_reference, const_reference>
   {
-    std::size_t index = npos;
-    std::size_t end = std::min(m_storage.size(), til);
-    for (std::size_t i = 0; i < end; ++i) {
-      if (operator[](i) == e)
-        index = i;
-    }
-    return index;
+    return SequenceAlgorithms::last_index_of(*this, e, til);
   }
 
   auto at(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
