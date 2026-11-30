@@ -1,6 +1,5 @@
 module;
 import std;
-#include <cpr/session.h>
 #include <curl/curl.h>
 import star.format;
 import star.map;
@@ -15,8 +14,8 @@ namespace {
 using CurlUrl = std::unique_ptr<CURLU, decltype([](CURLU* handle) { curl_url_cleanup(handle); })>;
 using CurlText = std::unique_ptr<char[], decltype([](char* text) { curl_free(text); })>;
 
-// URL inspection can precede the first CPR session (and even the first
-// worker). Initialize libcurl, including Winsock, before either use.
+// URL inspection can precede the first worker. Initialize libcurl, including
+// Winsock, before either use.
 struct CurlRuntime {
   CURLcode status = curl_global_init(CURL_GLOBAL_DEFAULT);
   ~CurlRuntime() {
@@ -28,13 +27,12 @@ struct CurlRuntime {
 std::expected<void, StarException> initialize_curl() {
   static CurlRuntime const runtime;
   if (runtime.status != CURLE_OK)
-    return std::unexpected(StarException::format("Could not initialize libcurl (error {})", static_cast<int>(runtime.status)));
+    return std::unexpected(
+      StarException::format("Could not initialize libcurl (error {})", static_cast<int>(runtime.status)));
   return {};
 }
 
-char ascii_lower(char byte) {
-  return byte >= 'A' && byte <= 'Z' ? static_cast<char>(byte + ('a' - 'A')) : byte;
-}
+char ascii_lower(char byte) { return byte >= 'A' && byte <= 'Z' ? static_cast<char>(byte + ('a' - 'A')) : byte; }
 
 bool ascii_alphanumeric(char byte) {
   return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9');
@@ -48,8 +46,9 @@ std::expected<void, StarException> check_url_spelling(std::string_view url) {
     return std::unexpected(StarException("HTTP URL contains whitespace or a control character"));
   auto separator = url.find("://");
   auto scheme = url.substr(0, separator);
-  if (separator == url.npos || (!std::ranges::equal(scheme, std::string_view("http"), {}, ascii_lower)
-                                && !std::ranges::equal(scheme, std::string_view("https"), {}, ascii_lower)))
+  if (separator == url.npos
+      || (!std::ranges::equal(scheme, std::string_view("http"), {}, ascii_lower)
+          && !std::ranges::equal(scheme, std::string_view("https"), {}, ascii_lower)))
     return std::unexpected(StarException("HTTP URL requires an explicit http:// or https:// scheme"));
   auto rest = url.substr(separator + 3);
   auto authority = rest.substr(0, rest.find_first_of("/?#"));
@@ -93,45 +92,118 @@ std::expected<String, StarException> canonical_host(CurlUrl const& url) {
   return String(std::move(name));
 }
 
-std::expected<HttpResponse, StarException> take_response(cpr::Response response) {
-  if (response.error.code != cpr::ErrorCode::OK)
-    return std::unexpected(StarException::format("HTTP error: {}", response.error.message));
-  return HttpResponse{static_cast<int>(response.status_code), String(std::move(response.text))};
+using CurlHeaders = std::unique_ptr<curl_slist, decltype([](curl_slist* list) { curl_slist_free_all(list); })>;
+
+std::expected<CurlHeaders, StarException> make_curl_headers(StringMap<String> const& headers) {
+  // A later spelling of the same HTTP field replaces its value, not its name.
+  auto less = [](std::string_view a, std::string_view b) {
+    return std::ranges::lexicographical_compare(a, b, {}, ascii_lower, ascii_lower);
+  };
+  std::map<std::string_view, std::string_view, decltype(less)> fields;
+  for (auto const& [name, value] : headers)
+    fields.insert_or_assign(name.utf8(), value.utf8());
+
+  // Suppress curl's implicit Expect: 100-continue on large bodies. Prepend
+  // each field so building the singly linked list takes linear time.
+  CurlHeaders list(curl_slist_append(nullptr, "Expect:"));
+  if (!list)
+    return std::unexpected(StarException("Could not allocate HTTP headers"));
+  std::string line;
+  for (auto const& [name, value] : std::views::reverse(fields)) {
+    line.assign(name);
+    if (value.empty())
+      line += ';';// curl's spelling for sending an explicitly empty field.
+    else
+      line.append(": ").append(value);
+    auto node = curl_slist_append(nullptr, line.c_str());
+    if (!node)
+      return std::unexpected(StarException("Could not allocate HTTP headers"));
+    node->next = list.release();
+    list.reset(node);
+  }
+  return list;
 }
 
-std::expected<HttpResponse, StarException> perform_request(HttpRequest& request, std::atomic<bool> const& stopped) {
+std::size_t receive_body(char* bytes, std::size_t, std::size_t count, void* data) {
+  auto& body = *static_cast<std::string*>(data);
+  // libcurl guarantees the element size is one.
+  if (count > body.max_size() - body.size())
+    return CURL_WRITEFUNC_ERROR;
+  body.append(bytes, count);
+  return count;
+}
+
+int transfer_progress(void* data, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+  return static_cast<std::atomic<bool> const*>(data)->load(std::memory_order_relaxed) ? 1 : 0;
+}
+
+std::expected<HttpResponse, StarException> perform_request(HttpRequest const& request, std::atomic<bool>& stopped) {
   if (stopped.load(std::memory_order_relaxed))
     return std::unexpected(StarException("HTTP client stopped"));
-  cpr::Session session;
-  session.SetUrl(cpr::Url{std::move(request.url).utf8()});
-  session.SetRedirect(cpr::Redirect{false});
-  session.SetTimeout(cpr::Timeout{std::chrono::seconds(request.timeout)});
-  session.SetProgressCallback(cpr::ProgressCallback{[&stopped](cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t,
-      cpr::cpr_pf_arg_t, cpr::cpr_pf_arg_t, std::intptr_t) { return !stopped.load(std::memory_order_relaxed); }});
-  // Our result has no header map. Don't accumulate and parse unused headers.
-  session.SetHeaderCallback(cpr::HeaderCallback{[](std::string_view, std::intptr_t) { return true; }});
-  for (auto&& [name, value] : request.headers)
-    session.GetHeader().insert_or_assign(name.utf8(), std::move(value).utf8());
-  if (request.method == HttpMethod::Post || request.method == HttpMethod::Put || request.method == HttpMethod::Patch)
-    session.SetBodyView(cpr::BodyView{std::string_view(request.body.utf8())});
+  auto headers = make_curl_headers(request.headers);
+  if (!headers)
+    return std::unexpected(std::move(headers.error()));
+  std::string body;
+  char error[CURL_ERROR_SIZE]{};
+  std::unique_ptr<CURL, decltype([](CURL* handle) { curl_easy_cleanup(handle); })> handle(curl_easy_init());
+  if (!handle)
+    return std::unexpected(StarException("Could not allocate HTTP client handle"));
+  CURLcode code = CURLE_OK;
+  auto set = [&](CURLoption option, auto value) {
+    if (code == CURLE_OK)
+      code = curl_easy_setopt(handle.get(), option, value);
+  };
+  set(CURLOPT_ERRORBUFFER, error);
+  set(CURLOPT_URL, request.url.utf8().c_str());
+  set(CURLOPT_FOLLOWLOCATION, 0L);
+  set(CURLOPT_NOSIGNAL, 1L);
+  set(CURLOPT_TIMEOUT, static_cast<long>(request.timeout));
+  set(CURLOPT_TCP_KEEPALIVE, 1L);
+  static auto const user_agent = std::format("curl/{}", curl_version_info(CURLVERSION_NOW)->version);
+  set(CURLOPT_USERAGENT, user_agent.c_str());
+  set(CURLOPT_ACCEPT_ENCODING, "");
+  set(CURLOPT_HTTPHEADER, headers->get());
+  set(CURLOPT_WRITEFUNCTION, &receive_body);
+  set(CURLOPT_WRITEDATA, static_cast<void*>(&body));
+  set(CURLOPT_XFERINFOFUNCTION, &transfer_progress);
+  set(CURLOPT_XFERINFODATA, static_cast<void*>(&stopped));
+  set(CURLOPT_NOPROGRESS, 0L);
   switch (request.method) {
-    case HttpMethod::Get: return take_response(session.Get());
-    case HttpMethod::Delete: return take_response(session.Delete());
-    case HttpMethod::Post: return take_response(session.Post());
-    case HttpMethod::Put: return take_response(session.Put());
-    case HttpMethod::Patch: return take_response(session.Patch());
+  case HttpMethod::Get: break;
+  case HttpMethod::Delete: set(CURLOPT_CUSTOMREQUEST, "DELETE"); break;
+  case HttpMethod::Post:
+  case HttpMethod::Put:
+  case HttpMethod::Patch:
+    set(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(request.body.utf8().size()));
+    set(CURLOPT_POSTFIELDS, request.body.utf8().c_str());
+    if (request.method != HttpMethod::Post)
+      set(CURLOPT_CUSTOMREQUEST, request.method == HttpMethod::Put ? "PUT" : "PATCH");
+    break;
+  default: return std::unexpected(StarException("Unsupported HTTP method"));
   }
-  return std::unexpected(StarException("Unsupported HTTP method"));
+  if (code == CURLE_OK)
+    code = curl_easy_perform(handle.get());
+  long status = 0;
+  if (code == CURLE_OK)
+    code = curl_easy_getinfo(handle.get(), CURLINFO_RESPONSE_CODE, &status);
+  if (code != CURLE_OK)
+    return std::unexpected(StarException::format("HTTP error: {}", *error ? error : curl_easy_strerror(code)));
+  return HttpResponse{static_cast<int>(status), String(std::move(body))};
 }
 
-}
+}// namespace
 
 std::expected<HttpMethod, StarException> parse_http_method(String const& method) {
-  if (method == "GET") return HttpMethod::Get;
-  if (method == "POST") return HttpMethod::Post;
-  if (method == "PUT") return HttpMethod::Put;
-  if (method == "DELETE") return HttpMethod::Delete;
-  if (method == "PATCH") return HttpMethod::Patch;
+  if (method == "GET")
+    return HttpMethod::Get;
+  if (method == "POST")
+    return HttpMethod::Post;
+  if (method == "PUT")
+    return HttpMethod::Put;
+  if (method == "DELETE")
+    return HttpMethod::Delete;
+  if (method == "PATCH")
+    return HttpMethod::Patch;
   return std::unexpected(StarException::format("Unsupported HTTP method: {}", method.utf8()));
 }
 
@@ -177,9 +249,8 @@ std::expected<void, StarException> validate_http_headers(StringMap<String> const
       return std::unexpected(StarException("Cannot override the HTTP Host header"));
     // HTTP field values permit horizontal tabs, but never line breaks or
     // embedded NULs that could change the field seen by libcurl.
-    if (std::ranges::any_of(value.utf8(), [](unsigned char byte) {
-          return (byte < ' ' && byte != '\t') || byte == 0x7f;
-        }))
+    if (std::ranges::any_of(value.utf8(),
+                            [](unsigned char byte) { return (byte < ' ' && byte != '\t') || byte == 0x7f; }))
       return std::unexpected(StarException("Invalid control character in HTTP header value"));
   }
   return {};
@@ -221,9 +292,8 @@ std::expected<WorkerPoolPromise<HttpResponse>, StarException> HttpClient::reques
       return std::unexpected(std::move(started.error()));
     }
   }
-  return m_pool->add_producer<HttpResponse>([request = std::move(request), &stopped = m_stopped]() mutable {
-    return perform_request(request, stopped);
-  });
+  return m_pool->add_producer<HttpResponse>(
+    [request = std::move(request), &stopped = m_stopped]() { return perform_request(request, stopped); });
 }
 
-}
+}// namespace Star

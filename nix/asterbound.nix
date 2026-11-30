@@ -54,7 +54,6 @@
 let
   inherit (dependencies)
     mimalloc
-    libcpr
     re2
     cpptrace
     qt6
@@ -226,7 +225,6 @@ let
       [
         stdenv.cc.libc
         zlib-ng
-        libcpr
         curl
         libpng
         freetype
@@ -283,7 +281,6 @@ stdenv.mkDerivation {
   buildInputs = [
     mimalloc
     zlib-ng
-    libcpr
     curl
     libpng
     freetype

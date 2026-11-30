@@ -177,18 +177,6 @@ let
         '';
       })
   );
-  libcpr = instrument (
-    (pkgs.libcpr.override {
-      inherit stdenv;
-      staticOnly = true;
-    }).overrideAttrs (old: {
-      # CPR has its own CPR_BUILD_TESTS option and only enables C++.
-      cmakeFlags = (old.cmakeFlags or [ ]) ++ [
-        "-UBUILD_TESTING"
-        "-UCMAKE_C_COMPILER"
-      ];
-    })
-  );
   cpptrace = instrument (
     (pkgs.cpptrace.override {
       inherit stdenv gtest;
@@ -351,7 +339,6 @@ in
     abseil-cpp
     icu
     re2
-    libcpr
     cpptrace
     spirv-tools
     glslang
