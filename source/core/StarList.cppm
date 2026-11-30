@@ -48,12 +48,13 @@ concept sequence_transform = sequence_callable<Function, Reference>
              }));
 
 template <typename Function, typename Reference>
+using sequence_mapped_value =
+  typename AlgorithmResultInfo<std::remove_cvref_t<std::invoke_result_t<Function, Reference>>>::value_type;
+
+template <typename Function, typename Reference>
 concept sequence_mapping =
-  sequence_callable<Function, Reference>
-  && std::is_object_v<
-    typename AlgorithmResultInfo<std::remove_cvref_t<std::invoke_result_t<Function, Reference>>>::value_type>
-  && std::is_move_constructible_v<
-    typename AlgorithmResultInfo<std::remove_cvref_t<std::invoke_result_t<Function, Reference>>>::value_type>;
+  sequence_callable<Function, Reference> && std::is_object_v<sequence_mapped_value<Function, Reference>>
+  && std::is_move_constructible_v<sequence_mapped_value<Function, Reference>>;
 
 template <typename Range>
 using sequence_source_reference =
@@ -845,13 +846,17 @@ public:
 
   template <typename Function>
     requires sequence_mapping<Function&, reference>
-  [[nodiscard]]
-  auto transformed(Function&& function);
+  [[nodiscard]] auto transformed(Function&& function) {
+    using Output = List<sequence_mapped_value<Function&, reference>>;
+    return Star::transform<Output>(*this, std::forward<Function>(function));
+  }
 
   template <typename Function>
     requires sequence_mapping<Function&, const_reference>
-  [[nodiscard]]
-  auto transformed(Function&& function) const;
+  [[nodiscard]] auto transformed(Function&& function) const {
+    using Output = List<sequence_mapped_value<Function&, const_reference>>;
+    return Star::transform<Output>(*this, std::forward<Function>(function));
+  }
 
   template <typename Container>
     requires sequence_source<Container, value_type>
@@ -1303,13 +1308,17 @@ public:
 
   template <typename Function>
     requires sequence_mapping<Function&, reference>
-  [[nodiscard]]
-  auto transformed(Function&& function);
+  [[nodiscard]] auto transformed(Function&& function) {
+    using Output = StaticList<sequence_mapped_value<Function&, reference>, fixed_capacity>;
+    return Star::transform<Output>(*this, std::forward<Function>(function));
+  }
 
   template <typename Function>
     requires sequence_mapping<Function&, const_reference>
-  [[nodiscard]]
-  auto transformed(Function&& function) const;
+  [[nodiscard]] auto transformed(Function&& function) const {
+    using Output = StaticList<sequence_mapped_value<Function&, const_reference>, fixed_capacity>;
+    return Star::transform<Output>(*this, std::forward<Function>(function));
+  }
 
   template <typename Container>
     requires sequence_source<Container, value_type>
@@ -1730,13 +1739,17 @@ public:
 
   template <typename Function>
     requires sequence_mapping<Function&, reference>
-  [[nodiscard]]
-  auto transformed(Function&& function);
+  [[nodiscard]] auto transformed(Function&& function) {
+    using Output = SmallList<sequence_mapped_value<Function&, reference>, inline_capacity>;
+    return Star::transform<Output>(*this, std::forward<Function>(function));
+  }
 
   template <typename Function>
     requires sequence_mapping<Function&, const_reference>
-  [[nodiscard]]
-  auto transformed(Function&& function) const;
+  [[nodiscard]] auto transformed(Function&& function) const {
+    using Output = SmallList<sequence_mapped_value<Function&, const_reference>, inline_capacity>;
+    return Star::transform<Output>(*this, std::forward<Function>(function));
+  }
 
   template <typename Container>
     requires sequence_source<Container, value_type>
@@ -2161,13 +2174,17 @@ public:
 
   template <typename Function>
     requires sequence_mapping<Function&, reference>
-  [[nodiscard]]
-  auto transformed(Function&& function);
+  [[nodiscard]] auto transformed(Function&& function) {
+    using Output = Deque<sequence_mapped_value<Function&, reference>>;
+    return Star::transform<Output>(*this, std::forward<Function>(function));
+  }
 
   template <typename Function>
     requires sequence_mapping<Function&, const_reference>
-  [[nodiscard]]
-  auto transformed(Function&& function) const;
+  [[nodiscard]] auto transformed(Function&& function) const {
+    using Output = Deque<sequence_mapped_value<Function&, const_reference>>;
+    return Star::transform<Output>(*this, std::forward<Function>(function));
+  }
 
   template <typename Container>
     requires sequence_source<Container, value_type>
@@ -2678,13 +2695,17 @@ public:
 
   template <typename Function>
     requires sequence_mapping<Function&, reference>
-  [[nodiscard]]
-  auto transformed(Function&& function);
+  [[nodiscard]] auto transformed(Function&& function) {
+    using Output = LinkedList<sequence_mapped_value<Function&, reference>>;
+    return Star::transform<Output>(*this, std::forward<Function>(function));
+  }
 
   template <typename Function>
     requires sequence_mapping<Function&, const_reference>
-  [[nodiscard]]
-  auto transformed(Function&& function) const;
+  [[nodiscard]] auto transformed(Function&& function) const {
+    using Output = LinkedList<sequence_mapped_value<Function&, const_reference>>;
+    return Star::transform<Output>(*this, std::forward<Function>(function));
+  }
 
   auto first() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
@@ -2865,24 +2886,6 @@ auto List<Element, Allocator>::slice(std::optional<int> start, std::optional<int
   return Star::slice(*this, start, stop, step);
 }
 
-template <typename Element, typename Allocator>
-template <typename Function>
-  requires sequence_mapping<Function&, typename List<Element, Allocator>::reference>
-auto List<Element, Allocator>::transformed(Function&& function) {
-  using Invocation = std::remove_cvref_t<std::invoke_result_t<Function&, reference>>;
-  using Output = List<typename AlgorithmResultInfo<Invocation>::value_type>;
-  return Star::transform<Output>(*this, std::forward<Function>(function));
-}
-
-template <typename Element, typename Allocator>
-template <typename Function>
-  requires sequence_mapping<Function&, typename List<Element, Allocator>::const_reference>
-auto List<Element, Allocator>::transformed(Function&& function) const {
-  using Invocation = std::remove_cvref_t<std::invoke_result_t<Function&, const_reference>>;
-  using Output = List<typename AlgorithmResultInfo<Invocation>::value_type>;
-  return Star::transform<Output>(*this, std::forward<Function>(function));
-}
-
 template <typename Element, std::size_t fixed_capacity>
 template <typename Container>
   requires sequence_source<Container const&, Element>
@@ -2935,24 +2938,6 @@ auto StaticList<Element, fixed_capacity>::slice(std::optional<int> start, std::o
   return Star::slice(*this, start, stop, step);
 }
 
-template <typename Element, std::size_t fixed_capacity>
-template <typename Function>
-  requires sequence_mapping<Function&, typename StaticList<Element, fixed_capacity>::reference>
-auto StaticList<Element, fixed_capacity>::transformed(Function&& function) {
-  using Invocation = std::remove_cvref_t<std::invoke_result_t<Function&, reference>>;
-  using Output = StaticList<typename AlgorithmResultInfo<Invocation>::value_type, fixed_capacity>;
-  return Star::transform<Output>(*this, std::forward<Function>(function));
-}
-
-template <typename Element, std::size_t fixed_capacity>
-template <typename Function>
-  requires sequence_mapping<Function&, typename StaticList<Element, fixed_capacity>::const_reference>
-auto StaticList<Element, fixed_capacity>::transformed(Function&& function) const {
-  using Invocation = std::remove_cvref_t<std::invoke_result_t<Function&, const_reference>>;
-  using Output = StaticList<typename AlgorithmResultInfo<Invocation>::value_type, fixed_capacity>;
-  return Star::transform<Output>(*this, std::forward<Function>(function));
-}
-
 template <typename Element, std::size_t inline_capacity>
 template <typename Container>
   requires sequence_source<Container const&, Element>
@@ -2968,24 +2953,6 @@ auto SmallList<Element, inline_capacity>::slice(std::optional<int> start, std::o
   return Star::slice(*this, start, stop, step);
 }
 
-template <typename Element, std::size_t inline_capacity>
-template <typename Function>
-  requires sequence_mapping<Function&, typename SmallList<Element, inline_capacity>::reference>
-auto SmallList<Element, inline_capacity>::transformed(Function&& function) {
-  using Invocation = std::remove_cvref_t<std::invoke_result_t<Function&, reference>>;
-  using Output = SmallList<typename AlgorithmResultInfo<Invocation>::value_type, inline_capacity>;
-  return Star::transform<Output>(*this, std::forward<Function>(function));
-}
-
-template <typename Element, std::size_t inline_capacity>
-template <typename Function>
-  requires sequence_mapping<Function&, typename SmallList<Element, inline_capacity>::const_reference>
-auto SmallList<Element, inline_capacity>::transformed(Function&& function) const {
-  using Invocation = std::remove_cvref_t<std::invoke_result_t<Function&, const_reference>>;
-  using Output = SmallList<typename AlgorithmResultInfo<Invocation>::value_type, inline_capacity>;
-  return Star::transform<Output>(*this, std::forward<Function>(function));
-}
-
 template <typename Element, typename Allocator>
 template <typename Container>
   requires sequence_source<Container const&, Element>
@@ -2998,24 +2965,6 @@ auto Deque<Element, Allocator>::slice(std::optional<int> start, std::optional<in
   requires slice_result<Deque, Deque>
 {
   return Star::slice(*this, start, stop, step);
-}
-
-template <typename Element, typename Allocator>
-template <typename Function>
-  requires sequence_mapping<Function&, typename Deque<Element, Allocator>::reference>
-auto Deque<Element, Allocator>::transformed(Function&& function) {
-  using Invocation = std::remove_cvref_t<std::invoke_result_t<Function&, reference>>;
-  return Star::transform<Deque<typename AlgorithmResultInfo<Invocation>::value_type>>(*this,
-                                                                                      std::forward<Function>(function));
-}
-
-template <typename Element, typename Allocator>
-template <typename Function>
-  requires sequence_mapping<Function&, typename Deque<Element, Allocator>::const_reference>
-auto Deque<Element, Allocator>::transformed(Function&& function) const {
-  using Invocation = std::remove_cvref_t<std::invoke_result_t<Function&, const_reference>>;
-  return Star::transform<Deque<typename AlgorithmResultInfo<Invocation>::value_type>>(*this,
-                                                                                      std::forward<Function>(function));
 }
 
 template <typename Element, typename Allocator>
@@ -3045,24 +2994,6 @@ template <typename Container>
   requires sequence_source<Container, Element>
 void LinkedList<Element, Allocator>::append_range(Container&& list) {
   SequenceAlgorithms::append_range(*this, std::forward<Container>(list));
-}
-
-template <typename Element, typename Allocator>
-template <typename Function>
-  requires sequence_mapping<Function&, typename LinkedList<Element, Allocator>::reference>
-auto LinkedList<Element, Allocator>::transformed(Function&& function) {
-  using Invocation = std::remove_cvref_t<std::invoke_result_t<Function&, reference>>;
-  return Star::transform<LinkedList<typename AlgorithmResultInfo<Invocation>::value_type>>(
-    *this, std::forward<Function>(function));
-}
-
-template <typename Element, typename Allocator>
-template <typename Function>
-  requires sequence_mapping<Function&, typename LinkedList<Element, Allocator>::const_reference>
-auto LinkedList<Element, Allocator>::transformed(Function&& function) const {
-  using Invocation = std::remove_cvref_t<std::invoke_result_t<Function&, const_reference>>;
-  return Star::transform<LinkedList<typename AlgorithmResultInfo<Invocation>::value_type>>(
-    *this, std::forward<Function>(function));
 }
 
 template <typename Sequence> using list_diagnostic_result = optional_diagnostic_result<typename Sequence::value_type>;

@@ -484,6 +484,23 @@ TEST(ComputedSort, IndexedProxyReferencesRetainOriginalKeyVisitOrder) {
   }
 }
 
+TEST(ListTransformed, ChangedElementTypeRetainsContainerFamilyAndCapacity) {
+  auto check = []<typename Output>(auto const& input) {
+    auto mapped = input.transformed([](int x) -> std::expected<long, StarException> { return x * 10L; });
+    static_assert(std::same_as<decltype(mapped), std::expected<Output, StarException>>);
+    ASSERT_TRUE(mapped);
+    EXPECT_TRUE(std::ranges::equal(*mapped, std::array{20L, 30L}));
+  };
+  using Alloc = std::pmr::polymorphic_allocator<int>;
+  check.template operator()<List<long>>(List<int, Alloc>{2, 3});
+  check.template operator()<Deque<long>>(Deque<int, Alloc>{2, 3});
+  check.template operator()<LinkedList<long>>(LinkedList<int, Alloc>{2, 3});
+  check.template operator()<SmallList<long, 1>>(SmallList<int, 1>{2, 3});
+  auto bounded = StaticList<int, 7>::create({2, 3});
+  ASSERT_TRUE(bounded);
+  check.template operator()<StaticList<long, 7>>(*bounded);
+}
+
 TEST(ListTransformed, MutableAndConstMoveOnlyCallbacksRemainBorrowed) {
   struct Transform {
     std::unique_ptr<int> next = std::make_unique<int>(1);
