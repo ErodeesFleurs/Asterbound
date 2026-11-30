@@ -200,6 +200,22 @@ template <typename Sequence> void erase_at(Sequence& sequence, std::size_t first
 }
 
 template <typename Sequence>
+std::expected<void, StarException> move_at(Sequence& sequence, std::size_t from, std::size_t to) {
+  if (from >= sequence.size() || to >= sequence.size())
+    return std::unexpected(OutOfRangeException("List::move index out of range"));
+  if (from == to)
+    return {};
+  auto begin = sequence.begin();
+  auto source = begin + from;
+  auto target = begin + to;
+  if (from < to)
+    std::rotate(source, source + 1, target + 1);
+  else
+    std::rotate(target, source, source + 1);
+  return {};
+}
+
+template <typename Sequence>
 auto take_at(Sequence& sequence, std::size_t i) -> std::expected<typename Sequence::value_type, StarException> {
   if (i >= sequence.size())
     return std::unexpected(OutOfRangeException("take_at index out of range"));
@@ -1066,13 +1082,7 @@ public:
   void swap(std::size_t i, std::size_t j) { std::iter_swap(begin() + i, begin() + j); }
 
   std::expected<void, StarException> move(std::size_t from, std::size_t to) {
-    if (from >= m_storage.size() || to >= m_storage.size())
-      return std::unexpected(OutOfRangeException("List::move index out of range"));
-    if (from < to)
-      std::rotate(m_storage.begin() + from, m_storage.begin() + from + 1, m_storage.begin() + to + 1);
-    else if (to < from)
-      std::rotate(m_storage.begin() + to, m_storage.begin() + from, m_storage.begin() + from + 1);
-    return {};
+    return SequenceAlgorithms::move_at(m_storage, from, to);
   }
 
   void first() && = delete;
@@ -1540,13 +1550,7 @@ public:
   void swap(std::size_t i, std::size_t j) { std::iter_swap(begin() + i, begin() + j); }
 
   std::expected<void, StarException> move(std::size_t from, std::size_t to) {
-    if (from >= m_storage.size() || to >= m_storage.size())
-      return std::unexpected(OutOfRangeException("List::move index out of range"));
-    if (from < to)
-      std::rotate(m_storage.begin() + from, m_storage.begin() + from + 1, m_storage.begin() + to + 1);
-    else if (to < from)
-      std::rotate(m_storage.begin() + to, m_storage.begin() + from, m_storage.begin() + from + 1);
-    return {};
+    return SequenceAlgorithms::move_at(m_storage, from, to);
   }
 
   void first() && = delete;
@@ -1974,13 +1978,7 @@ public:
   void swap(std::size_t i, std::size_t j) { std::iter_swap(begin() + i, begin() + j); }
 
   std::expected<void, StarException> move(std::size_t from, std::size_t to) {
-    if (from >= m_storage.size() || to >= m_storage.size())
-      return std::unexpected(OutOfRangeException("List::move index out of range"));
-    if (from < to)
-      std::rotate(m_storage.begin() + from, m_storage.begin() + from + 1, m_storage.begin() + to + 1);
-    else if (to < from)
-      std::rotate(m_storage.begin() + to, m_storage.begin() + from, m_storage.begin() + from + 1);
-    return {};
+    return SequenceAlgorithms::move_at(m_storage, from, to);
   }
 
   void first() && = delete;
@@ -2415,13 +2413,7 @@ public:
   void swap(std::size_t i, std::size_t j) { std::iter_swap(begin() + i, begin() + j); }
 
   std::expected<void, StarException> move(std::size_t from, std::size_t to) {
-    if (from >= m_storage.size() || to >= m_storage.size())
-      return std::unexpected(OutOfRangeException("List::move index out of range"));
-    if (from < to)
-      std::rotate(m_storage.begin() + from, m_storage.begin() + from + 1, m_storage.begin() + to + 1);
-    else if (to < from)
-      std::rotate(m_storage.begin() + to, m_storage.begin() + from, m_storage.begin() + from + 1);
-    return {};
+    return SequenceAlgorithms::move_at(m_storage, from, to);
   }
 
   template <typename Container>

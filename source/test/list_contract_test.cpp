@@ -300,9 +300,11 @@ TEST(ListContractDeathTest, EraseAtRejectsInvalidIndicesBeforeErasing) {
 }
 #endif
 
-TEST(ListContract, TakeAtChecksBoundsBeforeTransferringOwnership) {
-  using Owner = std::unique_ptr<int>;
-  auto check = [](auto&& values) {
+namespace {
+using Owner = std::unique_ptr<int>;
+
+template <typename Check> void with_owned_sequences(Check check) {
+  auto run = [&](auto values) {
     std::array owners{std::make_unique<int>(1), std::make_unique<int>(2), std::make_unique<int>(3)};
     std::array original{owners[0].get(), owners[1].get(), owners[2].get()};
     if constexpr (std::is_void_v<decltype(values.append_range(std::move(owners)))>)
@@ -310,7 +312,36 @@ TEST(ListContract, TakeAtChecksBoundsBeforeTransferringOwnership) {
     else {
       ASSERT_TRUE(values.append_range(std::move(owners)));
     }
+    check(values, original);
+  };
+  run(List<Owner>{});
+  run(StaticList<Owner, 3>{});
+  run(SmallList<Owner, 2>{});
+  run(Deque<Owner>{});
+}
+}// namespace
 
+TEST(ListContract, MoveKeepsOwnershipAndRelativeOrder) {
+  with_owned_sequences([](auto& values, auto const& original) {
+    ASSERT_TRUE(values.move(0, 2));
+    ASSERT_TRUE(std::ranges::equal(values, std::array{original[1], original[2], original[0]}, {}, &Owner::get));
+    ASSERT_TRUE(values.move(2, 0));
+    ASSERT_TRUE(std::ranges::equal(values, original, {}, &Owner::get));
+    ASSERT_TRUE(values.move(1, 1));
+    ASSERT_TRUE(std::ranges::equal(values, original, {}, &Owner::get));
+
+    auto end = values.size();
+    for (auto [from, to] : {std::pair{end, std::size_t{0}}, std::pair{std::size_t{0}, end}, std::pair{end, end}}) {
+      auto result = values.move(from, to);
+      ASSERT_FALSE(result);
+      EXPECT_TRUE(result.error().template is<OutOfRangeException>());
+      ASSERT_TRUE(std::ranges::equal(values, original, {}, &Owner::get));
+    }
+  });
+}
+
+TEST(ListContract, TakeAtChecksBoundsBeforeTransferringOwnership) {
+  with_owned_sequences([](auto& values, auto const& original) {
     auto rejected = values.take_at(values.size());
     ASSERT_FALSE(rejected);
     EXPECT_TRUE(rejected.error().template is<OutOfRangeException>());
@@ -320,11 +351,7 @@ TEST(ListContract, TakeAtChecksBoundsBeforeTransferringOwnership) {
     ASSERT_TRUE(middle);
     EXPECT_EQ(middle->get(), original[1]);
     EXPECT_TRUE(std::ranges::equal(values, std::array{original[0], original[2]}, {}, &Owner::get));
-  };
-  check(List<Owner>{});
-  check(StaticList<Owner, 3>{});
-  check(SmallList<Owner, 2>{});
-  check(Deque<Owner>{});
+  });
 }
 
 TEST(ListContract, IndexedBorrowsDistinguishBoundsFromWrapping) {
