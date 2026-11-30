@@ -1454,18 +1454,63 @@ TEST(NetElements, DynamicGroupClearLogsReentrantChangesInRemovalOrder) {
   EXPECT_TRUE(std::ranges::equal(delta->first.span(), expected));
 }
 
+TEST(NetElements, DynamicGroupBorrowedQueriesFollowIdOrder) {
+  NetElementDynamicGroup<NetElementUInt> group;
+  List<std::uint64_t> visited;
+  auto record = [&](NetElementUInt const& element) { visited.push_back(element.get()); };
+  auto matches = [&](NetElementUInt const& element) {
+    record(element);
+    return element.get() == 23u;
+  };
+  EXPECT_EQ(group.net_element_count(), 0u);
+  group.for_each_net_element(record);
+  EXPECT_FALSE(group.any_net_element(matches));
+  EXPECT_TRUE(visited.empty());
+
+  DataStreamBuffer full;
+  ASSERT_TRUE(full.write_vlq_u(3));
+  for (auto id : {41u, 23u, 11u}) {
+    ASSERT_TRUE(full.write_vlq_u(id));
+    ASSERT_TRUE(full.write_vlq_u(1)); // child payload length
+    ASSERT_TRUE(full.write_vlq_u(id));
+  }
+  ASSERT_TRUE(full.seek(0));
+  ASSERT_TRUE(group.net_load(full, {}));
+  EXPECT_EQ(group.net_element_count(), 3u);
+  group.for_each_net_element(record);
+  EXPECT_EQ(visited, (List<std::uint64_t>{11, 23, 41}));
+  visited.clear();
+  EXPECT_TRUE(group.any_net_element(matches));
+  EXPECT_EQ(visited, (List<std::uint64_t>{11, 23}));
+
+  auto owner = group.last_net_element_owner();
+  ASSERT_TRUE(owner);
+  EXPECT_EQ((*owner)->get(), 41u);
+}
+
 TEST(NetElements, DynamicGroupReplacementPreservesHistoryUntilPrepared) {
   using Group = NetElementTop<NetElementDynamicGroup<NetElementGroup>>;
   Group sender;
   Group receiver;
   EXPECT_FALSE(sender.last_net_element());
+  auto empty_owner = sender.last_net_element_owner();
+  ASSERT_FALSE(empty_owner);
+  EXPECT_TRUE(empty_owner.error().is<OutOfRangeException>());
+  EXPECT_EQ(empty_owner.error().diagnostic_summary()->reason, "last() called on empty list");
   auto first = std::make_shared<NetElementGroup>();
   auto last = std::make_shared<NetElementGroup>();
   ASSERT_EQ(sender.add_net_element(first), 1u);
   ASSERT_EQ(sender.add_net_element(last), 2u);
-  auto selected = sender.last_net_element();
-  ASSERT_TRUE(selected);
-  EXPECT_EQ(std::addressof(selected->get()), last.get());
+  {
+    auto selected = sender.last_net_element();
+    ASSERT_TRUE(selected);
+    EXPECT_EQ(std::addressof(selected->get()), last.get());
+  }
+  auto selected_owner = sender.last_net_element_owner();
+  ASSERT_TRUE(selected_owner);
+  EXPECT_EQ(*selected_owner, last);
+  std::weak_ptr<NetElementGroup> previous = last;
+  last.reset();
   auto baseline = sender.write_net_state();
   ASSERT_TRUE(baseline);
   ASSERT_TRUE(receiver.read_net_state(baseline->first));
@@ -1484,6 +1529,9 @@ TEST(NetElements, DynamicGroupReplacementPreservesHistoryUntilPrepared) {
   ASSERT_TRUE(replaced);
   EXPECT_EQ(std::addressof(replaced->get()), candidate.get());
   EXPECT_EQ(sender.net_element_ids(), List<std::uint32_t>{3u});
+  EXPECT_FALSE(previous.expired());
+  selected_owner->reset();
+  EXPECT_TRUE(previous.expired());
   auto delta = sender.write_net_state(unchanged->second);
   ASSERT_TRUE(delta);
   constexpr std::array<char, 22> expected{

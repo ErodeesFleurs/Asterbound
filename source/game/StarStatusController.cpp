@@ -498,22 +498,20 @@ void StatusController::setAppliesEnvironmentStatusEffects(bool appliesEnvironmen
 
 ActiveUniqueStatusEffectSummary StatusController::activeUniqueStatusEffectSummary() const {
   ActiveUniqueStatusEffectSummary summary;
-  for (auto const& metadata : m_uniqueEffectMetadata.net_elements()) {
-    if (metadata->duration)
-      summary.push_back({metadata->effect, *metadata->duration / metadata->maxDuration.get()});
+  summary.reserve(m_uniqueEffectMetadata.net_element_count());
+  m_uniqueEffectMetadata.for_each_net_element([&](UniqueEffectMetadata const& metadata) {
+    if (metadata.duration)
+      summary.push_back({metadata.effect, *metadata.duration / metadata.maxDuration.get()});
     else
-      summary.push_back({metadata->effect, 1.0f});
-  }
+      summary.push_back({metadata.effect, 1.0f});
+  });
   return summary;
 }
 
 bool StatusController::uniqueStatusEffectActive(String const& effectName) const {
-  for (auto const& metadata : m_uniqueEffectMetadata.net_elements()) {
-    if (metadata->effect == effectName)
-      return true;
-  }
-
-  return false;
+  return m_uniqueEffectMetadata.any_net_element([&](UniqueEffectMetadata const& metadata) {
+    return metadata.effect == effectName;
+  });
 }
 
 const Directives& StatusController::primaryDirectives() const {

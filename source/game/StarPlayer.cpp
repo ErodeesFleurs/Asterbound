@@ -3776,12 +3776,10 @@ std::expected<bool, StarException> Player::in_tool_range(Vec2F const& aim_pos) c
 }
 
 std::expected<void, StarException> Player::get_net_states(bool initial) {
-  auto elements = m_net_humanoid.net_elements();
-  auto elements_last_result = elements.last();
-  if (!elements_last_result)
-    return std::unexpected(std::move(elements_last_result.error()));
-  auto elements_last = std::move(elements_last_result->get());
-  m_current_net_humanoid = std::move(elements_last);
+  auto current = m_net_humanoid.last_net_element_owner();
+  if (!current)
+    return std::unexpected(std::move(current.error()));
+  m_current_net_humanoid = std::move(*current);
   m_state = static_cast<State>(m_state_net_state.get());
   m_shifting = m_shifting_net_state.get();
   m_aim_position[0] = m_x_aim_position_net_state.get();

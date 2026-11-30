@@ -58,6 +58,29 @@ public:
   // Borrows the element with the largest ID, matching net_elements().last().
   [[nodiscard]] std::expected<std::reference_wrapper<Element>, StarException> last_net_element() const&;
   std::expected<std::reference_wrapper<Element>, StarException> last_net_element() const&& = delete;
+  // Owns only the largest-ID element and preserves the error from net_elements().last().
+  [[nodiscard]] std::expected<std::shared_ptr<Element>, StarException> last_net_element_owner() const;
+
+  std::size_t net_element_count() const { return m_id_map.size(); }
+
+  // Borrow const elements synchronously in ascending ID order. Callbacks must
+  // not retain references or modify group membership, including by reentry.
+  template <typename Visitor>
+    requires std::same_as<std::invoke_result_t<Visitor&, Element const&>, void>
+  void for_each_net_element(Visitor&& visit) const {
+    for (auto const& entry : m_id_map)
+      std::invoke(visit, std::as_const(*entry.second));
+  }
+
+  // Same borrowing contract as for_each_net_element; stop at the first match.
+  template <std::predicate<Element const&> Predicate>
+  [[nodiscard]] bool any_net_element(Predicate&& predicate) const {
+    for (auto const& entry : m_id_map) {
+      if (std::invoke(predicate, std::as_const(*entry.second)))
+        return true;
+    }
+    return false;
+  }
 
   List<std::shared_ptr<Element>> net_elements() const;
 
@@ -198,6 +221,13 @@ auto NetElementDynamicGroup<Element>::last_net_element() const& -> std::expected
   if (m_id_map.empty())
     return std::unexpected(IOException("Dynamic net element group is empty"));
   return std::ref(*std::prev(m_id_map.end())->second);
+}
+
+template <dynamic_net_element Element>
+auto NetElementDynamicGroup<Element>::last_net_element_owner() const -> std::expected<std::shared_ptr<Element>, StarException> {
+  if (m_id_map.empty())
+    return std::unexpected(OutOfRangeException("last() called on empty list"));
+  return std::prev(m_id_map.end())->second;
 }
 
 template <dynamic_net_element Element>

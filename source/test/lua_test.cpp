@@ -2501,6 +2501,63 @@ TEST(LuaTest, ProfilingTest) {
   EXPECT_TRUE(names.contains("function3"));
 }
 
+TEST(LuaTest, ProfilingCopiesRootsAndSharesChildren) {
+  auto engine = LuaEngine::create();
+  ASSERT_TRUE(engine);
+  auto context = (*engine)->create_context();
+  ASSERT_TRUE(context);
+  ASSERT_TRUE(context->load(String(R"SCRIPT(function inner()
+    local sum = 0
+    for i = 1, 32 do sum = sum + i end
+    return sum
+  end
+  function outer()
+    return inner() + 1
+  end)SCRIPT"), "@profile-sharing.lua"));
+  (*engine)->set_instruction_measure_interval(1);
+  (*engine)->set_profiling_enabled(true);
+
+  ASSERT_EQ(context->invoke_path<int>("outer"), 529);
+  auto first = (*engine)->get_profile();
+  ASSERT_EQ(first.size(), 1u);
+  auto const& root = first[0];
+  ASSERT_EQ(root.calls.size(), 1u);
+  auto const& child = root.calls.begin()->second;
+  EXPECT_EQ(root.source, "profile-sharing.lua");
+  EXPECT_EQ(root.source_line, 6u);
+  EXPECT_EQ(child->source, root.source);
+  EXPECT_EQ(child->source_line, 1u);
+  EXPECT_EQ(child->name, String("inner"));
+  EXPECT_EQ(child->name_scope, String("global"));
+  EXPECT_TRUE(child->calls.empty());
+  auto root_time = root.total_time;
+  auto child_time = child->total_time;
+  EXPECT_GT(root.self_time, 0);
+  EXPECT_GT(child_time, 0);
+  EXPECT_EQ(root_time, root.self_time + child_time);
+  EXPECT_EQ(child_time, child->self_time);
+
+  ASSERT_EQ(context->invoke_path<int>("outer"), 529);
+  auto second = (*engine)->get_profile();
+  ASSERT_EQ(second.size(), 1u);
+  ASSERT_EQ(second[0].calls.size(), 1u);
+  EXPECT_EQ(second[0].calls.begin()->second, child);
+  EXPECT_EQ(second[0].total_time, 2 * root_time);
+  EXPECT_EQ(root.total_time, root_time);
+  EXPECT_EQ(child->total_time, 2 * child_time);
+
+  (*engine)->set_profiling_enabled(false);
+  EXPECT_TRUE((*engine)->get_profile().empty());
+  (*engine)->set_profiling_enabled(true);
+  ASSERT_EQ(context->invoke_path<int>("outer"), 529);
+  auto fresh = (*engine)->get_profile();
+  ASSERT_EQ(fresh.size(), 1u);
+  ASSERT_EQ(fresh[0].calls.size(), 1u);
+  EXPECT_NE(fresh[0].calls.begin()->second, child);
+  EXPECT_EQ(fresh[0].total_time, root_time);
+  EXPECT_EQ(child->total_time, 2 * child_time);
+}
+
 TEST(LuaTest, PromiseUserdataObservesSharedOutcome) {
   auto engineResult = LuaEngine::create();
   ASSERT_TRUE(engineResult);
