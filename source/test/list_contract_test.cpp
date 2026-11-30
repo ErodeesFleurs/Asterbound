@@ -177,6 +177,49 @@ TEST(ListContract, EndpointValuesKeepCopiesAndDistinguishFalseFromEmpty) {
   check(LinkedList<bool>{false, true});
 }
 
+TEST(ListContract, TailRemovalTransfersOwnershipAndRetainsPrefix) {
+  using Owner = std::unique_ptr<int>;
+  auto check = []<typename Sequence>(Sequence&& sequence) {
+    std::array owners{std::make_unique<int>(1), std::make_unique<int>(2), std::make_unique<int>(3)};
+    std::array original{owners[0].get(), owners[1].get(), owners[2].get()};
+    if constexpr (std::is_void_v<decltype(sequence.append_range(std::move(owners)))>)
+      sequence.append_range(std::move(owners));
+    else {
+      ASSERT_TRUE(sequence.append_range(std::move(owners)));
+    }
+
+    auto last = sequence.take_back();
+    ASSERT_TRUE(last);
+    EXPECT_EQ(last->get(), original[2]);
+    EXPECT_TRUE(std::ranges::equal(sequence, std::span(original).first(2), {}, &Owner::get));
+    auto next = sequence.try_take_back();
+    ASSERT_TRUE(next);
+    EXPECT_EQ(next->get(), original[1]);
+    EXPECT_TRUE(std::ranges::equal(sequence, std::span(original).first(1), {}, &Owner::get));
+    ASSERT_TRUE(sequence.pop_back_checked());
+    ASSERT_TRUE(sequence.empty());
+
+    auto pop = sequence.pop_back_checked();
+    ASSERT_FALSE(pop);
+    EXPECT_TRUE(pop.error().template is<OutOfRangeException>());
+    auto take = sequence.take_back();
+    ASSERT_FALSE(take);
+    EXPECT_TRUE(take.error().template is<OutOfRangeException>());
+    EXPECT_EQ(sequence.try_take_back(), std::nullopt);
+  };
+  check(List<Owner>{});
+  check(StaticList<Owner, 3>{});
+  check(SmallList<Owner, 2>{});
+  check(Deque<Owner>{});
+  check(LinkedList<Owner>{});
+}
+
+TEST(ListContract, OptionalTailRemovalDistinguishesFalseFromEmpty) {
+  List<bool> bits{false};
+  EXPECT_EQ(bits.try_take_back(), std::optional<bool>(false));
+  EXPECT_EQ(bits.try_take_back(), std::nullopt);
+}
+
 TEST(ListContract, IndexedBorrowsDistinguishBoundsFromWrapping) {
   auto check = []<typename Sequence>(Sequence& values) {
     Sequence empty{};

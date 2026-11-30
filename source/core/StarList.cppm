@@ -127,6 +127,32 @@ template <typename Sequence> auto back_value(Sequence const& sequence) -> std::o
   return std::optional<typename Sequence::value_type>(std::in_place, *std::prev(sequence.end()));
 }
 
+template <typename Sequence> std::expected<void, StarException> pop_back_checked(Sequence& sequence) {
+  if (sequence.empty())
+    return std::unexpected(OutOfRangeException("pop_back_checked() called on empty list"));
+  sequence.erase(std::prev(sequence.end()));
+  return {};
+}
+
+template <typename Result, typename Sequence> Result take_nonempty_back(Sequence& sequence) {
+  typename Sequence::value_type value = std::move(*std::prev(sequence.end()));
+  sequence.erase(std::prev(sequence.end()));
+  return Result(std::in_place, std::move(value));
+}
+
+template <typename Sequence>
+auto take_back(Sequence& sequence) -> std::expected<typename Sequence::value_type, StarException> {
+  if (sequence.empty())
+    return std::unexpected(OutOfRangeException("take_back() called on empty list"));
+  return take_nonempty_back<std::expected<typename Sequence::value_type, StarException>>(sequence);
+}
+
+template <typename Sequence> auto try_take_back(Sequence& sequence) -> std::optional<typename Sequence::value_type> {
+  if (sequence.empty())
+    return std::nullopt;
+  return take_nonempty_back<std::optional<typename Sequence::value_type>>(sequence);
+}
+
 template <typename Sequence> auto at(Sequence& sequence, std::size_t n) -> ElementBorrow<Sequence> {
   if (n >= sequence.size())
     return std::unexpected(OutOfRangeException(Star::format("out of range list::at({})", n)));
@@ -784,28 +810,11 @@ public:
     return SequenceAlgorithms::back_value(m_storage);
   }
 
-  std::expected<void, StarException> pop_back_checked() {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("pop_back_checked() called on empty list"));
-    m_storage.erase(std::prev(m_storage.end()));
-    return {};
-  }
+  std::expected<void, StarException> pop_back_checked() { return SequenceAlgorithms::pop_back_checked(m_storage); }
 
-  auto take_back() -> std::expected<value_type, StarException> {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("take_back() called on empty list"));
-    value_type e = std::move(*std::prev(m_storage.end()));
-    m_storage.erase(std::prev(m_storage.end()));
-    return e;
-  }
+  auto take_back() -> std::expected<value_type, StarException> { return SequenceAlgorithms::take_back(m_storage); }
 
-  auto try_take_back() -> std::optional<value_type> {
-    if (m_storage.empty())
-      return {};
-    value_type e = std::move(*std::prev(m_storage.end()));
-    m_storage.erase(std::prev(m_storage.end()));
-    return std::optional<value_type>(std::in_place, std::move(e));
-  }
+  auto try_take_back() -> std::optional<value_type> { return SequenceAlgorithms::try_take_back(m_storage); }
 
   void truncate_back(std::size_t maximum_size) {
     while (m_storage.size() > maximum_size)
@@ -1286,28 +1295,11 @@ public:
     return SequenceAlgorithms::back_value(m_storage);
   }
 
-  std::expected<void, StarException> pop_back_checked() {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("pop_back_checked() called on empty list"));
-    m_storage.erase(std::prev(m_storage.end()));
-    return {};
-  }
+  std::expected<void, StarException> pop_back_checked() { return SequenceAlgorithms::pop_back_checked(m_storage); }
 
-  auto take_back() -> std::expected<value_type, StarException> {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("take_back() called on empty list"));
-    value_type e = std::move(*std::prev(m_storage.end()));
-    m_storage.erase(std::prev(m_storage.end()));
-    return e;
-  }
+  auto take_back() -> std::expected<value_type, StarException> { return SequenceAlgorithms::take_back(m_storage); }
 
-  auto try_take_back() -> std::optional<value_type> {
-    if (m_storage.empty())
-      return {};
-    value_type e = std::move(*std::prev(m_storage.end()));
-    m_storage.erase(std::prev(m_storage.end()));
-    return std::optional<value_type>(std::in_place, std::move(e));
-  }
+  auto try_take_back() -> std::optional<value_type> { return SequenceAlgorithms::try_take_back(m_storage); }
 
   void truncate_back(std::size_t maximum_size) {
     while (m_storage.size() > maximum_size)
@@ -1760,28 +1752,11 @@ public:
     return SequenceAlgorithms::back_value(m_storage);
   }
 
-  std::expected<void, StarException> pop_back_checked() {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("pop_back_checked() called on empty list"));
-    m_storage.erase(std::prev(m_storage.end()));
-    return {};
-  }
+  std::expected<void, StarException> pop_back_checked() { return SequenceAlgorithms::pop_back_checked(m_storage); }
 
-  auto take_back() -> std::expected<value_type, StarException> {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("take_back() called on empty list"));
-    value_type e = std::move(*std::prev(m_storage.end()));
-    m_storage.erase(std::prev(m_storage.end()));
-    return e;
-  }
+  auto take_back() -> std::expected<value_type, StarException> { return SequenceAlgorithms::take_back(m_storage); }
 
-  auto try_take_back() -> std::optional<value_type> {
-    if (m_storage.empty())
-      return {};
-    value_type e = std::move(*std::prev(m_storage.end()));
-    m_storage.erase(std::prev(m_storage.end()));
-    return std::optional<value_type>(std::in_place, std::move(e));
-  }
+  auto try_take_back() -> std::optional<value_type> { return SequenceAlgorithms::try_take_back(m_storage); }
 
   void truncate_back(std::size_t maximum_size) {
     while (m_storage.size() > maximum_size)
@@ -2235,28 +2210,11 @@ public:
     return SequenceAlgorithms::back_value(m_storage);
   }
 
-  std::expected<void, StarException> pop_back_checked() {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("pop_back_checked() called on empty list"));
-    m_storage.erase(std::prev(m_storage.end()));
-    return {};
-  }
+  std::expected<void, StarException> pop_back_checked() { return SequenceAlgorithms::pop_back_checked(m_storage); }
 
-  auto take_back() -> std::expected<value_type, StarException> {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("take_back() called on empty list"));
-    value_type e = std::move(*std::prev(m_storage.end()));
-    m_storage.erase(std::prev(m_storage.end()));
-    return e;
-  }
+  auto take_back() -> std::expected<value_type, StarException> { return SequenceAlgorithms::take_back(m_storage); }
 
-  auto try_take_back() -> std::optional<value_type> {
-    if (m_storage.empty())
-      return {};
-    value_type e = std::move(*std::prev(m_storage.end()));
-    m_storage.erase(std::prev(m_storage.end()));
-    return std::optional<value_type>(std::in_place, std::move(e));
-  }
+  auto try_take_back() -> std::optional<value_type> { return SequenceAlgorithms::try_take_back(m_storage); }
 
   void truncate_back(std::size_t maximum_size) {
     while (m_storage.size() > maximum_size)
@@ -2804,28 +2762,11 @@ public:
     return SequenceAlgorithms::back_value(m_storage);
   }
 
-  std::expected<void, StarException> pop_back_checked() {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("pop_back_checked() called on empty list"));
-    m_storage.erase(std::prev(m_storage.end()));
-    return {};
-  }
+  std::expected<void, StarException> pop_back_checked() { return SequenceAlgorithms::pop_back_checked(m_storage); }
 
-  auto take_back() -> std::expected<value_type, StarException> {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("take_back() called on empty list"));
-    value_type e = std::move(*std::prev(m_storage.end()));
-    m_storage.erase(std::prev(m_storage.end()));
-    return e;
-  }
+  auto take_back() -> std::expected<value_type, StarException> { return SequenceAlgorithms::take_back(m_storage); }
 
-  auto try_take_back() -> std::optional<value_type> {
-    if (m_storage.empty())
-      return {};
-    value_type e = std::move(*std::prev(m_storage.end()));
-    m_storage.erase(std::prev(m_storage.end()));
-    return std::optional<value_type>(std::in_place, std::move(e));
-  }
+  auto try_take_back() -> std::optional<value_type> { return SequenceAlgorithms::try_take_back(m_storage); }
 
   void truncate_back(std::size_t maximum_size) {
     while (m_storage.size() > maximum_size)
