@@ -1,31 +1,11 @@
 module;
-import star.json;
-import star.string;
-import star.ordered_map;
-import star.ordered_set;
 import std;
 import star.format;
-import star.bi_map;
-import star.thread;
-import star.io_device;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.directives;
-import star.asset_path;
-import star.ref_ptr;
+import star.json;
 import star.logging;
-import star.listener;
-
-import star.option_parser;
-import star.version_option_parser;
-import star.asset_source;
-import star.assets;
-import star.root_base;
-import star.configuration;
 import star.root;
+import star.string;
+import star.version_option_parser;
 
 namespace Star {
 
@@ -38,7 +18,7 @@ namespace Star {
 // are:
 //
 // -bootconfig <bootconfig> - sets path to the boot configuration file, defaults to sbinit.config
-// -logfile <logfile> - sets path to logfile, if any, relative to root storage directory
+// -logfile <logfile> - sets the log filename relative to logDirectory, or storageDirectory if unset
 // -loglevel <level> - sets logging level
 // -quiet - turns off stdout logging
 // -verbose - turns on stdout logging
@@ -60,8 +40,7 @@ public:
     // Merged on top of the base default configuration hard-coded in RootLoader.
     Json additional_default_configuration;
 
-    // Name of the log file that should be written, if any, relative to the
-    // storage directory
+    // Relative to logDirectory, or storageDirectory if unset.
     std::optional<String> log_file;
 
     // The minimum log level to write to any log sink
@@ -86,7 +65,6 @@ public:
 
 private:
   explicit RootLoader(Defaults defaults);
-  [[nodiscard]] std::expected<Root::Settings, StarException> root_settings_for_options(Options const& options) const;
 
   Defaults m_defaults;
 };

@@ -331,6 +331,8 @@ Use `-runtimeconfig <path>` to override the runtime configuration file for this 
 
 The boot setting `logFileSizeLimit` limits each active log to 33554432 bytes (32 MiB) by default; `0` disables size-based rotation. Rotation happens before a record would exceed the limit, except that a single oversized record is kept whole and rotated before the following record. Startup and size-based rotation share the same `logFileBackups` backup set (default 10). Backups use `logDirectory` when configured, or `<storageDirectory>/logs` otherwise; setting `logFileBackups` to `0` discards old contents on rotation.
 
+`workerPoolSize`, `referenceImagePixelBudget` (both under `assetsSettings`), `logFileBackups` and `logFileSizeLimit` require nonnegative whole numbers that fit their target types. Zero is valid; fractional counts are rejected, not rounded. `assetTimeToLive`, `referenceImageTimeToLive` and `audioDecompressLimit` accept fractional seconds within the finite `float` range. Omitting `assetDirectories` or `assetSources` means an empty list; an explicit `null` is not a list.
+
 ### Import OpenStarbound data
 
 Stop both games and servers, keep a backup, then copy into an absent or completely empty target:

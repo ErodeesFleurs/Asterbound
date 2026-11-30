@@ -18,6 +18,182 @@ using namespace Star;
 
 namespace {
 
+template <typename Result>
+concept boot_test_result = requires(Result const& result) {
+  { result.has_value() } -> std::same_as<bool>;
+  { result.error().what() } -> std::convertible_to<std::string_view>;
+};
+
+bool check_result(boot_test_result auto const& result, std::string_view operation,
+    std::source_location at = std::source_location::current()) {
+  return result.has_value() || GameTest::check(false, std::format("{}: {}", operation, result.error().what()), at);
+}
+
+const GameTestRegistration boot_numeric_values("RootLoaderTest", "BootNumericValuesAndReread", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!check_result(directory, "create private boot fixture directory")) return;
+  auto cleanup = make_scope_exit([&] { check_result(File::remove_all(*directory), "remove boot fixture directory"); });
+  auto boot = File::relative_to(*directory, "numeric.boot.config");
+  auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, true, {}});
+  if (!check_result(loader, "create Root loader")) return;
+  String const arguments[] = {"-bootconfig", boot};
+
+  if (!check_result(File::write_file(String(R"({
+    "storageDirectory": "first-storage",
+    "assetsSettings": {
+      "assetTimeToLive": 0.25,
+      "referenceImageTimeToLive": 12.75,
+      "workerPoolSize": 3.0,
+      "referenceImagePixelBudget": 123.0
+    },
+    "logFileBackups": 4.0,
+    "logFileSizeLimit": 9223372036854775808.0
+  })"), boot), "write fractional TTLs and integral floating-point counts")) return;
+  auto first = loader->parse_or_die(arguments);
+  if (!check_result(first, "parse fractional TTLs and integral floating-point counts")) return;
+  auto const& settings = first->first;
+  fixture.check(settings.assetsSettings.asset_time_to_live == 0.25f, "retain a fractional asset TTL");
+  fixture.check(settings.assetsSettings.reference_image_time_to_live == 12.75f, "retain a fractional reference image TTL");
+  fixture.check(settings.assetsSettings.worker_pool_size == 3 && settings.assetsSettings.reference_image_pixel_budget == 123,
+      "accept integral floating-point asset counts without changing their values");
+  fixture.check(settings.logFileBackups == 4 && settings.logFileSizeLimit == (std::uint64_t{1} << 63),
+      "accept integral floating-point log counts without changing their values");
+
+  if (!check_result(File::write_file(String(R"({
+    "storageDirectory": "second-storage",
+    "assetsSettings": {"workerPoolSize": 0, "referenceImagePixelBudget": 0},
+    "logFileBackups": 0,
+    "logFileSizeLimit": 0
+  })"), boot), "replace boot file with literal zero counts")) return;
+  auto zeros = loader->parse_or_die(arguments);
+  if (!check_result(zeros, "reparse the changed file through the same loader")) return;
+  fixture.check(settings.storageDirectory == "first-storage" && zeros->first.storageDirectory == "second-storage",
+      "reread the boot file without modifying earlier results");
+  fixture.check(zeros->first.assetsSettings.worker_pool_size == 0 && zeros->first.assetsSettings.reference_image_pixel_budget == 0,
+      "preserve zero worker and pixel counts");
+  fixture.check(zeros->first.logFileBackups == 0 && zeros->first.logFileSizeLimit == 0,
+      "preserve zero log counts rather than falling back to defaults");
+
+  if (!check_result(File::write_file(String(R"({
+    "storageDirectory": "third-storage",
+    "logFileBackups": null,
+    "logFileSizeLimit": null
+  })"), boot), "replace boot file with null log counts")) return;
+  auto null_logs = loader->parse_or_die(arguments);
+  if (!check_result(null_logs, "parse null log counts")) return;
+  fixture.check(null_logs->first.logFileBackups == 10 && null_logs->first.logFileSizeLimit == 32u * 1024u * 1024u,
+      "use the numeric boot log defaults for explicit null");
+});
+
+const GameTestRegistration boot_invalid_values("RootLoaderTest", "BootInvalidValuesReportPathAndKey", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!check_result(directory, "create private boot fixture directory")) return;
+  auto cleanup = make_scope_exit([&] { check_result(File::remove_all(*directory), "remove boot fixture directory"); });
+  auto boot = File::relative_to(*directory, "invalid.boot.config");
+  auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, true, {}});
+  if (!check_result(loader, "create Root loader")) return;
+  String const arguments[] = {"-bootconfig", boot};
+
+  auto const above_unsigned = std::to_string(std::uint64_t(std::numeric_limits<unsigned>::max()) + 1);
+  struct Case {
+    std::string_view key;
+    std::string_view value;
+    bool asset_setting;
+  };
+  Case const cases[] = {
+    {"workerPoolSize", "-1", true},
+    {"workerPoolSize", above_unsigned, true},
+    {"workerPoolSize", "1.5", true},
+    {"logFileBackups", "-1", false},
+    {"logFileBackups", above_unsigned, false},
+    {"logFileBackups", "1.5", false},
+    {"referenceImagePixelBudget", "-1", true},
+    {"referenceImagePixelBudget", "1.5", true},
+    {"logFileSizeLimit", "-1", false},
+    {"logFileSizeLimit", "1.5", false},
+    {"logFileSizeLimit", "18446744073709551616.0", false},
+    {"audioDecompressLimit", "-1e39", true},
+    {"assetTimeToLive", "1e39", true},
+    {"referenceImageTimeToLive", "1e39", true},
+    {"assetDirectories", "null", false},
+    {"assetSources", "null", false},
+    {"pathIgnore", R"(["/valid",17])", true},
+  };
+  for (auto const& [key, value, asset_setting] : cases) {
+    auto field = std::format(R"("{}":{})", key, value);
+    if (asset_setting)
+      field = std::format(R"("assetsSettings":{{{}}})", field);
+    auto contents = String(std::format(R"({{"storageDirectory":"storage",{}}})", field));
+    if (!check_result(File::write_file(contents, boot), "write invalid boot field")) return;
+    auto parsed = loader->parse_or_die(arguments);
+    if (!fixture.check(!parsed, std::format("reject {} = {}", key, value))) continue;
+    auto const& message = parsed.error().what();
+    fixture.check(message.contains(boot.utf8()) && message.contains(key),
+        std::format("diagnose {} = {} with its boot path and key: {}", key, value, message));
+  }
+
+  if (!check_result(File::write_file(String(R"({"storageDirectory":)"), boot), "write malformed boot JSON")) return;
+  auto malformed = loader->parse_or_die(arguments);
+  if (!fixture.check(!malformed, "reject malformed boot JSON")) return;
+  auto const& message = malformed.error().what();
+  fixture.check(message.contains(boot.utf8()) && malformed.error().is<JsonParsingException>(),
+      std::format("retain the parse error and boot path for malformed JSON: {}", message));
+});
+
+const GameTestRegistration boot_defaults_layering("RootLoaderTest", "BootDefaultsLayeringAndQuietPrecedence", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!check_result(directory, "create private boot fixture directory")) return;
+  auto cleanup = make_scope_exit([&] { check_result(File::remove_all(*directory), "remove boot fixture directory"); });
+  auto boot = File::relative_to(*directory, "layers.boot.config");
+  auto loader = RootLoader::create({
+    JsonObject{{"workerPoolSize", 5}, {"referenceImagePixelBudget", 123}, {"pathIgnore", JsonArray{"factory-path"}}},
+    JsonObject{{"maxPlayers", 12}, {"safe", JsonObject{{"luaHttp", JsonObject{
+      {"enabled", true}, {"trustedSites", JsonArray{"factory-site"}}
+    }}}}},
+    String("factory.log"), LogLevel::Error, true, {}
+  });
+  if (!check_result(loader, "create Root loader with factory defaults")) return;
+  if (!check_result(File::write_file(String(R"({
+    "storageDirectory": "storage",
+    "assetsSettings": {"workerPoolSize": 7, "pathIgnore": ["boot-path"], "digestIgnore": null},
+    "defaultConfiguration": {"safe": {"luaHttp": {"trustedSites": ["boot-site"]}}}
+  })"), boot), "write boot overrides")) return;
+
+  String const arguments[] = {"-bootconfig", boot};
+  auto parsed = loader->parse_or_die(arguments);
+  if (!check_result(parsed, "parse the layered boot settings")) return;
+  auto const& settings = parsed->first;
+  fixture.check(settings.assetDirectories.empty() && settings.assetSources.empty(), "default omitted boot lists to empty");
+  fixture.check(settings.logFileBackups == 10 && settings.logFileSizeLimit == 32u * 1024u * 1024u,
+      "default omitted boot log counts");
+  fixture.check(settings.assetsSettings.worker_pool_size == 7 && settings.assetsSettings.reference_image_pixel_budget == 123
+      && settings.assetsSettings.asset_time_to_live == 30, "layer base, factory and boot asset scalars in that order");
+  fixture.check(settings.assetsSettings.path_ignore == StringList{"boot-path"}, "replace the inherited asset array");
+  fixture.check(settings.assetsSettings.digest_ignore == StringList{R"(\.ogg$)", R"(\.wav$)", R"(\.abc$)"},
+      "inherit the asset array when the boot asset override is null");
+  fixture.check(settings.defaultConfiguration.get_int("maxPlayers") == 12, "retain unoverridden factory configuration");
+  auto safe = settings.defaultConfiguration.get("safe");
+  if (!check_result(safe, "read the merged safe configuration")) return;
+  auto http = safe->get("luaHttp");
+  if (!check_result(http, "read the merged HTTP configuration")) return;
+  fixture.check(safe->get_bool("alwaysAllowClipboard") == false && http->get_bool("enabled") == true,
+      "retain nested base and factory fields next to a boot override");
+  fixture.check(http->get("trustedSites") == Json(JsonArray{"boot-site"}), "replace the inherited nested configuration array");
+  fixture.check(settings.quiet && settings.logFile == String("factory.log") && settings.logLevel == LogLevel::Error,
+      "retain command-option defaults when no flags are supplied");
+
+  String const verbose_arguments[] = {"-bootconfig", boot, "-verbose"};
+  auto verbose = loader->parse_or_die(verbose_arguments);
+  if (!check_result(verbose, "parse verbose flag")) return;
+  fixture.check(!verbose->first.quiet, "verbose overrides quiet factory default");
+  String const both_arguments[] = {"-bootconfig", boot, "-quiet", "-verbose", "-logfile", "cli.log", "-loglevel", "warn"};
+  auto both = loader->parse_or_die(both_arguments);
+  if (!check_result(both, "parse quiet and verbose flags together")) return;
+  fixture.check(both->first.quiet, "quiet wins even when verbose is supplied later");
+  fixture.check(both->first.logFile == String("cli.log") && both->first.logLevel == LogLevel::Warn,
+      "command-line logging options override factory defaults");
+});
+
 const GameTestRegistration runtime_config_requires_path("RootLoaderTest", "RuntimeConfigRequiresPath", [](GameTest&) {
   auto loader = RootLoader::create({{}, {}, {}, LogLevel::Error, true, {}});
   ASSERT_TRUE(loader) << loader.error().what();
