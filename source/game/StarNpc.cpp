@@ -471,7 +471,7 @@ if (!result96) return std::unexpected(std::move(result96.error()));
 auto result97 = m_script_component.add_callbacks("behavior", std::move(*result96));
 if (!result97) return std::unexpected(std::move(result97.error()));
 
-    auto result98 = LuaBindings::makeSongbookCallbacks(*m_songbook);
+    auto result98 = LuaBindings::make_songbook_callbacks(*m_songbook);
 if (!result98) return std::unexpected(std::move(result98.error()));
 auto result99 = m_script_component.add_callbacks("songbook", std::move(*result98));
 if (!result99) return std::unexpected(std::move(result99.error()));
@@ -999,7 +999,7 @@ if (!result251) return std::unexpected(std::move(result251.error()));
   auto result261 = m_effect_emitter->collect_render_events(render_callback);
 if (!result261) return std::unexpected(std::move(result261.error()));
 
-  auto result262 = m_songbook->collectRenderEvents(render_callback);
+  auto result262 = m_songbook->collect_render_events(render_callback);
 if (!result262) return std::unexpected(std::move(result262.error()));
   return m_tools->collectRenderEvents(render_callback);
 }
@@ -2283,7 +2283,7 @@ std::expected<void, StarException> Npc::queue_ui_message(String const&) {  retur
 }
 
 std::expected<bool, StarException> Npc::instrument_playing() {
-  return m_songbook->instrumentPlaying();
+  return m_songbook->instrument_playing();
 }
 
 std::expected<void, StarException> Npc::instrument_equipped(String const& instrument_kind) {
@@ -2294,7 +2294,7 @@ std::expected<void, StarException> Npc::instrument_equipped(String const& instru
       {
     auto result513 = mouth_position();
     if (!result513) return std::unexpected(std::move(result513.error()));
-    m_songbook->keepAlive(instrument_kind, std::move(*result513));
+    m_songbook->keep_alive(instrument_kind, std::move(*result513));
   }
 }
   return {};

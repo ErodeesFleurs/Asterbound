@@ -302,6 +302,7 @@ set (star_game_tests_SOURCES
       spawn_test.cpp
       sky_presentation_test.cpp
       sky_render_data_test.cpp
+      songbook_test.cpp
       species_test.cpp
       stat_test.cpp
       tile_array_test.cpp

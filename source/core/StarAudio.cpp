@@ -429,6 +429,12 @@ public:
   std::uint64_t total_samples() const { return m_data.data_size / 2 / channels(); }
   double total_time() const { return static_cast<double>(total_samples()) / sample_rate(); }
 
+  std::optional<std::size_t> storage_bytes() const {
+    if (m_data.bytes)
+      return m_data.bytes->capacity();
+    return std::nullopt;
+  }
+
   [[nodiscard]] std::expected<void, StarException> seek_time(double time) {
     if (!is_finite(time) || time < 0 || time > total_time())
       return std::unexpected(AudioException("Cannot seek PCM audio to an invalid time"));
@@ -584,6 +590,10 @@ std::expected<std::uint64_t, StarException> Audio::total_samples() const {
 
 bool Audio::compressed() const {
   return static_cast<bool>(m_compressed);
+}
+
+std::optional<std::size_t> Audio::pcm_storage_bytes() const {
+  return m_uncompressed ? m_uncompressed->storage_bytes() : std::nullopt;
 }
 
 std::expected<void, StarException> Audio::uncompress() {

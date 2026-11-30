@@ -225,6 +225,8 @@ public:
   ~Assets();
 
   void hot_reload() const;
+  // Identifies the current contents within this Assets instance.
+  std::uint64_t reload_epoch() const;
 
   // Returns a list of all the asset source paths used by Assets in load order.
   StringList asset_sources() const;

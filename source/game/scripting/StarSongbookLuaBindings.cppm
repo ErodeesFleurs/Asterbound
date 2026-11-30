@@ -16,22 +16,22 @@ import star.songbook;
 export module star.songbook_lua_bindings;
 
 export namespace Star::LuaBindings {
-  [[nodiscard]] std::expected<LuaCallbacks, StarException> makeSongbookCallbacks(Songbook& songbook);
+  [[nodiscard]] std::expected<LuaCallbacks, StarException> make_songbook_callbacks(Songbook& songbook);
 }
 
 namespace Star {
 
-std::expected<LuaCallbacks, StarException> LuaBindings::makeSongbookCallbacks(Songbook& songbook) {
+std::expected<LuaCallbacks, StarException> LuaBindings::make_songbook_callbacks(Songbook& songbook) {
   LuaCallbacks callbacks;
 
   if (auto registration = callbacks.register_callback_with_signature<void, Json, String>(
-        "play", [&songbook](Json const& song, String const& timeSource) { return songbook.play(song, timeSource); });
+        "play", [&songbook](Json const& song, String const& time_source) { return songbook.play(song, time_source); });
       !registration)
     return std::unexpected(std::move(registration.error()));
   if (auto registration = callbacks.register_callback_with_signature<void, String, Vec2F>(
         "keepAlive",
         [&songbook](String const& instrument, Vec2F const& position) {
-          return songbook.keepAlive(instrument, position);
+          return songbook.keep_alive(instrument, position);
         });
       !registration)
     return std::unexpected(std::move(registration.error()));
@@ -44,7 +44,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeSongbookCallbacks(So
       !registration)
     return std::unexpected(std::move(registration.error()));
   if (auto registration = callbacks.register_callback_with_signature<std::optional<String>>(
-        "band", [&songbook]() { return songbook.timeSource(); });
+        "band", [&songbook]() { return songbook.time_source(); });
       !registration)
     return std::unexpected(std::move(registration.error()));
   if (auto registration = callbacks.register_callback_with_signature<std::optional<String>>(
@@ -52,7 +52,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeSongbookCallbacks(So
       !registration)
     return std::unexpected(std::move(registration.error()));
   if (auto registration = callbacks.register_callback_with_signature<bool>(
-        "instrumentPlaying", [&songbook]() { return songbook.instrumentPlaying(); });
+        "instrumentPlaying", [&songbook]() { return songbook.instrument_playing(); });
       !registration)
     return std::unexpected(std::move(registration.error()));
   if (auto registration =

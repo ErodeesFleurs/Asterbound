@@ -5389,7 +5389,7 @@ const GameTestRegistration
     ASSERT_TRUE(pane->addChild("songs", songs));
     auto domain = Songbook::create(root, "human");
     ASSERT_TRUE(domain) << domain.error().what();
-    auto callbacks = LuaBindings::makeSongbookCallbacks(**domain);
+    auto callbacks = LuaBindings::make_songbook_callbacks(**domain);
     ASSERT_TRUE(callbacks) << callbacks.error().what();
     ASSERT_TRUE(pane->add_callbacks("songbook", *callbacks));
     PaneManager panes(**context);
@@ -5431,7 +5431,7 @@ const GameTestRegistration
     EXPECT_TRUE(pane->isDismissed());
     EXPECT_TRUE((*domain)->active());
     EXPECT_EQ((*domain)->song(), (Json(JsonObject{{"resource", resource}, {"abc", abc}})));
-    EXPECT_EQ((*domain)->timeSource(), std::optional<String>("Band Ω"));
+    EXPECT_EQ((*domain)->time_source(), std::optional<String>("Band Ω"));
     ASSERT_TRUE(panes.dismissPane(pane));
     ASSERT_TRUE(panes.displayPane(PaneLayer::Window, pane, {}));
     EXPECT_EQ((*search)->getText(), String("[a]"));
@@ -5465,7 +5465,7 @@ const GameTestRegistration
       (StringList{"/songs/Nested/zzsongbookB.abc", resource, "/songs/zzsongbookNew.abc", "/songs/zzsongbookZ.abc"}));
     EXPECT_FALSE((*list)->selectedWidget());
     EXPECT_EQ((*domain)->song(), (Json(JsonObject{{"resource", resource}, {"abc", abc}})));
-    EXPECT_EQ((*domain)->timeSource(), std::optional<String>("Band Ω"));
+    EXPECT_EQ((*domain)->time_source(), std::optional<String>("Band Ω"));
     ASSERT_TRUE((*list)->setSelected(0));
     ASSERT_TRUE(panes.dismissPane(pane));
     ASSERT_TRUE(File::write_file(String("X:6\nK:C\nG|\n"), File::relative_to(overlay, "songs/zzsongbookClosed.abc")));
@@ -5587,8 +5587,8 @@ const GameTestRegistration songbookCallbackScope("LuaSongbook", "EscapedNativeDo
   auto second = Songbook::create(fixture.root(), "human");
   ASSERT_TRUE(first) << first.error().what();
   ASSERT_TRUE(second) << second.error().what();
-  auto firstCallbacks = LuaBindings::makeSongbookCallbacks(**first);
-  auto secondCallbacks = LuaBindings::makeSongbookCallbacks(**second);
+  auto firstCallbacks = LuaBindings::make_songbook_callbacks(**first);
+  auto secondCallbacks = LuaBindings::make_songbook_callbacks(**second);
   ASSERT_TRUE(firstCallbacks) << firstCallbacks.error().what();
   ASSERT_TRUE(secondCallbacks) << secondCallbacks.error().what();
   (*luaRoot)->add_callbacks("inheritedSongbook", *firstCallbacks);
@@ -5610,13 +5610,13 @@ const GameTestRegistration songbookCallbackScope("LuaSongbook", "EscapedNativeDo
     end
   )LUA"));
   ASSERT_TRUE(component.uninit());
-  EXPECT_EQ((*first)->timeSource(), std::optional<String>("uninit band"));
+  EXPECT_EQ((*first)->time_source(), std::optional<String>("uninit band"));
   EXPECT_TRUE((*first)->active()); // Shutdown hooks run before scope retirement.
   EXPECT_FALSE(oldPlay->invoke<LuaValue>(song, "retired"));
   EXPECT_FALSE(livePlay->invoke<LuaValue>(song, "retired live"));
-  EXPECT_EQ((*first)->timeSource(), std::optional<String>("uninit band"));
+  EXPECT_EQ((*first)->time_source(), std::optional<String>("uninit band"));
   EXPECT_FALSE(inheritedPlay->invoke<LuaValue>(song, "inherited"));
-  EXPECT_EQ((*first)->timeSource(), std::optional<String>("uninit band"));
+  EXPECT_EQ((*first)->time_source(), std::optional<String>("uninit band"));
   ASSERT_TRUE(component.remove_callbacks("songbook"));
   ASSERT_TRUE(component.remove_callbacks("liveSongbook"));
   ASSERT_TRUE(component.add_callbacks("songbook", *secondCallbacks));
@@ -5625,9 +5625,9 @@ const GameTestRegistration songbookCallbackScope("LuaSongbook", "EscapedNativeDo
   ASSERT_TRUE(newPlay) << newPlay.error().what();
   ASSERT_TRUE(newPlay->invoke<LuaValue>(song, "current"));
   EXPECT_EQ((*second)->song(), song);
-  EXPECT_EQ((*second)->timeSource(), std::optional<String>("current"));
+  EXPECT_EQ((*second)->time_source(), std::optional<String>("current"));
   EXPECT_FALSE(oldPlay->invoke<LuaValue>(song, "revived"));
-  EXPECT_EQ((*first)->timeSource(), std::optional<String>("uninit band"));
+  EXPECT_EQ((*first)->time_source(), std::optional<String>("uninit band"));
   ASSERT_TRUE(component.eval<LuaValue>("function failScope() error('scope regression') end"));
   testing::TestPartResultArray errors;
   {
@@ -5639,7 +5639,7 @@ const GameTestRegistration songbookCallbackScope("LuaSongbook", "EscapedNativeDo
   }
   EXPECT_EQ(errors.size(), 1);
   EXPECT_FALSE(newPlay->invoke<LuaValue>(song, "error revived"));
-  EXPECT_EQ((*second)->timeSource(), std::optional<String>("current"));
+  EXPECT_EQ((*second)->time_source(), std::optional<String>("current"));
   ASSERT_TRUE(component.init());
   auto reinitializedPlay = component.context()->get_path<LuaFunction>("songbook.play");
   ASSERT_TRUE(reinitializedPlay) << reinitializedPlay.error().what();
@@ -5657,7 +5657,7 @@ const GameTestRegistration songbookCallbackScope("LuaSongbook", "EscapedNativeDo
     destroyedPlay = std::move(*escaped);
   }
   EXPECT_FALSE(destroyedPlay->invoke<LuaValue>(song, "destroyed revived"));
-  EXPECT_EQ((*second)->timeSource(), std::optional<String>("current"));
+  EXPECT_EQ((*second)->time_source(), std::optional<String>("current"));
   LuaUpdateScript updating(fixture.root());
   ASSERT_TRUE(updating.set_lua_root(*luaRoot));
   ASSERT_TRUE(updating.init());

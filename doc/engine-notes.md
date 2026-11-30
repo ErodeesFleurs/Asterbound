@@ -159,6 +159,19 @@ differ from the former float-normalized filter by one int16 LSB. Echo retains
 its processed-output feedback. Mixer voice order and per-voice clipping remain
 unchanged.
 
+An instrument's `songbook.play()` selects a score immediately; its next client
+tick compiles it. `songbook.stop()` also cancels a selection that has not yet
+compiled, and silences voices already handed to the mixer. Closing the song
+picker is not a stop. An unavailable sample can be retried until the note is
+more than one second late. Retrying render delivery does not submit an
+already accepted chord prefix again.
+
+Band members share a start time. A named band can resume that timeline within
+five seconds of its last heartbeat; an authoritative new start does not move
+players still on the old timeline. The existing five network fields and Lua
+names are unchanged. ABC `(p:q:r)` applies the `q/p` duration factor to `r`
+events. Equal-time notes keep the previous scheduler's submission order.
+
 ## Network and frame preparation
 
 When a returning player joins, the server requests the star chart summary for

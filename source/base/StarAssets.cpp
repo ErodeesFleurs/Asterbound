@@ -1472,6 +1472,11 @@ void Assets::hot_reload() const {
   m_assets_queued.notify_all();
 }
 
+std::uint64_t Assets::reload_epoch() const {
+  std::lock_guard lock(m_assets_mutex);
+  return m_load_epoch;
+}
+
 StringList Assets::asset_sources() const {
   std::lock_guard assets_locker(m_assets_mutex);
   return m_asset_sources;

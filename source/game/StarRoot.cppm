@@ -233,7 +233,7 @@ public:
   GameTiming& timing() { return m_timing; }
   Curve25519::KeySet const& identity() const& { return *m_identity; }
   Curve25519::KeySet const& identity() const&& = delete;
-  SongbookSynchronization& songbookSynchronization() { return m_songbookSynchronization; }
+  SongbookSynchronization& songbook_synchronization() { return m_songbook_synchronization; }
   [[nodiscard]] std::expected<std::reference_wrapper<WorkerPool>, StarException> workers();
   [[nodiscard]] std::expected<bool, StarException> humanoid_head_rotation_enabled();
 
@@ -283,7 +283,7 @@ private:
   GameTiming m_timing;
   // Engaged before initialization starts any dependent work.
   std::optional<Curve25519::KeySet> m_identity;
-  SongbookSynchronization m_songbookSynchronization;
+  SongbookSynchronization m_songbook_synchronization;
   WorkerPool m_workers;
   std::mutex m_workersStartMutex;
   bool m_workersStarted = false;

@@ -792,7 +792,7 @@ std::expected<void, StarException> MainInterface::synchronizeUiSession() {
     m_uiCapabilities.set("status", std::move(*status));
   }
   if (m_uiSongbook) {
-    auto callbacks = LuaBindings::makeSongbookCallbacks(*m_uiSongbook);
+    auto callbacks = LuaBindings::make_songbook_callbacks(*m_uiSongbook);
     if (!callbacks) return std::unexpected(std::move(callbacks.error()));
     m_uiCapabilities.set("songbook", std::move(*callbacks));
   }

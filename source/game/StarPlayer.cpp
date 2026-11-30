@@ -956,7 +956,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
       auto status_callbacks = std::move(*status_callbacks_result);
       if (auto result = p.second->add_callbacks("status", std::move(status_callbacks)); !result)
         return std::unexpected(std::move(result.error()));
-      auto songbook_callbacks_result = LuaBindings::makeSongbookCallbacks(*m_songbook);
+      auto songbook_callbacks_result = LuaBindings::make_songbook_callbacks(*m_songbook);
       if (!songbook_callbacks_result)
         return std::unexpected(std::move(songbook_callbacks_result.error()));
       auto songbook_callbacks = std::move(*songbook_callbacks_result);
@@ -2499,7 +2499,7 @@ std::expected<void, StarException> Player::collect_render_events(RenderCallback&
     return std::unexpected(std::move(result.error()));
   if (auto result = m_effect_emitter->collect_render_events(render_callback); !result)
     return std::unexpected(std::move(result.error()));
-  if (auto result = m_songbook->collectRenderEvents(render_callback); !result)
+  if (auto result = m_songbook->collect_render_events(render_callback); !result)
     return std::unexpected(std::move(result.error()));
   if (isMaster())
     return m_deployment->collect_render_events(render_callback, position());
@@ -4366,7 +4366,7 @@ std::expected<std::optional<String>, StarException> Player::inspection_descripti
 
 std::expected<float, StarException> Player::beam_gun_radius() const { return m_tools->beamGunRadius(); }
 
-std::expected<bool, StarException> Player::instrument_playing() { return m_songbook->instrumentPlaying(); }
+std::expected<bool, StarException> Player::instrument_playing() { return m_songbook->instrument_playing(); }
 
 std::expected<void, StarException> Player::instrument_equipped(String const& instrument_kind) {
   if (can_use_tool()) {
@@ -4374,7 +4374,7 @@ std::expected<void, StarException> Player::instrument_equipped(String const& ins
     if (!mouth_result)
       return std::unexpected(std::move(mouth_result.error()));
     auto mouth = std::move(*mouth_result);
-    m_songbook->keepAlive(instrument_kind, mouth);
+    m_songbook->keep_alive(instrument_kind, mouth);
   }
   return {};
 }
