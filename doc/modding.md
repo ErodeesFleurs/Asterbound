@@ -105,6 +105,8 @@ A metadata-only legacy dependency marker is bundled alongside the real Asterboun
 
 During `postLoad` the compatibility pack checks indexed `.material` and `.matmod` assets, including their inline or referenced render templates. If the effective `zLevel` is a negative signed 32-bit integer, it sets only that consumer's `renderParameters.zLevel` to its unsigned equivalent. For example, Extended Story's `supervoidblock` keeps the old sort order of `-1` as `4294967295`. A local override wins over the template. Shared templates, unrelated negative fields, fractional values and out-of-range integers are left alone. Assets introduced or changed by a later `postLoad` script are not rescanned.
 
+Project Ancient Cosmos 2.1's Black Matter (`/tiles/materials/blackholematerial.material`) uses `-5000`; the normalized key is `4294962296`. If startup instead reports `18446744073709546616`, check the log for the loaded `asterbound_compat` source and the `Normalized legacy zLevel` line for this material. See the local pack override instructions below.
+
 ### Guarded repairs
 
 These are provider/version/content-guarded compatibility fixes, not global suppression of invalid patches or Lua errors. Unknown versions, changed content and foreign providers are not blindly patched. No installed mod files or saves are rewritten; restart the game after installing the compatibility source.
@@ -127,6 +129,7 @@ Additional guarded repairs cover:
 | Advanced Teleporter Interface 1.1.1 | Retain concise inspection warnings and keep complete caught diagnostics in Debug logs instead of embedding native stacks in every warning. |
 | Galaxy in Conflict v4.3.2a | Preserve fractional NPC range sampling and zero-based bomb-tile drawing with writable loop locals; fix the live Sika helicopter's malformed numeric token. The skeleton species references GIC's own silent sound for both genders, without weakening species validation or inventing audio. |
 | FrackinUniverse 6.5.8 | Repair read-only loop assignments in player deployment, SAIL, the Item Transference Device and Item Network Terminal. Correct all ten `odb100` Shadow palette keys to hexadecimal `0db100`. FRHelper tracks its own successfully loaded scripts instead of the removed engine-internal `_SBLOADED` global; callback caching and failed-load retries remain intact. |
+| NpcSpawner+ 1.2.1 and Stalagmite, Stalactite, Spike Fixes and Changes | Give the three NPC Maker 3100 models the same positive period as their predecessors, and the inactive Tesla spike's left-wall orientation the same period as its other orientations. All seven orientations still display only frame zero. |
 
 Rebuild the engine and compatibility source together when building from source: source-owned patch/load-script replacement uses the [current Assets APIs](lua/openstarbound/assets.md).
 

@@ -55,7 +55,8 @@
     "RUS_FU", "RUS_Starbound_MrHimera", "Traducao_PTBR", "ak_crew",
     "mechdetailedstats", "open_ui", "pat_throwablenpcs", "Русификатор SBT сообщества",
     "xs_crumex", "Cyberpunk 77 UI and HUD", "Floran's_ArcanaAddon",
-    "Futara's Dragon Race", "Gokento's Hedgehog Race Mod", "Inventory Interface Redone", "ArcanaXBk3k"
+    "Futara's Dragon Race", "Gokento's Hedgehog Race Mod", "Inventory Interface Redone", "ArcanaXBk3k",
+    "NpcSpawnerPlus", "Stalagmitefixes"
   ],
   "scripts" : {
     "onLoad" : [
