@@ -224,7 +224,7 @@ std::expected<Json, StarException> WorldTemplate::store() const {
   }
   auto parameters = diskStoreVisitableWorldParameters(m_worldParameters);
   if (!parameters) return std::unexpected(std::move(parameters.error()));
-  auto sky = m_skyParameters.toJson();
+  auto sky = m_skyParameters.to_json();
   if (!sky) return std::unexpected(std::move(sky.error()));
   Json regionData;
   if (m_layout) {

@@ -209,22 +209,22 @@ std::expected<void, StarException> WorldPainter::render(WorldRenderData& render_
   float star_and_debris_ratio = lerp(0.0625f, pixel_ratio_basis * 2.0f, m_camera.pixelRatio());
   float orbiter_and_planet_ratio = lerp(0.125f, pixel_ratio_basis * 3.0f, m_camera.pixelRatio());
 
-  if (auto result = m_environmentPainter->renderStars(star_and_debris_ratio, Vec2F(m_camera.screenSize()), render_data.sky_render_data); !result)
+  if (auto result = m_environmentPainter->render_stars(star_and_debris_ratio, Vec2F(m_camera.screenSize()), render_data.sky_render_data); !result)
     return std::unexpected(std::move(result.error()));
-  if (auto result = m_environmentPainter->renderDebrisFields(star_and_debris_ratio, Vec2F(m_camera.screenSize()), render_data.sky_render_data); !result)
+  if (auto result = m_environmentPainter->render_debris_fields(star_and_debris_ratio, Vec2F(m_camera.screenSize()), render_data.sky_render_data); !result)
     return std::unexpected(std::move(result.error()));
   if (render_data.sky_render_data.type != SkyType::Atmosphereless) {
-    if (auto result = m_environmentPainter->renderBackOrbiters(orbiter_and_planet_ratio, Vec2F(m_camera.screenSize()), render_data.sky_render_data); !result)
+    if (auto result = m_environmentPainter->render_back_orbiters(orbiter_and_planet_ratio, Vec2F(m_camera.screenSize()), render_data.sky_render_data); !result)
       return std::unexpected(std::move(result.error()));
   }
-  if (auto result = m_environmentPainter->renderPlanetHorizon(orbiter_and_planet_ratio, Vec2F(m_camera.screenSize()), render_data.sky_render_data); !result)
+  if (auto result = m_environmentPainter->render_planet_horizon(orbiter_and_planet_ratio, Vec2F(m_camera.screenSize()), render_data.sky_render_data); !result)
     return std::unexpected(std::move(result.error()));
-  if (auto result = m_environmentPainter->renderSky(Vec2F(m_camera.screenSize()), render_data.sky_render_data); !result)
+  if (auto result = m_environmentPainter->render_sky(Vec2F(m_camera.screenSize()), render_data.sky_render_data); !result)
     return std::unexpected(std::move(result.error()));
-  if (auto result = m_environmentPainter->renderFrontOrbiters(orbiter_and_planet_ratio, Vec2F(m_camera.screenSize()), render_data.sky_render_data); !result)
+  if (auto result = m_environmentPainter->render_front_orbiters(orbiter_and_planet_ratio, Vec2F(m_camera.screenSize()), render_data.sky_render_data); !result)
     return std::unexpected(std::move(result.error()));
   if (render_data.sky_render_data.type == SkyType::Atmosphereless) {
-    if (auto result = m_environmentPainter->renderBackOrbiters(orbiter_and_planet_ratio, Vec2F(m_camera.screenSize()), render_data.sky_render_data); !result)
+    if (auto result = m_environmentPainter->render_back_orbiters(orbiter_and_planet_ratio, Vec2F(m_camera.screenSize()), render_data.sky_render_data); !result)
       return std::unexpected(std::move(result.error()));
   }
   if (auto result = m_renderer->flush(); !result)

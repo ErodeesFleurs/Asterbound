@@ -40,6 +40,7 @@ import star.random;
 import star.ref_ptr;
 import star.root;
 import star.sky_render_data;
+import star.sky_types;
 import star.tile_painter;
 import star.world_camera;
 import star.world_geometry;
@@ -652,10 +653,12 @@ class OpenGlTileDirectiveRegression : public RendererRegression {
     data.geometry = WorldGeometry(128, 128);
     data.tile_min_position = {0, 0};
     checked(data.tiles.set_size({48, 48}));
+    RenderTile empty_tile{};
+    empty_tile.foreground = empty_tile.background = empty_material_id;
+    empty_tile.foregroundMod = empty_tile.backgroundMod = no_mod_id;
     for (unsigned x = 0; x != 48; ++x)
       for (unsigned y = 0; y != 48; ++y)
-        data.tiles(x, y) = RenderTile{.foreground = empty_material_id, .foregroundMod = no_mod_id,
-                                    .background = empty_material_id, .backgroundMod = no_mod_id};
+        data.tiles(x, y) = empty_tile;
     auto& tile = data.tiles(24, 24);
     tile.foreground = 1;
     tile.foregroundMod = 1;
@@ -751,7 +754,7 @@ TEST_F(OpenGlRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryT
   WorldCamera camera;
   camera.setScreenSize({Width, Height});
   SkyRenderData sky{};
-  sky.dayLength = 120;
+  sky.day_length = 120;
   ParallaxLayer layer;
   layer.textures = {"/parallax_base.png", "/parallax_overlay.png"};
   layer.frame_number = 3;
@@ -760,7 +763,7 @@ TEST_F(OpenGlRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryT
   layer.parallax_value = {1, 1};
   layer.repeat = {false, false};
   layer.unlit = true;
-  std::array samples{ParallaxLayerSample{.layer = std::cref(layer), .alpha = 0.5f, .parallax_offset = {}, .speed = {}}};
+  std::array samples{ParallaxLayerSample{.layer = std::cref(layer), .alpha = 0.5f, .parallax_offset = {}, .speed = {}, .source_index = 0, .submission_order = 0}};
   auto draw = [&](Vec2F world_position = {}) {
     checked(renderer->startFrame());
     select("internal");
@@ -807,6 +810,122 @@ TEST_F(OpenGlRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryT
   expectPixel(integer_bottom, Width, 50, 14, black);
   expectPixel(integer_bottom, Width, 50, 17, {95, 0, 64, 255});
 }
+
+class SkyFieldRegression : public OpenGlRendererRegression {
+  static bool expect(bool success, std::string_view message, std::source_location where = std::source_location::current()) {
+    if (!success)
+      testing::internal::AssertHelper(testing::TestPartResult::kNonFatalFailure, where.file_name(), static_cast<int>(where.line()), "")
+          = testing::Message() << message;
+    return success;
+  }
+
+  void TestBody() override {
+    RandomService random(0);
+    auto directory = checked(File::temporary_directory(random));
+    auto cleanup = make_scope_exit([&] { checked(File::remove_all(directory)); });
+    auto overlay = File::relative_to(directory, "assets");
+    checked(File::create_directory(overlay));
+    auto write_asset = [&](String const& name, String const& text) {
+      checked(File::write_file(text, File::relative_to(overlay, name)));
+    };
+    auto write_png = [&](String const& name, Image const& image) {
+      auto buffer = std::make_shared<Buffer>();
+      checked(image.write_png(logger, buffer));
+      checked(File::write_file(buffer->take_data(), File::relative_to(overlay, name)));
+    };
+    write_asset("preload.config", "[]");
+    write_asset("red_stars.frames", R"({"frameList":{"0":[0,0,4,4]}})");
+    write_asset("new_stars.frames", R"({"frameList":{"0":[0,0,4,4],"1":[4,0,8,4]}})");
+    write_png("red_stars.png", Image::filled({4, 4}, {255, 0, 0, 255}));
+    auto new_stars = Image::filled({8, 4}, {0, 255, 0, 255});
+    checked(new_stars.fill_rect({4, 0}, {4, 4}, Vec4B(0, 0, 255, 255)));
+    write_png("new_stars.png", new_stars);
+    write_png("debris.png", Image::filled({4, 4}, {0, 255, 255, 255}));
+
+    Root::Settings settings{};
+    settings.assetSources = {overlay};
+    settings.assetsSettings.worker_pool_size = 0;
+    settings.assetsSettings.allow_remote_assets = false;
+    settings.defaultConfiguration = JsonObject{};
+    settings.storageDirectory = File::relative_to(directory, "storage");
+    settings.logLevel = LogLevel::Error;
+    auto root = checked(Root::create(std::move(settings)));
+    auto painter = checked(EnvironmentPainter::create(*root, renderer));
+
+    auto make_sky = [](Json config, String path, std::size_t frame_count) {
+      auto definition = std::make_shared<SkyRenderDefinition>();
+      definition->settings = std::move(config);
+      definition->parameters.seed = 177;
+      definition->star_list.emplace_back(std::move(path));
+      definition->star_frames = frame_count;
+      SkyRenderData sky{};
+      sky.definition = std::move(definition);
+      sky.type = SkyType::Atmospheric;
+      sky.sky_alpha = 1.0f;
+      return sky;
+    };
+    auto original = make_sky(json(R"({
+      "stars":{"cellSize":16,"cellCount":[4,4],"screenBuffer":4,"twinkleMin":0,"twinkleMax":0},
+      "spaceDebrisFields":[{"cellSize":16,"cellCountRange":[0,0],"velocityRange":[0,0],"angularVelocityRange":[0,0],"list":["/debris.png"]}]
+    })"), "/red_stars.png", 1);
+    auto changed = make_sky(json(R"({
+      "stars":{"cellSize":16,"cellCount":[4,4],"screenBuffer":4,"twinkleMin":0,"twinkleMax":0},
+      "debrisSkyTypes":["atmospheric"],
+      "spaceDebrisFields":[{"cellSize":16,"cellCountRange":[3,3],"velocityRange":[0,0],"angularVelocityRange":[0,0],"list":["/debris.png"]}]
+    })"), "/new_stars.png", 2);
+    auto draw = [&](SkyRenderData const& sky, bool debris, Vec2U size = {Width, Height}) {
+      checked(renderer->startFrame());
+      select("internal");
+      checked(painter->render_stars(1.0f, Vec2F(size), sky));
+      if (debris)
+        checked(painter->render_debris_fields(1.0f, Vec2F(size), sky));
+      auto frame = pixels(size[0], size[1]);
+      checked(renderer->finishFrame());
+      return frame;
+    };
+
+    Pixel const black{0, 0, 0, 255}, red{255, 0, 0, 255}, green{0, 255, 0, 255};
+    Pixel const blue{0, 0, 255, 255}, cyan{0, 255, 255, 255};
+    auto original_frame = draw(original, true);
+    expect(std::ranges::count(original_frame, red) > 0, "original star atlas is red");
+    expect(std::ranges::all_of(original_frame, [&](Pixel const& p) { return p == red || p == black; }), "only original stars are visible");
+    changed.day_level = 1.0f;
+    auto daytime = draw(changed, true);
+    if (!expect(std::ranges::count(daytime, cyan) > 0, "daytime must initialize and draw current debris")) return;
+    expect(std::ranges::all_of(daytime, [&](Pixel const& p) { return p == cyan || p == black; }), "daylight suppresses stars but not debris");
+
+    changed.day_level = 0.0f;
+    auto night = draw(changed, false);
+    expect(std::ranges::count(night, green) > 0, "new atlas frame zero");
+    expect(std::ranges::count(night, blue) > 0, "new atlas frame one");
+    expect(std::ranges::all_of(night, [&](Pixel const& p) { return p == green || p == blue || p == black; }), "night has no stale red atlas");
+    changed.epoch_time = 1.0;
+    auto next_frame = draw(changed, false);
+    expect(std::ranges::equal(night, next_frame, [&](Pixel const& before, Pixel const& after) {
+      return after == (before == green ? blue : before == blue ? green : before);
+    }), "all stars advance one atlas frame");
+    changed.epoch_time = -1.0;
+    expect(std::ranges::equal(draw(changed, false), next_frame), "negative phase wraps to frame one"); // Finite phase below zero wraps safely.
+    changed.epoch_time = 0.0;
+
+    constexpr Vec2U smaller{80, 48};
+    constexpr unsigned margin_x = (Width - smaller[0]) / 2, margin_y = (Height - smaller[1]) / 2;
+    checked(renderer->setScreenSize(smaller));
+    auto resized = draw(changed, false, smaller);
+    for (unsigned y = 0; y < smaller[1]; ++y) {
+      auto row = std::span(resized).subspan(y * smaller[0], smaller[0]);
+      auto previous_row = std::span(night).subspan((y + margin_y) * Width + margin_x, smaller[0]);
+      expect(std::ranges::equal(row, previous_row), std::format("centered row {} after resize", y));
+    }
+  }
+};
+
+auto const sky_field_registration = [] {
+  auto location = std::source_location::current();
+  return std::ref(*testing::RegisterTest("SkyFieldRegression", "StarAndDebrisFieldsFollowSnapshotAcrossDaylightAndResize",
+      nullptr, nullptr, location.file_name(), static_cast<int>(location.line()),
+      [] { return std::make_unique<SkyFieldRegression>().release(); }));
+}();
 
 TEST_F(OpenGlRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeometry) {
   RandomService random(0);
@@ -856,9 +975,9 @@ TEST_F(OpenGlRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
   frame.geometry = WorldGeometry(128, 128);
   frame.is_fullbright = true;
   auto& sky = frame.sky_render_data;
-  sky.dayLevel = sky.skyAlpha = 1;
-  sky.topRectColor = sky.bottomRectColor = Color::palette_black;
-  sky.flashColor = Color::palette_clear;
+  sky.day_level = sky.sky_alpha = 1;
+  sky.top_rect_color = sky.bottom_rect_color = Color::palette_black;
+  sky.flash_color = Color::palette_clear;
   painter->camera().setScreenSize({Width, Height});
   painter->setCameraPosition(frame.geometry, {0, 24});
   using Layer = Particle::Layer;

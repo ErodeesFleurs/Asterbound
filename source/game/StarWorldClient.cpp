@@ -547,7 +547,7 @@ ClientSubWorldId WorldClient::subWorldId() const {
 bool WorldClient::inSpace() const {
   if (!m_sky)
     return false;
-  return m_sky->inSpace();
+  return m_sky->in_space();
 }
 
 bool WorldClient::flying() const {
@@ -1292,7 +1292,7 @@ void WorldClient::resetPresentation() {
   if (m_particles)
     m_particles->reset_presentation();
   if (m_sky)
-    m_sky->resetPresentation();
+    m_sky->reset_presentation();
 }
 
 std::expected<void, StarException> WorldClient::render(WorldRenderData& render_data, unsigned buffer_tiles, std::optional<std::reference_wrapper<TileDrawer>> tile_drawer, PresentationContext presentation) {
@@ -1617,10 +1617,7 @@ std::expected<void, StarException> WorldClient::render(WorldRenderData& render_d
   
   this->root().logMap().set("client_render_particle_count", render_data.particles.size());
   
-  auto result75 = m_sky->renderData(interpolation);
-  if (!result75)
-    return std::unexpected(std::move(result75.error()));
-  render_data.sky_render_data = (std::move(*result75));
+  render_data.sky_render_data = m_sky->render_data(interpolation);
   
   auto biome_result = main_environment_biome();
   if (!biome_result)
@@ -1644,7 +1641,7 @@ std::expected<void, StarException> WorldClient::render(WorldRenderData& render_d
     float const next_alpha = std::min(1.0f, (1.0f - remaining) * 2);
     float const weather_intensity = m_weather->weather_intensity();
     bool const fading = !m_parallax_fade_timer.ready();
-    float const wind_interpolation = render_data.sky_render_data.epochTime == m_sky->epochTime() ? 1.0f : interpolation;
+    float const wind_interpolation = render_data.sky_render_data.epoch_time == m_sky->epoch_time() ? 1.0f : interpolation;
     auto const wind_time_sample = m_parallax_wind_time.sample(wind_interpolation);
     std::shared_ptr<FunctionDatabase const> functions;
     for (auto& sample : layers) {
@@ -1671,7 +1668,7 @@ std::expected<void, StarException> WorldClient::render(WorldRenderData& render_d
           wind_time = wind_time_sample[1] * *layer.wind_speed_multiplier;
         }
 
-        sample.parallax_offset[0] += horizontal_speed * wind_time / m_sky->dayLength();
+        sample.parallax_offset[0] += horizontal_speed * wind_time / m_sky->day_length();
         sample.speed[0] = 0.0f;
       }
 
@@ -1685,7 +1682,7 @@ std::expected<void, StarException> WorldClient::render(WorldRenderData& render_d
         auto correlation = functions->function(layer.time_of_day_correlation);
         if (!correlation)
           return std::unexpected(std::move(correlation.error()));
-        auto factor = (*correlation)->evaluate(m_sky->timeOfDay() / m_sky->dayLength());
+        auto factor = (*correlation)->evaluate(m_sky->time_of_day() / m_sky->day_length());
         if (!factor)
           return std::unexpected(std::move(factor.error()));
         sample.alpha *= std::clamp(static_cast<float>(*factor), 0.0f, 1.0f);
@@ -1762,7 +1759,7 @@ std::expected<void, StarException> WorldClient::update_weather_parallax(
   if (biome == cached.biome && (asset ? cached.asset && asset->get() == *cached.asset : !cached.asset))
     return {};
 
-  WeatherParallax pending{.biome = biome};
+  WeatherParallax pending{.asset = {}, .biome = biome, .overlay = {}};
   if (asset) {
     auto const& path = asset->get();
     auto assets = this->root().assets();
@@ -1788,7 +1785,7 @@ std::expected<void, StarException> WorldClient::update_weather_parallax(
       auto overlay = create_overlay();
       if (!overlay)
         return std::unexpected(std::move(overlay.error()));
-      auto faded = (*overlay)->fade_to_sky_color(m_sky->mainSkyColor());
+      auto faded = (*overlay)->fade_to_sky_color(m_sky->main_sky_color());
       if (!faded)
         return std::unexpected(std::move(faded.error()));
       pending.overlay = std::move(*overlay);
@@ -2103,7 +2100,7 @@ std::expected<void, StarException> WorldClient::handleIncomingPackets(List<std::
     } else if (auto step_update = as<StepUpdatePacket>(packet)) {
       m_interpolation_tracker.receive_time_update(step_update->remote_time);
     } else if (auto environmentUpdatePacket = as<EnvironmentUpdatePacket>(packet)) {
-      auto result124 = m_sky->readUpdate(environmentUpdatePacket->sky_delta, m_clientState->netCompatibilityRules());
+      auto result124 = m_sky->read_update(environmentUpdatePacket->sky_delta, m_clientState->netCompatibilityRules());
       if (!result124)
         return std::unexpected(std::move(result124.error()));
       auto domain = current_weather_domain();
@@ -2452,7 +2449,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
   
   RectI particleRegion;
   if (!m_headless) {
-    m_sky->setAltitude(m_clientState->windowCenter()[1]);
+    m_sky->set_altitude(m_clientState->windowCenter()[1]);
     auto clientWindow = m_clientState->window();
     auto result161 = m_clientConfig.get_int("particleRegionPadding");
     if (!result161)
@@ -2490,8 +2487,8 @@ std::expected<void, StarException> WorldClient::update(float dt) {
     return std::unexpected(std::move(result165.error()));
   
   if (!m_headless) {
-    m_parallax_wind_time.begin_update(m_sky->epochTime());
-    m_sky->beginUpdate();
+    m_parallax_wind_time.begin_update(m_sky->epoch_time());
+    m_sky->begin_update();
   }
   auto result166 = m_sky->update(dt);
   if (!result166)
@@ -2512,7 +2509,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
     if (!flickerSample)
       return std::unexpected(std::move(flickerSample.error()));
     m_inspectionFlickerMultiplier = *flickerSample;
-    double parallax_epoch = m_sky->epochTime();
+    double parallax_epoch = m_sky->epoch_time();
     auto weather_domain = current_weather_domain();
     if (!weather_domain)
       return std::unexpected(std::move(weather_domain.error()));
@@ -2635,7 +2632,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
     }
     
     auto const track_position = environment_biome_track_position();
-    bool const day_time = m_sky->isDayTime();
+    bool const day_time = m_sky->is_day_time();
     {
       auto ambient = m_worldTemplate->ambient_noises(track_position[0], track_position[1]);
       if (!ambient)
@@ -2656,7 +2653,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
     }
     
     if (inSpace()) {
-      auto result182 = m_sky->pullSounds();
+      auto result182 = m_sky->pull_sounds();
       if (!result182)
         return std::unexpected(std::move(result182.error()));
       m_samples.append_range((std::move(*result182)));
@@ -2666,7 +2663,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
         m_active_space_sound = "";
       }
       
-      auto sky_ambient_noise = m_sky->ambientNoise();
+      auto sky_ambient_noise = m_sky->ambient_noise();
       if (!sky_ambient_noise)
         return std::unexpected(std::move(sky_ambient_noise.error()));
       if (*sky_ambient_noise != m_active_space_sound) {
@@ -3404,7 +3401,7 @@ std::expected<void, StarException> gatherClientLightingTiles(CellularLightingCal
 
 std::expected<void, StarException> WorldClient::lightingTileGather() {
   auto start = std::chrono::time_point_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-  Vec3F environmentLight = m_sky->environmentLight().to_rgb_f();
+  Vec3F environmentLight = m_sky->environment_light().to_rgb_f();
   float undergroundLevel = m_worldTemplate->undergroundLevel();
   auto liquids_database = this->root().liquids_database();
   if (!liquids_database)
@@ -3587,7 +3584,7 @@ std::expected<void, StarException> WorldClient::initializeWorld(WorldStartPacket
     if (!result261)
       return std::unexpected(std::move(result261.error()));
     m_sky = (std::move(*result261));
-    auto result262 = m_sky->readUpdate(startPacket.sky_data, m_clientState->netCompatibilityRules());
+    auto result262 = m_sky->read_update(startPacket.sky_data, m_clientState->netCompatibilityRules());
     if (!result262)
       return std::unexpected(std::move(result262.error()));
     
@@ -4350,7 +4347,7 @@ std::expected<void, StarException> WorldClient::ClientRenderCallback::add_overhe
 double WorldClient::epochTime() const {
   if (!inWorld())
     return 0;
-  return m_sky->epochTime();
+  return m_sky->epoch_time();
 }
 
 std::uint32_t WorldClient::day() const {
@@ -4362,13 +4359,13 @@ std::uint32_t WorldClient::day() const {
 float WorldClient::dayLength() const {
   if (!inWorld())
     return 0;
-  return m_sky->dayLength();
+  return m_sky->day_length();
 }
 
 float WorldClient::timeOfDay() const {
   if (!inWorld())
     return 0;
-  return m_sky->timeOfDay();
+  return m_sky->time_of_day();
 }
 
 std::shared_ptr<LuaRoot> WorldClient::luaRoot() {

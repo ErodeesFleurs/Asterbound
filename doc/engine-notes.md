@@ -221,6 +221,18 @@ parallax integrals also advance only on ticks, but their direction, magnitude an
 signed-time endpoints are sampled at the display alpha. Clock corrections and
 presentation resets do not blend unrelated wind histories.
 
+A sky frame retains the definition it sampled. Changing the world's sky cannot
+replace the moons, horizon images, or star atlas of a frame already in flight.
+Stars and debris prepare their caches independently: daylight can hide stars
+without hiding debris, and resizing changes the visible area, not the seeded
+field. Orbital cloud templates are first read in orbit, not while drawing a sun.
+
+Flight paths are selected by stage and by space/ground origin. An empty path
+ends the stage immediately; a nonempty path uses finite, strictly increasing
+keyframe end times. A rejected destination or network update does not publish
+its configuration. The legacy network field order and the version-3 boundary
+for binary `SkyParameters.settings` are unchanged.
+
 Parallax composition orders equal-depth, equal-origin layers stably: current
 biome, incoming biome, then weather. A weather overlay's cache key is published
 with its prepared layers so a failed replacement can be retried. Animated

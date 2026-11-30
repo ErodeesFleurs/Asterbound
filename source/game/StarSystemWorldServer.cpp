@@ -766,13 +766,13 @@ std::expected<SkyParameters, StarException> SystemWorldServer::locationSkyParame
             auto drawables = CelestialGraphics::draw_world(root(), world, i > 0 ? worlds[0] : CelestialParameters());
             if (!drawables)
               return std::unexpected(std::move(drawables.error()));
-            sky.nearbyMoons.push_back({std::move(*drawables), position});
+            sky.nearby_moons.push_back({std::move(*drawables), position});
           }
         } else {
           auto horizons = CelestialGraphics::world_horizon_images(root(), **parameters);
           if (!horizons)
             return std::unexpected(std::move(horizons.error()));
-          sky.horizonImages.insert_range_at(0, *horizons);
+          sky.horizon_images.insert_range_at(0, *horizons);
         }
       }
     }

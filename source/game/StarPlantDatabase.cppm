@@ -34,13 +34,13 @@ struct TreeVariant {
   Json foliage_settings;
   float foliage_hue_shift = 0;
 
-  Json descriptions;
+  Json descriptions{};
   bool ceiling = false;
   bool ephemeral = false;
-  Json stem_drop_config;
-  Json foliage_drop_config;
+  Json stem_drop_config{};
+  Json foliage_drop_config{};
 
-  TileDamageParameters tile_damage_parameters;
+  TileDamageParameters tile_damage_parameters{};
 };
 
 // Configuration for a specific grass variant
@@ -54,10 +54,10 @@ struct GrassVariant {
   StringList images;
   float hue_shift = 0;
 
-  Json descriptions;
+  Json descriptions{};
   bool ceiling = false;
   bool ephemeral = false;
-  TileDamageParameters tile_damage_parameters;
+  TileDamageParameters tile_damage_parameters{};
 };
 
 // Configuration for a specific bush variant
@@ -79,10 +79,10 @@ struct BushVariant {
   float base_hue_shift = 0;
   float mod_hue_shift = 0;
 
-  Json descriptions;
+  Json descriptions{};
   bool ceiling = false;
   bool ephemeral = false;
-  TileDamageParameters tile_damage_parameters;
+  TileDamageParameters tile_damage_parameters{};
 };
 
 class PlantDatabase {

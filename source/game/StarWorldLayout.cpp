@@ -402,7 +402,7 @@ std::expected<WorldLayout, StarException> WorldLayout::buildTerrestrialLayout(Ro
     layout.m_blendNoise = std::move((*blend_noise));
   }
 
-  auto finalized = layout.finalize(terrestrialParameters.skyColoring.mainColor);
+  auto finalized = layout.finalize(terrestrialParameters.skyColoring.main_color);
   if (!finalized) return std::unexpected(std::move(finalized.error()));
 
   return layout;

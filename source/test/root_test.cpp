@@ -1499,29 +1499,29 @@ const GameTestRegistration missing_flight_cues("SkyPresentationTest", "BadCuesAr
     {"enterHyperspaceAudioLeadIn", 1}, {"exitHyperspaceAudioLeadIn", 1},
     {"enterHyperspaceAudio", false}, {"exitHyperspaceAudio", false}, {"arrivalAudio", false}};
   auto consume = [&](String const& cue) {
-    auto first = (*sky)->pullSounds();
+    auto first = (*sky)->pull_sounds();
     ASSERT_TRUE(first);
     EXPECT_TRUE(first->empty());
     // Repair only the cue in the same phase: it must not play late.
     auto repaired = destination;
     repaired.settings = json_merge(destination.settings, JsonObject{{cue, "/sfx/interface/voice_on.ogg"}});
-    ASSERT_TRUE((*sky)->jumpTo(repaired));
-    auto second = (*sky)->pullSounds();
+    ASSERT_TRUE((*sky)->jump_to(repaired));
+    auto second = (*sky)->pull_sounds();
     ASSERT_TRUE(second);
     EXPECT_TRUE(second->empty());
   };
-  ASSERT_TRUE((*sky)->startFlying(true, false, destination.settings));
+  ASSERT_TRUE((*sky)->start_flying(true, false, destination.settings));
   ASSERT_TRUE((*sky)->update(0.1));
-  ASSERT_EQ((*sky)->warpPhase(), WarpPhase::SpeedingUp);
+  ASSERT_EQ((*sky)->warp_phase(), WarpPhase::SpeedingUp);
   consume("enterHyperspaceAudio");
   ASSERT_TRUE((*sky)->update(1));
-  ASSERT_EQ((*sky)->warpPhase(), WarpPhase::Maintain);
+  ASSERT_EQ((*sky)->warp_phase(), WarpPhase::Maintain);
   consume("exitHyperspaceAudio");
-  ASSERT_TRUE((*sky)->stopFlyingAt(destination));
+  ASSERT_TRUE((*sky)->stop_flying_at(destination));
   ASSERT_TRUE((*sky)->update(1));
-  ASSERT_EQ((*sky)->warpPhase(), WarpPhase::SlowingDown);
+  ASSERT_EQ((*sky)->warp_phase(), WarpPhase::SlowingDown);
   ASSERT_TRUE((*sky)->update(1));
-  ASSERT_EQ((*sky)->flyingType(), FlyingType::Arriving);
+  ASSERT_EQ((*sky)->flying_type(), FlyingType::Arriving);
   consume("arrivalAudio");
   ASSERT_TRUE((*sky)->update(1));
   EXPECT_FALSE((*sky)->flying());

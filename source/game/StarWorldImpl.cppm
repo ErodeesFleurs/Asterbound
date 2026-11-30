@@ -755,7 +755,7 @@ namespace WorldImpl {
     // Normalize the floating-point input before constructing integer lighting bounds.
     pos = world_geometry.xwrap(pos);
 
-    Vec3F environment_light = sky->environmentLight().to_rgb_f();
+    Vec3F environment_light = sky->environment_light().to_rgb_f();
     float underground_level = world_template->undergroundLevel();
     auto materials = root.material_database();
     if (!materials)

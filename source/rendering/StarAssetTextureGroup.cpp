@@ -50,18 +50,18 @@ bool AssetTextureGroup::textureLoaded(AssetPath const& imagePath) const {
   return m_textureMap.contains(imagePath);
 }
 
-void AssetTextureGroup::cleanup(std::int64_t textureTimeout) {
+bool AssetTextureGroup::cleanup(std::int64_t textureTimeout) {
   if (m_reload_tracker->consume()) {
     m_textureMap.clear();
     m_textureDeduplicationMap.clear();
-
+    return true;
   } else {
     auto time = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
     auto timeout = std::chrono::milliseconds(textureTimeout);
     auto interval = std::clamp(timeout / 10, std::chrono::milliseconds(0), std::chrono::milliseconds(1000));
     if (time - m_lastCleanup < interval)
-      return;
+      return false;
     m_lastCleanup = time;
 
     List<std::reference_wrapper<Texture const>> liveTextures;
@@ -82,6 +82,7 @@ void AssetTextureGroup::cleanup(std::int64_t textureTimeout) {
         return !std::binary_search(liveTextures.begin(), liveTextures.end(), std::cref(*p.second), textureLess);
       });
   }
+  return false;
 }
 
 std::expected<TexturePtr, StarException> AssetTextureGroup::loadTexture(AssetPath const& imagePath, bool tryTexture) {

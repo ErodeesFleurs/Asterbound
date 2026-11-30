@@ -530,7 +530,7 @@ std::expected<Json, StarException> TerrestrialWorldParameters::store() const {
                                   {"sizeName", sizeName},
                                   {"hueShift", hueShift},
                                   {"surfaceLiquid", primarySurfaceLiquid},
-                                  {"skyColoring", skyColoring.toJson()},
+                                  {"skyColoring", skyColoring.to_json()},
                                   {"dayLength", dayLength},
                                   {"blockNoise", blockNoiseConfig},
                                   {"blendNoise", blendNoiseConfig},

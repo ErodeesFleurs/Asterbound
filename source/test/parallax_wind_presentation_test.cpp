@@ -163,8 +163,8 @@ const GameTestRegistration weather_retry_and_transition_snapshots(
   ASSERT_TRUE(template_data) << template_data.error().what();
   auto sky = Sky::create(root, (*world_template)->skyParameters(), false);
   ASSERT_TRUE(sky) << sky.error().what();
-  (*sky)->setEpochTime(34.0);
-  auto sky_update = (*sky)->writeUpdate();
+  (*sky)->set_epoch_time(34.0);
+  auto sky_update = (*sky)->write_update();
   ASSERT_TRUE(sky_update) << sky_update.error().what();
   auto start = std::make_shared<WorldStartPacket>();
   start->client_id = min_client_connection_id;

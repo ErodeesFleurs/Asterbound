@@ -56,11 +56,11 @@ struct EffectEmitter::PendingEvents {
   Direction direction;
   std::array<std::span<String const>, 3> definitions{};
   std::size_t selected_stages = 0;
-  std::optional<std::size_t> choice;
+  std::optional<std::size_t> choice{};
   std::size_t particle_stage = 0;
   std::size_t particle_index = 0;
-  std::optional<Particle> rejected_particle;
-  EffectSource::SoundBatch audio;
+  std::optional<Particle> rejected_particle{};
+  EffectSource::SoundBatch audio{};
   std::size_t audio_index = 0;
 
   std::expected<void, StarException> submit(Root& root, RenderCallback& sink, std::shared_ptr<ParticleDatabase const>& database) {

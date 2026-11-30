@@ -25,7 +25,7 @@ enum class SkyType : std::uint8_t {
   Warp,
   Space
 };
-extern std::expected<EnumMap<SkyType>, StarException> const SkyTypeNames;
+extern std::expected<EnumMap<SkyType>, StarException> const sky_type_names;
 
 enum class FlyingType : std::uint8_t {
   None,
@@ -33,14 +33,14 @@ enum class FlyingType : std::uint8_t {
   Warp,
   Arriving
 };
-extern std::expected<EnumMap<FlyingType>, StarException> const FlyingTypeNames;
+extern std::expected<EnumMap<FlyingType>, StarException> const flying_type_names;
 
 enum class WarpPhase : std::int8_t {
   SlowingDown = -1,
   Maintain = 0,
   SpeedingUp = 1
 };
-extern std::expected<EnumMap<WarpPhase>, StarException> const WarpPhaseNames;
+extern std::expected<EnumMap<WarpPhase>, StarException> const warp_phase_names;
 
 struct SkyColoring {
   friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, SkyColoring& value);
@@ -48,23 +48,23 @@ struct SkyColoring {
   SkyColoring();
   [[nodiscard]] static std::expected<SkyColoring, StarException> create(Json const& variant);
 
-  Json toJson() const;
+  Json to_json() const;
 
-  Color mainColor;
+  Color main_color;
 
-  std::pair<Color, Color> morningColors;
-  std::pair<Color, Color> dayColors;
-  std::pair<Color, Color> eveningColors;
-  std::pair<Color, Color> nightColors;
+  std::pair<Color, Color> morning_colors;
+  std::pair<Color, Color> day_colors;
+  std::pair<Color, Color> evening_colors;
+  std::pair<Color, Color> night_colors;
 
-  Color morningLightColor;
-  Color dayLightColor;
-  Color eveningLightColor;
-  Color nightLightColor;
+  Color morning_light_color;
+  Color day_light_color;
+  Color evening_light_color;
+  Color night_light_color;
 };
 
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, SkyColoring& skyColoring);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, SkyColoring const& skyColoring);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, SkyColoring& sky_coloring);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, SkyColoring const& sky_coloring);
 
 enum class SkyOrbiterType { Sun, Moon, HorizonCloud, SpaceDebris };
 
@@ -79,19 +79,25 @@ struct SkyOrbiter {
   Vec2F position;
 };
 
+struct SkyRenderData;
+struct SkyRenderDefinition;
+
 struct SkyWorldHorizon {
-  SkyWorldHorizon();
-  SkyWorldHorizon(Vec2F center, float scale, float rotation);
+  SkyWorldHorizon() = default;
 
   bool empty() const;
+  // List of L/R images for each layer of the world horizon, bottom to top.
+  std::span<std::pair<String, String> const> layers() const&;
+  std::span<std::pair<String, String> const> layers() const&& = delete;
 
   Vec2F center;
 
-  float scale;
-  float rotation;
+  float scale = 0;
+  float rotation = 0;
 
-  // List of L/R images for each layer of the world horizon, bottom to top.
-  List<std::pair<String, String>> layers;
+private:
+  friend struct SkyRenderData;
+  std::shared_ptr<SkyRenderDefinition const> owner;
 };
 
 }
@@ -102,11 +108,11 @@ export namespace Star {
   using ::Star::SkyExceptionTag;
   using ::Star::SkyException;
   using ::Star::SkyType;
-  using ::Star::SkyTypeNames;
+  using ::Star::sky_type_names;
   using ::Star::FlyingType;
-  using ::Star::FlyingTypeNames;
+  using ::Star::flying_type_names;
   using ::Star::WarpPhase;
-  using ::Star::WarpPhaseNames;
+  using ::Star::warp_phase_names;
   using ::Star::SkyColoring;
   using ::Star::SkyOrbiterType;
   using ::Star::SkyOrbiter;

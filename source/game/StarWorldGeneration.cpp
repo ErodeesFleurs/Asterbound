@@ -1255,7 +1255,7 @@ std::expected<SpawnProfile, StarException> SpawnerWorld::spawnProfile(Vec2F cons
 }
 
 float SpawnerWorld::dayLevel() const {
-  return m_worldServer.sky()->dayLevel();
+  return m_worldServer.sky()->day_level();
 }
 
 std::expected<float, StarException> SpawnerWorld::threatLevel() const {

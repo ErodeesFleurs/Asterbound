@@ -22,7 +22,7 @@ class Root;
 struct VisitableWorldParameters;
 
 // This struct is a stripped down version of CelestialParameters that only
-// contains the required inforamtion to generate a sky.  It's constructable
+// contains the required information to generate a sky.  It's constructable
 // from a CelestialParameters or importantly from Json.  This allows places
 // without a coordinate (and therefore without CelestialParameters) to have a
 // valid sky. (Instances, outposts and the like.)
@@ -34,27 +34,27 @@ struct SkyParameters {
   friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, SkyParameters const& value);
   SkyParameters();
   [[nodiscard]] static std::expected<SkyParameters, StarException> create(Root& root, CelestialCoordinate const& coordinate, std::shared_ptr<CelestialDatabase> const& celestial_database);
-  SkyParameters(SkyParameters const& oldSkyParameters, std::shared_ptr<VisitableWorldParameters const> newVisitableParameters);
+  SkyParameters(SkyParameters const& old_sky_parameters, std::shared_ptr<VisitableWorldParameters const> new_visitable_parameters);
   [[nodiscard]] static std::expected<SkyParameters, StarException> create(Json const& config);
 
-  [[nodiscard]] std::expected<Json, StarException> toJson() const;
+  [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
   [[nodiscard]] std::expected<void, StarException> read(DataStream& ds);
   [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const;
 
-  void readVisitableParameters(std::shared_ptr<VisitableWorldParameters const> visitableParameters);
+  void read_visitable_parameters(std::shared_ptr<VisitableWorldParameters const> visitable_parameters);
 
   std::uint64_t seed;
-  std::optional<float> dayLength;
-  std::optional<std::pair<List<std::pair<String, float>>, Vec2F>> nearbyPlanet;
-  List<std::pair<List<std::pair<String, float>>, Vec2F>> nearbyMoons;
-  List<std::pair<String, String>> horizonImages;
-  bool horizonClouds = true;
-  SkyType skyType = SkyType::Barren;
-  Either<SkyColoring, Color> skyColoring;
-  std::optional<float> spaceLevel;
-  std::optional<float> surfaceLevel;
-  String sunType;
+  std::optional<float> day_length;
+  std::optional<std::pair<List<std::pair<String, float>>, Vec2F>> nearby_planet;
+  List<std::pair<List<std::pair<String, float>>, Vec2F>> nearby_moons;
+  List<std::pair<String, String>> horizon_images;
+  bool horizon_clouds = true;
+  SkyType sky_type = SkyType::Barren;
+  Either<SkyColoring, Color> sky_coloring;
+  std::optional<float> space_level;
+  std::optional<float> surface_level;
+  String sun_type;
   Json settings;
 };
 

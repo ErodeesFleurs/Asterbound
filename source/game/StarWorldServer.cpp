@@ -361,7 +361,7 @@ void WorldServer::setReferenceClock(std::shared_ptr<Clock> clock) {
     pair.second->setReferenceClock(clock);
   if (m_emptyWeather)
     m_emptyWeather->setReferenceClock(clock);
-  m_sky->setReferenceClock(clock);
+  m_sky->set_reference_clock(clock);
   m_referenceClock = std::move(clock);
 }
 
@@ -735,7 +735,7 @@ std::expected<bool, StarException> WorldServer::addClient(ConnectionId clientId,
     worldStartPacket->template_data = std::move(*result58);
   }
 
-  auto result59 = m_sky->writeUpdate(0, netRules);
+  auto result59 = m_sky->write_update(0, netRules);
   if (!result59)
     return std::unexpected(std::move(result59.error()));
   std::tie(worldStartPacket->sky_data, clientInfo->skyNetVersion) = std::move(*result59);
@@ -2566,12 +2566,12 @@ std::expected<void, StarException> WorldServer::setPlanetType(String const& plan
       auto newSkyParameters = SkyParameters(m_worldTemplate->skyParameters(), newTerrestrialParameters);
       m_worldTemplate->setSkyParameters(newSkyParameters);
 
-      auto referenceClock = m_sky->referenceClock();
+      auto referenceClock = m_sky->reference_clock();
       auto result290 = Sky::create(this->root(), m_worldTemplate->skyParameters(), false);
       if (!result290)
         return std::unexpected(std::move(result290.error()));
       m_sky = std::move(*result290);
-      m_sky->setReferenceClock(referenceClock);
+      m_sky->set_reference_clock(referenceClock);
 
       auto result291 = setupWeatherDomains(true);
       if (!result291)
@@ -3615,7 +3615,7 @@ std::expected<void, StarException> WorldServer::queueUpdatePackets(ConnectionId 
     return std::unexpected(std::move(result397.error()));
   if (std::move(*result397) || weatherDomainChanged) {
     ByteArray skyDelta;
-    auto result398 = m_sky->writeUpdate(clientInfo->skyNetVersion, clientInfo->clientState->netCompatibilityRules());
+    auto result398 = m_sky->write_update(clientInfo->skyNetVersion, clientInfo->clientState->netCompatibilityRules());
     if (!result398)
       return std::unexpected(std::move(result398.error()));
     std::tie(skyDelta, clientInfo->skyNetVersion) = std::move(*result398);
@@ -4151,30 +4151,30 @@ std::expected<void, StarException> WorldServer::setProperty(String const& proper
 void WorldServer::timer(float delay, WorldAction worldAction) { m_timers.push_back({delay, worldAction}); }
 
 std::expected<void, StarException> WorldServer::startFlyingSky(bool enterHyperspace, bool startInWarp, Json settings) {
-  auto result459 = m_sky->startFlying(enterHyperspace, startInWarp, std::move(settings));
+  auto result459 = m_sky->start_flying(enterHyperspace, startInWarp, std::move(settings));
   if (!result459)
     return std::unexpected(std::move(result459.error()));
   return {};
 }
 
 std::expected<void, StarException> WorldServer::stopFlyingSkyAt(SkyParameters const& destination) {
-  auto result460 = m_sky->stopFlyingAt(destination);
+  auto result460 = m_sky->stop_flying_at(destination);
   if (!result460)
     return std::unexpected(std::move(result460.error()));
-  m_sky->setType(SkyType::Orbital);
+  m_sky->set_type(SkyType::Orbital);
   return {};
 }
 
 std::expected<void, StarException> WorldServer::setOrbitalSky(SkyParameters const& destination) {
-  auto result461 = m_sky->jumpTo(destination);
+  auto result461 = m_sky->jump_to(destination);
   if (!result461)
     return std::unexpected(std::move(result461.error()));
-  m_sky->setType(SkyType::Orbital);
+  m_sky->set_type(SkyType::Orbital);
   return {};
 }
 
 double WorldServer::epochTime() const {
-  return m_sky->epochTime();
+  return m_sky->epoch_time();
 }
 
 std::uint32_t WorldServer::day() const {
@@ -4182,11 +4182,11 @@ std::uint32_t WorldServer::day() const {
 }
 
 float WorldServer::dayLength() const {
-  return m_sky->dayLength();
+  return m_sky->day_length();
 }
 
 float WorldServer::timeOfDay() const {
-  return m_sky->timeOfDay();
+  return m_sky->time_of_day();
 }
 
 std::shared_ptr<LuaRoot> WorldServer::luaRoot() {

@@ -102,11 +102,11 @@ private:
     float rotation;
     std::size_t piece_index = 0;
     std::size_t item_index = 0;
-    std::optional<Json> selection;
-    std::shared_ptr<JsonArray const> items;
-    std::optional<Vec2F> center;
-    std::optional<Vec2F> position;
-    std::shared_ptr<ItemDrop> pending_item;
+    std::optional<Json> selection{};
+    std::shared_ptr<JsonArray const> items{};
+    std::optional<Vec2F> center{};
+    std::optional<Vec2F> position{};
+    std::shared_ptr<ItemDrop> pending_item{};
   };
 
   struct ParticleBurst {
@@ -125,9 +125,9 @@ private:
     float rotation;
     std::size_t sound_index = 0;
     std::size_t piece_index = 0;
-    std::optional<Json> selected_sound;
-    std::shared_ptr<AudioInstance> pending_audio;
-    std::optional<ParticleBurst> particles;
+    std::optional<Json> selected_sound{};
+    std::shared_ptr<AudioInstance> pending_audio{};
+    std::optional<ParticleBurst> particles{};
   };
 
   std::optional<std::reference_wrapper<Json const>> piece_config(Plant::PlantPieceKind kind) const;

@@ -43,7 +43,8 @@ public:
   // Frees textures unused for textureTimeout milliseconds (configuration units).
   // Full scans are spaced by one tenth of that timeout, capped at one second.
   // Root reloads clear the group immediately, regardless of that interval.
-  void cleanup(std::int64_t textureTimeout);
+  // Returns true when a reload invalidated the group's texture entries.
+  bool cleanup(std::int64_t textureTimeout);
 
 private:
   // Returns the texture parameters.  If tryTexture is true, then returns none

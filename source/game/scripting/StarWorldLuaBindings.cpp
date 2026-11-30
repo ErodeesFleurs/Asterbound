@@ -1159,11 +1159,11 @@ namespace LuaBindings {
         return std::unexpected(std::move(result.error()));
 
       if (auto result = callbacks.register_callback_with_signature<double>("skyTime", [serverWorld]() {
-          return serverWorld->get().sky()->epochTime();
+          return serverWorld->get().sky()->epoch_time();
         }); !result)
         return std::unexpected(std::move(result.error()));
       if (auto result = callbacks.register_callback_with_signature<void, double>("setSkyTime", [serverWorld](double skyTime) {
-          return serverWorld->get().sky()->setEpochTime(skyTime);
+          return serverWorld->get().sky()->set_epoch_time(skyTime);
         }); !result)
         return std::unexpected(std::move(result.error()));
 
@@ -1178,9 +1178,9 @@ namespace LuaBindings {
         return std::unexpected(std::move(result.error()));
 
       if (auto result = callbacks.register_callback("flyingType", [serverWorld]() -> std::expected<String, StarException> {
-        if (!FlyingTypeNames)
-          return std::unexpected(FlyingTypeNames.error());
-        auto namePointerResult = FlyingTypeNames->get_right(serverWorld->get().sky()->flyingType());
+        if (!flying_type_names)
+          return std::unexpected(flying_type_names.error());
+        auto namePointerResult = flying_type_names->get_right(serverWorld->get().sky()->flying_type());
         if (!namePointerResult)
           return std::unexpected(std::move(namePointerResult.error()));
         auto namePointer = std::move(*namePointerResult);
@@ -1189,9 +1189,9 @@ namespace LuaBindings {
       }); !result)
         return std::unexpected(std::move(result.error()));
       if (auto result = callbacks.register_callback("warpPhase", [serverWorld]() -> std::expected<String, StarException> {
-        if (!WarpPhaseNames)
-          return std::unexpected(WarpPhaseNames.error());
-        auto namePointerResult = WarpPhaseNames->get_right(serverWorld->get().sky()->warpPhase());
+        if (!warp_phase_names)
+          return std::unexpected(warp_phase_names.error());
+        auto namePointerResult = warp_phase_names->get_right(serverWorld->get().sky()->warp_phase());
         if (!namePointerResult)
           return std::unexpected(std::move(namePointerResult.error()));
         auto namePointer = std::move(*namePointerResult);

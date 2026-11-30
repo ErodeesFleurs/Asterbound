@@ -328,29 +328,29 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_celestial_callbacks
       }); !registration)
       return std::unexpected(std::move(registration.error()));
     if (auto registration = callbacks.register_callback("skyFlyingType", [client]() -> std::expected<String, StarException> {
-    if (!FlyingTypeNames)
-      return std::unexpected(FlyingTypeNames.error());
-    auto name = FlyingTypeNames->get_right(client->get().currentSky()->flyingType());
+    if (!flying_type_names)
+      return std::unexpected(flying_type_names.error());
+    auto name = flying_type_names->get_right(client->get().currentSky()->flying_type());
     if (!name)
       return std::unexpected(std::move(name.error()));
     return name->get();
   }); !registration)
       return std::unexpected(std::move(registration.error()));
     if (auto registration = callbacks.register_callback("skyWarpPhase", [client]() -> std::expected<String, StarException> {
-    if (!WarpPhaseNames)
-      return std::unexpected(WarpPhaseNames.error());
-    auto name = WarpPhaseNames->get_right(client->get().currentSky()->warpPhase());
+    if (!warp_phase_names)
+      return std::unexpected(warp_phase_names.error());
+    auto name = warp_phase_names->get_right(client->get().currentSky()->warp_phase());
     if (!name)
       return std::unexpected(std::move(name.error()));
     return name->get();
   }); !registration)
       return std::unexpected(std::move(registration.error()));
     if (auto registration = callbacks.register_callback("skyWarpProgress", [client]() -> float {
-        return client->get().currentSky()->warpProgress();
+        return client->get().currentSky()->warp_progress();
       }); !registration)
       return std::unexpected(std::move(registration.error()));
     if (auto registration = callbacks.register_callback("skyInHyperspace", [client]() -> bool {
-        return client->get().currentSky()->inHyperspace();
+        return client->get().currentSky()->in_hyperspace();
       }); !registration)
       return std::unexpected(std::move(registration.error()));
 

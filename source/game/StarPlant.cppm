@@ -249,12 +249,12 @@ private:
     bool particles_prepared = false;
     std::uint32_t remaining = 0;
     float hue_shift = 0.0f;
-    std::shared_ptr<JsonArray const> particle_options;
-    std::optional<Json> selected_particle;
-    std::optional<Particle> pending_particle;
-    std::optional<Json> selected_sound;
-    Vec2F sound_position;
-    std::shared_ptr<AudioInstance> pending_audio;
+    std::shared_ptr<JsonArray const> particle_options{};
+    std::optional<Json> selected_particle{};
+    std::optional<Particle> pending_particle{};
+    std::optional<Json> selected_sound{};
+    Vec2F sound_position{};
+    std::shared_ptr<AudioInstance> pending_audio{};
   };
   [[nodiscard]] std::expected<bool, StarException> submit_damage_effect(RenderCallback& callback, DamageEffect& effect);
   std::unique_ptr<DamageEffect> m_damage_effect;

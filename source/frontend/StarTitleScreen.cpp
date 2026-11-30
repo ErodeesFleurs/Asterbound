@@ -372,39 +372,37 @@ std::expected<void, StarException> TitleScreen::renderInit(std::shared_ptr<Rende
 }
 
 std::expected<void, StarException> TitleScreen::render(float interpolation) {
-  float pixelRatio = m_guiContext.interfaceScale();
-  auto windowSize = m_guiContext.windowSize();
-  if (!windowSize)
-    return std::unexpected(std::move(windowSize.error()));
-  Vec2F screenSize(*windowSize);
-  auto skyRenderData = m_skyBackdrop->renderData(interpolation);
-  if (!skyRenderData)
-    return std::unexpected(std::move(skyRenderData.error()));
-  float pixelRatioBasis = screenSize[1] / 1080.0f;
-  float starAndDebrisRatio = std::lerp(pixelRatioBasis * 2.0f, pixelRatio, 0.0625f);
-  float orbiterAndPlanetRatio = std::lerp(pixelRatioBasis * 3.0f, pixelRatio, 0.125f);
-  if (auto r = m_environmentPainter->renderStars(starAndDebrisRatio, screenSize, *skyRenderData); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_environmentPainter->renderDebrisFields(starAndDebrisRatio, screenSize, *skyRenderData); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_environmentPainter->renderBackOrbiters(orbiterAndPlanetRatio, screenSize, *skyRenderData); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_environmentPainter->renderPlanetHorizon(orbiterAndPlanetRatio, screenSize, *skyRenderData); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_environmentPainter->renderSky(screenSize, *skyRenderData); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_environmentPainter->renderFrontOrbiters(orbiterAndPlanetRatio, screenSize, *skyRenderData); !r) return std::unexpected(std::move(r.error()));
+  float pixel_ratio = m_guiContext.interfaceScale();
+  auto window_size = m_guiContext.windowSize();
+  if (!window_size)
+    return std::unexpected(std::move(window_size.error()));
+  Vec2F screen_size(*window_size);
+  auto sky_render_data = m_skyBackdrop->render_data(interpolation);
+  float pixel_ratio_basis = screen_size[1] / 1080.0f;
+  float star_and_debris_ratio = std::lerp(pixel_ratio_basis * 2.0f, pixel_ratio, 0.0625f);
+  float orbiter_and_planet_ratio = std::lerp(pixel_ratio_basis * 3.0f, pixel_ratio, 0.125f);
+  if (auto r = m_environmentPainter->render_stars(star_and_debris_ratio, screen_size, sky_render_data); !r) return std::unexpected(std::move(r.error()));
+  if (auto r = m_environmentPainter->render_debris_fields(star_and_debris_ratio, screen_size, sky_render_data); !r) return std::unexpected(std::move(r.error()));
+  if (auto r = m_environmentPainter->render_back_orbiters(orbiter_and_planet_ratio, screen_size, sky_render_data); !r) return std::unexpected(std::move(r.error()));
+  if (auto r = m_environmentPainter->render_planet_horizon(orbiter_and_planet_ratio, screen_size, sky_render_data); !r) return std::unexpected(std::move(r.error()));
+  if (auto r = m_environmentPainter->render_sky(screen_size, sky_render_data); !r) return std::unexpected(std::move(r.error()));
+  if (auto r = m_environmentPainter->render_front_orbiters(orbiter_and_planet_ratio, screen_size, sky_render_data); !r) return std::unexpected(std::move(r.error()));
   if (auto r = m_renderer->flush(); !r) return std::unexpected(std::move(r.error()));
-  m_renderer->render(renderFlatRect(RectF(0, 0, screenSize[0], screenSize[1]), m_skyBackdropDarken, 0.0f));
+  m_renderer->render(renderFlatRect(RectF(0, 0, screen_size[0], screen_size[1]), m_skyBackdropDarken, 0.0f));
   if (auto r = m_renderer->flush(); !r) return std::unexpected(std::move(r.error()));
-  auto interfaceSize = m_guiContext.windowInterfaceSize();
-  if (!interfaceSize)
-    return std::unexpected(std::move(interfaceSize.error()));
+  auto interface_size = m_guiContext.windowInterfaceSize();
+  if (!interface_size)
+    return std::unexpected(std::move(interface_size.error()));
   auto canvas = m_backgroundMenu->findChild("canvas");
   if (!canvas) return std::unexpected(std::move(canvas.error()));
   if (*canvas) {
     (*canvas)->setPosition(Vec2I());
-    (*canvas)->setSize(Vec2I(*interfaceSize));
+    (*canvas)->setSize(Vec2I(*interface_size));
   }
   if (auto r = recover_lua_script_error(m_scriptComponent->invoke("render", JsonObject{{"interfaceScale", interfaceScale()}})); !r)
     return std::unexpected(std::move(r.error()));
   if (auto r = m_renderer->flush(); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_backgroundMenu->render(RectI(Vec2I(), Vec2I(*interfaceSize))); !r) return std::unexpected(std::move(r.error()));
+  if (auto r = m_backgroundMenu->render(RectI(Vec2I(), Vec2I(*interface_size))); !r) return std::unexpected(std::move(r.error()));
   if (auto r = m_paneManager->render(); !r) return std::unexpected(std::move(r.error()));
   if (auto r = renderCursor(); !r) return std::unexpected(std::move(r.error()));
   return m_renderer->flush();
@@ -439,14 +437,14 @@ std::expected<void, StarException> TitleScreen::update(float dt) {
   }
   m_mainMenu->determineSizeFromChildren();
   m_backgroundMenu->determineSizeFromChildren();
-  m_skyBackdrop->beginUpdate();
+  m_skyBackdrop->begin_update();
   if (auto r = m_skyBackdrop->update(dt); !r) return std::unexpected(std::move(r.error()));
   m_environmentPainter->update(dt);
   if (auto r = m_backgroundMenu->update(dt); !r) return std::unexpected(std::move(r.error()));
   if (auto r = m_paneManager->update(dt); !r) return std::unexpected(std::move(r.error()));
   if (auto r = recover_lua_script_error(m_scriptComponent->update(dt)); !r) return std::unexpected(std::move(r.error()));
   if (!finishedState() && (!m_dayMusic.empty() || !m_nightMusic.empty())) {
-    auto& tracks = m_skyBackdrop->isDayTime() ? m_dayMusic : m_nightMusic;
+    auto& tracks = m_skyBackdrop->is_day_time() ? m_dayMusic : m_nightMusic;
     std::size_t failed = npos;
     auto sample = m_music_track_manager.update_tracks(tracks, 0, std::ref(failed));
     if (!sample && failed != npos) {
