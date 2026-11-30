@@ -1307,7 +1307,7 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
             case InterfaceAction::InterfaceReload:
               if (auto reloaded = root.reload(); !reloaded)
                 return std::unexpected(std::move(reloaded.error()));
-              return root.fullyLoad();
+              return root.fully_load();
             case InterfaceAction::InterfaceCrafting:
               return togglePlainCraftingWindow();
             case InterfaceAction::InterfaceInventory: {

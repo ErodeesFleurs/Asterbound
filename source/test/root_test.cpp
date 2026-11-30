@@ -14,6 +14,7 @@ import star.asset_path;
 import star.ref_ptr;
 import star.logging;
 import star.listener;
+import star.path_embed;
 import std;
 import star.format;
 
@@ -1819,6 +1820,90 @@ const GameTestRegistration lua_configuration_paths("RootTest", "LuaConfiguration
   )LUA");
   ASSERT_TRUE(exercised) << exercised.error().what();
   EXPECT_EQ((*configuration)->get("configurationVersion"), *version);
+});
+
+const GameTestRegistration mod_publication("RootTest", "ModSwitchPublishesMatchingSourcesAndPermissions", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create isolated mod switch fixture")) return;
+  auto cleanup = make_scope_exit([&] { (void)File::remove_all(*directory); });
+  auto make_mods = [&](String const& name) -> std::expected<String, StarException> {
+    auto mods = File::relative_to(*directory, name);
+    auto source = File::relative_to(mods, "source");
+    if (auto made = File::create_directory(mods); !made) return std::unexpected(std::move(made.error()));
+    if (auto made = File::create_directory(source); !made) return std::unexpected(std::move(made.error()));
+    auto metadata = Json(JsonObject{{"name", name}}).repr();
+    if (!metadata) return std::unexpected(std::move(metadata.error()));
+    if (auto saved = File::write_file(*metadata, File::relative_to(source, "_metadata")); !saved)
+      return std::unexpected(std::move(saved.error()));
+    if (auto saved = File::write_file(String("[]"), File::relative_to(source, "preload.config")); !saved)
+      return std::unexpected(std::move(saved.error()));
+    return mods;
+  };
+  auto first = make_mods("first");
+  auto second = make_mods("second");
+  if (!fixture.check(first && second, "write two real mod sources")) return;
+  auto settings = fixture.rootSettings();
+  settings.assetDirectories.clear();
+  settings.assetSources.clear();
+  settings.storageDirectory = File::relative_to(*directory, "storage");
+  settings.runtimeConfigFile = {};
+  settings.logDirectory = {};
+  settings.logFile = {};
+  settings.assetsSettings.allow_remote_assets = true;
+  auto defaults = settings.defaultConfiguration.set_path("safe.allowRemoteAssets", true);
+  if (!fixture.check(bool(defaults), "install initial asset policy")) return;
+  settings.defaultConfiguration = std::move(*defaults);
+  auto created = Root::create(std::move(settings));
+  if (!fixture.check(bool(created), "create isolated root")) return;
+  auto& root = **created;
+  std::string encoded = "/opensb_data;bin;";
+  if (!fixture.check(bool(append_embedded_data(encoded, std::span(std::string_view("probe")), EmbeddedCompressionMethod::None)),
+                     "encode permission probe")) return;
+  String const path(std::move(encoded));
+  String const first_name = "first", second_name = "second";
+  auto matches = [&](Assets const& assets, bool new_generation) {
+    auto data = assets.bytes(path, true);
+    return assets.asset_source_path_for_name(new_generation ? second_name : first_name).has_value()
+        && !assets.asset_source_path_for_name(new_generation ? first_name : second_name)
+        && (new_generation ? data && **data == ByteArray::from_string("probe")
+                           : !data && std::string_view(data.error().what()).contains("safe.allowRemoteAssets"));
+  };
+  if (!fixture.check(bool(root.load_mods({*first}, false)), "stage first directory")) return;
+  auto config = root.configuration();
+  if (!fixture.check(config && (*config)->set_path("safe.allowRemoteAssets", false), "deny old-generation probe")) return;
+  auto held = root.assets();
+  if (!fixture.check(held && matches(**held, false), "first source denies embedded data")) return;
+  auto deferred = root.load_mods({*second}, false);
+  auto same = root.assets();
+  if (!fixture.check(deferred && same && *same == *held, "staging alone keeps the published assets")) return;
+  // Leave the first source cold again. A racing reader may get either complete generation, never a mixed one.
+  if (!fixture.check(bool(root.load_mods({*first})), "reset first source")) return;
+  config = root.configuration();
+  if (!fixture.check(config && (*config)->set_path("safe.allowRemoteAssets", false), "deny cold first-generation probe")) return;
+  auto listener = std::make_shared<CallbackListener>([&]() -> std::expected<void, StarException> {
+    auto loaded = root.assets();
+    if (!loaded) return std::unexpected(std::move(loaded.error()));
+    if (!matches(**loaded, true)) return std::unexpected(StarException("Listener observed stale assets or permissions"));
+    return root.load_mods({*first}, false);
+  });
+  auto subscription = root.subscribe_reload(listener);
+  std::barrier start(2);
+  auto reader = std::async(std::launch::async, [&] {
+    start.arrive_and_wait();
+    return root.assets();
+  });
+  start.arrive_and_wait();
+  auto switched = root.load_mods({*second});
+  auto observed = reader.get();
+  if (!fixture.check(bool(switched), switched ? "switch mods" : switched.error().what())) return;
+  auto current = root.assets();
+  if (!fixture.check(observed && (matches(**observed, false) || matches(**observed, true))
+      && current && matches(**current, true) && matches(**held, false), "reader and retained owners see coherent generations")) return;
+  subscription.disconnect();
+  if (!fixture.check(bool(root.reload()), "apply directories staged by listener")) return;
+  auto next = root.assets();
+  fixture.check(next && (*next)->asset_source_path_for_name("first") && (*next)->bytes(path, true),
+                "listener can stage directories without changing the active generation");
 });
 
 const GameTestRegistration mod_storage_metadata_reload("RootTest", "ModStorageMetadataReloadKeepsSourceIdentity", [](GameTest& fixture) {
@@ -4565,7 +4650,7 @@ const GameTestRegistration hudInventoryLinks("HudDomainTest", "InventoryLinksPre
   auto created = PlayerInventory::create(root);
   ASSERT_TRUE(created) << created.error().what();
   auto& inventory = **created;
-  ASSERT_GE(inventory.custom_bar_indexes(), 2);
+  ASSERT_GE(inventory.custom_bar_indexes(), 2u);
   auto expectSlot = [](std::expected<std::optional<InventorySlot>, StarException> const& actual,
       std::optional<InventorySlot> const& expected) {
     ASSERT_TRUE(actual) << actual.error().what();

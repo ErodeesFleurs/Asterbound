@@ -2315,10 +2315,10 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
     }
     if (calculate_head_rotation) {// master or not an OpenStarbound player
       float head_rotation = 0.f;
-      auto head_rotation_enabled = root().humanoidHeadRotation();
+      auto head_rotation_enabled = root().humanoid_head_rotation_enabled();
       if (!head_rotation_enabled)
         return std::unexpected(std::move(head_rotation_enabled.error()));
-      if (head_rotation_enabled->get()
+      if (*head_rotation_enabled
           && (humanoid()->hand_holding_item(ToolHand::Primary) || humanoid()->hand_holding_item(ToolHand::Alt)
               || humanoid()->dance())) {
         auto primary = m_tools->primaryHandItem();

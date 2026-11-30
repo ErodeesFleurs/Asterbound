@@ -117,7 +117,7 @@ struct AssetWorkerTestAccess {
   }
 
   // Retain the former reader-based algorithm as an independent byte oracle.
-  static std::expected<ByteArray, StarException> reader_digest(Assets& assets) {
+  static std::expected<ByteArray, StarException> reader_digest(Assets const& assets) {
     Sha256Hasher digest;
     StringList paths;
     for (auto const& entry : assets.m_files) {
@@ -401,6 +401,203 @@ const GameTestRegistration assets_atomic_batch_queues("AssetsTest", "AtomicBatch
   EXPECT_FALSE(assets.queue_audios(CaseInsensitiveStringSet{*good, *bad}));
   EXPECT_FALSE(assets.queue_audios(std::array{*good, *bad}));
   EXPECT_EQ(AssetWorkerTestAccess::queued_ids(assets), expected);
+});
+
+const GameTestRegistration discovery_mixed_order_and_digest(
+    "AssetsTest", "DiscoveryMixedOrderAndDigest", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  ASSERT_TRUE(directory);
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+  auto mods = File::relative_to(*directory, "mods");
+  auto pack_input = File::relative_to(*directory, "pack-input");
+  auto packed = File::relative_to(mods, "z-archive.pak");
+  auto shadowed = File::relative_to(mods, "common-first");
+  auto lower = File::relative_to(mods, "common-lower");
+  auto other = File::relative_to(mods, "a-other");
+  auto driver = File::relative_to(*directory, "driver");
+  auto common = File::relative_to(*directory, "common-manual");
+  for (auto const& path : {mods, pack_input, shadowed, lower, other, driver, common})
+    ASSERT_TRUE(File::create_directory(path));
+
+  ASSERT_TRUE(File::write_file(String(R"({"name":"Zulu","priority":10,"version":2})"),
+                               File::relative_to(pack_input, ".metadata")));
+  ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(pack_input, "preload.config")));
+  ASSERT_TRUE(File::write_file(String(R"({"origin":"pak"})"), File::relative_to(pack_input, "overlay.json")));
+  ASSERT_TRUE(File::write_file(String("1"), File::relative_to(pack_input, "ignored.json")));
+  auto pack_source = DirectoryAssetSource::create(fixture.root().logger(), pack_input);
+  ASSERT_TRUE(pack_source) << pack_source.error().what();
+  ASSERT_TRUE(PackedAssetSource::build(**pack_source, packed));
+
+  ASSERT_TRUE(File::write_file(String(R"({"name":"Common","priority":20})"), File::relative_to(shadowed, "_metadata")));
+  ASSERT_TRUE(File::write_file(String("0"), File::relative_to(shadowed, "shadowed.json")));
+  ASSERT_TRUE(File::write_file(String(R"({"name":"Common","priority":19})"), File::relative_to(lower, "_metadata")));
+  ASSERT_TRUE(File::write_file(String("0"), File::relative_to(lower, "lower.json")));
+  ASSERT_TRUE(File::write_file(String(R"({"name":"Common","priority":20,"version":"manual"})"),
+                               File::relative_to(common, "_metadata")));
+  ASSERT_TRUE(File::write_file(String(R"({"common":true})"), File::relative_to(common, "overlay.json.patch")));
+  ASSERT_TRUE(File::write_file(String("2"), File::relative_to(common, "IGNORED.json")));
+  ASSERT_TRUE(File::write_file(
+      String(R"({"name":"A-driver","priority":-5,"includes":["Zulu","missing-optional"],"requires":["Common"]})"),
+      File::relative_to(driver, "_metadata")));
+  ASSERT_TRUE(File::write_file(String(R"({"driver":true})"), File::relative_to(driver, "overlay.json.patch")));
+  ASSERT_TRUE(File::write_file(String(R"({"name":"B-other","priority":-5,"scripts":{"onLoad":[]}})"),
+                               File::relative_to(other, "_metadata")));
+  ASSERT_TRUE(File::write_file(String("3"), File::relative_to(other, "other.json")));
+
+  auto& host = fixture.root();
+  Assets::Settings settings{};
+  settings.path_ignore = {"^/Ignored\\.json$"};
+  auto root_settings = fixture.rootSettings();
+  root_settings.assetsSettings = settings;
+  root_settings.assetDirectories = {mods};
+  root_settings.assetSources = {driver, common};
+  root_settings.storageDirectory = File::relative_to(*directory, "storage");
+  root_settings.logDirectory = {};
+  root_settings.logFile = {};
+  root_settings.runtimeConfigFile = {};
+  root_settings.includeUGC = false;
+  auto root = Root::create(std::move(root_settings));
+  ASSERT_TRUE(root) << root.error().what();
+  auto discovered = (*root)->assets();
+  ASSERT_TRUE(discovered) << discovered.error().what();
+  StringList expected{packed, common, driver, other};
+  EXPECT_EQ((*discovered)->asset_sources(), expected);
+  auto direct = Assets::create(host.logger(), host.random(), host.logMap(), settings, expected);
+  ASSERT_TRUE(direct) << direct.error().what();
+  EXPECT_EQ((*discovered)->digest(), (*direct)->digest());
+  EXPECT_EQ(AssetWorkerTestAccess::reader_digest(**discovered), (*direct)->digest());
+  EXPECT_EQ((*discovered)->asset_source("/ignored.json"), packed);
+  EXPECT_EQ((*discovered)->asset_exists("/shadowed.json"), false);
+  EXPECT_EQ((*discovered)->asset_exists("/lower.json"), false);
+  EXPECT_EQ((*discovered)->json("/overlay.json"),
+            Json(JsonObject{{"origin", "pak"}, {"common", true}, {"driver", true}}));
+  EXPECT_EQ((*discovered)->asset_source_metadata(common),
+            (JsonObject{{"name", "Common"}, {"priority", 20}, {"version", "manual"}}));
+});
+
+const GameTestRegistration discovery_validates_shadowed_packed_index(
+    "AssetsTest", "DiscoveryValidatesShadowedPackedIndex", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  ASSERT_TRUE(directory);
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+  auto input = File::relative_to(*directory, "input");
+  auto winner = File::relative_to(*directory, "winner");
+  auto packed = File::relative_to(*directory, "shadowed.pak");
+  ASSERT_TRUE(File::create_directory(input));
+  ASSERT_TRUE(File::create_directory(winner));
+  ASSERT_TRUE(File::write_file(String(R"({"name":"duplicate","priority":1})"), File::relative_to(input, "_metadata")));
+  ASSERT_TRUE(File::write_file(String("payload"), File::relative_to(input, "test")));
+  ASSERT_TRUE(File::write_file(String(R"({"name":"duplicate","priority":2})"), File::relative_to(winner, "_metadata")));
+  ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(winner, "preload.config")));
+  auto& root = fixture.root();
+  auto source = DirectoryAssetSource::create(root.logger(), input);
+  ASSERT_TRUE(source) << source.error().what();
+  ASSERT_TRUE(PackedAssetSource::build(**source, packed));
+  {
+    auto valid = Assets::create_discovered(root.logger(), root.random(), root.logMap(), {}, {}, {winner, packed});
+    ASSERT_TRUE(valid) << valid.error().what();
+    EXPECT_EQ((*valid)->asset_sources(), StringList{winner});
+  }
+  auto bytes = File::read_file(packed);
+  ASSERT_TRUE(bytes) << bytes.error().what();
+  ASSERT_FALSE(bytes->empty());
+  // Leave the header and duplicate metadata intact; damage only the index.
+  bytes->resize(bytes->size() - 1);
+  ASSERT_TRUE(File::write_file(*bytes, packed));
+  auto malformed = PackedAssetSource::create(packed);
+  ASSERT_FALSE(malformed);
+  auto rejected = Assets::create_discovered(root.logger(), root.random(), root.logMap(), {}, {}, {winner, packed});
+  ASSERT_FALSE(rejected);
+  EXPECT_EQ(rejected.error().what(), malformed.error().what());
+});
+
+const GameTestRegistration discovery_reopens_after_on_load(
+    "AssetsTest", "DiscoveryReopensAfterOnLoad", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  ASSERT_TRUE(directory);
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+  auto first = File::relative_to(*directory, "first");
+  auto later = File::relative_to(*directory, "later");
+  auto pack_input = File::relative_to(*directory, "input");
+  auto packed = File::relative_to(*directory, "assets.pak");
+  auto replacement = File::relative_to(*directory, "replacement.pak");
+  for (auto const& path : {first, later, pack_input})
+    ASSERT_TRUE(File::create_directory(path));
+  ASSERT_TRUE(File::write_file(String(R"({"name":"First","priority":0,"scripts":{"onLoad":["/first.lua"]}})"),
+                               File::relative_to(first, "_metadata")));
+  ASSERT_TRUE(File::write_file(String(R"LUA(
+    assert(not assets.exists("/old-pak.json"))
+    sb.logInfo("discovery change pending sources")
+    assets.add("/first-ran.json", '{"origin":"script"}')
+  )LUA"), File::relative_to(first, "first.lua")));
+  auto metadata = File::relative_to(later, "_metadata");
+  ASSERT_TRUE(File::write_file(String(R"({"name":"Before","priority":1})"), metadata));
+  ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(pack_input, "preload.config")));
+  auto pack_metadata = File::relative_to(pack_input, "_metadata");
+  ASSERT_TRUE(File::write_file(String(R"({"name":"PakBefore","priority":2})"), pack_metadata));
+  ASSERT_TRUE(File::write_file(String(R"({"origin":"old-pak"})"), File::relative_to(pack_input, "old-pak.json")));
+
+  Logger logger;
+  logger.remove_stdout_sink();
+  auto& root = fixture.root();
+  auto pack_source = DirectoryAssetSource::create(logger, pack_input);
+  ASSERT_TRUE(pack_source) << pack_source.error().what();
+  ASSERT_TRUE(PackedAssetSource::build(**pack_source, packed));
+  auto old_assets = Assets::create(logger, root.random(), root.logMap(), {}, {later, packed});
+  ASSERT_TRUE(old_assets) << old_assets.error().what();
+  ASSERT_TRUE(File::write_file(String(R"({"name":"PakAfter","priority":2})"), pack_metadata));
+  ASSERT_TRUE(File::write_file(String(R"({"origin":"new-pak"})"), File::relative_to(pack_input, "new-pak.json")));
+  pack_source = DirectoryAssetSource::create(logger, pack_input);
+  ASSERT_TRUE(pack_source) << pack_source.error().what();
+  ASSERT_TRUE(PackedAssetSource::build(**pack_source, replacement));
+  auto replacement_bytes = File::read_file(replacement);
+  ASSERT_TRUE(replacement_bytes) << replacement_bytes.error().what();
+
+  struct MutateOnLoad : LogSink {
+    String metadata;
+    String added_path;
+    String packed_path;
+    ByteArray replacement;
+    unsigned calls = 0;
+
+    std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+      if (message != "discovery change pending sources")
+        return {};
+      ++calls;
+      if (auto written = File::write_file(String(R"({"name":"After","priority":1})"), metadata); !written)
+        return written;
+      if (auto written = File::write_file(String(R"({"origin":"loose"})"), added_path); !written)
+        return written;
+      return File::write_file(replacement, packed_path);
+    }
+  };
+  auto sink = std::make_shared<MutateOnLoad>();
+  sink->set_level(LogLevel::Info);
+  sink->metadata = std::move(metadata);
+  sink->added_path = File::relative_to(later, "new-loose.json");
+  sink->packed_path = packed;
+  sink->replacement = std::move(*replacement_bytes);
+  logger.add_sink(sink);
+
+  auto assets = Assets::create_discovered(logger, root.random(), root.logMap(), {}, {}, {later, packed, first});
+  ASSERT_TRUE(assets) << assets.error().what();
+  ASSERT_EQ(sink->calls, 1u);
+  EXPECT_EQ((*assets)->asset_sources(), (StringList{first, later, packed}));
+  for (auto const& [path, origin] : std::array{
+           std::pair{"/first-ran.json", "script"},
+           std::pair{"/new-loose.json", "loose"},
+           std::pair{"/new-pak.json", "new-pak"}}) {
+    SCOPED_TRACE(path);
+    auto value = (*assets)->json(String(std::string_view(path)));
+    ASSERT_TRUE(value) << value.error().what();
+    EXPECT_EQ(value->get_string("origin"), String(std::string_view(origin)));
+  }
+  EXPECT_TRUE((*assets)->asset_source_path_for_name("After"));
+  EXPECT_TRUE((*assets)->asset_source_path_for_name("PakAfter"));
+  EXPECT_TRUE((*old_assets)->asset_source_path_for_name("Before"));
+  EXPECT_TRUE((*old_assets)->asset_source_path_for_name("PakBefore"));
+  EXPECT_EQ((*old_assets)->asset_exists("/new-loose.json"), false);
+  EXPECT_EQ((*old_assets)->asset_exists("/new-pak.json"), false);
 });
 
 const GameTestRegistration assets_filtered_scans("AssetsTest", "FilteredScanOrderAndErrors", [](GameTest& fixture) {

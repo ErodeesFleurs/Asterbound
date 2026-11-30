@@ -139,13 +139,13 @@ Returns a list of asset sources which patch the specified asset and the paths to
 
 #### `Json` root.getConfiguration(`String` key)
 
-Gets a configuration value in `/storage/starbound.config`.
+Gets a value from the active runtime configuration.
 
 ---
 
 #### `Json` root.getConfigurationPath(`String` path)
 
-Gets a configuration value in `/storage/starbound.config` by path.
+Gets a value from the active runtime configuration by path.
 
 *Both getters will error if you try to get `title`, as that can contain the player's saved server login.*
 
@@ -153,17 +153,22 @@ Gets a configuration value in `/storage/starbound.config` by path.
 
 #### `Json` root.setConfiguration(`String` key, `Json` value)
 
-Sets a configuration value in `/storage/starbound.config`.
+Sets a value in the active runtime configuration.
 
 ---
 
 #### `Json` root.setConfigurationPath(`String` path,  `Json` value)
 
-Sets a configuration value in `/storage/starbound.config` by path.
+Sets a value in the active runtime configuration by path.
 
 An empty path cannot replace or erase the configuration document. The
 `configurationVersion` key and its descendants are read-only. A JSON null
 requests deletion; `false` and `0` are stored as values.
+
+`humanoidHeadRotation` is the boolean used by the **Head Rotation** checkbox
+in Options. Changes made by either Lua setter apply to subsequent pose updates
+and appear in the menu when it is reopened. Missing or null enables head
+rotation; non-boolean values are invalid.
 
 *Both setters will error if you try to set `safeScripts`, as that can break Starbound's sandbox.*
 

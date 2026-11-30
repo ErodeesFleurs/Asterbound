@@ -250,7 +250,7 @@ std::expected<void, StarException> OptionsMenu::init(std::shared_ptr<UniverseCli
     reader.registerCallback(callback,
                             [this, key = String(key), button](Widget&) { return updateBool(key, *(this->*button)); });
   }
-  reader.registerCallback("headRotationCheckbox", [this](Widget&) { return updateHeadRotation(); });
+  reader.registerCallback("headRotationCheckbox", [this](Widget&) { return update_head_rotation(); });
   reader.registerCallback("backButton", [this](Widget&) -> std::expected<void, StarException> {
     dismiss();
     return {};
@@ -281,7 +281,7 @@ std::expected<void, StarException> OptionsMenu::init(std::shared_ptr<UniverseCli
       std::pair{std::string_view("clientIPJoinableCheckbox"), &OptionsMenu::m_clientIPJoinableButton},
       std::pair{std::string_view("clientP2PJoinableCheckbox"), &OptionsMenu::m_clientP2PJoinableButton},
       std::pair{std::string_view("allowAssetsMismatchCheckbox"), &OptionsMenu::m_allowAssetsMismatchButton},
-      std::pair{std::string_view("headRotationCheckbox"), &OptionsMenu::m_headRotationButton}}) {
+      std::pair{std::string_view("headRotationCheckbox"), &OptionsMenu::m_head_rotation_button}}) {
     auto child = requireChild<ButtonWidget>(name);
     if (!child)
       return std::unexpected(std::move(child.error()));
@@ -345,7 +345,7 @@ std::expected<void, StarException> OptionsMenu::init(std::shared_ptr<UniverseCli
 std::expected<void, StarException> OptionsMenu::show() {
   if (auto result = initConfig(); !result)
     return std::unexpected(std::move(result.error()));
-  if (auto result = syncGuiToConf(); !result)
+  if (auto result = sync_gui_to_conf(); !result)
     return std::unexpected(std::move(result.error()));
   return Pane::show();
 }
@@ -353,7 +353,7 @@ std::expected<void, StarException> OptionsMenu::show() {
 std::expected<void, StarException> OptionsMenu::toggleFullscreen() {
   if (auto result = m_graphicsMenu->toggleFullscreen(); !result)
     return std::unexpected(std::move(result.error()));
-  return syncGuiToConf();
+  return sync_gui_to_conf();
 }
 
 StringList const OptionsMenu::ConfigKeys = {
@@ -363,8 +363,7 @@ StringList const OptionsMenu::ConfigKeys = {
   "tutorialMessages",
   "clientIPJoinable",
   "clientP2PJoinable",
-  "allowAssetsMismatch",
-  "humanoidHeadRotation"
+  "allowAssetsMismatch"
 };
 
 std::expected<void, StarException> OptionsMenu::initConfig() {
@@ -403,17 +402,17 @@ std::expected<void, StarException> OptionsMenu::updateBool(String const& key, Bu
   return (*configuration)->set(key, button.isChecked());
 }
 
-std::expected<void, StarException> OptionsMenu::updateHeadRotation() {
-  if (auto result = updateBool("humanoidHeadRotation", *m_headRotationButton); !result)
-    return std::unexpected(std::move(result.error()));
-  auto headRotation = context().root().humanoidHeadRotation();
-  if (!headRotation)
-    return std::unexpected(std::move(headRotation.error()));
-  headRotation->get() = m_headRotationButton->isChecked();
-  return {};
+std::expected<void, StarException> OptionsMenu::update_head_rotation() {
+  bool const enabled = m_head_rotation_button->isChecked();
+  auto result = context().root().configuration().and_then([enabled](std::shared_ptr<Configuration> const& configuration) {
+    return configuration->set("humanoidHeadRotation", enabled);
+  });
+  if (!result)
+    m_head_rotation_button->setChecked(!enabled);
+  return result;
 }
 
-std::expected<void, StarException> OptionsMenu::syncGuiToConf() {
+std::expected<void, StarException> OptionsMenu::sync_gui_to_conf() {
   for (auto const& [key, slider, label] : {
       std::tuple{std::string_view("instrumentVol"), std::ref(*m_instrumentSlider), std::ref(*m_instrumentLabel)},
       std::tuple{std::string_view("sfxVol"), std::ref(*m_sfxSlider), std::ref(*m_sfxLabel)},
@@ -449,13 +448,10 @@ std::expected<void, StarException> OptionsMenu::syncGuiToConf() {
       return std::unexpected(std::move(setting.error()));
     button.get().setChecked(setting->get() == Json(true));
   }
-  auto headRotationSetting = m_localChanges.get("humanoidHeadRotation");
-  if (!headRotationSetting)
-    return std::unexpected(std::move(headRotationSetting.error()));
-  auto headRotation = headRotationSetting->get().opt_bool();
-  if (!headRotation)
-    return std::unexpected(std::move(headRotation.error()));
-  m_headRotationButton->setChecked(headRotation->value_or(true));
+  auto head_rotation = context().root().humanoid_head_rotation_enabled();
+  if (!head_rotation)
+    return std::unexpected(std::move(head_rotation.error()));
+  m_head_rotation_button->setChecked(*head_rotation);
   if (!context().applicationController()->p2pNetworkingService()) {
     m_p2pJoinableLabel->setColor(Color::palette_dark_gray);
     m_clientP2PJoinableButton->setEnabled(false);

@@ -327,6 +327,8 @@ The launcher creates a writable runtime under `$XDG_DATA_HOME/asterbound`, falli
 
 The launcher writes `<runtime>/sbinit.config`. An explicit `-bootconfig` bypasses this generated path configuration. The engine accepts single-dash long options, such as `-version`, `-help` and `-bootconfig`; old `OPENSTARBOUND_*` environment variables are not aliases.
 
+Use `-runtimeconfig <path>` to override the runtime configuration file for this launch. The path is relative to `storageDirectory`, not the working directory or the location of `sbinit.config`. If omitted, the executable keeps its usual default (normally `starbound.config` for the client).
+
 The boot setting `logFileSizeLimit` limits each active log to 33554432 bytes (32 MiB) by default; `0` disables size-based rotation. Rotation happens before a record would exceed the limit, except that a single oversized record is kept whole and rotated before the following record. Startup and size-based rotation share the same `logFileBackups` backup set (default 10). Backups use `logDirectory` when configured, or `<storageDirectory>/logs` otherwise; setting `logFileBackups` to `0` discards old contents on rotation.
 
 ### Import OpenStarbound data

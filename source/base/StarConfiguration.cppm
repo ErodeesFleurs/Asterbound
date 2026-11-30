@@ -28,6 +28,7 @@ public:
   [[nodiscard]] std::expected<Json, StarException> get_path(String const& path, Json def = {}) const;
 
   [[nodiscard]] std::expected<Json, StarException> get_default(String const& key) const;
+  [[nodiscard]] std::expected<bool, StarException> humanoid_head_rotation_enabled() const;
 
   [[nodiscard]] std::expected<void, StarException> set(String const& key, Json const& value);
   [[nodiscard]] std::expected<void, StarException> set_path(String const& path, Json const& value);
@@ -41,6 +42,8 @@ private:
 
   Json const m_defaults;
   ConfigurationSnapshot m_current;
+  // Decoded under m_mutex; only committed writes to this key invalidate it.
+  mutable std::optional<std::expected<bool, StarException>> m_humanoid_head_rotation;
 };
 
 }

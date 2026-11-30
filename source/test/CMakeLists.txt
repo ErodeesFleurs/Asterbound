@@ -285,6 +285,7 @@ set (star_game_tests_SOURCES
       player_storage_test.cpp
       quest_descriptor_test.cpp
       quest_manager_test.cpp
+      root_loader_test.cpp
       root_test.cpp
       server_test.cpp
       spawn_test.cpp

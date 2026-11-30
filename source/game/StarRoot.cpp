@@ -29,7 +29,6 @@ import star.mod_storage;
 import std;
 import star.format;
 import star.output_proxy;
-import star.version;
 import star.parametric_function;
 import star.multi_array_interpolator;
 import star.multi_table;
@@ -124,8 +123,6 @@ import star.player_types;
 import star.player;
 import star.item_drop;
 import star.dungeon_generator;
-import star.asset_source;
-import star.directory_asset_source;
 import star.worker_pool;
 import star.vehicle;
 import star.player_factory;
@@ -142,7 +139,6 @@ import star.species_database;
 import star.projectile_database;
 import star.ai_database;
 import star.behavior_database;
-import star.packed_asset_source;
 import star.dance_database;
 import star.tech_database;
 import star.codex_database;
@@ -174,7 +170,7 @@ namespace Star {
 
 namespace {
   unsigned const RootMaintenanceSleep = 5000;
-  unsigned const RootLoadThreads = 4;
+  constexpr unsigned root_load_threads = 4;
 }
 
 Root::Root(Settings settings)
@@ -246,48 +242,12 @@ std::expected<void, StarException> Root::initialize() {
       while (!stopToken.stop_requested()) {
         m_reload_listeners.prune();
 
-        {
-          std::unique_lock locker(m_objectDatabaseMutex);
-          if (std::shared_ptr<ObjectDatabase> objectDb = m_objectDatabase) {
-            locker.unlock();
-            objectDb->cleanup();
-          }
-        }
-        {
-          std::unique_lock locker(m_itemDatabaseMutex);
-          if (std::shared_ptr<ItemDatabase> itemDb = m_itemDatabase) {
-            locker.unlock();
-            itemDb->cleanup();
-          }
-        }
-        {
-          std::unique_lock locker(m_monster_database_mutex);
-          if (std::shared_ptr<MonsterDatabase> monster_db = m_monster_database) {
-            locker.unlock();
-            monster_db->cleanup();
-          }
-        }
-        {
-          std::unique_lock locker(m_assetsMutex);
-          if (std::shared_ptr<Assets> assets = m_assets) {
-            locker.unlock();
-            assets->cleanup();
-          }
-        }
-        {
-          std::unique_lock locker(m_tenantDatabaseMutex);
-          if (std::shared_ptr<TenantDatabase> tenantDb = m_tenantDatabase) {
-            locker.unlock();
-            tenantDb->cleanup();
-          }
-        }
-        {
-          std::unique_lock locker(m_image_metadata_database_mutex);
-          if (std::shared_ptr<ImageMetadataDatabase> metadata = m_image_metadata_database) {
-            locker.unlock();
-            metadata->cleanup();
-          }
-        }
+        cleanup_resource(m_object_database);
+        cleanup_resource(m_item_database);
+        cleanup_resource(m_monster_database);
+        cleanup_resource(m_assets);
+        cleanup_resource(m_tenant_database);
+        cleanup_resource(m_image_metadata_database);
 
         if (m_settings.mix_random_entropy) {
           auto entropy = m_random.mix_seed();
@@ -296,7 +256,7 @@ std::expected<void, StarException> Root::initialize() {
         }
 
         {
-          std::lock_guard locker(m_configurationMutex);
+          std::lock_guard locker(m_configuration.mutex);
           auto written = write_config();
           if (!written)
             return std::unexpected(std::move(written.error()));
@@ -331,236 +291,151 @@ Root::~Root() {
 
   m_reload_listeners.clear();
 
-  if (auto written = write_config(); !written)
-    EmergencyLog::error("Root: Could not write configuration during shutdown: {}", Star::output_exception(written.error(), true));
+  {
+    std::lock_guard lock(m_configuration.mutex);
+    if (auto written = write_config(); !written)
+      EmergencyLog::error("Root: Could not write configuration during shutdown: {}", Star::output_exception(written.error(), true));
+  }
 
   m_mod_storage.reset();
 
 }
 
 std::expected<void, StarException> Root::reload() {
+  return reload_resources({});
+}
+
+std::expected<void, StarException> Root::reload_resources(std::optional<StringList> directories) {
   m_logger.reset_exception_repeats();
   auto logged = m_logger.info("Root: Reloading from disk");
   if (!logged)
     return std::unexpected(std::move(logged.error()));
 
-  {
-    // We need to lock all the mutexes to reset everything to cause it to be
-    // reloaded, but whenever we lock individual members we should always do it
-    // in the same order (well, the same order*ing* not necessarily the same
-    // order) to avoid deadlocks.  This means that we need to enumerate the
-    // finicky, implicit dependency order that we have due to each member's
-    // constructor referencing root recursively.
-
-    // Entity factory depends on all the entity databases and the versioning
-    // database.
-    std::lock_guard entityFactoryLock(m_entityFactoryMutex);
-
-    // Species database depends on the item database.
-    std::lock_guard speciesDatabaseLock(m_speciesDatabaseMutex);
-
-    // Item database depends on object database and codex database
-    std::lock_guard itemDatabaseLock(m_itemDatabaseMutex);
-
-    // These databases depend on various things below, but not the item database
-    std::lock_guard objectDatabaseLock(m_objectDatabaseMutex);
-    std::lock_guard player_factory_lock(m_player_factory_mutex);
-    std::lock_guard npc_database_lock(m_npc_database_mutex);
-    std::lock_guard stagehandDatabaseLock(m_stagehandDatabaseMutex);
-    std::lock_guard vehicleDatabaseLock(m_vehicleDatabaseMutex);
-    std::lock_guard monster_database_lock(m_monster_database_mutex);
-    std::lock_guard plant_database_lock(m_plant_database_mutex);
-    std::lock_guard projectile_database_lock(m_projectile_database_mutex);
-
-    // Biome database depends on liquids, materials, and stored function
-    // databases.
-    std::lock_guard biome_database_lock(m_biome_database_mutex);
-
-    // Dungeon definitions database depends on the material and liquids database
-    std::lock_guard dungeonDefinitionsLock(m_dungeonDefinitionsMutex);
-    std::lock_guard tilesetDatabaseLock(m_tilesetDatabaseMutex);
-
-    std::lock_guard statisticsDatabaseLock(m_statisticsDatabaseMutex);
-
-    // Liquids database depends on the materials database
-    std::lock_guard liquids_database_lock(m_liquids_database_mutex);
-
-    // Material database depends on particle and image metadata databases.
-    std::lock_guard material_database_lock(m_material_database_mutex);
-
-    // Databases that depend on functions database.
-    std::lock_guard damageDatabaseLock(m_damageDatabaseMutex);
-    std::lock_guard effectSourceDatabaseLock(m_effectSourceDatabaseMutex);
-    std::lock_guard statusEffectDatabaseLock(m_statusEffectDatabaseMutex);
-    std::lock_guard treasureDatabaseLock(m_treasureDatabaseMutex);
-
-    // Databases that don't depend on anything other than assets
-    std::lock_guard codex_database_lock(m_codex_database_mutex);
-    std::lock_guard behavior_database_lock(m_behavior_database_mutex);
-    std::lock_guard tech_database_lock(m_tech_database_mutex);
-    std::lock_guard ai_database_lock(m_ai_database_mutex);
-    std::lock_guard quest_template_database_lock(m_quest_template_database_mutex);
-    std::lock_guard emoteProcessorLock(m_emoteProcessorMutex);
-    std::lock_guard terrainDatabaseLock(m_terrainDatabaseMutex);
-    std::lock_guard particle_database_lock(m_particle_database_mutex);
-    std::lock_guard versioningDatabaseLock(m_versioningDatabaseMutex);
-    std::lock_guard functionDatabaseLock(m_functionDatabaseMutex);
-    std::lock_guard image_metadata_database_lock(m_image_metadata_database_mutex);
-    std::lock_guard tenantDatabaseLock(m_tenantDatabaseMutex);
-    std::lock_guard name_generator_lock(m_name_generator_mutex);
-    std::lock_guard dance_database_lock(m_dance_database_mutex);
-    std::lock_guard spawnTypeDatabaseLock(m_spawnTypeDatabaseMutex);
-    std::lock_guard radio_message_database_lock(m_radio_message_database_mutex);
-    std::lock_guard collection_database_lock(m_collection_database_mutex);
-
-    // Configuration and Assets are at the very bottom of the hierarchy.
-    std::lock_guard configurationLock(m_configurationMutex);
-    std::lock_guard assetsLock(m_assetsMutex);
-
+  auto retire_resources = [this, &directories]<root_resource_type... T>(ResourceSlot<T>&... slots)
+      -> std::expected<std::tuple<std::shared_ptr<T>...>, StarException> {
+    // Braced initialization takes locks in order. Factories may hold a slot
+    // while calling other getters, so each dependency must appear later.
+    auto locks = std::tuple{std::unique_lock(slots.mutex)...};
     auto written = write_config();
     if (!written)
       return std::unexpected(std::move(written.error()));
 
-    m_entityFactory.reset();
-    m_speciesDatabase.reset();
-    m_itemDatabase.reset();
-    m_objectDatabase.reset();
-    m_player_factory.reset();
-    m_stagehandDatabase.reset();
-    m_vehicleDatabase.reset();
-    m_npc_database.reset();
-    m_monster_database.reset();
-    m_plant_database.reset();
-    m_projectile_database.reset();
-    m_biome_database.reset();
-    m_dungeonDefinitions.reset();
-    m_tilesetDatabase.reset();
-    m_statisticsDatabase.reset();
-    m_liquids_database.reset();
-    m_material_database.reset();
-    m_damageDatabase.reset();
-    m_effectSourceDatabase.reset();
-    m_statusEffectDatabase.reset();
-    m_treasureDatabase.reset();
-    m_codex_database.reset();
-    m_behavior_database.reset();
-    m_tech_database.reset();
-    m_ai_database.reset();
-    m_quest_template_database.reset();
-    m_emoteProcessor.reset();
-    m_terrainDatabase.reset();
-    m_particle_database.reset();
-    m_versioningDatabase.reset();
-    m_functionDatabase.reset();
-    m_image_metadata_database.reset();
-    m_tenantDatabase.reset();
-    m_name_generator.reset();
-    m_dance_database.reset();
+    if (directories)
+      m_mod_directories = std::move(*directories);
+    ++m_assets_generation;
     m_dance_database_generation.fetch_add(1, std::memory_order_relaxed);
-    m_spawnTypeDatabase.reset();
-    m_radio_message_database.reset();
-    m_collection_database.reset();
-    m_assets.reset();
-    m_configuration.reset();
     m_saved_config_revision.reset();
+    return std::tuple{std::move(slots.value)...};
+  };
+
+  {
+    // Keep the lock order and retirement list together. The returned owners
+    // are released without slot locks, before notifying listeners.
+    auto retired = retire_resources(
+      m_entity_factory, m_species_database, m_item_database,
+      m_object_database, m_player_factory, m_npc_database, m_stagehand_database, m_vehicle_database,
+      m_monster_database, m_plant_database, m_projectile_database,
+      m_biome_database, m_dungeon_definitions, m_tileset_database, m_statistics_database,
+      m_liquids_database, m_material_database,
+      m_damage_database, m_effect_source_database, m_status_effect_database, m_treasure_database,
+      m_codex_database, m_behavior_database, m_tech_database, m_ai_database, m_quest_template_database,
+      m_emote_processor, m_terrain_database, m_particle_database, m_versioning_database, m_function_database,
+      m_image_metadata_database, m_tenant_database, m_name_generator, m_dance_database,
+      m_spawn_type_database, m_radio_message_database, m_collection_database,
+      m_configuration, m_assets);
+    if (!retired)
+      return std::unexpected(std::move(retired.error()));
   }
 
   return m_reload_listeners.trigger();
 }
 
-std::expected<void, StarException> Root::loadMods(StringList modDirectories, bool _reload) {
-  // Need to clear mod directories because there was an update for UGC, which have been added already as it assumes an update isn't needed.  
-  if (_reload)
-    m_modDirectories.clear();
-
-  std::lock_guard locker(m_modsMutex);
-  m_modDirectories = std::move(modDirectories);
-  
-  if (_reload)
-    return reload();
+std::expected<void, StarException> Root::load_mods(StringList directories, bool reload_now) {
+  if (reload_now)
+    return reload_resources(std::move(directories));
+  std::lock_guard lock(m_assets.mutex);
+  m_mod_directories = std::move(directories);
   return {};
 }
 
-std::expected<void, StarException> Root::fullyLoad() {
-  WorkerPool workerPool("Root::fullyLoad");
-  auto started = workerPool.start(RootLoadThreads);
+std::expected<void, StarException> Root::fully_load() {
+  auto const started_at = std::chrono::steady_clock::now();
+  WorkerPool worker_pool("Root::fully_load");
+  auto started = worker_pool.start(root_load_threads);
   if (!started)
     return std::unexpected(std::move(started.error()));
-  List<WorkerPoolHandle> loaders;
 
-  loaders.reserve(40);
-
-  auto add = [&](auto method) {
-    loaders.push_back(workerPool.add_work([this, method]() -> std::expected<void, StarException> {
+  auto add = [this, &worker_pool]<root_resource_type T>(
+      std::expected<std::shared_ptr<T>, StarException> (Root::*method)()) {
+    return worker_pool.add_work([this, method]() -> std::expected<void, StarException> {
       auto loaded = (this->*method)();
       if (!loaded)
         return std::unexpected(std::move(loaded.error()));
       return {};
-    }));
+    });
   };
-  add(&Root::assets);
-  add(&Root::configuration);
-  add(&Root::codex_database);
-  add(&Root::behavior_database);
-  add(&Root::tech_database);
-  add(&Root::ai_database);
-  add(&Root::quest_template_database);
-  add(&Root::emoteProcessor);
-  add(&Root::terrainDatabase);
-  add(&Root::particle_database);
-  add(&Root::versioningDatabase);
-  add(&Root::functionDatabase);
-  add(&Root::image_metadata_database);
-  add(&Root::tenantDatabase);
-  add(&Root::name_generator);
-  add(&Root::dance_database);
-  add(&Root::spawnTypeDatabase);
-  add(&Root::radio_message_database);
-  add(&Root::collection_database);
-  add(&Root::statisticsDatabase);
-  add(&Root::speciesDatabase);
-  add(&Root::projectile_database);
-  add(&Root::stagehandDatabase);
-  add(&Root::damageDatabase);
-  add(&Root::effectSourceDatabase);
-  add(&Root::statusEffectDatabase);
-  add(&Root::treasureDatabase);
-  add(&Root::material_database);
-  add(&Root::object_database);
-  add(&Root::npc_database);
-  add(&Root::plant_database);
-  add(&Root::itemDatabase);
-  add(&Root::monster_database);
-  add(&Root::vehicleDatabase);
-  add(&Root::player_factory);
-  add(&Root::entityFactory);
-  add(&Root::biome_database);
-  add(&Root::liquids_database);
-  add(&Root::dungeonDefinitions);
-  add(&Root::tilesetDatabase);
+  auto loaders = std::array{
+    add(&Root::assets),
+    add(&Root::configuration),
+    add(&Root::codex_database),
+    add(&Root::behavior_database),
+    add(&Root::tech_database),
+    add(&Root::ai_database),
+    add(&Root::quest_template_database),
+    add(&Root::emoteProcessor),
+    add(&Root::terrainDatabase),
+    add(&Root::particle_database),
+    add(&Root::versioningDatabase),
+    add(&Root::functionDatabase),
+    add(&Root::image_metadata_database),
+    add(&Root::tenantDatabase),
+    add(&Root::name_generator),
+    add(&Root::dance_database),
+    add(&Root::spawnTypeDatabase),
+    add(&Root::radio_message_database),
+    add(&Root::collection_database),
+    add(&Root::statisticsDatabase),
+    add(&Root::speciesDatabase),
+    add(&Root::projectile_database),
+    add(&Root::stagehandDatabase),
+    add(&Root::damageDatabase),
+    add(&Root::effectSourceDatabase),
+    add(&Root::statusEffectDatabase),
+    add(&Root::treasureDatabase),
+    add(&Root::material_database),
+    add(&Root::object_database),
+    add(&Root::npc_database),
+    add(&Root::plant_database),
+    add(&Root::itemDatabase),
+    add(&Root::monster_database),
+    add(&Root::vehicleDatabase),
+    add(&Root::player_factory),
+    add(&Root::entityFactory),
+    add(&Root::biome_database),
+    add(&Root::liquids_database),
+    add(&Root::dungeonDefinitions),
+    add(&Root::tilesetDatabase),
+  };
 
-  auto startSeconds = std::chrono::time_point_cast<std::chrono::duration<double>>(std::chrono::steady_clock::now());
   std::optional<StarException> failure;
-  for (auto& loader : loaders) {
+  for (auto const& loader : loaders) {
     auto finished = loader.finish();
     if (!finished && !failure)
-      failure = std::move(finished.error());
+      failure.emplace(std::move(finished.error()));
   }
   // Every accepted job borrows this Root. Drain the entire pool even on failure.
-  auto finished = workerPool.finish();
+  auto finished = worker_pool.finish();
   if (!finished && !failure)
-    failure = std::move(finished.error());
+    failure.emplace(std::move(finished.error()));
   if (failure)
     return std::unexpected(std::move(*failure));
-  auto logged = m_logger.info("Root: Loaded everything in {} seconds", (std::chrono::time_point_cast<std::chrono::duration<double>>(std::chrono::steady_clock::now()) - startSeconds).count());
+  auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started_at);
+  auto logged = m_logger.info("Root: Loaded everything in {} seconds", elapsed.count());
   if (!logged)
     return std::unexpected(std::move(logged.error()));
 
-  {
-    std::lock_guard locker(m_assetsMutex);
-    if (m_assets)
-      m_assets->clear_cache();
-  }
+  if (auto loaded_assets = m_assets.snapshot())
+    loaded_assets->clear_cache();
   return {};
 }
 
@@ -581,31 +456,26 @@ String Root::toStoragePath(String const& path) const {
 }
 
 std::expected<std::shared_ptr<Assets const>, StarException> Root::assets() {
-  {
-    std::lock_guard locker(m_assetsMutex);
-    if (m_assets)
-      return m_assets;
-  }
-  // Read configuration without holding the assets lock: reload takes these
-  // two Root locks in configuration -> assets order.
-  auto config = configuration();
-  if (!config)
-    return std::unexpected(std::move(config.error()));
-  auto configured = (*config)->get_path("safe.allowRemoteAssets", true);
-  if (!configured)
-    return std::unexpected(std::move(configured.error()));
-  auto allowed = configured->to_bool();
-  if (!allowed)
-    return std::unexpected(std::move(allowed.error()));
-  return loadMemberFunction<Assets>(m_assets, m_assetsMutex, "Assets", [this, allowRemote = *allowed]() -> std::expected<std::shared_ptr<Assets>, StarException> {
-      StringList assetDirectories = m_settings.assetDirectories;
-      assetDirectories.append_range(m_modDirectories);
-      auto assetSources = scanForAssetSources(assetDirectories, m_settings.assetSources);
-      if (!assetSources)
-        return std::unexpected(std::move(assetSources.error()));
+  std::unique_lock lock(m_assets.mutex);
+  while (!m_assets.value) {
+    auto generation = m_assets_generation;
+    lock.unlock();
+    auto allowed = configuration().and_then([](std::shared_ptr<Configuration> const& config) {
+      return config->get_path("safe.allowRemoteAssets", true).and_then([](Json const& value) {
+        return value.to_bool();
+      });
+    });
+    lock.lock();
+    if (m_assets.value || generation != m_assets_generation)
+      continue;
+    if (!allowed)
+      return std::unexpected(std::move(allowed.error()));
+    return load_resource_locked(m_assets, "Assets", [this, allow_remote = *allowed]() -> std::expected<std::shared_ptr<Assets>, StarException> {
+      auto directories = m_settings.assetDirectories;
+      directories.append_range(m_mod_directories);
       auto settings = m_settings.assetsSettings;
-      settings.allow_remote_assets = settings.allow_remote_assets && allowRemote;
-      auto loaded = Assets::create(m_logger, m_random, m_logMap, std::move(settings), std::move(*assetSources));
+      settings.allow_remote_assets = settings.allow_remote_assets && allow_remote;
+      auto loaded = Assets::create_discovered(m_logger, m_random, m_logMap, std::move(settings), directories, m_settings.assetSources);
       if (!loaded)
         return std::unexpected(std::move(loaded.error()));
       auto logged = m_logger.info("Assets digest is {}", hex_encode((*loaded)->digest()));
@@ -613,6 +483,8 @@ std::expected<std::shared_ptr<Assets const>, StarException> Root::assets() {
         return std::unexpected(std::move(logged.error()));
       return loaded;
     });
+  }
+  return m_assets.value;
 }
 
 std::expected<std::reference_wrapper<ModStorage>, StarException> Root::mod_storage() & {
@@ -681,7 +553,7 @@ std::expected<std::reference_wrapper<String const>, StarException> Root::mod_sto
 }
 
 std::expected<std::shared_ptr<Configuration>, StarException> Root::configuration() {
-  return loadMemberFunction<Configuration>(m_configuration, m_configurationMutex, "Configuration",
+  return load_resource(m_configuration, "Configuration",
     [this]() -> std::expected<std::shared_ptr<Configuration>, StarException> {
       Json currentConfig = m_settings.defaultConfiguration;
       if (m_runtimeConfigFile) {
@@ -743,51 +615,51 @@ std::expected<std::shared_ptr<Configuration>, StarException> Root::configuration
 }
 
 std::expected<std::shared_ptr<ObjectDatabase const>, StarException> Root::object_database() {
-  return loadMember(m_objectDatabase, m_objectDatabaseMutex, "ObjectDatabase", *this);
+  return load_resource(m_object_database, "ObjectDatabase");
 }
 
 std::expected<std::shared_ptr<PlantDatabase const>, StarException> Root::plant_database() {
-  return loadMember(m_plant_database, m_plant_database_mutex, "PlantDatabase", *this);
+  return load_resource(m_plant_database, "PlantDatabase");
 }
 
 std::expected<std::shared_ptr<ProjectileDatabase const>, StarException> Root::projectile_database() {
-  return loadMember(m_projectile_database, m_projectile_database_mutex, "ProjectileDatabase", *this);
+  return load_resource(m_projectile_database, "ProjectileDatabase");
 }
 
 std::expected<std::shared_ptr<MonsterDatabase const>, StarException> Root::monster_database() {
-  return loadMember(m_monster_database, m_monster_database_mutex, "MonsterDatabase", *this);
+  return load_resource(m_monster_database, "MonsterDatabase");
 }
 
 std::expected<std::shared_ptr<NpcDatabase const>, StarException> Root::npc_database() {
-  return loadMember(m_npc_database, m_npc_database_mutex, "NpcDatabase", *this);
+  return load_resource(m_npc_database, "NpcDatabase");
 }
 
 std::expected<std::shared_ptr<StagehandDatabase const>, StarException> Root::stagehandDatabase() {
-  return loadMember(m_stagehandDatabase, m_stagehandDatabaseMutex, "StagehandDatabase", *this);
+  return load_resource(m_stagehand_database, "StagehandDatabase");
 }
 
 std::expected<std::shared_ptr<VehicleDatabase const>, StarException> Root::vehicleDatabase() {
-  return loadMember(m_vehicleDatabase, m_vehicleDatabaseMutex, "VehicleDatabase", *this);
+  return load_resource(m_vehicle_database, "VehicleDatabase");
 }
 
 std::expected<std::shared_ptr<PlayerFactory const>, StarException> Root::player_factory() {
-  return loadMember(m_player_factory, m_player_factory_mutex, "PlayerFactory", *this);
+  return load_resource(m_player_factory, "PlayerFactory");
 }
 
 std::expected<std::shared_ptr<EntityFactory const>, StarException> Root::entityFactory() {
-  return loadMember(m_entityFactory, m_entityFactoryMutex, "EntityFactory", *this);
+  return load_resource(m_entity_factory, "EntityFactory");
 }
 
 std::expected<std::shared_ptr<PatternedNameGenerator const>, StarException> Root::name_generator() {
-  return loadMember(m_name_generator, m_name_generator_mutex, "NameGenerator", *this);
+  return load_resource(m_name_generator, "NameGenerator");
 }
 
 std::expected<std::shared_ptr<ItemDatabase const>, StarException> Root::itemDatabase() {
-  return loadMember(m_itemDatabase, m_itemDatabaseMutex, "ItemDatabase", *this);
+  return load_resource(m_item_database, "ItemDatabase");
 }
 
 std::expected<std::shared_ptr<MaterialDatabase const>, StarException> Root::material_database() {
-  return loadMemberFunction<MaterialDatabase>(m_material_database, m_material_database_mutex, "MaterialDatabase",
+  return load_resource(m_material_database, "MaterialDatabase",
     [this]() -> std::expected<std::shared_ptr<MaterialDatabase>, StarException> {
       auto asset_database = assets();
       if (!asset_database) return std::unexpected(std::move(asset_database.error()));
@@ -800,17 +672,19 @@ std::expected<std::shared_ptr<MaterialDatabase const>, StarException> Root::mate
 }
 
 std::expected<std::shared_ptr<TerrainDatabase const>, StarException> Root::terrainDatabase() {
-  return loadMemberFunction<TerrainDatabase>(m_terrainDatabase, m_terrainDatabaseMutex, "TerrainDatabase", [this] {
-    return assets().and_then([this](auto const& a) { return TerrainDatabase::create(a, random()); });
+  return load_resource(m_terrain_database, "TerrainDatabase", [this] {
+    return assets().and_then([this](std::shared_ptr<Assets const> const& source) {
+      return TerrainDatabase::create(source, random());
+    });
   });
 }
 
 std::expected<std::shared_ptr<BiomeDatabase const>, StarException> Root::biome_database() {
-  return loadMember(m_biome_database, m_biome_database_mutex, "BiomeDatabase", *this);
+  return load_resource(m_biome_database, "BiomeDatabase");
 }
 
 std::expected<std::shared_ptr<LiquidsDatabase const>, StarException> Root::liquids_database() {
-  return loadMemberFunction<LiquidsDatabase>(m_liquids_database, m_liquids_database_mutex, "LiquidsDatabase",
+  return load_resource(m_liquids_database, "LiquidsDatabase",
     [this]() -> std::expected<std::shared_ptr<LiquidsDatabase>, StarException> {
       auto asset_database = assets();
       if (!asset_database) return std::unexpected(std::move(asset_database.error()));
@@ -821,70 +695,78 @@ std::expected<std::shared_ptr<LiquidsDatabase const>, StarException> Root::liqui
 }
 
 std::expected<std::shared_ptr<StatusEffectDatabase const>, StarException> Root::statusEffectDatabase() {
-  return loadMemberFunction<StatusEffectDatabase>(m_statusEffectDatabase, m_statusEffectDatabaseMutex, "StatusEffectDatabase", [this] {
-    return assets().and_then([](auto const& a) { return StatusEffectDatabase::create(a); });
+  return load_resource(m_status_effect_database, "StatusEffectDatabase", [this] {
+    return assets().and_then([](std::shared_ptr<Assets const> const& source) {
+      return StatusEffectDatabase::create(source);
+    });
   });
 }
 
 std::expected<std::shared_ptr<DamageDatabase const>, StarException> Root::damageDatabase() {
-  return loadMemberFunction<DamageDatabase>(m_damageDatabase, m_damageDatabaseMutex, "DamageDatabase", [this] {
-    return assets().and_then([](auto const& a) { return DamageDatabase::create(a); });
+  return load_resource(m_damage_database, "DamageDatabase", [this] {
+    return assets().and_then([](std::shared_ptr<Assets const> const& source) {
+      return DamageDatabase::create(source);
+    });
   });
 }
 
 std::expected<std::shared_ptr<ParticleDatabase const>, StarException> Root::particle_database() {
-  return loadMember(m_particle_database, m_particle_database_mutex, "ParticleDatabase", *this);
+  return load_resource(m_particle_database, "ParticleDatabase");
 }
 
 std::expected<std::shared_ptr<EffectSourceDatabase const>, StarException> Root::effectSourceDatabase() {
-  return loadMember(m_effectSourceDatabase, m_effectSourceDatabaseMutex, "EffectSourceDatabase", *this);
+  return load_resource(m_effect_source_database, "EffectSourceDatabase");
 }
 
 std::expected<std::shared_ptr<FunctionDatabase const>, StarException> Root::functionDatabase() {
-  return loadMemberFunction<FunctionDatabase>(m_functionDatabase, m_functionDatabaseMutex, "FunctionDatabase", [this] {
-    return assets().and_then([](auto const& a) { return FunctionDatabase::create(a); });
+  return load_resource(m_function_database, "FunctionDatabase", [this] {
+    return assets().and_then([](std::shared_ptr<Assets const> const& source) {
+      return FunctionDatabase::create(source);
+    });
   });
 }
 
 std::expected<std::shared_ptr<TreasureDatabase const>, StarException> Root::treasureDatabase() {
-  return loadMember(m_treasureDatabase, m_treasureDatabaseMutex, "TreasureDatabase", *this);
+  return load_resource(m_treasure_database, "TreasureDatabase");
 }
 
 std::expected<std::shared_ptr<DungeonDefinitions const>, StarException> Root::dungeonDefinitions() {
-  return loadMember(m_dungeonDefinitions, m_dungeonDefinitionsMutex, "DungeonDefinitions", *this);
+  return load_resource(m_dungeon_definitions, "DungeonDefinitions");
 }
 
 std::expected<std::shared_ptr<TilesetDatabase const>, StarException> Root::tilesetDatabase() {
-  return loadMember(m_tilesetDatabase, m_tilesetDatabaseMutex, "TilesetDatabase", *this);
+  return load_resource(m_tileset_database, "TilesetDatabase");
 }
 
 std::expected<std::shared_ptr<StatisticsDatabase const>, StarException> Root::statisticsDatabase() {
-  return loadMember(m_statisticsDatabase, m_statisticsDatabaseMutex, "StatisticsDatabase", *this);
+  return load_resource(m_statistics_database, "StatisticsDatabase");
 }
 
 std::expected<std::shared_ptr<EmoteProcessor const>, StarException> Root::emoteProcessor() {
-  return loadMemberFunction<EmoteProcessor>(m_emoteProcessor, m_emoteProcessorMutex, "EmoteProcessor", [this] {
-    return assets().and_then([](auto const& a) { return EmoteProcessor::create(a); });
+  return load_resource(m_emote_processor, "EmoteProcessor", [this] {
+    return assets().and_then([](std::shared_ptr<Assets const> const& source) {
+      return EmoteProcessor::create(source);
+    });
   });
 }
 
 std::expected<std::shared_ptr<SpeciesDatabase const>, StarException> Root::speciesDatabase() {
-  return loadMember(m_speciesDatabase, m_speciesDatabaseMutex, "SpeciesDatabase", *this);
+  return load_resource(m_species_database, "SpeciesDatabase");
 }
 
 std::expected<std::shared_ptr<ImageMetadataDatabase const>, StarException> Root::image_metadata_database() {
-  return loadMemberFunction<ImageMetadataDatabase>(m_image_metadata_database, m_image_metadata_database_mutex, "ImageMetadataDatabase",
+  return load_resource(m_image_metadata_database, "ImageMetadataDatabase",
     [this]() -> std::expected<std::shared_ptr<ImageMetadataDatabase>, StarException> {
       return std::make_shared<ImageMetadataDatabase>(*this);
     });
 }
 
 std::expected<std::shared_ptr<VersioningDatabase const>, StarException> Root::versioningDatabase() {
-  return loadMember(m_versioningDatabase, m_versioningDatabaseMutex, "VersioningDatabase", *this);
+  return load_resource(m_versioning_database, "VersioningDatabase");
 }
 
 std::expected<std::shared_ptr<QuestTemplateDatabase const>, StarException> Root::quest_template_database() {
-  return loadMemberFunction<QuestTemplateDatabase>(m_quest_template_database, m_quest_template_database_mutex, "QuestTemplateDatabase", [this] {
+  return load_resource(m_quest_template_database, "QuestTemplateDatabase", [this] {
     return assets().and_then([this](std::shared_ptr<Assets const> const& assets) {
       return QuestTemplateDatabase::create(*assets, logger());
     });
@@ -892,33 +774,33 @@ std::expected<std::shared_ptr<QuestTemplateDatabase const>, StarException> Root:
 }
 
 std::expected<std::shared_ptr<AiDatabase const>, StarException> Root::ai_database() {
-  return loadMember(m_ai_database, m_ai_database_mutex, "AiDatabase", *this);
+  return load_resource(m_ai_database, "AiDatabase");
 }
 
 std::expected<std::shared_ptr<TechDatabase const>, StarException> Root::tech_database() {
-  return loadMemberFunction<TechDatabase>(m_tech_database, m_tech_database_mutex, "TechDatabase", [this] {
+  return load_resource(m_tech_database, "TechDatabase", [this] {
     return assets().and_then([](std::shared_ptr<Assets const> const& assets) { return TechDatabase::create(*assets); });
   });
 }
 
 std::expected<std::shared_ptr<CodexDatabase const>, StarException> Root::codex_database() {
-  return loadMemberFunction<CodexDatabase>(m_codex_database, m_codex_database_mutex, "CodexDatabase", [this] {
+  return load_resource(m_codex_database, "CodexDatabase", [this] {
     return assets().and_then([](std::shared_ptr<Assets const> const& assets) { return CodexDatabase::create(*assets); });
   });
 }
 
 std::expected<std::shared_ptr<BehaviorDatabase const>, StarException> Root::behavior_database() {
-  return loadMemberFunction<BehaviorDatabase>(m_behavior_database, m_behavior_database_mutex, "BehaviorDatabase", [this] {
+  return load_resource(m_behavior_database, "BehaviorDatabase", [this] {
     return assets().and_then([](std::shared_ptr<Assets const> assets) { return BehaviorDatabase::create(std::move(assets)); });
   });
 }
 
 std::expected<std::shared_ptr<TenantDatabase const>, StarException> Root::tenantDatabase() {
-  return loadMember(m_tenantDatabase, m_tenantDatabaseMutex, "TenantDatabase", *this);
+  return load_resource(m_tenant_database, "TenantDatabase");
 }
 
 std::expected<std::shared_ptr<DanceDatabase const>, StarException> Root::dance_database() {
-  return loadMemberFunction<DanceDatabase>(m_dance_database, m_dance_database_mutex, "DanceDatabase", [this] {
+  return load_resource(m_dance_database, "DanceDatabase", [this] {
     return assets().and_then([this](std::shared_ptr<Assets const> const& source) {
       return DanceDatabase::create(*source, logger());
     });
@@ -926,225 +808,29 @@ std::expected<std::shared_ptr<DanceDatabase const>, StarException> Root::dance_d
 }
 
 std::expected<std::shared_ptr<SpawnTypeDatabase const>, StarException> Root::spawnTypeDatabase() {
-  return loadMemberFunction<SpawnTypeDatabase>(m_spawnTypeDatabase, m_spawnTypeDatabaseMutex, "SpawnTypeDatabase", [this] {
-    return assets().and_then([](auto const& a) { return SpawnTypeDatabase::create(a); });
+  return load_resource(m_spawn_type_database, "SpawnTypeDatabase", [this] {
+    return assets().and_then([](std::shared_ptr<Assets const> const& source) {
+      return SpawnTypeDatabase::create(source);
+    });
   });
 }
 
 std::expected<std::shared_ptr<RadioMessageDatabase const>, StarException> Root::radio_message_database() {
-  return loadMember(m_radio_message_database, m_radio_message_database_mutex, "RadioMessageDatabase", *this);
+  return load_resource(m_radio_message_database, "RadioMessageDatabase");
 }
 
 std::expected<std::shared_ptr<CollectionDatabase const>, StarException> Root::collection_database() {
-  return loadMember(m_collection_database, m_collection_database_mutex, "CollectionDatabase", *this);
+  return load_resource(m_collection_database, "CollectionDatabase");
 }
 
 Root::Settings& Root::settings() {
   return m_settings;
 }
 
-std::expected<StringList, StarException> Root::scanForAssetSources(StringList const& directories, StringList const& manual) {
-  struct AssetSource {
-    String path;
-    std::optional<String> name;
-    std::optional<String> version;
-    float priority;
-    StringList requires_;
-    StringList includes;
-  };
-  List<std::shared_ptr<AssetSource>> assetSources;
-  StringMap<std::shared_ptr<AssetSource>> namedSources;
-
-  auto processEntry = [&](String const& sourcePath, bool isDirectory) -> std::expected<bool, StarException> {
-    std::shared_ptr<Star::AssetSource> source;
-    auto name = File::base_name(sourcePath);
-    auto hidden = name.starts_with(".");
-    if (!hidden) return std::unexpected(std::move(hidden.error()));
-    if (!*hidden) {
-      hidden = name.starts_with("_");
-      if (!hidden) return std::unexpected(std::move(hidden.error()));
-    }
-    if (*hidden) {
-      auto logged = m_logger.info("Root: Skipping hidden '{}' in asset directory", name);
-      if (!logged) return std::unexpected(std::move(logged.error()));
-    } else if (isDirectory) {
-      auto created = DirectoryAssetSource::create(m_logger, sourcePath);
-      if (!created) return std::unexpected(std::move(created.error()));
-      source = std::move(*created);
-    } else {
-      auto packed = sourcePath.ends_with(".pak");
-      if (!packed) return std::unexpected(std::move(packed.error()));
-      if (*packed) {
-        auto created = PackedAssetSource::create(sourcePath);
-        if (!created) return std::unexpected(std::move(created.error()));
-        source = std::move(*created);
-      } else {
-        auto logged = m_logger.warn("Root: Unrecognized file in asset directory '{}', skipping", name);
-        if (!logged) return std::unexpected(std::move(logged.error()));
-      }
-    }
-
-    if (!source)
-      return false;
-
-    auto const& metadata = source->metadata();
-
-    auto assetSource = std::make_shared<AssetSource>();
-    assetSource->path = sourcePath;
-    if (auto value = metadata.maybe("name")) {
-      auto parsed = value->to_string();
-      if (!parsed) return std::unexpected(std::move(parsed.error()));
-      assetSource->name = std::move(*parsed);
-    }
-    if (auto value = metadata.maybe("version")) {
-      auto printed = value->print_string();
-      if (!printed) return std::unexpected(std::move(printed.error()));
-      assetSource->version = std::move(*printed);
-    }
-    auto priority = metadata.value("priority", 0.0f).to_float();
-    if (!priority) return std::unexpected(std::move(priority.error()));
-    assetSource->priority = *priority;
-    auto required = json_to_string_list(metadata.value("requires", JsonArray{}));
-    if (!required) return std::unexpected(std::move(required.error()));
-    assetSource->requires_ = std::move(*required);
-    auto included = json_to_string_list(metadata.value("includes", JsonArray{}));
-    if (!included) return std::unexpected(std::move(included.error()));
-    assetSource->includes = std::move(*included);
-
-    if (assetSource->name.value_or(String{}) == "asterbound_base" && assetSource->version.value_or(String{}) != bundled_assets_version) {
-      return std::unexpected(AssetSourceException(Star::format("\n\nAsterbound bundled assets version mismatch!\nAsterbound v{} requires asterbound_base v{}, but the loaded assets are v{}\n",
-        product_version, bundled_assets_version, assetSource->version.value_or(String{})), false));
-    }
-
-    if (assetSource->name) {
-      if (auto oldAssetSource = namedSources.value(*assetSource->name)) {
-        if (oldAssetSource->priority <= assetSource->priority) {
-          auto logged = m_logger.warn("Root: Overriding duplicate asset source '{}' named '{}' with higher or equal priority source '{}",
-              oldAssetSource->path, *assetSource->name, assetSource->path);
-          if (!logged) return std::unexpected(std::move(logged.error()));
-          *oldAssetSource = *assetSource;
-        } else {
-          auto logged = m_logger.warn("Root: Skipping duplicate asset source '{}' named '{}', previous source '{}' has higher priority",
-              assetSource->path, *assetSource->name, oldAssetSource->priority);
-          if (!logged) return std::unexpected(std::move(logged.error()));
-        }
-      } else {
-        namedSources[*assetSource->name] = assetSource;
-        assetSources.push_back(std::move(assetSource));
-      }
-    } else {
-      assetSources.push_back(std::move(assetSource));
-    }
-
-    return true;
-  };
-
-  // Scan for assets in each given directory, the first-level ordering of asset
-  // sources comes from the scanning order here, and then alphabetically by the
-  // file / directory name
-
-  for (auto const& directory : directories) {
-    auto directoryExists = File::is_directory(directory);
-    if (!directoryExists) return std::unexpected(std::move(directoryExists.error()));
-    if (!*directoryExists) {
-      auto logged = m_logger.info("Root: Skipping asset directory '{}', directory not found", directory);
-      if (!logged) return std::unexpected(std::move(logged.error()));
-      continue;
-    }
-
-    auto logged = m_logger.info("Root: Scanning for asset sources in directory '{}'", directory);
-    if (!logged) return std::unexpected(std::move(logged.error()));
-    auto entries = File::directory_entries(directory, true);
-    if (!entries) return std::unexpected(std::move(entries.error()));
-    entries->sort();
-    for (auto& entry : *entries) {
-      auto processed = processEntry(File::relative_to(directory, entry.first), entry.second);
-      if (!processed) return std::unexpected(std::move(processed.error()));
-    }
-  }
-
-  // Take in any manual asset source paths
-
-  for (auto& path : manual) {
-    auto directory = File::is_directory(path);
-    if (!directory) return std::unexpected(std::move(directory.error()));
-    auto processed = processEntry(path, *directory);
-    if (!processed) return std::unexpected(std::move(processed.error()));
-  }
-
-  // Then, order asset sources so that lower priority assets come before higher
-  // priority ones
-
-  assetSources.sort([](auto const& a, auto const& b) {
-      return 
-        a->priority == b->priority ? 
-          a->name.value_or(a->path) < b->name.value_or(b->path) : 
-          a->priority < b->priority;
-    });
-
-  // Finally, sort asset sources so that sources that have dependencies come
-  // after their dependencies.
-
-  HashSet<std::shared_ptr<AssetSource>> workingSet;
-  OrderedHashSet<std::shared_ptr<AssetSource>> dependencySortedSources;
-
-  std::function<std::expected<void, StarException>(std::shared_ptr<AssetSource>)> dependencySortVisit;
-  dependencySortVisit = [&](std::shared_ptr<AssetSource> source) -> std::expected<void, StarException> {
-    if (workingSet.contains(source))
-      return std::unexpected(AssetSourceException("Asset dependencies form a cycle"));
-
-    if (dependencySortedSources.contains(source))
-      return {};
-
-    workingSet.add(source);
-
-    for (auto const& includeName : source->includes) {
-      if (auto include = namedSources.find_ref(includeName)) {
-        auto visited = dependencySortVisit(include->get());
-        if (!visited) return std::unexpected(std::move(visited.error()));
-      }
-    }
-
-    for (auto const& requirementName : source->requires_) {
-      if (auto requirement = namedSources.find_ref(requirementName)) {
-        auto visited = dependencySortVisit(requirement->get());
-        if (!visited) return std::unexpected(std::move(visited.error()));
-      } else {
-        return std::unexpected(AssetSourceException(Star::format("Asset source '{}' is missing dependency '{}'{}", source->name ? *source->name : "<unnamed>", requirementName,
-          requirementName != "base" ? "" :
-            "\n\nThe base Starbound asset package could not be found, please copy it from another Starbound install!\n"
-            "(Locate 'packed.pak' in vanilla Starbound's assets folder, then copy it to Asterbound's assets folder.)\n"), false));
-      }
-    }
-
-    workingSet.remove(source);
-
-    dependencySortedSources.add(std::move(source));
-    return {};
-  };
-
-  for (auto source : assetSources) {
-    auto visited = dependencySortVisit(std::move(source));
-    if (!visited) return std::unexpected(std::move(visited.error()));
-  }
-
-  StringList sourcePaths;
-  for (auto const& source : dependencySortedSources) {
-    auto path = File::convert_dir_separators(source->path);
-    auto logged = source->name
-      ? m_logger.info("Root: Detected asset source named '{}'{} at '{}'", *source->name, source->version ? Star::format(" version '{}'", *source->version) : "", path)
-      : m_logger.info("Root: Detected unnamed asset source at '{}'", path);
-    if (!logged) return std::unexpected(std::move(logged.error()));
-    sourcePaths.push_back(path);
-  }
-
-  return sourcePaths;
-}
-
 std::expected<void, StarException> Root::write_config() {
-  if (!m_configuration)
+  if (!m_configuration.value)
     return {};
-  auto snapshot = m_configuration->snapshot();
+  auto snapshot = m_configuration.value->snapshot();
   if (m_saved_config_revision == snapshot.revision)
     return {};
   if (m_last_runtime_config != snapshot.value) {
@@ -1172,40 +858,49 @@ std::expected<std::reference_wrapper<WorkerPool>, StarException> Root::workers()
   return std::ref(m_workers);
 }
 
-std::expected<std::reference_wrapper<bool>, StarException> Root::humanoidHeadRotation() {
-  std::lock_guard locker(m_headRotationMutex);
-  if (!m_headRotationInitialized) {
-    auto config = configuration();
-    if (!config) return std::unexpected(std::move(config.error()));
-    auto setting = (*config)->get("humanoidHeadRotation");
-    if (!setting) return std::unexpected(std::move(setting.error()));
-    auto value = setting->opt_bool();
-    if (!value) return std::unexpected(std::move(value.error()));
-    m_humanoidHeadRotation = value->value_or(true);
-    m_headRotationInitialized = true;
-  }
-  return std::ref(m_humanoidHeadRotation);
+std::expected<bool, StarException> Root::humanoid_head_rotation_enabled() {
+  auto config = configuration();
+  if (!config)
+    return std::unexpected(std::move(config.error()));
+  return (*config)->humanoid_head_rotation_enabled();
 }
 
-template <typename T, typename... Params>
-[[nodiscard]] std::expected<std::shared_ptr<T>, StarException> Root::loadMember(std::shared_ptr<T>& ptr, std::mutex& mutex, std::string_view name, Params&&... params) {
-  return loadMemberFunction<T>(ptr, mutex, name, [&]() {
-      return T::create(std::forward<Params>(params)...);
-    });
+template <root_resource_type T>
+requires requires(Root& root) {
+  { T::create(root) } -> std::same_as<std::expected<std::shared_ptr<T>, StarException>>;
+}
+std::expected<std::shared_ptr<T>, StarException> Root::load_resource(ResourceSlot<T>& slot, std::string_view name) {
+  return load_resource(slot, name, [this] { return T::create(*this); });
 }
 
-template <typename T>
-[[nodiscard]] std::expected<std::shared_ptr<T>, StarException> Root::loadMemberFunction(std::shared_ptr<T>& ptr, std::mutex& mutex, std::string_view name, std::function<std::expected<std::shared_ptr<T>, StarException>()> loadFunction) {
-  std::lock_guard locker(mutex);
-  if (!ptr) {
-    auto startSeconds = std::chrono::time_point_cast<std::chrono::duration<double>>(std::chrono::steady_clock::now());
-    auto loaded = loadFunction();
-    if (!loaded) return std::unexpected(std::move(loaded.error()));
-    ptr = std::move(*loaded);
-    auto logged = m_logger.info("Root: Loaded {} in {} seconds", name, (std::chrono::time_point_cast<std::chrono::duration<double>>(std::chrono::steady_clock::now()) - startSeconds).count());
-    if (!logged) return std::unexpected(std::move(logged.error()));
+template <root_resource_type T, root_resource_factory_for<T> Factory>
+std::expected<std::shared_ptr<T>, StarException> Root::load_resource(
+    ResourceSlot<T>& slot, std::string_view name, Factory&& factory) {
+  std::lock_guard lock(slot.mutex);
+  return load_resource_locked(slot, name, std::forward<Factory>(factory));
+}
+
+template <root_resource_type T, root_resource_factory_for<T> Factory>
+std::expected<std::shared_ptr<T>, StarException> Root::load_resource_locked(
+    ResourceSlot<T>& slot, std::string_view name, Factory&& factory) {
+  if (!slot.value) {
+    auto const started_at = std::chrono::steady_clock::now();
+    auto loaded = std::forward<Factory>(factory)();
+    if (!loaded)
+      return std::unexpected(std::move(loaded.error()));
+    auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started_at);
+    auto logged = m_logger.info("Root: Loaded {} in {} seconds", name, elapsed.count());
+    if (!logged)
+      return std::unexpected(std::move(logged.error()));
+    slot.value = std::move(*loaded);
   }
-  return ptr;
+  return slot.value;
+}
+
+template <root_resource_cleanup T>
+void Root::cleanup_resource(ResourceSlot<T>& slot) {
+  if (auto snapshot = slot.snapshot())
+    snapshot->cleanup();
 }
 
 }

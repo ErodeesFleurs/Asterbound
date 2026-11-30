@@ -1742,9 +1742,9 @@ std::expected<void, StarException> Humanoid::animate(float dt, std::optional<std
   m_animation_timer += dt;
   m_emote_animation_timer += dt;
   m_dance_timer += dt;
-  auto head_rotation_enabled = m_root.humanoidHeadRotation();
+  auto head_rotation_enabled = m_root.humanoid_head_rotation_enabled();
   if (!head_rotation_enabled) return std::unexpected(std::move(head_rotation_enabled.error()));
-  float head_rotation_target = head_rotation_enabled->get() ? m_head_rotation_target : 0.f;
+  float head_rotation_target = *head_rotation_enabled ? m_head_rotation_target : 0.f;
   m_head_rotation = (head_rotation_target - (head_rotation_target - m_head_rotation) * std::powf(.333333f, dt * 60.f));
   m_current_pose = PresentationPose{m_head_rotation, m_rotation, m_scale,
       m_primary_hand.angle, m_primary_hand.item_angle, m_alt_hand.angle, m_alt_hand.item_angle,
@@ -1761,9 +1761,9 @@ if (!checked285) return std::unexpected(std::move(checked285.error()));
 }
 
 std::expected<void, StarException> Humanoid::reset_animation() {
-  auto head_rotation = m_root.humanoidHeadRotation();
+  auto head_rotation = m_root.humanoid_head_rotation_enabled();
   if (!head_rotation) return std::unexpected(std::move(head_rotation.error()));
-  auto head = head_rotation->get() ? 0.f : m_head_rotation_target;
+  auto head = *head_rotation ? 0.f : m_head_rotation_target;
   if (m_use_animation) {
     refresh_wearables(*m_fashion, *m_networked_animator);
     auto step = dance_step_at(0.f);

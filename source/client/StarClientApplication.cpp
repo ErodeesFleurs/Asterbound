@@ -1376,7 +1376,7 @@ std::expected<void, StarException> ClientApplication::prepareStateCinematic(Main
     if (auto loaded = m_cinematicOverlay->loadOptional((*assets)->json(std::string_view(path))); !loaded)
       return loaded;
     if (newState == MainAppState::Splash) {
-      auto loader = Thread::invoke("Async root loader", [root = std::ref(*m_root)] { return root.get().fullyLoad(); });
+      auto loader = Thread::invoke("Async root loader", [root = std::ref(*m_root)] { return root.get().fully_load(); });
       if (!loader)
         return std::unexpected(std::move(loader.error()));
       m_rootLoader = std::move(*loader);
@@ -1876,7 +1876,7 @@ std::expected<void, StarException> ClientApplication::loadMods() {
   }
   if (directories.empty())
     return m_root->logger().info("No subscribed user generated content");
-  if (auto loaded = m_root->loadMods(directories, false); !loaded)
+  if (auto loaded = m_root->load_mods(directories, false); !loaded)
     return std::unexpected(std::move(loaded.error()));
   auto assets = m_root->assets();
   if (!assets)
@@ -1944,7 +1944,7 @@ std::expected<void, StarException> ClientApplication::updateMods(float dt) {
   } else {
     if (auto logged = m_root->logger().info("{}", downloadFailed ? "Reloading to include available installed user generated content" : "Reloading to include updated user generated content"); !logged)
       return std::unexpected(std::move(logged.error()));
-    if (auto loaded = m_root->loadMods(directories); !loaded)
+    if (auto loaded = m_root->load_mods(directories); !loaded)
       return std::unexpected(std::move(loaded.error()));
     // Reload replaces Configuration; write the warning acknowledgement to the new owner.
     config = m_root->configuration();

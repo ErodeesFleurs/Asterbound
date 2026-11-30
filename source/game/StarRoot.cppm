@@ -70,6 +70,19 @@ class RadioMessageDatabase;
 class CollectionDatabase;
 class ModStorage;
 
+template <typename T>
+concept root_resource_type = std::is_class_v<T>;
+
+template <typename Factory, typename T>
+concept root_resource_factory_for = requires(Factory&& factory) {
+  { std::forward<Factory>(factory)() } -> std::same_as<std::expected<std::shared_ptr<T>, StarException>>;
+};
+
+template <typename T>
+concept root_resource_cleanup = requires(T& resource) {
+  { resource.cleanup() } -> std::same_as<void>;
+};
+
 // Instance-owned configuration, assets, factories, and databases.
 // Root and its resources are thread safe. Initialization must finish before
 // dependent work starts; all borrowers and dependent threads must finish before
@@ -123,7 +136,7 @@ public:
 
   // Initializes the starbound root object and does the initial load.  All of
   // the Root members will be just in time loaded as they are accessed, unless
-  // fullyLoad is called beforehand.
+  // fully_load is called beforehand.
   [[nodiscard]] static std::expected<std::unique_ptr<Root>, StarException> create(Settings settings);
 
   Root(Root const&) = delete;
@@ -134,14 +147,13 @@ public:
   // Clears existing Root members, allowing them to be loaded fresh from disk.
   [[nodiscard]] std::expected<void, StarException> reload();
 
-  // Reloads with the given mod sources applied on top of the base mod source
-  // specified in the settings.  Mods in the base mod source will override mods
-  // in the given mod sources
-  [[nodiscard]] std::expected<void, StarException> loadMods(StringList modDirectories, bool _reload = true);
+  // Stage mod directories for the next asset build. With reload enabled, replace
+  // the directories and invalidate all catalog slots at the same publication point.
+  [[nodiscard]] std::expected<void, StarException> load_mods(StringList directories, bool reload_now = true);
 
   // Ensures all Root members are loaded without waiting for them to be auto
   // loaded.
-  [[nodiscard]] std::expected<void, StarException> fullyLoad();
+  [[nodiscard]] std::expected<void, StarException> fully_load();
 
   // Callbacks run synchronously on the reload/hotReload caller, not on the
   // maintenance thread. Retain the subscription; owners of raw-this callbacks
@@ -223,18 +235,43 @@ public:
   Curve25519::KeySet const& identity() const&& = delete;
   SongbookSynchronization& songbookSynchronization() { return m_songbookSynchronization; }
   [[nodiscard]] std::expected<std::reference_wrapper<WorkerPool>, StarException> workers();
-  [[nodiscard]] std::expected<std::reference_wrapper<bool>, StarException> humanoidHeadRotation();
+  [[nodiscard]] std::expected<bool, StarException> humanoid_head_rotation_enabled();
 
 private:
   explicit Root(Settings settings);
   [[nodiscard]] std::expected<void, StarException> initialize();
-  [[nodiscard]] std::expected<StringList, StarException> scanForAssetSources(StringList const& directories, StringList const& manual = {});
-  template <typename T, typename... Params>
-  [[nodiscard]] std::expected<std::shared_ptr<T>, StarException> loadMember(std::shared_ptr<T>& ptr, std::mutex& mutex, std::string_view name, Params&&... params);
-  template <typename T>
-  [[nodiscard]] std::expected<std::shared_ptr<T>, StarException> loadMemberFunction(std::shared_ptr<T>& ptr, std::mutex& mutex, std::string_view name, std::function<std::expected<std::shared_ptr<T>, StarException>()> loadFunction);
+  [[nodiscard]] std::expected<void, StarException> reload_resources(std::optional<StringList> directories);
 
-  // m_configurationMutex must be held when calling.
+  template <root_resource_type T>
+  struct ResourceSlot {
+    std::mutex mutex;
+    std::shared_ptr<T> value;
+
+    [[nodiscard]] std::shared_ptr<T> snapshot() {
+      std::lock_guard lock(mutex);
+      return value;
+    }
+  };
+
+  template <root_resource_type T>
+  requires requires(Root& root) {
+    { T::create(root) } -> std::same_as<std::expected<std::shared_ptr<T>, StarException>>;
+  }
+  [[nodiscard]] std::expected<std::shared_ptr<T>, StarException> load_resource(ResourceSlot<T>& slot, std::string_view name);
+
+  template <root_resource_type T, root_resource_factory_for<T> Factory>
+  [[nodiscard]] std::expected<std::shared_ptr<T>, StarException> load_resource(
+    ResourceSlot<T>& slot, std::string_view name, Factory&& factory);
+
+  // Requires slot.mutex.
+  template <root_resource_type T, root_resource_factory_for<T> Factory>
+  [[nodiscard]] std::expected<std::shared_ptr<T>, StarException> load_resource_locked(
+    ResourceSlot<T>& slot, std::string_view name, Factory&& factory);
+
+  template <root_resource_cleanup T>
+  static void cleanup_resource(ResourceSlot<T>& slot);
+
+  // Requires m_configuration.mutex.
   [[nodiscard]] std::expected<void, StarException> write_config();
 
   // Services outlive the resource catalogs and all work borrowing them.
@@ -250,14 +287,13 @@ private:
   WorkerPool m_workers;
   std::mutex m_workersStartMutex;
   bool m_workersStarted = false;
-  std::mutex m_headRotationMutex;
-  bool m_headRotationInitialized = false;
-  bool m_humanoidHeadRotation = true;
 
   Settings m_settings;
 
-  std::mutex m_modsMutex;
-  StringList m_modDirectories;
+  // Both protected by m_assets.mutex; a cold builder must not publish a policy
+  // read from a Configuration retired while it was acquiring the asset slot.
+  StringList m_mod_directories;
+  std::uint64_t m_assets_generation = 0;
 
   std::mutex m_mod_storage_mutex;
   std::unique_ptr<ModStorage> m_mod_storage;
@@ -276,126 +312,48 @@ private:
   std::condition_variable m_maintenanceStopCondition;
   std::stop_source m_maintenanceStopSource{std::nostopstate};
 
-  std::shared_ptr<Assets> m_assets;
-  std::mutex m_assetsMutex;
-
-  std::shared_ptr<Configuration> m_configuration;
-  std::mutex m_configurationMutex;
-
-  std::shared_ptr<ObjectDatabase> m_objectDatabase;
-  std::mutex m_objectDatabaseMutex;
-
-  std::shared_ptr<PlantDatabase> m_plant_database;
-  std::mutex m_plant_database_mutex;
-
-  std::shared_ptr<ProjectileDatabase> m_projectile_database;
-  std::mutex m_projectile_database_mutex;
-
-  std::shared_ptr<MonsterDatabase> m_monster_database;
-  std::mutex m_monster_database_mutex;
-
-  std::shared_ptr<NpcDatabase> m_npc_database;
-  std::mutex m_npc_database_mutex;
-
-  std::shared_ptr<StagehandDatabase> m_stagehandDatabase;
-  std::mutex m_stagehandDatabaseMutex;
-
-  std::shared_ptr<VehicleDatabase> m_vehicleDatabase;
-  std::mutex m_vehicleDatabaseMutex;
-
-  std::shared_ptr<PlayerFactory> m_player_factory;
-  std::mutex m_player_factory_mutex;
-
-  std::shared_ptr<EntityFactory> m_entityFactory;
-  std::mutex m_entityFactoryMutex;
-
-  std::shared_ptr<PatternedNameGenerator> m_name_generator;
-  std::mutex m_name_generator_mutex;
-
-  std::shared_ptr<ItemDatabase> m_itemDatabase;
-  std::mutex m_itemDatabaseMutex;
-
-  std::shared_ptr<MaterialDatabase> m_material_database;
-  std::mutex m_material_database_mutex;
-
-  std::shared_ptr<TerrainDatabase> m_terrainDatabase;
-  std::mutex m_terrainDatabaseMutex;
-
-  std::shared_ptr<BiomeDatabase> m_biome_database;
-  std::mutex m_biome_database_mutex;
-
-  std::shared_ptr<LiquidsDatabase> m_liquids_database;
-  std::mutex m_liquids_database_mutex;
-
-  std::shared_ptr<StatusEffectDatabase> m_statusEffectDatabase;
-  std::mutex m_statusEffectDatabaseMutex;
-
-  std::shared_ptr<DamageDatabase> m_damageDatabase;
-  std::mutex m_damageDatabaseMutex;
-
-  std::shared_ptr<ParticleDatabase> m_particle_database;
-  std::mutex m_particle_database_mutex;
-
-  std::shared_ptr<EffectSourceDatabase> m_effectSourceDatabase;
-  std::mutex m_effectSourceDatabaseMutex;
-
-  std::shared_ptr<FunctionDatabase> m_functionDatabase;
-  std::mutex m_functionDatabaseMutex;
-
-  std::shared_ptr<TreasureDatabase> m_treasureDatabase;
-  std::mutex m_treasureDatabaseMutex;
-
-  std::shared_ptr<DungeonDefinitions> m_dungeonDefinitions;
-  std::mutex m_dungeonDefinitionsMutex;
-
-  std::shared_ptr<TilesetDatabase> m_tilesetDatabase;
-  std::mutex m_tilesetDatabaseMutex;
-
-  std::shared_ptr<StatisticsDatabase> m_statisticsDatabase;
-  std::mutex m_statisticsDatabaseMutex;
-
-  std::shared_ptr<EmoteProcessor> m_emoteProcessor;
-  std::mutex m_emoteProcessorMutex;
-
-  std::shared_ptr<SpeciesDatabase> m_speciesDatabase;
-  std::mutex m_speciesDatabaseMutex;
-
-  std::shared_ptr<ImageMetadataDatabase> m_image_metadata_database;
-  std::mutex m_image_metadata_database_mutex;
-
-  std::shared_ptr<VersioningDatabase> m_versioningDatabase;
-  std::mutex m_versioningDatabaseMutex;
-
-  std::shared_ptr<QuestTemplateDatabase> m_quest_template_database;
-  std::mutex m_quest_template_database_mutex;
-
-  std::shared_ptr<AiDatabase> m_ai_database;
-  std::mutex m_ai_database_mutex;
-
-  std::shared_ptr<TechDatabase> m_tech_database;
-  std::mutex m_tech_database_mutex;
-
-  std::shared_ptr<CodexDatabase> m_codex_database;
-  std::mutex m_codex_database_mutex;
-
-  std::shared_ptr<BehaviorDatabase> m_behavior_database;
-  std::mutex m_behavior_database_mutex;
-
-  std::shared_ptr<TenantDatabase> m_tenantDatabase;
-  std::mutex m_tenantDatabaseMutex;
-
-  std::shared_ptr<DanceDatabase> m_dance_database;
-  std::mutex m_dance_database_mutex;
+  ResourceSlot<Assets> m_assets;
+  ResourceSlot<Configuration> m_configuration;
+  ResourceSlot<ObjectDatabase> m_object_database;
+  ResourceSlot<PlantDatabase> m_plant_database;
+  ResourceSlot<ProjectileDatabase> m_projectile_database;
+  ResourceSlot<MonsterDatabase> m_monster_database;
+  ResourceSlot<NpcDatabase> m_npc_database;
+  ResourceSlot<StagehandDatabase> m_stagehand_database;
+  ResourceSlot<VehicleDatabase> m_vehicle_database;
+  ResourceSlot<PlayerFactory> m_player_factory;
+  ResourceSlot<EntityFactory> m_entity_factory;
+  ResourceSlot<PatternedNameGenerator> m_name_generator;
+  ResourceSlot<ItemDatabase> m_item_database;
+  ResourceSlot<MaterialDatabase> m_material_database;
+  ResourceSlot<TerrainDatabase> m_terrain_database;
+  ResourceSlot<BiomeDatabase> m_biome_database;
+  ResourceSlot<LiquidsDatabase> m_liquids_database;
+  ResourceSlot<StatusEffectDatabase> m_status_effect_database;
+  ResourceSlot<DamageDatabase> m_damage_database;
+  ResourceSlot<ParticleDatabase> m_particle_database;
+  ResourceSlot<EffectSourceDatabase> m_effect_source_database;
+  ResourceSlot<FunctionDatabase> m_function_database;
+  ResourceSlot<TreasureDatabase> m_treasure_database;
+  ResourceSlot<DungeonDefinitions> m_dungeon_definitions;
+  ResourceSlot<TilesetDatabase> m_tileset_database;
+  ResourceSlot<StatisticsDatabase> m_statistics_database;
+  ResourceSlot<EmoteProcessor> m_emote_processor;
+  ResourceSlot<SpeciesDatabase> m_species_database;
+  ResourceSlot<ImageMetadataDatabase> m_image_metadata_database;
+  ResourceSlot<VersioningDatabase> m_versioning_database;
+  ResourceSlot<QuestTemplateDatabase> m_quest_template_database;
+  ResourceSlot<AiDatabase> m_ai_database;
+  ResourceSlot<TechDatabase> m_tech_database;
+  ResourceSlot<CodexDatabase> m_codex_database;
+  ResourceSlot<BehaviorDatabase> m_behavior_database;
+  ResourceSlot<TenantDatabase> m_tenant_database;
+  ResourceSlot<DanceDatabase> m_dance_database;
   std::atomic<std::uint64_t> m_dance_database_generation{0};
 
-  std::shared_ptr<SpawnTypeDatabase> m_spawnTypeDatabase;
-  std::mutex m_spawnTypeDatabaseMutex;
-
-  std::shared_ptr<RadioMessageDatabase> m_radio_message_database;
-  std::mutex m_radio_message_database_mutex;
-
-  std::shared_ptr<CollectionDatabase> m_collection_database;
-  std::mutex m_collection_database_mutex;
+  ResourceSlot<SpawnTypeDatabase> m_spawn_type_database;
+  ResourceSlot<RadioMessageDatabase> m_radio_message_database;
+  ResourceSlot<CollectionDatabase> m_collection_database;
 };
 
 }
@@ -443,4 +401,7 @@ export namespace Star {
   using ::Star::CollectionDatabase;
   using ::Star::ModStorage;
   using ::Star::Root;
+  using ::Star::root_resource_type;
+  using ::Star::root_resource_factory_for;
+  using ::Star::root_resource_cleanup;
 }

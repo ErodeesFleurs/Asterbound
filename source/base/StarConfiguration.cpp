@@ -9,6 +9,10 @@ import star.configuration;
 
 namespace Star {
 
+namespace {
+String const humanoid_head_rotation_key = "humanoidHeadRotation";
+}
+
 Configuration::Configuration(Json default_configuration, Json current_configuration)
     : m_defaults(std::move(default_configuration)), m_current{std::move(current_configuration)} {}
 
@@ -36,6 +40,13 @@ std::expected<Json, StarException> Configuration::get_default(String const& key)
   return m_defaults.get(key, {});
 }
 
+std::expected<bool, StarException> Configuration::humanoid_head_rotation_enabled() const {
+  std::lock_guard locker(m_mutex);
+  if (!m_humanoid_head_rotation)
+    m_humanoid_head_rotation = m_current.value.get_bool(humanoid_head_rotation_key, true);
+  return *m_humanoid_head_rotation;
+}
+
 std::expected<void, StarException> Configuration::set(String const& key, Json const& value) {
   if (key == "configurationVersion")
     return std::unexpected(ConfigurationException("cannot set configurationVersion"));
@@ -46,6 +57,8 @@ std::expected<void, StarException> Configuration::set(String const& key, Json co
     return std::unexpected(std::move(updated.error()));
   m_current.value = std::move(*updated);
   ++m_current.revision;
+  if (key == humanoid_head_rotation_key)
+    m_humanoid_head_rotation.reset();
   return {};
 }
 
@@ -53,12 +66,16 @@ std::expected<void, StarException> Configuration::set_path(String const& path, J
   if (path.empty())
     return std::unexpected(ConfigurationException("cannot replace or erase the configuration root"));
 
-  auto parse_component = [](String& component, String const& query, Utf8Cursor& cursor)
+  bool touches_head_rotation = false;
+  auto parse_component = [&](String& component, String const& query, Utf8Cursor& cursor)
       -> std::expected<JsonPath::TypeHint, StarException> {
     bool first = cursor.offset() == 0;
     auto parsed = JsonPath::parse_query_path(component, query, cursor);
-    if (parsed && first && component == "configurationVersion")
-      return std::unexpected(ConfigurationException("cannot set configurationVersion"));
+    if (parsed && first) {
+      if (component == "configurationVersion")
+        return std::unexpected(ConfigurationException("cannot set configurationVersion"));
+      touches_head_rotation = component == humanoid_head_rotation_key;
+    }
     return parsed;
   };
   std::lock_guard locker(m_mutex);
@@ -68,6 +85,8 @@ std::expected<void, StarException> Configuration::set_path(String const& path, J
     return std::unexpected(std::move(updated.error()));
   m_current.value = std::move(*updated);
   ++m_current.revision;
+  if (touches_head_rotation)
+    m_humanoid_head_rotation.reset();
   return {};
 }
 
@@ -116,6 +135,8 @@ std::expected<void, StarException> Configuration::set_object_path(
     return result;
   m_current.value = Json(std::move(*object));
   ++m_current.revision;
+  if (keys.front().get() == humanoid_head_rotation_key)
+    m_humanoid_head_rotation.reset();
   return {};
 }
 

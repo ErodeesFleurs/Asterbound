@@ -217,6 +217,11 @@ public:
   };
 
   [[nodiscard]] static std::expected<std::shared_ptr<Assets>, StarException> create(Logger& logger, RandomService& random, LogMap& log_map, Settings settings, StringList asset_sources);
+  // Discover, validate, and order sources before installing them. Reuse their
+  // indexes until a nonempty onLoad group may have changed pending sources.
+  [[nodiscard]] static std::expected<std::shared_ptr<Assets>, StarException> create_discovered(
+      Logger& logger, RandomService& random, LogMap& log_map, Settings settings,
+      StringList const& directories, StringList const& manual);
   ~Assets();
 
   void hot_reload() const;
@@ -332,7 +337,20 @@ private:
   friend struct AssetWorkerTestAccess;
 
   explicit Assets(Logger& logger);
-  [[nodiscard]] std::expected<void, StarException> initialize(RandomService& random, LogMap& log_map, Settings settings, StringList asset_sources);
+  struct PreparedSource {
+    std::shared_ptr<AssetSource> provider;
+    bool paths_unfiltered = false;
+  };
+  struct SourceSelection {
+    StringList paths;
+    std::vector<PreparedSource> providers;
+  };
+  [[nodiscard]] static std::expected<SourceSelection, StarException> discover_sources(
+      Logger& logger, StringList const& directories, StringList const& manual);
+  [[nodiscard]] static std::expected<std::shared_ptr<Assets>, StarException> create_with_sources(
+      Logger& logger, RandomService& random, LogMap& log_map, Settings settings, SourceSelection sources);
+  [[nodiscard]] std::expected<void, StarException> initialize(
+      RandomService& random, LogMap& log_map, Settings settings, SourceSelection sources);
 
   [[nodiscard]] static std::expected<FramesSpecification, StarException> parse_frames_specification(Json const& frame_config, String path);
 

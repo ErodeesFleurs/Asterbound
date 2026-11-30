@@ -126,6 +126,7 @@ import star.ai_types;
 import star.application;
 import star.application_controller;
 import star.input;
+import star.options_menu;
 import star.label_widget;
 import star.ordered_set;
 import star.main_application;
@@ -751,6 +752,74 @@ void run_surface_scenario(GameTest& fixture, SurfaceScenario& scenario, char con
     std::_Exit(testing::Test::HasFailure() ? 1 : 0);
   }, testing::ExitedWithCode(0), "");
 }
+
+void exercise_head_rotation_options(GameTest& fixture, Application const& application) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  ASSERT_TRUE(directory) << directory.error().what();
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+
+  auto settings = fixture.rootSettings();
+  settings.storageDirectory = File::relative_to(*directory, "storage");
+  settings.runtimeConfigFile = "options.config";
+  settings.logDirectory.reset();
+  settings.logFile.reset();
+  settings.includeUGC = false;
+  settings.defaultConfiguration = json_merge(settings.defaultConfiguration, JsonObject{
+      {"bindings", JsonObject{}}, {"instrumentVol", 100}, {"sfxVol", 100},
+      {"musicVol", 100}, {"tutorialMessages", true}, {"allowAssetsMismatch", false},
+      // Options constructs its Graphics pane even when it is never opened.
+      {"fullscreenResolution", JsonArray{800, 600}}, {"fullscreen", false},
+      {"borderless", false}, {"speechBubbles", true}});
+  auto created = Root::create(std::move(settings));
+  ASSERT_TRUE(created) << created.error().what();
+  auto& root = **created;
+  auto config = root.configuration();
+  ASSERT_TRUE(config) << config.error().what();
+  String const setting = "humanoidHeadRotation";
+  ASSERT_TRUE((*config)->set(setting, {}));
+
+  auto input = Input::create(root);
+  ASSERT_TRUE(input) << input.error().what();
+  auto voice = Voice::create(root, application.appController());
+  ASSERT_TRUE(voice) << voice.error().what();
+  auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2), application.appController());
+  ASSERT_TRUE(context) << context.error().what();
+  (*context)->bindInput(**input);
+  (*context)->bindVoice(**voice);
+  ASSERT_TRUE((*context)->renderInit(application.renderer()));
+  auto panes = PaneManager::create(**context);
+  ASSERT_TRUE(panes) << panes.error().what();
+  auto menu = OptionsMenu::create(**context, **panes, {});
+  ASSERT_TRUE(menu) << menu.error().what();
+  auto checkbox = (*menu)->requireChild<ButtonWidget>("headRotationCheckbox");
+  ASSERT_TRUE(checkbox) << checkbox.error().what();
+  ASSERT_TRUE((*menu)->show());
+  EXPECT_TRUE((*checkbox)->isChecked());
+
+  ASSERT_TRUE((*checkbox)->setPressed(true));
+  ASSERT_TRUE((*checkbox)->setPressed(false));
+  EXPECT_FALSE((*checkbox)->isChecked());
+  EXPECT_EQ((*config)->get(setting), Json(false));
+  EXPECT_EQ(root.humanoid_head_rotation_enabled(), false);
+
+  ASSERT_TRUE(root.reload());
+  auto reloaded = root.configuration();
+  ASSERT_TRUE(reloaded) << reloaded.error().what();
+  ASSERT_NE(*reloaded, *config);
+  ASSERT_TRUE((*menu)->show());
+  EXPECT_FALSE((*checkbox)->isChecked());
+  EXPECT_EQ((*reloaded)->get(setting), Json(false));
+
+  ASSERT_TRUE((*reloaded)->set_path(setting, "not a boolean"));
+  EXPECT_FALSE((*menu)->show());
+  ASSERT_TRUE((*reloaded)->set_path(setting, {}));
+  ASSERT_TRUE((*menu)->show());
+  EXPECT_TRUE((*checkbox)->isChecked());
+  EXPECT_EQ(root.humanoid_head_rotation_enabled(), true);
+}
+
+const GameTestRegistration head_rotation_options("OptionsMenuTest", "HeadRotationTracksConfigAcrossReload",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_head_rotation_options); });
 
 void exercise_fractional_wrap_width(GameTest& fixture, Application const& application) {
   auto configuration = fixture.root().configuration();

@@ -156,7 +156,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
 
   if (auto written = Star::print("Fully loading root..."); !written)
     return std::unexpected(std::move(written.error()));
-  auto loaded = root->fullyLoad();
+  auto loaded = root->fully_load();
   if (!loaded)
     return std::unexpected(std::move(loaded.error()));
   if (auto written = Star::print(" done\n"); !written)

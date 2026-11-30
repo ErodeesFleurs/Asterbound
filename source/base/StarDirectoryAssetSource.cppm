@@ -11,6 +11,7 @@ import star.string;
 namespace Star {
 
 class Logger;
+class Assets;
 
 class DirectoryAssetSource : public AssetSource {
   struct ConstructionKey { explicit ConstructionKey() = default; };
@@ -45,8 +46,13 @@ public:
   [[nodiscard]] std::expected<void, StarException> set_metadata(JsonObject metadata);
 
 private:
+  friend class Assets;
+  [[nodiscard]] static std::expected<std::shared_ptr<DirectoryAssetSource>, StarException> scan_source(
+      Logger& logger, String base_directory, std::optional<std::reference_wrapper<StringList const>> ignore_patterns);
+  [[nodiscard]] std::expected<void, StarException> finish_paths(StringList const& ignore_patterns);
   [[nodiscard]] std::expected<void, StarException> visit_paths(PathVisitor const& visit) const override;
-  [[nodiscard]] std::expected<void, StarException> scan(Logger& logger, StringList const& ignore_patterns);
+  [[nodiscard]] std::expected<void, StarException> scan(Logger& logger,
+      std::optional<std::reference_wrapper<StringList const>> ignore_patterns);
 
   String m_base_directory;
   bool m_uses_dot_metadata = false;

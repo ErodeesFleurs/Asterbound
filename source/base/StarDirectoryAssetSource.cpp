@@ -22,6 +22,36 @@ namespace {
     return std::filesystem::path(path.utf8());
 #endif
   }
+
+  class DirectoryPathFilter {
+  public:
+    explicit DirectoryPathFilter(StringList const& patterns) : m_patterns(patterns) {}
+
+    [[nodiscard]] std::expected<bool, StarException> ignores(String const& asset_path) {
+      constexpr std::array<std::string_view, 2> metadata_patterns{"^/_metadata$", "^/\\.metadata$"};
+      auto count = m_patterns.size() + metadata_patterns.size();
+      for (std::size_t i = 0; i != count; ++i) {
+        if (i == m_compiled.size()) {
+          // Never compile an unreachable suffix: an earlier match can mask an invalid regex.
+          if (i == 0)
+            m_compiled.reserve(count);
+          auto pattern = i < m_patterns.size()
+            ? CompiledRegex::compile(m_patterns[i], false)
+            : CompiledRegex::compile(String(metadata_patterns[i - m_patterns.size()]), false);
+          if (!pattern)
+            return std::unexpected(std::move(pattern.error()));
+          m_compiled.push_back(std::move(*pattern));
+        }
+        if (m_compiled[i].matches(asset_path, false))
+          return true;
+      }
+      return false;
+    }
+
+  private:
+    StringList const& m_patterns;
+    std::vector<CompiledRegex> m_compiled;
+  };
 }
 
 DirectoryAssetSource::DirectoryAssetSource(ConstructionKey, String base_directory)
@@ -29,6 +59,11 @@ DirectoryAssetSource::DirectoryAssetSource(ConstructionKey, String base_director
 
 std::expected<std::shared_ptr<DirectoryAssetSource>, StarException> DirectoryAssetSource::create(
     Logger& logger, String base_directory, StringList const& ignore_patterns) {
+  return scan_source(logger, std::move(base_directory), std::cref(ignore_patterns));
+}
+
+std::expected<std::shared_ptr<DirectoryAssetSource>, StarException> DirectoryAssetSource::scan_source(
+    Logger& logger, String base_directory, std::optional<std::reference_wrapper<StringList const>> ignore_patterns) {
   auto source = std::make_shared<DirectoryAssetSource>(ConstructionKey{}, std::move(base_directory));
   // Load metadata from either /_metadata or /.metadata, in that order.
   for (auto file_name : std::array<std::string_view, 2>{"/_metadata", "/.metadata"}) {
@@ -56,7 +91,8 @@ std::expected<std::shared_ptr<DirectoryAssetSource>, StarException> DirectoryAss
   auto scanned = source->scan(logger, ignore_patterns);
   if (!scanned)
     return std::unexpected(std::move(scanned.error()));
-  source->m_asset_paths.sort();
+  if (ignore_patterns)
+    source->m_asset_paths.sort();
   return source;
 }
 
@@ -159,7 +195,28 @@ std::expected<void, StarException> DirectoryAssetSource::set_metadata(JsonObject
   return {};
 }
 
-std::expected<void, StarException> DirectoryAssetSource::scan(Logger& logger, StringList const& ignore_patterns) {
+std::expected<void, StarException> DirectoryAssetSource::finish_paths(StringList const& ignore_patterns) {
+  DirectoryPathFilter filter(ignore_patterns);
+  auto destination = m_asset_paths.begin();
+  // Preserve filesystem visitation order until after applying the regexes,
+  // just as when filtering during a direct scan.
+  for (auto path = m_asset_paths.begin(); path != m_asset_paths.end(); ++path) {
+    auto ignored = filter.ignores(*path);
+    if (!ignored)
+      return std::unexpected(std::move(ignored.error()));
+    if (!*ignored) {
+      if (destination != path)
+        *destination = std::move(*path);
+      ++destination;
+    }
+  }
+  m_asset_paths.erase(destination, m_asset_paths.end());
+  m_asset_paths.sort();
+  return {};
+}
+
+std::expected<void, StarException> DirectoryAssetSource::scan(Logger& logger,
+    std::optional<std::reference_wrapper<StringList const>> ignore_patterns) {
   auto root = to_filesystem("/");
   if (!root)
     return std::unexpected(std::move(root.error()));
@@ -169,27 +226,9 @@ std::expected<void, StarException> DirectoryAssetSource::scan(Logger& logger, St
   std::vector<std::filesystem::path> ancestors;
   ancestors.push_back(std::move(*native_root));
 
-  constexpr std::array<std::string_view, 2> metadata_patterns{"^/_metadata$", "^/\\.metadata$"};
-  std::vector<CompiledRegex> compiled;
-  auto should_ignore = [&](String const& asset_path) -> std::expected<bool, StarException> {
-    auto count = ignore_patterns.size() + metadata_patterns.size();
-    for (std::size_t i = 0; i != count; ++i) {
-      if (i == compiled.size()) {
-        // Never compile an unreachable suffix: an earlier match can mask an invalid regex.
-        if (i == 0)
-          compiled.reserve(count);
-        auto pattern = i < ignore_patterns.size()
-          ? CompiledRegex::compile(ignore_patterns[i], false)
-          : CompiledRegex::compile(String(metadata_patterns[i - ignore_patterns.size()]), false);
-        if (!pattern)
-          return std::unexpected(std::move(pattern.error()));
-        compiled.push_back(std::move(*pattern));
-      }
-      if (compiled[i].matches(asset_path, false))
-        return true;
-    }
-    return false;
-  };
+  std::optional<DirectoryPathFilter> filter;
+  if (ignore_patterns)
+    filter.emplace(ignore_patterns->get());
 
   auto scan_directory = [&](this auto const& recurse, String const& asset_directory,
                             String const& filesystem_directory) -> std::expected<void, StarException> {
@@ -222,11 +261,14 @@ std::expected<void, StarException> DirectoryAssetSource::scan(Logger& logger, St
         if (!scanned)
           return scanned;
       } else {
-        auto ignored = should_ignore(asset_path);
-        if (!ignored)
-          return std::unexpected(std::move(ignored.error()));
-        if (!*ignored)
-          m_asset_paths.push_back(std::move(asset_path));
+        if (filter) {
+          auto ignored = filter->ignores(asset_path);
+          if (!ignored)
+            return std::unexpected(std::move(ignored.error()));
+          if (*ignored)
+            continue;
+        }
+        m_asset_paths.push_back(std::move(asset_path));
       }
     }
     return {};

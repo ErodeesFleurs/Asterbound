@@ -168,7 +168,7 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
     return std::unexpected(std::move(initialized.error()));
   auto root = std::move(initialized->first);
   auto result = [&]() -> std::expected<void, StarException> {
-  auto loaded = root->fullyLoad();
+  auto loaded = root->fully_load();
   if (!loaded)
     return std::unexpected(std::move(loaded.error()));
 

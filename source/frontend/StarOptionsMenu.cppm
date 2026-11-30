@@ -83,9 +83,9 @@ private:
   [[nodiscard]] std::expected<void, StarException> updateVolume(String const& key, SliderBarWidget& slider,
                                                                 LabelWidget& label);
   [[nodiscard]] std::expected<void, StarException> updateBool(String const& key, ButtonWidget& button);
-  [[nodiscard]] std::expected<void, StarException> updateHeadRotation();
+  [[nodiscard]] std::expected<void, StarException> update_head_rotation();
 
-  [[nodiscard]] std::expected<void, StarException> syncGuiToConf();
+  [[nodiscard]] std::expected<void, StarException> sync_gui_to_conf();
 
   [[nodiscard]] std::expected<void, StarException> displayControls();
   [[nodiscard]] std::expected<void, StarException> displayVoiceSettings();
@@ -99,7 +99,7 @@ private:
   std::shared_ptr<ButtonWidget> m_clientIPJoinableButton;
   std::shared_ptr<ButtonWidget> m_clientP2PJoinableButton;
   std::shared_ptr<ButtonWidget> m_allowAssetsMismatchButton;
-  std::shared_ptr<ButtonWidget> m_headRotationButton;
+  std::shared_ptr<ButtonWidget> m_head_rotation_button;
 
   std::shared_ptr<LabelWidget> m_instrumentLabel;
   std::shared_ptr<LabelWidget> m_sfxLabel;

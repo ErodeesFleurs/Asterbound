@@ -47,6 +47,7 @@ import star.json_patch;
 
 import star.byte_array;
 import star.vector;
+import star.version;
 namespace Star {
 
 namespace {
@@ -307,15 +308,237 @@ std::expected<Json, StarException> FramesSpecification::to_json() const {
 
 Assets::Assets(Logger& logger) : m_logger(logger) {}
 
+std::expected<Assets::SourceSelection, StarException> Assets::discover_sources(
+    Logger& logger, StringList const& directories, StringList const& manual) {
+  enum class VisitState { Unseen, Visiting, Done };
+  struct Candidate {
+    String path;
+    PreparedSource prepared;
+    std::optional<String> name;
+    std::optional<String> version;
+    float priority = 0;
+    StringList requirements;
+    StringList includes;
+    VisitState visit_state = VisitState::Unseen;
+  };
+  std::vector<Candidate> candidates;
+  StringMap<std::size_t> named_sources;
+
+  auto process_entry = [&](String source_path, bool is_directory) -> std::expected<void, StarException> {
+    auto name = File::base_name(source_path);
+    auto hidden = name.starts_with(".");
+    if (!hidden)
+      return std::unexpected(std::move(hidden.error()));
+    if (!*hidden) {
+      hidden = name.starts_with("_");
+      if (!hidden)
+        return std::unexpected(std::move(hidden.error()));
+    }
+    if (*hidden)
+      return logger.info("Root: Skipping hidden '{}' in asset directory", name);
+
+    Candidate candidate;
+    candidate.path = std::move(source_path);
+    if (is_directory) {
+      // Walk discarded directories too, but apply path_ignore only when a
+      // selected source is installed, as in direct loading.
+      auto scanned = DirectoryAssetSource::scan_source(logger, candidate.path, {});
+      if (!scanned)
+        return std::unexpected(std::move(scanned.error()));
+      candidate.prepared = {std::move(*scanned), true};
+    } else {
+      auto packed = candidate.path.ends_with(".pak");
+      if (!packed)
+        return std::unexpected(std::move(packed.error()));
+      if (!*packed)
+        return logger.warn("Root: Unrecognized file in asset directory '{}', skipping", name);
+      // Decode the complete index even if metadata will later disqualify it.
+      auto opened = PackedAssetSource::create(candidate.path);
+      if (!opened)
+        return std::unexpected(std::move(opened.error()));
+      candidate.prepared.provider = std::move(*opened);
+    }
+
+    auto const& metadata = candidate.prepared.provider->metadata();
+    if (auto value = metadata.find_ref("name")) {
+      auto parsed = value->get().to_string();
+      if (!parsed)
+        return std::unexpected(std::move(parsed.error()));
+      candidate.name = std::move(*parsed);
+    }
+    if (auto value = metadata.find_ref("version")) {
+      auto printed = value->get().print_string();
+      if (!printed)
+        return std::unexpected(std::move(printed.error()));
+      candidate.version = std::move(*printed);
+    }
+    if (auto value = metadata.find_ref("priority")) {
+      auto priority = value->get().to_float();
+      if (!priority)
+        return std::unexpected(std::move(priority.error()));
+      candidate.priority = *priority;
+    }
+    if (auto value = metadata.find_ref("requires")) {
+      auto requirements = json_to_string_list(value->get());
+      if (!requirements)
+        return std::unexpected(std::move(requirements.error()));
+      candidate.requirements = std::move(*requirements);
+    }
+    if (auto value = metadata.find_ref("includes")) {
+      auto includes = json_to_string_list(value->get());
+      if (!includes)
+        return std::unexpected(std::move(includes.error()));
+      candidate.includes = std::move(*includes);
+    }
+
+    std::string_view version = candidate.version ? std::string_view(candidate.version->utf8()) : std::string_view{};
+    if (candidate.name && *candidate.name == "asterbound_base" && version != bundled_assets_version) {
+      return std::unexpected(AssetSourceException(Star::format("\n\nAsterbound bundled assets version mismatch!\nAsterbound v{} requires asterbound_base v{}, but the loaded assets are v{}\n",
+        product_version, bundled_assets_version, version), false));
+    }
+
+    if (candidate.name) {
+      if (auto found = named_sources.find_ref(*candidate.name)) {
+        auto& previous = candidates[found->get()];
+        if (previous.priority <= candidate.priority) {
+          auto logged = logger.warn("Root: Overriding duplicate asset source '{}' named '{}' with higher or equal priority source '{}'",
+              previous.path, *candidate.name, candidate.path);
+          if (!logged)
+            return std::unexpected(std::move(logged.error()));
+          previous = std::move(candidate);
+          return {};
+        }
+        return logger.warn("Root: Skipping duplicate asset source '{}' named '{}', previous source '{}' has higher priority",
+            candidate.path, *candidate.name, previous.priority);
+      }
+      named_sources.try_emplace(*candidate.name, candidates.size());
+    }
+    candidates.push_back(std::move(candidate));
+    return {};
+  };
+
+  for (auto const& directory : directories) {
+    auto exists = File::is_directory(directory);
+    if (!exists)
+      return std::unexpected(std::move(exists.error()));
+    if (!*exists) {
+      if (auto logged = logger.info("Root: Skipping asset directory '{}', directory not found", directory); !logged)
+        return std::unexpected(std::move(logged.error()));
+      continue;
+    }
+    if (auto logged = logger.info("Root: Scanning for asset sources in directory '{}'", directory); !logged)
+      return std::unexpected(std::move(logged.error()));
+    auto entries = File::directory_entries(directory, true);
+    if (!entries)
+      return std::unexpected(std::move(entries.error()));
+    entries->sort();
+    for (auto const& [name, is_directory] : *entries) {
+      if (auto processed = process_entry(File::relative_to(directory, name), is_directory); !processed)
+        return std::unexpected(std::move(processed.error()));
+    }
+  }
+  for (auto const& path : manual) {
+    auto is_directory = File::is_directory(path);
+    if (!is_directory)
+      return std::unexpected(std::move(is_directory.error()));
+    if (auto processed = process_entry(path, *is_directory); !processed)
+      return std::unexpected(std::move(processed.error()));
+  }
+
+  // Keep candidate IDs stable for dependency lookup and duplicate replacement.
+  std::vector<std::size_t> priority_order(candidates.size());
+  std::iota(priority_order.begin(), priority_order.end(), std::size_t{0});
+  std::ranges::sort(priority_order, [&](std::size_t left, std::size_t right) {
+    auto const& a = candidates[left];
+    auto const& b = candidates[right];
+    if (a.priority != b.priority)
+      return a.priority < b.priority;
+    return (a.name ? *a.name : a.path) < (b.name ? *b.name : b.path);
+  });
+
+  std::vector<std::size_t> dependency_order;
+  dependency_order.reserve(candidates.size());
+  auto visit = [&](this auto const& recurse, std::size_t index) -> std::expected<void, StarException> {
+    auto& candidate = candidates[index];
+    if (candidate.visit_state == VisitState::Visiting)
+      return std::unexpected(AssetSourceException("Asset dependencies form a cycle"));
+    if (candidate.visit_state == VisitState::Done)
+      return {};
+    candidate.visit_state = VisitState::Visiting;
+    for (auto const& name : candidate.includes) {
+      if (auto included = named_sources.find_ref(name)) {
+        if (auto visited = recurse(included->get()); !visited)
+          return visited;
+      }
+    }
+    for (auto const& name : candidate.requirements) {
+      auto required = named_sources.find_ref(name);
+      if (!required) {
+        std::string_view source_name = candidate.name ? std::string_view(candidate.name->utf8()) : "<unnamed>";
+        return std::unexpected(AssetSourceException(Star::format("Asset source '{}' is missing dependency '{}'{}", source_name, name,
+          name != "base" ? "" :
+            "\n\nThe base Starbound asset package could not be found, please copy it from another Starbound install!\n"
+            "(Locate 'packed.pak' in vanilla Starbound's assets folder, then copy it to Asterbound's assets folder.)\n"), false));
+      }
+      if (auto visited = recurse(required->get()); !visited)
+        return visited;
+    }
+    candidate.visit_state = VisitState::Done;
+    dependency_order.push_back(index);
+    return {};
+  };
+  for (auto index : priority_order) {
+    if (auto visited = visit(index); !visited)
+      return std::unexpected(std::move(visited.error()));
+  }
+
+  SourceSelection sources;
+  sources.paths.reserve(candidates.size());
+  sources.providers.reserve(candidates.size());
+  for (auto index : dependency_order) {
+    auto& source = candidates[index];
+    auto path = File::convert_dir_separators(source.path);
+    auto logged = source.name
+      ? logger.info("Root: Detected asset source named '{}'{} at '{}'", *source.name, source.version ? Star::format(" version '{}'", *source.version) : "", path)
+      : logger.info("Root: Detected unnamed asset source at '{}'", path);
+    if (!logged)
+      return std::unexpected(std::move(logged.error()));
+    // A backslash may be a literal POSIX filename component. Preserve the
+    // old activation lookup if normalizing it changed the physical path.
+    if constexpr (std::filesystem::path::preferred_separator == '/') {
+      if (path != source.path)
+        source.prepared = {};
+    }
+    sources.paths.push_back(std::move(path));
+    sources.providers.push_back(std::move(source.prepared));
+  }
+  return sources;
+}
+
+std::expected<std::shared_ptr<Assets>, StarException> Assets::create_discovered(
+    Logger& logger, RandomService& random, LogMap& log_map, Settings settings,
+    StringList const& directories, StringList const& manual) {
+  auto sources = discover_sources(logger, directories, manual);
+  if (!sources)
+    return std::unexpected(std::move(sources.error()));
+  return create_with_sources(logger, random, log_map, std::move(settings), std::move(*sources));
+}
+
 std::expected<std::shared_ptr<Assets>, StarException> Assets::create(Logger& logger, RandomService& random, LogMap& log_map, Settings settings, StringList asset_sources) {
+  return create_with_sources(logger, random, log_map, std::move(settings), {std::move(asset_sources), {}});
+}
+
+std::expected<std::shared_ptr<Assets>, StarException> Assets::create_with_sources(
+    Logger& logger, RandomService& random, LogMap& log_map, Settings settings, SourceSelection sources) {
   auto assets = std::shared_ptr<Assets>(new Assets(logger));
-  auto initialized = assets->initialize(random, log_map, std::move(settings), std::move(asset_sources));
+  auto initialized = assets->initialize(random, log_map, std::move(settings), std::move(sources));
   if (!initialized)
     return std::unexpected(std::move(initialized.error()));
   return assets;
 }
 
-std::expected<void, StarException> Assets::initialize(RandomService& random, LogMap& log_map, Settings settings, StringList asset_sources) {
+std::expected<void, StarException> Assets::initialize(
+    RandomService& random, LogMap& log_map, Settings settings, SourceSelection sources) {
   constexpr std::string_view assets_patch_suffix = ".patch";
   constexpr std::string_view assets_patch_list_suffix = ".patchlist";
   constexpr std::string_view assets_lua_patch_suffix = ".patch.lua";
@@ -325,7 +548,7 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
     return std::unexpected(std::move(font_library.error()));
   m_font_library.emplace(std::move(*font_library));
   m_settings = std::move(settings);
-  m_asset_sources = std::move(asset_sources);
+  m_asset_sources = std::move(sources.paths);
 
   auto created_lua_engine = LuaEngine::create();
   if (!created_lua_engine)
@@ -899,13 +1122,29 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
     });
   };
 
-  auto run_load_scripts = [&](String const& group_name, String const& source_path, std::shared_ptr<AssetSource> source) -> std::expected<void, StarException> {
+  // Keep providers through their postLoad groups, even if their assets have
+  // been overridden by a later source.
+  auto& providers = sources.providers;
+  bool pending_discovery = !providers.empty();
+  if (!pending_discovery)
+    providers.resize(m_asset_sources.size());
+
+  auto run_load_scripts = [&](std::size_t source_index, bool on_load) -> std::expected<void, StarException> {
+    String const group_name(std::string_view(on_load ? "onLoad" : "postLoad"));
+    auto const& source_path = m_asset_sources[source_index];
+    auto const& source = providers[source_index].provider;
     auto const& metadata = source->metadata();
     if (auto scripts = metadata.find_ref("scripts")) {
       auto script_group = scripts->get().opt_array(group_name);
       if (!script_group)
         return std::unexpected(std::move(script_group.error()));
       if (*script_group) {
+        if (on_load && pending_discovery && !(*script_group)->empty()) {
+          // Release pending pak handles before any script can try to change
+          // them. Reopen later providers at their original activation points.
+          pending_discovery = false;
+          std::fill(providers.begin() + source_index + 1, providers.end(), PreparedSource{});
+        }
         auto source_name = metadata.value("name", File::base_name(source_path)).repr();
         if (!source_name)
           return std::unexpected(std::move(source_name.error()));
@@ -990,25 +1229,32 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
     return {};
   };
 
-  List<std::pair<String, std::shared_ptr<AssetSource>>> sources;
-  for (auto const& source_path : m_asset_sources) {
+  for (std::size_t i = 0; i < m_asset_sources.size(); ++i) {
+    auto const& source_path = m_asset_sources[i];
     auto logged = m_logger.info("Loading assets from: '{}'", source_path);
     if (!logged)
       return std::unexpected(std::move(logged.error()));
-    std::shared_ptr<AssetSource> source;
-    auto is_directory = File::is_directory(source_path);
-    if (!is_directory)
-      return std::unexpected(std::move(is_directory.error()));
-    if (*is_directory) {
-      auto created = DirectoryAssetSource::create(m_logger, source_path, m_settings.path_ignore);
-      if (!created)
-        return std::unexpected(std::move(created.error()));
-      source = std::move(*created);
-    } else {
-      auto created = PackedAssetSource::create(source_path);
-      if (!created)
-        return std::unexpected(std::move(created.error()));
-      source = std::move(*created);
+    auto& prepared = providers[i];
+    auto& source = prepared.provider;
+    if (!source) {
+      auto is_directory = File::is_directory(source_path);
+      if (!is_directory)
+        return std::unexpected(std::move(is_directory.error()));
+      if (*is_directory) {
+        auto created = DirectoryAssetSource::create(m_logger, source_path, m_settings.path_ignore);
+        if (!created)
+          return std::unexpected(std::move(created.error()));
+        source = std::move(*created);
+      } else {
+        auto created = PackedAssetSource::create(source_path);
+        if (!created)
+          return std::unexpected(std::move(created.error()));
+        source = std::move(*created);
+      }
+    } else if (prepared.paths_unfiltered) {
+      auto finished = static_cast<DirectoryAssetSource&>(*source).finish_paths(m_settings.path_ignore);
+      if (!finished)
+        return std::unexpected(std::move(finished.error()));
     }
     auto added = add_source(source_path, source);
     if (!added)
@@ -1020,13 +1266,12 @@ std::expected<void, StarException> Assets::initialize(RandomService& random, Log
         return std::unexpected(std::move(name.error()));
       m_asset_source_paths_by_name.try_emplace(std::move(*name), std::cref(source_path));
     }
-    sources.push_back(std::make_pair(source_path, source));
-    auto loaded = run_load_scripts("onLoad", source_path, source);
+    auto loaded = run_load_scripts(i, true);
     if (!loaded)
       return std::unexpected(std::move(loaded.error()));
   }
-  for (auto const& pair : sources) {
-    auto loaded = run_load_scripts("postLoad", pair.first, pair.second);
+  for (std::size_t i = 0; i < m_asset_sources.size(); ++i) {
+    auto loaded = run_load_scripts(i, false);
     if (!loaded)
       return std::unexpected(std::move(loaded.error()));
   }

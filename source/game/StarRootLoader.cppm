@@ -42,7 +42,7 @@ namespace Star {
 // -loglevel <level> - sets logging level
 // -quiet - turns off stdout logging
 // -verbose - turns on stdout logging
-// -runtimeconfig - sets the path to the runtime configuration storage file, relative to root storage directory
+// -runtimeconfig <path> - sets the runtime configuration file relative to the root storage directory
 //
 // The boot config file can contain the following options:
 // 'assetDirectories' - Asset source search directories

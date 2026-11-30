@@ -57,23 +57,23 @@ function root.assetFrames(imagePath) end
 ---@return JsonArray
 function root.assetPatches(asset) end
 
---- Gets a configuration value in `/storage/starbound.config`. ---
+--- Gets a value from the active runtime configuration. ---
 ---@param key string
 ---@return Json
 function root.getConfiguration(key) end
 
---- Gets a configuration value in `/storage/starbound.config` by path. *Both getters will error if you try to get `title`, as that can contain the player's saved server login.* ---
+--- Gets a value from the active runtime configuration by path. *Both getters will error if you try to get `title`, as that can contain the player's saved server login.* ---
 ---@param path string
 ---@return Json
 function root.getConfigurationPath(path) end
 
---- Sets a configuration value in `/storage/starbound.config`. ---
+--- Sets a value in the active runtime configuration. ---
 ---@param key string
 ---@param value Json
 ---@return Json
 function root.setConfiguration(key, value) end
 
---- Sets a configuration value in `/storage/starbound.config` by path. *Both setters will error if you try to set `safeScripts`, as that can break Starbound's sandbox.* ---
+--- Sets a value in the active runtime configuration by path. *Both setters will error if you try to set `safeScripts`, as that can break Starbound's sandbox.* ---
 ---@param path string
 ---@param value Json
 ---@return Json

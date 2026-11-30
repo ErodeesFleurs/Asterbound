@@ -1114,7 +1114,7 @@ std::expected<String, StarException> CommandProcessor::server_reload(ConnectionI
   auto& root = m_root;
   auto reloaded = root.reload();
   if (!reloaded) return std::unexpected(std::move(reloaded.error()));
-  auto loaded = root.fullyLoad();
+  auto loaded = root.fully_load();
   if (!loaded) return std::unexpected(std::move(loaded.error()));
   return "";
 }

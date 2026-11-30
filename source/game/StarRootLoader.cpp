@@ -169,8 +169,8 @@ std::expected<RootLoader, StarException> RootLoader::create(Defaults defaults) {
   if (!quiet) return std::unexpected(std::move(quiet.error()));
   auto verbose = loader.add_switch("verbose", Star::format("Log to stdout, defaults to {}", !loader.m_defaults.quiet));
   if (!verbose) return std::unexpected(std::move(verbose.error()));
-  auto runtime = loader.add_switch("runtimeconfig",
-    Star::format("Sets the path to the runtime configuration storage file relative to root directory, defauts to {}",
+  auto runtime = loader.add_parameter("runtimeconfig", "path", Optional,
+    Star::format("Sets the runtime configuration file relative to the storage directory, defaults to {}",
       loader.m_defaults.runtime_config_file ? *loader.m_defaults.runtime_config_file : "no storage file"));
   if (!runtime) return std::unexpected(std::move(runtime.error()));
   return loader;
