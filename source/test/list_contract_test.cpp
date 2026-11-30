@@ -249,6 +249,28 @@ TEST(ListContract, FrontRemovalTransfersOwnershipInFifoOrder) {
   check(LinkedList<Owner>{});
 }
 
+TEST(ListContract, TruncationKeepsPrefixOrSuffixUpToLimit) {
+  auto check = []<typename Sequence>(Sequence values, void (Sequence::*truncate)(std::size_t), int retained) {
+    for (auto limit : {4u, 5u}) {
+      (values.*truncate)(limit);
+      EXPECT_TRUE(std::ranges::equal(values, std::array{1, 2, 3, 4}));
+    }
+    (values.*truncate)(1);
+    EXPECT_TRUE(std::ranges::equal(values, std::array{retained}));
+    (values.*truncate)(0);
+    EXPECT_TRUE(values.empty());
+  };
+  check({1, 2, 3, 4}, &List<int>::truncate_back, 1);
+  check({1, 2, 3, 4}, &SmallList<int, 2>::truncate_back, 1);
+  auto bounded = StaticList<int, 4>::create({1, 2, 3, 4});
+  ASSERT_TRUE(bounded);
+  check(std::move(*bounded), &StaticList<int, 4>::truncate_back, 1);
+  check({1, 2, 3, 4}, &Deque<int>::truncate_back, 1);
+  check({1, 2, 3, 4}, &LinkedList<int>::truncate_back, 1);
+  check({1, 2, 3, 4}, &Deque<int>::truncate_front, 4);
+  check({1, 2, 3, 4}, &LinkedList<int>::truncate_front, 4);
+}
+
 TEST(ListContract, IndexedBorrowsDistinguishBoundsFromWrapping) {
   auto check = []<typename Sequence>(Sequence& values) {
     Sequence empty{};

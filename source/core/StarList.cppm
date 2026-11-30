@@ -169,6 +169,16 @@ auto take_front(Sequence& sequence) -> std::expected<typename Sequence::value_ty
   return value;
 }
 
+template <typename Sequence> void truncate_back(Sequence& sequence, std::size_t maximum_size) {
+  while (sequence.size() > maximum_size)
+    sequence.erase(std::prev(sequence.end()));
+}
+
+template <typename Sequence> void truncate_front(Sequence& sequence, std::size_t maximum_size) {
+  while (sequence.size() > maximum_size)
+    sequence.pop_front();
+}
+
 template <typename Sequence> auto at(Sequence& sequence, std::size_t n) -> ElementBorrow<Sequence> {
   if (n >= sequence.size())
     return std::unexpected(OutOfRangeException(Star::format("out of range list::at({})", n)));
@@ -832,10 +842,7 @@ public:
 
   auto try_take_back() -> std::optional<value_type> { return SequenceAlgorithms::try_take_back(m_storage); }
 
-  void truncate_back(std::size_t maximum_size) {
-    while (m_storage.size() > maximum_size)
-      m_storage.erase(std::prev(m_storage.end()));
-  }
+  void truncate_back(std::size_t maximum_size) { SequenceAlgorithms::truncate_back(m_storage, maximum_size); }
 
   bool contains(value_type const& e) const
     requires sequence_equal<const_reference, value_type const&>
@@ -1317,10 +1324,7 @@ public:
 
   auto try_take_back() -> std::optional<value_type> { return SequenceAlgorithms::try_take_back(m_storage); }
 
-  void truncate_back(std::size_t maximum_size) {
-    while (m_storage.size() > maximum_size)
-      m_storage.erase(std::prev(m_storage.end()));
-  }
+  void truncate_back(std::size_t maximum_size) { SequenceAlgorithms::truncate_back(m_storage, maximum_size); }
 
   bool contains(const_reference e) const
     requires sequence_equal<const_reference, const_reference>
@@ -1774,10 +1778,7 @@ public:
 
   auto try_take_back() -> std::optional<value_type> { return SequenceAlgorithms::try_take_back(m_storage); }
 
-  void truncate_back(std::size_t maximum_size) {
-    while (m_storage.size() > maximum_size)
-      m_storage.erase(std::prev(m_storage.end()));
-  }
+  void truncate_back(std::size_t maximum_size) { SequenceAlgorithms::truncate_back(m_storage, maximum_size); }
 
   bool contains(const_reference e) const
     requires sequence_equal<const_reference, const_reference>
@@ -2232,10 +2233,7 @@ public:
 
   auto try_take_back() -> std::optional<value_type> { return SequenceAlgorithms::try_take_back(m_storage); }
 
-  void truncate_back(std::size_t maximum_size) {
-    while (m_storage.size() > maximum_size)
-      m_storage.erase(std::prev(m_storage.end()));
-  }
+  void truncate_back(std::size_t maximum_size) { SequenceAlgorithms::truncate_back(m_storage, maximum_size); }
 
   bool contains(const_reference e) const
     requires sequence_equal<const_reference, const_reference>
@@ -2490,10 +2488,7 @@ public:
 
   auto take_front() -> std::expected<value_type, StarException> { return SequenceAlgorithms::take_front(m_storage); }
 
-  void truncate_front(std::size_t maximum_size) {
-    while (m_storage.size() > maximum_size)
-      m_storage.pop_front();
-  }
+  void truncate_front(std::size_t maximum_size) { SequenceAlgorithms::truncate_front(m_storage, maximum_size); }
 
   void first() && = delete;
   void first() const&& = delete;
@@ -2773,10 +2768,7 @@ public:
 
   auto try_take_back() -> std::optional<value_type> { return SequenceAlgorithms::try_take_back(m_storage); }
 
-  void truncate_back(std::size_t maximum_size) {
-    while (m_storage.size() > maximum_size)
-      m_storage.erase(std::prev(m_storage.end()));
-  }
+  void truncate_back(std::size_t maximum_size) { SequenceAlgorithms::truncate_back(m_storage, maximum_size); }
 
   bool contains(const_reference e) const
     requires sequence_equal<const_reference, const_reference>
@@ -2866,10 +2858,7 @@ public:
 
   auto take_front() -> std::expected<value_type, StarException> { return SequenceAlgorithms::take_front(m_storage); }
 
-  void truncate_front(std::size_t maximum_size) {
-    while (m_storage.size() > maximum_size)
-      m_storage.pop_front();
-  }
+  void truncate_front(std::size_t maximum_size) { SequenceAlgorithms::truncate_front(m_storage, maximum_size); }
 
   void first() && = delete;
   void first() const&& = delete;
