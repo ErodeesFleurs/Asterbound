@@ -271,6 +271,35 @@ TEST(ListContract, TruncationKeepsPrefixOrSuffixUpToLimit) {
   check({1, 2, 3, 4}, &LinkedList<int>::truncate_front, 4);
 }
 
+TEST(ListContract, EraseAtUsesHalfOpenRanges) {
+  auto check = [](auto values) {
+    values.erase_at(values.size(), values.size());
+    ASSERT_TRUE(std::ranges::equal(values, std::array{1, 2, 3, 4}));
+    values.erase_at(1, 3);
+    ASSERT_TRUE(std::ranges::equal(values, std::array{1, 4}));
+    values.erase_at(0);
+    ASSERT_TRUE(std::ranges::equal(values, std::array{4}));
+    values.erase_at(0, values.size());
+    values.erase_at(0, 0);
+    EXPECT_TRUE(values.empty());
+  };
+  check(List<int>{1, 2, 3, 4});
+  auto bounded = StaticList<int, 4>::create({1, 2, 3, 4});
+  ASSERT_TRUE(bounded);
+  check(std::move(*bounded));
+  check(SmallList<int, 2>{1, 2, 3, 4});
+  check(Deque<int>{1, 2, 3, 4});
+}
+
+#if GTEST_HAS_DEATH_TEST && !defined(NDEBUG)
+TEST(ListContractDeathTest, EraseAtRejectsInvalidIndicesBeforeErasing) {
+  List<int> values{1, 2, 3};
+  EXPECT_DEATH(values.erase_at(2, 1), "assert failure");
+  EXPECT_DEATH(values.erase_at(0, values.size() + 1), "assert failure");
+  EXPECT_DEATH(values.erase_at(values.size()), "assert failure");
+}
+#endif
+
 TEST(ListContract, TakeAtChecksBoundsBeforeTransferringOwnership) {
   using Owner = std::unique_ptr<int>;
   auto check = [](auto&& values) {

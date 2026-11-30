@@ -185,6 +185,20 @@ template <typename Sequence> auto at(Sequence& sequence, std::size_t n) -> Eleme
   return ElementBorrow<Sequence>(std::in_place, sequence[n]);
 }
 
+template <typename Sequence> void erase_at(Sequence& sequence, std::size_t i) {
+  if constexpr (Star::debug_enabled)
+    Star::star_assert_failed(i < sequence.size());
+  sequence.erase(sequence.begin() + i);
+}
+
+// Half-open range: [size(), size()) is valid, including on an empty sequence.
+template <typename Sequence> void erase_at(Sequence& sequence, std::size_t first, std::size_t last) {
+  if constexpr (Star::debug_enabled)
+    Star::star_assert_failed(first <= last && last <= sequence.size());
+  auto begin = sequence.begin();
+  sequence.erase(begin + first, begin + last);
+}
+
 template <typename Sequence>
 auto take_at(Sequence& sequence, std::size_t i) -> std::expected<typename Sequence::value_type, StarException> {
   if (i >= sequence.size())
@@ -1024,19 +1038,9 @@ public:
       return operator[](n % m_storage.size());
   }
 
-  void erase_at(std::size_t i) {
-    if constexpr (Star::debug_enabled) {
-      Star::star_assert_failed((i < m_storage.size()));
-    }
-    m_storage.erase(m_storage.begin() + i);
-  }
+  void erase_at(std::size_t i) { SequenceAlgorithms::erase_at(m_storage, i); }
 
-  void erase_at(std::size_t b, std::size_t e) {
-    if constexpr (Star::debug_enabled) {
-      Star::star_assert_failed((b < m_storage.size() && e <= m_storage.size()));
-    }
-    m_storage.erase(m_storage.begin() + b, m_storage.begin() + e);
-  }
+  void erase_at(std::size_t b, std::size_t e) { SequenceAlgorithms::erase_at(m_storage, b, e); }
 
   auto insert_at(std::size_t pos, value_type e) -> AppendResult {
     if constexpr (Star::debug_enabled)
@@ -1505,19 +1509,9 @@ public:
       return operator[](n % m_storage.size());
   }
 
-  void erase_at(std::size_t i) {
-    if constexpr (Star::debug_enabled) {
-      Star::star_assert_failed((i < m_storage.size()));
-    }
-    m_storage.erase(m_storage.begin() + i);
-  }
+  void erase_at(std::size_t i) { SequenceAlgorithms::erase_at(m_storage, i); }
 
-  void erase_at(std::size_t b, std::size_t e) {
-    if constexpr (Star::debug_enabled) {
-      Star::star_assert_failed((b < m_storage.size() && e <= m_storage.size()));
-    }
-    m_storage.erase(m_storage.begin() + b, m_storage.begin() + e);
-  }
+  void erase_at(std::size_t b, std::size_t e) { SequenceAlgorithms::erase_at(m_storage, b, e); }
 
   auto insert_at(std::size_t pos, value_type e) -> AppendResult {
     if constexpr (Star::debug_enabled)
@@ -1952,19 +1946,9 @@ public:
       return operator[](n % m_storage.size());
   }
 
-  void erase_at(std::size_t i) {
-    if constexpr (Star::debug_enabled) {
-      Star::star_assert_failed((i < m_storage.size()));
-    }
-    m_storage.erase(m_storage.begin() + i);
-  }
+  void erase_at(std::size_t i) { SequenceAlgorithms::erase_at(m_storage, i); }
 
-  void erase_at(std::size_t b, std::size_t e) {
-    if constexpr (Star::debug_enabled) {
-      Star::star_assert_failed((b < m_storage.size() && e <= m_storage.size()));
-    }
-    m_storage.erase(m_storage.begin() + b, m_storage.begin() + e);
-  }
+  void erase_at(std::size_t b, std::size_t e) { SequenceAlgorithms::erase_at(m_storage, b, e); }
 
   auto insert_at(std::size_t pos, value_type e) -> AppendResult {
     if constexpr (Star::debug_enabled)
@@ -2403,19 +2387,9 @@ public:
       return operator[](n % m_storage.size());
   }
 
-  void erase_at(std::size_t i) {
-    if constexpr (Star::debug_enabled) {
-      Star::star_assert_failed((i < m_storage.size()));
-    }
-    m_storage.erase(m_storage.begin() + i);
-  }
+  void erase_at(std::size_t i) { SequenceAlgorithms::erase_at(m_storage, i); }
 
-  void erase_at(std::size_t b, std::size_t e) {
-    if constexpr (Star::debug_enabled) {
-      Star::star_assert_failed((b < m_storage.size() && e <= m_storage.size()));
-    }
-    m_storage.erase(m_storage.begin() + b, m_storage.begin() + e);
-  }
+  void erase_at(std::size_t b, std::size_t e) { SequenceAlgorithms::erase_at(m_storage, b, e); }
 
   auto insert_at(std::size_t pos, value_type e) -> AppendResult {
     if constexpr (Star::debug_enabled)
