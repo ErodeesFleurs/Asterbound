@@ -72,6 +72,17 @@ commits identify upstream sources; they are not cross-platform validation report
 
 ### Gameplay catalogs and physics
 
+Ambient monster spawning checks the padded footprint for dungeons and player
+construction in solid material and liquid as well as in air. A spawn type that
+allows both surface and ceiling tries the ceiling when no supporting surface
+is found. Platforms count as a surface, not a ceiling.
+
+An interrupted group resumes at its first unconfirmed member while the cell
+remains active; members already added to the world are not spawned again.
+Leaving the cell until its lease expires, or marking it empty (for example at
+player entry), discards unfinished work. Despawning and shutdown remove only
+the original entities, not later occupants of reused IDs.
+
 - Bag and custom action-bar indices are zero-based bytes: a 256-slot bag ends at index 255. JSON and Lua reject an out-of-range index rather than wrapping to another item. Bag names cannot be the JSON slot discriminators `equipment`, `swap`, or `trash`. Equipment names such as `headCosmetic` and essential-tool save keys such as `beamAxe` retain their original spelling.
 - Splitting an overfilled item removes only what the new stack can hold. A partially collected drop stays available with its remaining count. Merchant quantities are packs: three packs of five with a stack limit of ten grant ten plus five, and `onBuy` reports fifteen items.
 - Ground drops merge only when the whole source stack fits. The combine radius uses wrapped world distance, including across the horizontal seam. The receiver replicates its new count.

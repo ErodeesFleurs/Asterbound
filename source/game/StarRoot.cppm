@@ -218,7 +218,7 @@ public:
   [[nodiscard]] std::uint64_t dance_database_generation() const noexcept {
     return m_dance_database_generation.load(std::memory_order_relaxed);
   }
-  [[nodiscard]] std::expected<std::shared_ptr<SpawnTypeDatabase const>, StarException> spawnTypeDatabase();
+  [[nodiscard]] std::expected<std::shared_ptr<SpawnTypeDatabase const>, StarException> spawn_type_database();
   [[nodiscard]] std::expected<std::shared_ptr<RadioMessageDatabase const>, StarException> radio_message_database();
   [[nodiscard]] std::expected<std::shared_ptr<CollectionDatabase const>, StarException> collection_database();
 

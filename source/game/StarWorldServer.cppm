@@ -197,6 +197,7 @@ public:
   List<ConnectionId> clientIds() const;
   bool hasClient(ConnectionId clientId) const;
   RectF clientWindow(ConnectionId clientId) const;
+  List<RectF> client_windows() const;
   // May return null if a Player is not available or if the client id is not
   // valid.
   std::shared_ptr<Player> clientPlayer(ConnectionId clientId) const;
@@ -344,7 +345,7 @@ public:
   // when the timer next ticks
   void request_global_break_check();
 
-  void setSpawningEnabled(bool spawningEnabled);
+  void setSpawningEnabled(bool spawning_enabled);
 
   void setPropertyListener(String const& propertyName, WorldPropertyListener listener);
 

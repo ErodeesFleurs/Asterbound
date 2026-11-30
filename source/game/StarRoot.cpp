@@ -391,7 +391,7 @@ std::expected<void, StarException> Root::fully_load() {
     add(&Root::tenantDatabase),
     add(&Root::name_generator),
     add(&Root::dance_database),
-    add(&Root::spawnTypeDatabase),
+    add(&Root::spawn_type_database),
     add(&Root::radio_message_database),
     add(&Root::collection_database),
     add(&Root::statisticsDatabase),
@@ -807,7 +807,7 @@ std::expected<std::shared_ptr<DanceDatabase const>, StarException> Root::dance_d
   });
 }
 
-std::expected<std::shared_ptr<SpawnTypeDatabase const>, StarException> Root::spawnTypeDatabase() {
+std::expected<std::shared_ptr<SpawnTypeDatabase const>, StarException> Root::spawn_type_database() {
   return load_resource(m_spawn_type_database, "SpawnTypeDatabase", [this] {
     return assets().and_then([](std::shared_ptr<Assets const> const& source) {
       return SpawnTypeDatabase::create(source);

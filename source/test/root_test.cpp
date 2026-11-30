@@ -570,7 +570,7 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
     ASSERT_NO_FATAL_FAILURE(expectCatalog("behavior_database", root.behavior_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("tenantDatabase", root.tenantDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("dance_database", root.dance_database()));
-    ASSERT_NO_FATAL_FAILURE(expectCatalog("spawnTypeDatabase", root.spawnTypeDatabase()));
+    ASSERT_NO_FATAL_FAILURE(expectCatalog("spawn_type_database", root.spawn_type_database()));
   };
   ASSERT_NO_FATAL_FAILURE(expectCatalogs("before reload"));
 

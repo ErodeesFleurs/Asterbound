@@ -678,11 +678,11 @@ std::expected<bool, StarException> WorldServer::addClient(ConnectionId clientId,
   auto result43 = m_serverConfig.get_int("playerStartInitialGenRadius");
   if (!result43)
     return std::unexpected(std::move(result43.error()));
-  RectF spawnRegion = RectF(playerStart, playerStart).padded(std::move(*result43));
-  auto result44 = generateRegion(RectI::integral(spawnRegion));
+  RectF spawn_region = RectF(playerStart, playerStart).padded(std::move(*result43));
+  auto result44 = generateRegion(RectI::integral(spawn_region));
   if (!result44)
     return std::unexpected(std::move(result44.error()));
-  if (auto result = m_spawner->activateEmptyRegion(spawnRegion); !result)
+  if (auto result = m_spawner->activate_empty_region(spawn_region); !result)
     return std::unexpected(std::move(result.error()));
 
   auto settings = m_serverConfig.query(isLocal ? String("interpolationSettings.local") : String("interpolationSettings.normal"));
@@ -841,6 +841,14 @@ RectF WorldServer::clientWindow(ConnectionId clientId) const {
     return RectF(i->second->clientState->window());
   else
     return RectF::null();
+}
+
+List<RectF> WorldServer::client_windows() const {
+  List<RectF> windows;
+  windows.reserve(m_clientInfo.size());
+  for (auto const& entry : m_clientInfo)
+    windows.emplace_back(entry.second->clientState->window());
+  return windows;
 }
 
 std::shared_ptr<Player> WorldServer::clientPlayer(ConnectionId clientId) const {
@@ -1934,8 +1942,8 @@ void WorldServer::request_global_break_check() {
   m_needs_global_break_check = true;
 }
 
-void WorldServer::setSpawningEnabled(bool spawningEnabled) {
-  m_spawner->setActive(spawningEnabled);
+void WorldServer::setSpawningEnabled(bool spawning_enabled) {
+  m_spawner->set_active(spawning_enabled);
 }
 
 void WorldServer::setPropertyListener(String const& propertyName, WorldPropertyListener listener) {
@@ -4446,7 +4454,7 @@ std::expected<void, StarException> WorldServer::readMetadata() {
   auto result497 = metadata.get_bool("spawningEnabled");
   if (!result497)
     return std::unexpected(std::move(result497.error()));
-  m_spawner->setActive(std::move(*result497));
+  m_spawner->set_active(*result497);
 
   m_dungeonIdGravity.clear();
   auto result498 = metadata.get_array("dungeonIdGravity");

@@ -1161,130 +1161,109 @@ std::expected<void, StarException> DungeonGeneratorWorld::clearTileEntities(Rect
   return {};
 }
 
-SpawnerWorld::SpawnerWorld(WorldServer& server)
-  : m_worldServer(server) {}
+SpawnerWorld::SpawnerWorld(WorldServer& world_server)
+  : m_world_server(world_server) {}
 
 WorldGeometry SpawnerWorld::geometry() const {
-  return m_worldServer.geometry();
+  return m_world_server.geometry();
 }
 
-List<RectF> SpawnerWorld::clientWindows() const {
-  List<RectF> windows;
-  for (auto clientId : m_worldServer.clientIds())
-    windows.push_back(m_worldServer.clientWindow(clientId));
-  return windows;
+List<RectF> SpawnerWorld::client_windows() const {
+  return m_world_server.client_windows();
 }
 
-std::expected<bool, StarException> SpawnerWorld::signalRegion(RectF const& region) const {
-  {
-  auto conditionResult1 = m_worldServer.signalRegion(RectI::integral(region));
-  if (!conditionResult1) return std::unexpected(std::move(conditionResult1.error()));
-  auto condition = std::move((*conditionResult1));
-  return static_cast<bool>(condition);
-
-  }
+std::expected<bool, StarException> SpawnerWorld::signal_region(RectF const& region) const {
+  return m_world_server.signalRegion(RectI::integral(region));
 }
 
 std::expected<CollisionKind, StarException> SpawnerWorld::collision(Vec2I const& position) const {
-  auto returnedResult1 = m_worldServer.getServerTile(position + Vec2I(0, 1));
-  if (!returnedResult1) return std::unexpected(std::move(returnedResult1.error()));
-  auto returnedValue = std::move(returnedResult1->get().collision);
-
-  return returnedValue;
+  auto tile = m_world_server.getServerTile(position + Vec2I(0, 1));
+  if (!tile)
+    return std::unexpected(std::move(tile.error()));
+  return tile->get().collision;
 }
 
-std::expected<bool, StarException> SpawnerWorld::isFreeSpace(RectF const& area) const {
-  auto collision = m_worldServer.poly_collision(PolyF(area));
-  if (!collision)
-    return std::unexpected(std::move(collision.error()));
-  return !*collision;
+std::expected<bool, StarException> SpawnerWorld::is_free_space(RectF const& area) const {
+  auto collides = m_world_server.poly_collision(PolyF(area));
+  if (!collides)
+    return std::unexpected(std::move(collides.error()));
+  return !*collides;
 }
 
-std::expected<bool, StarException> SpawnerWorld::isBackgroundEmpty(Vec2I const& pos) const {
-  {
-  auto conditionResult1 = m_worldServer.getServerTile(pos);
-  if (!conditionResult1) return std::unexpected(std::move(conditionResult1.error()));
-  auto condition = std::move(conditionResult1->get().background == empty_material_id);
-  return static_cast<bool>(condition);
-
-  }
+std::expected<bool, StarException> SpawnerWorld::is_background_empty(Vec2I const& position) const {
+  auto tile = m_world_server.getServerTile(position);
+  if (!tile)
+    return std::unexpected(std::move(tile.error()));
+  return tile->get().background == empty_material_id;
 }
 
-LiquidLevel SpawnerWorld::liquidLevel(Vec2I const& position) const {
-  return m_worldServer.liquidLevel(position);
+LiquidLevel SpawnerWorld::liquid_level(Vec2I const& position) const {
+  return m_world_server.liquidLevel(position);
 }
 
-std::expected<bool, StarException> SpawnerWorld::spawningProhibited(RectF const& area) const {
-  RectI region = RectI::integral(area);
+std::expected<bool, StarException> SpawnerWorld::spawning_prohibited(RectF const& area) const {
+  auto region = RectI::integral(area);
 
-  // Don't spawn the entity if its region overlaps with a dungeon
+  // Don't spawn the entity if its region overlaps with a dungeon.
   for (int x = region.x_min(); x < region.x_max(); ++x) {
     for (int y = region.y_min(); y < region.y_max(); ++y) {
-      auto autoconsttileResult1 = m_worldServer.getServerTile({x, y});
-      if (!autoconsttileResult1) return std::unexpected(std::move(autoconsttileResult1.error()));
-      auto const& tile = std::move(autoconsttileResult1->get());
+      auto tile_result = m_world_server.getServerTile({x, y});
+      if (!tile_result)
+        return std::unexpected(std::move(tile_result.error()));
+      auto const& tile = tile_result->get();
       if (tile.getCollision() == CollisionKind::Null || tile.dungeonId != no_dungeon_id)
         return true;
     }
   }
-
   return false;
 }
 
-std::uint64_t SpawnerWorld::spawnSeed() const {
-  return m_worldServer.worldTemplate()->worldSeed();
+std::uint64_t SpawnerWorld::spawn_seed() const {
+  return m_world_server.worldTemplate()->worldSeed();
 }
 
-std::expected<SpawnProfile, StarException> SpawnerWorld::spawnProfile(Vec2F const& position) const {
-  auto const& worldTemplate = m_worldServer.worldTemplate();
-  Vec2I ipos = Vec2I::floor(position);
-  // Block biome, *not* environment biome, includes things like detached
-  // biomes.
-  auto biomeCheckedResult1 = worldTemplate->blockBiome(ipos[0], ipos[1]);
-  if (!biomeCheckedResult1) return std::unexpected(std::move(biomeCheckedResult1.error()));
-  if (auto biome = std::move((*biomeCheckedResult1))) {
-    // Dungeons, including construction_dungeon_id (player constructed areas)
-    // should be immune from spawning.
-    auto autotileResult1 = m_worldServer.getServerTile(ipos);
-    if (!autotileResult1) return std::unexpected(std::move(autotileResult1.error()));
-    auto tile = std::move(autotileResult1->get());
-    if (tile.dungeonId == no_dungeon_id)
-      return biome->spawn_profile;
-  }
-  return {};
+std::expected<std::shared_ptr<SpawnProfile const>, StarException> SpawnerWorld::spawn_profile(Vec2F const& position) const {
+  auto tile_position = Vec2I::floor(position);
+  // Block biomes, unlike environment biomes, include detached biomes.
+  auto biome = m_world_server.worldTemplate()->blockBiome(tile_position[0], tile_position[1]);
+  if (!biome)
+    return std::unexpected(std::move(biome.error()));
+  if (!*biome)
+    return {};
+
+  // Dungeons, including player-built areas, are immune from spawning.
+  auto tile = m_world_server.getServerTile(tile_position);
+  if (!tile)
+    return std::unexpected(std::move(tile.error()));
+  if (tile->get().dungeonId != no_dungeon_id)
+    return {};
+
+  // The alias retains this biome even after its world layout is replaced.
+  auto const& profile = (*biome)->spawn_profile;
+  return std::shared_ptr<SpawnProfile const>(std::move(*biome), std::addressof(profile));
 }
 
-float SpawnerWorld::dayLevel() const {
-  return m_worldServer.sky()->day_level();
+float SpawnerWorld::day_level() const {
+  return m_world_server.sky()->day_level();
 }
 
-std::expected<float, StarException> SpawnerWorld::threatLevel() const {
-  auto returnedResult1 = m_worldServer.threatLevel();
-  if (!returnedResult1) return std::unexpected(std::move(returnedResult1.error()));
-  auto returnedValue = std::move((*returnedResult1));
-
-  return returnedValue;
+std::expected<float, StarException> SpawnerWorld::threat_level() const {
+  return m_world_server.threatLevel();
 }
 
-std::expected<EntityId, StarException> SpawnerWorld::spawnEntity(std::shared_ptr<Entity> entity) const {
-  {
-    auto operationResult1 = m_worldServer.addEntity(entity);
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
+std::expected<EntityId, StarException> SpawnerWorld::spawn_entity(std::shared_ptr<Entity> entity) const {
+  auto added = m_world_server.addEntity(entity);
+  if (!added)
+    return std::unexpected(std::move(added.error()));
   return entity->entityId();
 }
 
-std::expected<void, StarException> SpawnerWorld::despawnEntity(EntityId entityId) {
-  {
-    auto operationResult1 = m_worldServer.removeEntity(entityId, false);
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-
-  return {};
+std::expected<void, StarException> SpawnerWorld::despawn_entity(EntityId entity_id) {
+  return m_world_server.removeEntity(entity_id, false);
 }
 
-std::shared_ptr<Entity> SpawnerWorld::getEntity(EntityId entityId) const {
-  return m_worldServer.entity(entityId);
+std::shared_ptr<Entity> SpawnerWorld::get_entity(EntityId entity_id) const {
+  return m_world_server.entity(entity_id);
 }
 
 WorldGenerator::WorldGenerator(WorldServer& server)

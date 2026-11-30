@@ -300,6 +300,7 @@ set (star_game_tests_SOURCES
       root_test.cpp
       server_test.cpp
       spawn_test.cpp
+      spawner_test.cpp
       sky_presentation_test.cpp
       sky_render_data_test.cpp
       songbook_test.cpp

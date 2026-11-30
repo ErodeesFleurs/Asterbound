@@ -7,7 +7,6 @@ import star.json;
 
 import star.vector;
 import star.bi_map;
-import star.random;
 import star.weighted_pool;
 
 namespace Star {
@@ -39,9 +38,9 @@ struct SpawnParameters {
     Night
   };
 
-  static std::expected<EnumMap<Area>, StarException> const AreaNames;
-  static std::expected<EnumMap<Region>, StarException> const RegionNames;
-  static std::expected<EnumMap<Time>, StarException> const TimeNames;
+  static std::expected<EnumMap<Area>, StarException> const area_names;
+  static std::expected<EnumMap<Region>, StarException> const region_names;
+  static std::expected<EnumMap<Time>, StarException> const time_names;
 
   // Null config constructs SpawnParameters filled with All
   SpawnParameters();
@@ -57,50 +56,57 @@ struct SpawnParameters {
 };
 
 struct SpawnType {
-  String typeName;
+  String type_name;
 
-  Vec2F dayLevelAdjustment;
-  Vec2F nightLevelAdjustment;
+  Vec2F day_level_adjustment;
+  Vec2F night_level_adjustment;
 
-  std::variant<String, WeightedPool<String>> monsterType;
-  Json monsterParameters;
+  std::variant<String, WeightedPool<String>> monster_type;
+  Json monster_parameters;
 
-  Vec2I groupSize;
-  float spawnChance;
+  Vec2I group_size;
+  float spawn_chance;
 
-  SpawnParameters spawnParameters;
-  std::uint64_t seedMix;
+  SpawnParameters spawn_parameters;
+  std::uint64_t seed_mix;
 };
 
 [[nodiscard]]
-std::expected<SpawnType, StarException> spawnTypeFromJson(Json const& config);
+std::expected<SpawnType, StarException> spawn_type_from_json(Json const& config);
 
 struct SpawnProfile {
   SpawnProfile();
   [[nodiscard]]
   static std::expected<SpawnProfile, StarException> create(Json const& config);
-  SpawnProfile(StringSet spawnTypes, Json monsterParameters);
+  SpawnProfile(StringSet spawn_types, Json monster_parameters);
 
-  Json toJson() const;
+  Json to_json() const;
 
-  StringSet spawnTypes;
-  Json monsterParameters;
+  StringSet spawn_types;
+  Json monster_parameters;
 };
 
 [[nodiscard]]
-std::expected<SpawnProfile, StarException> constructSpawnProfile(Assets const& assets, Json const& config, std::uint64_t seed);
+std::expected<SpawnProfile, StarException> construct_spawn_profile(Assets const& assets, Json const& config, std::uint64_t seed);
 
 class SpawnTypeDatabase {
+  struct ConstructionKey {
+    explicit ConstructionKey() = default;
+  };
+
 public:
+  explicit SpawnTypeDatabase(ConstructionKey) {}
+
   [[nodiscard]]
   static std::expected<std::shared_ptr<SpawnTypeDatabase>, StarException> create(std::shared_ptr<Assets const> const& assets);
 
+  // The reference remains valid while the caller retains this database generation.
   [[nodiscard]]
-  std::expected<SpawnType, StarException> spawnType(String const& typeName) const;
+  std::expected<std::reference_wrapper<SpawnType const>, StarException> spawn_type(String const& type_name) const &;
+  std::expected<std::reference_wrapper<SpawnType const>, StarException> spawn_type(String const&) const && = delete;
 
 private:
-  SpawnTypeDatabase() = default;
-  StringMap<SpawnType> m_spawnTypes;
+  StringMap<SpawnType> m_spawn_types;
 };
 
 }
@@ -114,6 +120,6 @@ export namespace Star {
   using ::Star::SpawnParameters;
   using ::Star::SpawnType;
   using ::Star::SpawnProfile;
-  using ::Star::spawnTypeFromJson;
-  using ::Star::constructSpawnProfile;
+  using ::Star::spawn_type_from_json;
+  using ::Star::construct_spawn_profile;
 }

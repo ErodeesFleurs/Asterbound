@@ -167,26 +167,26 @@ private:
 
 class SpawnerWorld : public SpawnerFacade {
 public:
-  SpawnerWorld(WorldServer& worldServer);
+  explicit SpawnerWorld(WorldServer& world_server);
 
   WorldGeometry geometry() const override;
-  List<RectF> clientWindows() const override;
-  [[nodiscard]] std::expected<bool, StarException> signalRegion(RectF const& region) const override;
+  List<RectF> client_windows() const override;
+  [[nodiscard]] std::expected<bool, StarException> signal_region(RectF const& region) const override;
   [[nodiscard]] std::expected<CollisionKind, StarException> collision(Vec2I const& position) const override;
-  [[nodiscard]] std::expected<bool, StarException> isFreeSpace(RectF const& area) const override;
-  [[nodiscard]] std::expected<bool, StarException> isBackgroundEmpty(Vec2I const& position) const override;
-  LiquidLevel liquidLevel(Vec2I const& position) const override;
-  [[nodiscard]] std::expected<bool, StarException> spawningProhibited(RectF const& area) const override;
-  std::uint64_t spawnSeed() const override;
-  [[nodiscard]] std::expected<SpawnProfile, StarException> spawnProfile(Vec2F const& position) const override;
-  float dayLevel() const override;
-  [[nodiscard]] std::expected<float, StarException> threatLevel() const override;
-  [[nodiscard]] std::expected<EntityId, StarException> spawnEntity(std::shared_ptr<Entity> entity) const override;
-  [[nodiscard]] std::expected<void, StarException> despawnEntity(EntityId entityId) override;
-  std::shared_ptr<Entity> getEntity(EntityId entityId) const override;
+  [[nodiscard]] std::expected<bool, StarException> is_free_space(RectF const& area) const override;
+  [[nodiscard]] std::expected<bool, StarException> is_background_empty(Vec2I const& position) const override;
+  LiquidLevel liquid_level(Vec2I const& position) const override;
+  [[nodiscard]] std::expected<bool, StarException> spawning_prohibited(RectF const& area) const override;
+  std::uint64_t spawn_seed() const override;
+  [[nodiscard]] std::expected<std::shared_ptr<SpawnProfile const>, StarException> spawn_profile(Vec2F const& position) const override;
+  float day_level() const override;
+  [[nodiscard]] std::expected<float, StarException> threat_level() const override;
+  [[nodiscard]] std::expected<EntityId, StarException> spawn_entity(std::shared_ptr<Entity> entity) const override;
+  [[nodiscard]] std::expected<void, StarException> despawn_entity(EntityId entity_id) override;
+  std::shared_ptr<Entity> get_entity(EntityId entity_id) const override;
 
 private:
-  WorldServer& m_worldServer;
+  WorldServer& m_world_server;
 };
 
 class WorldGenerator : public WorldGeneratorFacade {

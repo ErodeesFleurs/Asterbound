@@ -178,7 +178,7 @@ std::expected<Json, StarException> Biome::to_json() const {
       {"subBlocks", sub_blocks.transformed([](MaterialId id) { return Json(id); })},
       {"ores", ores.transformed([](std::pair<ModId, float> const& ore) -> Json { return JsonArray{ore.first, ore.second}; })},
       {"hueShift", hue_shift}, {"materialHueShift", material_hue_shift}, {"surfacePlaceables", std::move(*surface)},
-      {"undergroundPlaceables", std::move(*underground)}, {"spawnProfile", spawn_profile.toJson()},
+      {"undergroundPlaceables", std::move(*underground)}, {"spawnProfile", spawn_profile.to_json()},
       {"parallax", std::move(parallax_store)}, {"ambientNoises", ambient_noises ? ambient_noises->to_json() : Json()},
       {"musicTrack", music_track ? music_track->to_json() : Json()}};
 }
