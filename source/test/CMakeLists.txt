@@ -14,6 +14,7 @@ set (star_core_tests_SOURCES
       array_test.cpp
       asset_path_test.cpp
       audio_test.cpp
+      bi_map_test.cpp
       block_allocator_test.cpp
       blocks_along_line_test.cpp
       btree_database_test.cpp
@@ -32,6 +33,7 @@ set (star_core_tests_SOURCES
       hash_test.cpp
       hash_append_test.cpp
       host_address_test.cpp
+      id_map_test.cpp
       image_directive_pipeline_test.cpp
       image_processing_test.cpp
       image_scaling_test.cpp
