@@ -1,7 +1,3 @@
-#ifdef STAR_TEST_WRAP_READ
-#include <cerrno>
-#include <unistd.h>
-#endif
 import std;
 import star.curve25519;
 import star.encode;
@@ -13,8 +9,7 @@ using namespace Star;
 namespace {
 using namespace Star::Curve25519;
 
-template <std::size_t extent>
-std::array<std::uint8_t, extent> fixed_hex(std::string_view text) {
+template <std::size_t extent> std::array<std::uint8_t, extent> fixed_hex(std::string_view text) {
   if (text.size() != extent * 2)
     fatal_error("Invalid Ed25519 test hex length", false);
   auto bytes = hex_decode(text);
@@ -25,27 +20,12 @@ std::array<std::uint8_t, extent> fixed_hex(std::string_view text) {
   return result;
 }
 
-constexpr std::string_view seed_hex = "9d61b19deffd5a60ba844af492ec2cc4" "4449c5697b326919703bac031cae7f60";
+constexpr std::string_view seed_hex = "9d61b19deffd5a60ba844af492ec2cc4"
+                                      "4449c5697b326919703bac031cae7f60";
 constexpr std::string_view public_hex = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
-constexpr std::string_view signature_hex =
-    "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
-    "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b";
-
-#ifdef STAR_TEST_WRAP_READ
-thread_local bool fail_entropy_read = false;
-#endif
-}
-
-#ifdef STAR_TEST_WRAP_READ
-extern "C" ssize_t __real_read(int, void*, size_t);
-extern "C" ssize_t __wrap_read(int descriptor, void* output, size_t size) {
-  if (std::exchange(fail_entropy_read, false)) {
-    errno = EIO;
-    return -1;
-  }
-  return __real_read(descriptor, output, size);
-}
-#endif
+constexpr std::string_view signature_hex = "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+                                           "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b";
+}// namespace
 
 TEST(Curve25519Test, StandardSeedAndEmptyMessageMatchRfc8032) {
   auto key = Curve25519::KeySet::from_seed(fixed_hex<32>(seed_hex));
@@ -135,33 +115,17 @@ TEST(Curve25519Test, RejectsMalleableScalarAndIdentityKeyForgery) {
   forged[32] = 1;
   EXPECT_FALSE(Curve25519::Verifier::create(identity));
   EXPECT_FALSE(Curve25519::verify(forged, identity, {}));
-  EXPECT_FALSE(Curve25519::Verifier::create(fixed_hex<32>("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")));
+  EXPECT_FALSE(
+    Curve25519::Verifier::create(fixed_hex<32>("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")));
 }
-
-#ifdef STAR_TEST_WRAP_READ
-TEST(Curve25519Test, EntropyFailureCannotCreateAnIdentity) {
-  // Finish native initialization before the scoped OS-read failure.
-  ASSERT_TRUE(Curve25519::KeySet::from_seed(SecretKey{}));
-  fail_entropy_read = true;
-  auto generated = Curve25519::KeySet::create();
-  fail_entropy_read = false;
-  EXPECT_FALSE(generated);
-  auto recovered = Curve25519::KeySet::create();
-  ASSERT_TRUE(recovered) << recovered.error().what();
-  auto signature = recovered->sign({});
-  EXPECT_TRUE(Curve25519::verify(signature, recovered->public_key(), {}));
-}
-#endif
 
 TEST(Curve25519Test, NonemptyRfc8032VectorRetainsPureEd25519Encoding) {
   auto seed = fixed_hex<32>("833fe62409237b9d62ec77587520911e9a759cec1d19755b7da901b96dca3d42");
   auto public_key = fixed_hex<32>("ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf");
-  auto message = hex_decode(
-      "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"
-      "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
-  auto signature = fixed_hex<64>(
-      "dc2a4459e7369633a52b1bf277839a00201009a3efbf3ecb69bea2186c26b589"
-      "09351fc9ac90b3ecfdfbc7c66431e0303dca179c138ac17ad9bef1177331a704");
+  auto message = hex_decode("ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"
+                            "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
+  auto signature = fixed_hex<64>("dc2a4459e7369633a52b1bf277839a00201009a3efbf3ecb69bea2186c26b589"
+                                 "09351fc9ac90b3ecfdfbc7c66431e0303dca179c138ac17ad9bef1177331a704");
   auto key = Curve25519::KeySet::from_seed(seed);
   ASSERT_TRUE(key);
   EXPECT_EQ(key->public_key(), public_key);

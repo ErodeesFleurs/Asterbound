@@ -54,15 +54,16 @@ namespace {
 struct NoMatrixLuaConverter {};
 
 template <typename T>
-concept matrix_lua_writable = requires(LuaStack stack, Matrix3<T> const& matrix) {
-  LuaConverter<Matrix3<T>>::from(stack, matrix);
-};
+concept matrix_lua_writable =
+  requires(LuaStack stack, Matrix3<T> const& matrix) { LuaConverter<Matrix3<T>>::from(stack, matrix); };
 
 template <typename T>
 concept matrix_lua_readable = requires(LuaStackValue value) { LuaConverter<Matrix3<T>>::to(value); };
 
 static_assert(matrix_lua_writable<float> && matrix_lua_readable<float>);
 static_assert(!matrix_lua_writable<NoMatrixLuaConverter> && !matrix_lua_readable<NoMatrixLuaConverter>);
+static_assert(
+  std::same_as<decltype(std::declval<LuaVariadic<int> const&>().filtered([](int) { return true; })), LuaVariadic<int>>);
 
 template <typename T>
 concept readable_path = requires(LuaContext const& context) { context.get_path<T>(""); };
@@ -86,7 +87,7 @@ void expectLuaNil(std::expected<LuaValue, StarException> result) {
     ADD_FAILURE() << "Expected Lua nil; actual result: " << rendered->utf8();
   }
 }
-}
+}// namespace
 
 TEST(LuaTest, EvalParsesCompleteSourceBeforeExecuting) {
   using namespace std::string_view_literals;
@@ -222,11 +223,13 @@ TEST(LuaTest, MatrixCodecRetainsRowsAndRejectsIncompleteTables) {
 }
 
 TEST(LuaTest, CheckedTextPreservesDiagnosticSpellings) {
-  for (auto const& [value, expected] : List<std::pair<LuaValue, std::string_view>>{
-           {LuaValue(lua_nil), "nil"}, {LuaValue(LuaBoolean(true)), "true"},
-           {LuaValue(LuaBoolean(false)), "false"}, {LuaValue(LuaInt(-42)), "-42"},
-           {LuaValue(LuaFloat(1.23456789)), "1.23457"},
-           {LuaValue(LuaFloat(-0.0)), "-0"}}) {
+  for (auto const& [value, expected] :
+       List<std::pair<LuaValue, std::string_view>>{{LuaValue(lua_nil), "nil"},
+                                                   {LuaValue(LuaBoolean(true)), "true"},
+                                                   {LuaValue(LuaBoolean(false)), "false"},
+                                                   {LuaValue(LuaInt(-42)), "-42"},
+                                                   {LuaValue(LuaFloat(1.23456789)), "1.23457"},
+                                                   {LuaValue(LuaFloat(-0.0)), "-0"}}) {
     TextBuffer output;
     auto written = write_text(output, value);
     static_assert(std::same_as<decltype(written), std::expected<void, StarException>>);
@@ -471,7 +474,7 @@ TEST(LuaTest, CoroutineTest) {
     auto failure = thread.push_function(func);
     ASSERT_FALSE(failure);
     EXPECT_TRUE(failure.error().is<LuaException>());
-  }; // pushing function to suspended or errored thread
+  };// pushing function to suspended or errored thread
 
   auto coroutineResult = luaContext.get<LuaThread>("co");
   ASSERT_TRUE(coroutineResult);
@@ -512,8 +515,7 @@ TEST(LuaTest, CoroutineTest) {
   EXPECT_EQ(thread2.status(), LuaThread::Status::Error);
 }
 
-template <typename T>
-testing::AssertionResult roundTripEqual(LuaContext const& context, T t) {
+template <typename T> testing::AssertionResult roundTripEqual(LuaContext const& context, T t) {
   auto result = context.invoke_path<T>("roundTrip", t);
   if (!result)
     return testing::AssertionFailure() << result.error().what();
@@ -530,7 +532,7 @@ TEST(LuaTest, Converters) {
   ASSERT_TRUE(luaContextResult);
   auto luaContext = std::move(*luaContextResult);
 
-  ASSERT_TRUE((luaContext.load( R"SCRIPT(
+  ASSERT_TRUE((luaContext.load(R"SCRIPT(
       function makeVec()
         return {1, 2}
       end
@@ -561,7 +563,8 @@ TEST(LuaTest, Converters) {
   auto listCompare = List<int>{1, 2, 3, 4};
   EXPECT_TRUE(luaContext.invoke_path<List<int>>("roundTrip", JsonArray{1, 2, 3, 4}) == listCompare);
   auto mapCompare = StringMap<String>{{"one", "two"}, {"three", "four"}};
-  EXPECT_TRUE(luaContext.invoke_path<StringMap<String>>("roundTrip", JsonObject{{"one", "two"}, {"three", "four"}}) == mapCompare);
+  EXPECT_TRUE(luaContext.invoke_path<StringMap<String>>("roundTrip", JsonObject{{"one", "two"}, {"three", "four"}})
+              == mapCompare);
 }
 
 TEST(LuaTest, OptionalConversionDistinguishesNilFromFailure) {
@@ -644,12 +647,10 @@ struct TestUserData2 {
 };
 
 namespace Star {
-template <>
-struct LuaConverter<TestUserData1> : LuaUserDataConverter<TestUserData1> {};
+template <> struct LuaConverter<TestUserData1> : LuaUserDataConverter<TestUserData1> {};
 
-template <>
-struct LuaConverter<TestUserData2> : LuaUserDataConverter<TestUserData2> {};
-}
+template <> struct LuaConverter<TestUserData2> : LuaUserDataConverter<TestUserData2> {};
+}// namespace Star
 
 TEST(LuaTest, UserDataTest) {
   auto luaEngineResult = LuaEngine::create();
@@ -660,7 +661,7 @@ TEST(LuaTest, UserDataTest) {
   ASSERT_TRUE(luaContextResult);
   auto luaContext = std::move(*luaContextResult);
   ASSERT_TRUE((luaContext.load(
-      R"SCRIPT(
+    R"SCRIPT(
         function doit(ref)
           heldValue = ref
         end
@@ -719,20 +720,19 @@ TEST(LuaTest, UserDataTest) {
 }
 
 namespace Star {
-template <>
-struct LuaConverter<Vec3F> : LuaUserDataConverter<Vec3F> {};
+template <> struct LuaConverter<Vec3F> : LuaUserDataConverter<Vec3F> {};
 
-template <>
-struct LuaUserDataMethods<Vec3F> {
+template <> struct LuaUserDataMethods<Vec3F> {
   [[nodiscard]] static std::expected<LuaMethods<Vec3F>, StarException> make() {
     LuaMethods<Vec3F> methods;
-    auto registered = methods.register_method_with_signature<float, Vec3F const&>("magnitude", std::mem_fn(&Vec3F::magnitude));
+    auto registered =
+      methods.register_method_with_signature<float, Vec3F const&>("magnitude", std::mem_fn(&Vec3F::magnitude));
     if (!registered)
       return std::unexpected(std::move(registered.error()));
     return methods;
   }
 };
-}
+}// namespace Star
 
 TEST(LuaTest, UserMethodTest) {
   auto luaEngineResult = LuaEngine::create();
@@ -792,14 +792,13 @@ TEST(LuaTest, ArgTest) {
     )SCRIPT")));
 
   auto callbackResult5 = luaEngine->create_function([](LuaFloat n, LuaString s, LuaBoolean b, LuaValue o) {
-        EXPECT_EQ(n, 2.0);
-        EXPECT_EQ(s.to_string(), String("3"));
-        EXPECT_EQ(b, false);
-        EXPECT_TRUE(std::holds_alternative<LuaNilType>(o));
-      });
+    EXPECT_EQ(n, 2.0);
+    EXPECT_EQ(s.to_string(), String("3"));
+    EXPECT_EQ(b, false);
+    EXPECT_TRUE(std::holds_alternative<LuaNilType>(o));
+  });
   ASSERT_TRUE(callbackResult5);
-  ASSERT_TRUE((luaContext.set("callback",
-      *callbackResult5)));
+  ASSERT_TRUE((luaContext.set("callback", *callbackResult5)));
 
   ASSERT_TRUE((luaContext.invoke_path("test")));
 }
@@ -827,12 +826,13 @@ TEST(LuaTest, ArrayTest) {
   expectLuaAlternative<LuaInt>(arrayTable.get(5), 10);
 
   List<std::pair<int, int>> values;
-  ASSERT_TRUE((arrayTable.iterate([&values](LuaValue const& key, LuaValue const& value) -> std::expected<void, StarException> {
-    if (!std::holds_alternative<LuaInt>(key) || !std::holds_alternative<LuaInt>(value))
-      return std::unexpected(LuaConversionException("Expected integer array key and value"));
-    values.push_back({std::get<LuaInt>(key), std::get<LuaInt>(value)});
-    return {};
-  })));
+  ASSERT_TRUE(
+    (arrayTable.iterate([&values](LuaValue const& key, LuaValue const& value) -> std::expected<void, StarException> {
+      if (!std::holds_alternative<LuaInt>(key) || !std::holds_alternative<LuaInt>(value))
+        return std::unexpected(LuaConversionException("Expected integer array key and value"));
+      values.push_back({std::get<LuaInt>(key), std::get<LuaInt>(value)});
+      return {};
+    })));
   List<std::pair<int, int>> compare = {{1, 2}, {2, 4}, {3, 6}, {4, 8}, {5, 10}};
   EXPECT_EQ(values, compare);
 }
@@ -934,7 +934,7 @@ TEST(LuaTest, TypedPathReadsBorrowUntilAnOwnedResultIsRequested) {
   ASSERT_TRUE(context->set("coordinate", *coordinate));
   auto unsupported = (*engine)->create_raw_function(+[](lua_State* state) {
     lua_pushlightuserdata(state, state);
-    lua_newuserdatauv(state, 1, 0); // Full userdata without a metatable is unsupported too.
+    lua_newuserdatauv(state, 1, 0);// Full userdata without a metatable is unsupported too.
     return 2;
   });
   ASSERT_TRUE(unsupported);
@@ -1010,8 +1010,10 @@ TEST(LuaTest, CallbackTest) {
 
   LuaCallbacks callbacks;
   ASSERT_TRUE((callbacks.register_callback("add", [](LuaInt a, LuaInt b) { return a + b; })));
-  ASSERT_TRUE((callbacks.register_callback_with_signature<LuaInt, LuaInt, LuaInt>("subtract", [](int a, int b) { return a - b; })));
-  ASSERT_TRUE((callbacks.register_callback_with_signature<LuaInt, LuaInt>("multiply2", std::bind([](int a, int b) { return a * b; }, 2, std::placeholders::_1))));
+  ASSERT_TRUE((callbacks.register_callback_with_signature<LuaInt, LuaInt, LuaInt>("subtract",
+                                                                                  [](int a, int b) { return a - b; })));
+  ASSERT_TRUE((callbacks.register_callback_with_signature<LuaInt, LuaInt>(
+    "multiply2", std::bind([](int a, int b) { return a * b; }, 2, std::placeholders::_1))));
   ASSERT_TRUE((callbacks.register_callback_with_signature<void, LuaValue>("nothing", [](LuaValue v) { return v; })));
 
   auto luaContextResult = luaEngine->create_context();
@@ -1048,7 +1050,7 @@ template <> struct LuaConverter<CallbackReturnProbe> {
     return stack.push(static_cast<int>(std::move(probe)));
   }
 };
-}
+}// namespace Star
 
 TEST(LuaTest, CallbackReturnsForwardOnlyOwnedValues) {
   using Probe = CallbackReturnProbe;
@@ -1067,9 +1069,7 @@ TEST(LuaTest, CallbackReturnsForwardOnlyOwnedValues) {
   ASSERT_TRUE(callbacks.register_callback("const_result", [&]() -> Result const& { return checked; }));
   ASSERT_TRUE(callbacks.register_callback_with_signature<int>("coerce_owned", []() -> Result { return Probe{5}; }));
   ASSERT_TRUE(callbacks.register_callback_with_signature<int>("coerce_borrowed", [&]() -> Result& { return checked; }));
-  ASSERT_TRUE(callbacks.register_callback("mixed", [&] {
-    return LuaTupleReturn<Probe, Probe&>(Probe{6}, borrowed);
-  }));
+  ASSERT_TRUE(callbacks.register_callback("mixed", [&] { return LuaTupleReturn<Probe, Probe&>(Probe{6}, borrowed); }));
   ASSERT_TRUE(callbacks.register_callback("tuple", [&]() -> auto const& { return tuple; }));
   ASSERT_TRUE(callbacks.register_callback("variadic", [] { return LuaVariadic<Probe>{Probe{7}, Probe{8}}; }));
   ASSERT_TRUE(callbacks.register_callback("borrowed_variadic", [&]() -> auto& { return values; }));
@@ -1266,20 +1266,24 @@ TEST(LuaTest, MetaTable) {
   auto mtResult = luaEngine->create_table();
   ASSERT_TRUE(mtResult);
   auto mt = std::move(*mtResult);
-  auto callbackResult6 = luaEngine->create_function([](LuaEngine& engine, LuaTable const& a, LuaTable const& b) -> std::expected<LuaTable, StarException> {
-        auto ax = a.get<double>(1);
-        if (!ax) return std::unexpected(std::move(ax.error()));
-        auto ay = a.get<double>(2);
-        if (!ay) return std::unexpected(std::move(ay.error()));
-        auto bx = b.get<double>(1);
-        if (!bx) return std::unexpected(std::move(bx.error()));
-        auto by = b.get<double>(2);
-        if (!by) return std::unexpected(std::move(by.error()));
-        return engine.create_array_table(std::initializer_list<double>{*ax + *bx, *ay + *by});
-      });
+  auto callbackResult6 = luaEngine->create_function(
+    [](LuaEngine& engine, LuaTable const& a, LuaTable const& b) -> std::expected<LuaTable, StarException> {
+      auto ax = a.get<double>(1);
+      if (!ax)
+        return std::unexpected(std::move(ax.error()));
+      auto ay = a.get<double>(2);
+      if (!ay)
+        return std::unexpected(std::move(ay.error()));
+      auto bx = b.get<double>(1);
+      if (!bx)
+        return std::unexpected(std::move(bx.error()));
+      auto by = b.get<double>(2);
+      if (!by)
+        return std::unexpected(std::move(by.error()));
+      return engine.create_array_table(std::initializer_list<double>{*ax + *bx, *ay + *by});
+    });
   ASSERT_TRUE(callbackResult6);
-  ASSERT_TRUE((mt.set("__add",
-      *callbackResult6)));
+  ASSERT_TRUE((mt.set("__add", *callbackResult6)));
   ASSERT_TRUE((mt.set("test", "hello")));
 
   auto t1Result = luaEngine->create_array_table(std::initializer_list<double>{1, 2});
@@ -1393,9 +1397,9 @@ TEST(LuaTest, SourceProvidersUseFullLiveStackAndDeduplicate) {
       "local result = helper(n - 1); return result end";
     return environment.stack().load(environment, std::span(helper_source), helperPath);
   })));
-  ASSERT_TRUE((context.load(
-    "require '/helper.lua'; function entry() local result = helper(2); return result end; "
-    "function normal() return 42 end", "/entry.lua")));
+  ASSERT_TRUE((context.load("require '/helper.lua'; function entry() local result = helper(2); return result end; "
+                            "function normal() return 42 end",
+                            "/entry.lua")));
   EXPECT_EQ(context.invoke_path<int>("normal"), 42);
   EXPECT_EQ(entryLookups, 0);
   EXPECT_EQ(helperLookups, 0);
@@ -1519,10 +1523,10 @@ TEST(LuaTest, CoroutineSourceProvidersKeepFailedFrames) {
   ASSERT_TRUE(contextResult);
   auto context = std::move(*contextResult);
   ASSERT_TRUE((context.load("function helper() error('coroutine-original-marker') end", "/helper.lua")));
-  ASSERT_TRUE((context.load(
-    "function entry() local result = helper(); return result end; "
-    "function run() local ok, message = coroutine.resume(coroutine.create(entry)); "
-    "if not ok then error(message) end end; co = coroutine.create(entry)", "/entry.lua")));
+  ASSERT_TRUE((context.load("function entry() local result = helper(); return result end; "
+                            "function run() local ok, message = coroutine.resume(coroutine.create(entry)); "
+                            "if not ok then error(message) end end; co = coroutine.create(entry)",
+                            "/entry.lua")));
   auto invoked = context.invoke_path<int>("run");
   ASSERT_FALSE(invoked);
   std::string message = invoked.error().what();
@@ -1560,15 +1564,15 @@ TEST(LuaTest, RuntimeSummaryUsesLiveFailureAndCallerLinesBeforeTraceback) {
   auto contextResult = engine->create_context();
   ASSERT_TRUE(contextResult);
   auto context = std::move(*contextResult);
-  ASSERT_TRUE(context.load(
-      "function fail()\n"
-      "  local unavailable\n"
-      "  return unavailable.field\n"
-      "end\n"
-      "function entry()\n"
-      "  local result = fail()\n"
-      "  return result\n"
-      "end", "/live-lines.lua"));
+  ASSERT_TRUE(context.load("function fail()\n"
+                           "  local unavailable\n"
+                           "  return unavailable.field\n"
+                           "end\n"
+                           "function entry()\n"
+                           "  local result = fail()\n"
+                           "  return result\n"
+                           "end",
+                           "/live-lines.lua"));
   auto failure = context.invoke_path("entry");
   ASSERT_FALSE(failure);
   auto const& summary = failure.error().diagnostic_summary();
@@ -1592,7 +1596,7 @@ TEST(LuaTest, SummaryPreservesTypedNativeCauseThroughNestedCaughtStringErrors) {
   auto context = std::move(*contextResult);
   auto native = engine->create_function([]() -> std::expected<void, StarException> {
     return std::unexpected(StarException("outer-native-context",
-        ExceptionDiagnostic(LuaConversionException("deepest-native-marker", false))));
+                                         ExceptionDiagnostic(LuaConversionException("deepest-native-marker", false))));
   });
   ASSERT_TRUE(native);
   ASSERT_TRUE(context.set("nativeFailure", *native));
@@ -1604,13 +1608,12 @@ TEST(LuaTest, SummaryPreservesTypedNativeCauseThroughNestedCaughtStringErrors) {
   });
   ASSERT_TRUE(nested);
   ASSERT_TRUE(context.set("nativeNested", *nested));
-  ASSERT_TRUE(context.load(
-      "function inner() local result = nativeFailure(); return result end\n"
-      "function entry() local ok, message = pcall(nativeNested); "
-      "assert(not ok and type(message) == 'string'); error(message) end\n"
-      "function identityRethrow() local ok, message = pcall(nativeFailure); "
-      "assert(not ok and type(message) == 'string'); error(message, 0) end",
-      "/native-summary.lua"));
+  ASSERT_TRUE(context.load("function inner() local result = nativeFailure(); return result end\n"
+                           "function entry() local ok, message = pcall(nativeNested); "
+                           "assert(not ok and type(message) == 'string'); error(message) end\n"
+                           "function identityRethrow() local ok, message = pcall(nativeFailure); "
+                           "assert(not ok and type(message) == 'string'); error(message, 0) end",
+                           "/native-summary.lua"));
   for (String const& entry : {String("entry"), String("identityRethrow")}) {
     auto failure = context.invoke_path(entry.utf8());
     ASSERT_FALSE(failure);
@@ -1649,24 +1652,23 @@ TEST(LuaTest, HostErrorsPreserveTypeThroughNestedCallbacksAndIdentityRethrows) {
   });
   ASSERT_TRUE(nested);
   ASSERT_TRUE(context.set("nativeNested", *nested));
-  ASSERT_TRUE(context.load(
-      "function inner(host, identity)\n"
-      "  local ok, message = pcall(nativeFailure, host)\n"
-      "  assert(not ok and type(message) == 'string')\n"
-      "  if identity then error(message, 0) else error(message) end\n"
-      "end\n"
-      "function entry(host, identity)\n"
-      "  local ok, message = pcall(nativeNested, host, identity)\n"
-      "  assert(not ok and type(message) == 'string')\n"
-      "  if identity then error(message, 0) else error(message) end\n"
-      "end\n"
-      "function caughtSuccess() local ok, message = pcall(nativeFailure, true); "
-      "return not ok and type(message) == 'string' end\n"
-      "function unrelated() error('unrelated-host-marker') end\n"
-      "function caughtThenUnrelated() pcall(nativeFailure, true); unrelated() end\n"
-      "function transformed() local ok, message = pcall(nativeFailure, true); "
-      "assert(not ok); error('rewritten:' .. message, 0) end",
-      "/host-identity.lua"));
+  ASSERT_TRUE(context.load("function inner(host, identity)\n"
+                           "  local ok, message = pcall(nativeFailure, host)\n"
+                           "  assert(not ok and type(message) == 'string')\n"
+                           "  if identity then error(message, 0) else error(message) end\n"
+                           "end\n"
+                           "function entry(host, identity)\n"
+                           "  local ok, message = pcall(nativeNested, host, identity)\n"
+                           "  assert(not ok and type(message) == 'string')\n"
+                           "  if identity then error(message, 0) else error(message) end\n"
+                           "end\n"
+                           "function caughtSuccess() local ok, message = pcall(nativeFailure, true); "
+                           "return not ok and type(message) == 'string' end\n"
+                           "function unrelated() error('unrelated-host-marker') end\n"
+                           "function caughtThenUnrelated() pcall(nativeFailure, true); unrelated() end\n"
+                           "function transformed() local ok, message = pcall(nativeFailure, true); "
+                           "assert(not ok); error('rewritten:' .. message, 0) end",
+                           "/host-identity.lua"));
   EXPECT_EQ(context.invoke_path<bool>("caughtSuccess"), true);
   for (bool identity : {false, true}) {
     auto failure = context.invoke_path("entry", true, identity);
@@ -1716,14 +1718,14 @@ TEST(LuaTest, CaughtNativeSummariesDoNotLeakToOtherErrorsOrLaterCalls) {
   });
   ASSERT_TRUE(native);
   ASSERT_TRUE(context.set("nativeFailure", *native));
-  ASSERT_TRUE(context.load(
-      "function caughtSuccess() local ok, message = pcall(nativeFailure); "
-      "return not ok and type(message) == 'string' end\n"
-      "function unrelated() error('unrelated-lua-marker') end\n"
-      "function caughtThenUnrelated() for i = 1, 100 do pcall(nativeFailure) end; unrelated() end\n"
-      "function transformed() local ok, message = pcall(nativeFailure); "
-      "error('not-a-location-prefix:' .. message, 0) end",
-      "/caught-summary.lua"));
+  ASSERT_TRUE(
+    context.load("function caughtSuccess() local ok, message = pcall(nativeFailure); "
+                 "return not ok and type(message) == 'string' end\n"
+                 "function unrelated() error('unrelated-lua-marker') end\n"
+                 "function caughtThenUnrelated() for i = 1, 100 do pcall(nativeFailure) end; unrelated() end\n"
+                 "function transformed() local ok, message = pcall(nativeFailure); "
+                 "error('not-a-location-prefix:' .. message, 0) end",
+                 "/caught-summary.lua"));
   EXPECT_EQ(context.invoke_path<bool>("caughtSuccess"), true);
   for (String const& entry : {String("unrelated"), String("caughtThenUnrelated"), String("unrelated")}) {
     auto failure = context.invoke_path(entry.utf8());
@@ -1756,16 +1758,15 @@ TEST(LuaTest, CoroutineNativeSummariesRemainIdentityBoundAcrossResumeAndYield) {
   });
   ASSERT_TRUE(native);
   ASSERT_TRUE(context.set("nativeFailure", *native));
-  ASSERT_TRUE(context.load(
-      "function coEntry() nativeFailure() end\n"
-      "function rethrow() local ok, message = coroutine.resume(coroutine.create(coEntry)); "
-      "assert(not ok and type(message) == 'string'); error(message) end\n"
-      "function unrelated() local ok, message = coroutine.resume(coroutine.create(coEntry)); "
-      "assert(not ok and type(message) == 'string'); error('coroutine-unrelated-marker') end\n"
-      "co = coroutine.create(coEntry)\n"
-      "yielding = coroutine.create(function() pcall(nativeFailure); coroutine.yield('caught'); "
-      "error('after-yield-unrelated-marker') end)",
-      "/coroutine-native.lua"));
+  ASSERT_TRUE(context.load("function coEntry() nativeFailure() end\n"
+                           "function rethrow() local ok, message = coroutine.resume(coroutine.create(coEntry)); "
+                           "assert(not ok and type(message) == 'string'); error(message) end\n"
+                           "function unrelated() local ok, message = coroutine.resume(coroutine.create(coEntry)); "
+                           "assert(not ok and type(message) == 'string'); error('coroutine-unrelated-marker') end\n"
+                           "co = coroutine.create(coEntry)\n"
+                           "yielding = coroutine.create(function() pcall(nativeFailure); coroutine.yield('caught'); "
+                           "error('after-yield-unrelated-marker') end)",
+                           "/coroutine-native.lua"));
   auto luaFailure = context.invoke_path("rethrow");
   ASSERT_FALSE(luaFailure);
   ASSERT_TRUE(luaFailure.error().diagnostic_summary());
@@ -1812,15 +1813,14 @@ TEST(LuaTest, CoroutineHostErrorsPreserveTypeWithoutLeakingAcrossYield) {
   });
   ASSERT_TRUE(native);
   ASSERT_TRUE(context.set("nativeFailure", *native));
-  ASSERT_TRUE(context.load(
-      "function coEntry() nativeFailure() end\n"
-      "function rethrow() local ok, message = coroutine.resume(coroutine.create(coEntry)); "
-      "assert(not ok and type(message) == 'string'); error(message, 0) end\n"
-      "co = coroutine.create(coEntry)\n"
-      "yielding = coroutine.create(function() local ok, message = pcall(nativeFailure); "
-      "assert(not ok and type(message) == 'string'); coroutine.yield('caught'); "
-      "error('after-host-yield-marker') end)",
-      "/coroutine-host.lua"));
+  ASSERT_TRUE(context.load("function coEntry() nativeFailure() end\n"
+                           "function rethrow() local ok, message = coroutine.resume(coroutine.create(coEntry)); "
+                           "assert(not ok and type(message) == 'string'); error(message, 0) end\n"
+                           "co = coroutine.create(coEntry)\n"
+                           "yielding = coroutine.create(function() local ok, message = pcall(nativeFailure); "
+                           "assert(not ok and type(message) == 'string'); coroutine.yield('caught'); "
+                           "error('after-host-yield-marker') end)",
+                           "/coroutine-host.lua"));
   auto luaFailure = context.invoke_path("rethrow");
   ASSERT_FALSE(luaFailure);
   EXPECT_TRUE(luaFailure.error().is<LuaHostError>());
@@ -1921,22 +1921,20 @@ TEST(LuaTest, Multi) {
   ASSERT_TRUE((context3.load(script)));
 
   LuaCallbacks addCallbacks;
-  ASSERT_TRUE((addCallbacks.register_callback("func",
-      [](LuaVariadic<int> const& args) -> int {
-        int sum = 0.0;
-        for (auto arg : args)
-          sum += arg;
-        return sum;
-      })));
+  ASSERT_TRUE((addCallbacks.register_callback("func", [](LuaVariadic<int> const& args) -> int {
+    int sum = 0.0;
+    for (auto arg : args)
+      sum += arg;
+    return sum;
+  })));
 
   LuaCallbacks multCallbacks;
-  ASSERT_TRUE((multCallbacks.register_callback("func",
-      [](LuaVariadic<int> const& args) -> int {
-        int mult = 1.0;
-        for (auto arg : args)
-          mult *= arg;
-        return mult;
-      })));
+  ASSERT_TRUE((multCallbacks.register_callback("func", [](LuaVariadic<int> const& args) -> int {
+    int mult = 1.0;
+    for (auto arg : args)
+      mult *= arg;
+    return mult;
+  })));
 
   ASSERT_TRUE((context1.set_callbacks("callbacks", addCallbacks)));
   ASSERT_TRUE((context2.set_callbacks("callbacks", multCallbacks)));
@@ -2111,9 +2109,8 @@ TEST(LuaTest, Errors) {
   ASSERT_TRUE(rect);
   EXPECT_FALSE(*rect);
 
-  auto callbackResult11 = luaEngine->create_function([]() -> std::expected<void, StarException> {
-      return std::unexpected(StarException("lua caught the error!"));
-    });
+  auto callbackResult11 = luaEngine->create_function(
+    []() -> std::expected<void, StarException> { return std::unexpected(StarException("lua caught the error!")); });
   ASSERT_TRUE(callbackResult11);
   ASSERT_TRUE((context.set("throwException", *callbackResult11)));
 
@@ -2175,13 +2172,13 @@ TEST(LuaTest, QualifiedCallbacksPreserveStateAndCheckedVoidFailures) {
   ASSERT_TRUE(callbacks.register_callback("deposit", DepositTotal{}));
   ASSERT_TRUE((callbacks.register_callback_with_signature<int, int>("fee", Fee{})));
   // The declared void return must not discard this generic callback's error.
-  ASSERT_TRUE((callbacks.register_callback_with_signature<void, int>("charge",
-      [&](auto amount) -> std::expected<void, StarException> {
-        if (amount < 0)
-          return std::unexpected(StarException("negative-charge"));
-        charged += amount;
-        return {};
-      })));
+  ASSERT_TRUE((callbacks.register_callback_with_signature<void, int>(
+    "charge", [&](auto amount) -> std::expected<void, StarException> {
+      if (amount < 0)
+        return std::unexpected(StarException("negative-charge"));
+      charged += amount;
+      return {};
+    })));
   ASSERT_TRUE(context.set_callbacks("account", callbacks));
   ASSERT_TRUE(context.load(R"SCRIPT(
     function checkout(amount)
@@ -2222,16 +2219,16 @@ TEST(LuaTest, ErrorDiagnosticsLeaveBothCBoundariesClean) {
   auto callbackResult12 = engine->create_function([&]() -> std::expected<void, StarException> {
     auto lifetime = std::make_shared<int>(1);
     wrappedLifetime = lifetime;
-    return std::unexpected(IOException("wrapped callback failure",
-        ExceptionDiagnostic(StarException("Lua callback cause"))));
+    return std::unexpected(
+      IOException("wrapped callback failure", ExceptionDiagnostic(StarException("Lua callback cause"))));
   });
   ASSERT_TRUE(callbackResult12);
   ASSERT_TRUE((context.set("failWrapped", *callbackResult12)));
   ASSERT_TRUE((context.set_require_function([&](LuaStackValue, StringView) -> std::expected<void, StarException> {
     auto lifetime = std::make_shared<int>(2);
     requireLifetime = lifetime;
-    return std::unexpected(IOException("require callback failure",
-        ExceptionDiagnostic(StarException("Lua callback cause"))));
+    return std::unexpected(
+      IOException("require callback failure", ExceptionDiagnostic(StarException("Lua callback cause"))));
   })));
   ASSERT_TRUE((context.load(R"SCRIPT(
     function captureWrapped() return pcall(failWrapped) end

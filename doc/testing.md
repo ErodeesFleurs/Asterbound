@@ -1228,8 +1228,9 @@ Raw broadcasts do not perform a redundant second signature.
 Run `core_tests --gtest_filter='Curve25519Test.*:SecureRandomTest.*'` for
 [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032#section-7.1) complete key/signature
 vectors, binary messages, move ownership, exact input boundaries, scalar
-malleability and identity-key rejection. Linux's scoped native read fault checks
-entropy failure and recovery. In a private asset-backed fixture run
+malleability and identity-key rejection. On Linux, `core_io_fault_tests` alone
+wraps `read` and `write`; it checks entropy failure and recovery, short log
+writes, and rotation after a partial write. In a private asset-backed fixture run
 `RootTest.SecureIdentityStability:RootTest.SignedBroadcastPublicationAndKeyReplacement`
 for actual WorldClient signing/receive paths, modern/legacy key replacement,
 missing/wrong tags and repair after an update.

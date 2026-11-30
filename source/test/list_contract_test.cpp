@@ -2,7 +2,6 @@ import std;
 import star.format;
 import star.list;
 import star.string;
-import star.lua;
 import star.static_vector;
 
 #include "gtest/gtest.h"
@@ -78,8 +77,6 @@ static_assert(std::same_as<decltype(std::declval<StaticList<int, 4>&>().emplace_
 static_assert(
   std::same_as<decltype(std::declval<StringList const&>().filtered([](String const&) { return true; })), StringList>);
 static_assert(std::same_as<decltype(std::declval<StringList const&>().sorted()), StringList>);
-static_assert(
-  std::same_as<decltype(std::declval<LuaVariadic<int> const&>().filtered([](int) { return true; })), LuaVariadic<int>>);
 static_assert([] {
   List<int> sequence;
   return sequence.empty() && sequence.size() == 0;

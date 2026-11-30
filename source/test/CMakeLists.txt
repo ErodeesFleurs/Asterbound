@@ -26,6 +26,7 @@ set (star_core_tests_SOURCES
       dynamic_lib_test.cpp
       encode_test.cpp
       exception_test.cpp
+      file_native_test.cpp
       file_test.cpp
       font_bitmap_test.cpp
       hash_test.cpp
@@ -102,8 +103,15 @@ target_include_directories(core_tests SYSTEM PRIVATE ${FREETYPE_INCLUDE_DIRS})
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_dependencies(core_tests btree_repacker)
   target_sources(core_tests PRIVATE btree_repacker_test.cpp)
-  target_compile_definitions (core_tests PRIVATE STAR_TEST_WRAP_WRITE=1 STAR_TEST_WRAP_READ=1)
-  target_link_options (core_tests PRIVATE "LINKER:--wrap=write" "LINKER:--wrap=read")
+
+  add_executable(core_io_fault_tests core_tests_main.cpp core_io_fault_test.cpp)
+  target_include_directories(core_io_fault_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(core_io_fault_tests PRIVATE
+    star_test_gtest star_build_config star_modules star_core star_extern)
+  target_link_options(core_io_fault_tests PRIVATE "LINKER:--wrap=read" "LINKER:--wrap=write")
+  set_target_properties(core_io_fault_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
+  add_test(NAME core_io_fault_tests COMMAND core_io_fault_tests)
+  set_tests_properties(core_io_fault_tests PROPERTIES LABELS "NoAssets")
 endif ()
 if (STAR_ENABLE_STEAM_INTEGRATION)
   target_sources (core_tests PRIVATE steam_dispatch_test.cpp)

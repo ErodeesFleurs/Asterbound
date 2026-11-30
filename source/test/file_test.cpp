@@ -1,5 +1,5 @@
-#include <stdio.h>
 #include "vorbis/vorbisfile.h"
+#include <stdio.h>
 #ifndef STAR_SYSTEM_FAMILY_WINDOWS
 #include <errno.h>
 #include <fcntl.h>
@@ -36,102 +36,25 @@ static_assert(!std::is_move_constructible_v<File>);
 static_assert(!std::is_move_assignable_v<File>);
 static_assert(noexcept(std::declval<LogSink const&>().level()));
 
-#ifdef STAR_TEST_WRAP_WRITE
 namespace {
-thread_local bool shorten_next_write = false;
-thread_local unsigned shortened_writes = 0;
+// An IODevice that reports more bytes than it was asked for, the way
+// File::pread used to turn a failed read into SIZE_MAX.
+struct OverlongReadDevice : IODevice {
+  [[nodiscard]] std::expected<std::size_t, StarException> read(std::span<char>) override { return 0; }
+  [[nodiscard]] std::expected<std::size_t, StarException> write(std::span<char const>) override { return 0; }
+  [[nodiscard]] std::expected<StreamOffset, StarException> pos() override { return 0; }
+  [[nodiscard]] std::expected<void, StarException> seek(StreamOffset, IOSeek) override { return {}; }
+  [[nodiscard]] std::expected<std::size_t, StarException> read_absolute(StreamOffset, std::span<char>) override {
+    return std::numeric_limits<std::size_t>::max();
+  }
+  [[nodiscard]] std::expected<std::size_t, StarException> write_absolute(StreamOffset, std::span<char const>) override {
+    return std::numeric_limits<std::size_t>::max();
+  }
+  [[nodiscard]] std::expected<std::shared_ptr<::Star::IODevice>, StarException> clone() override {
+    return std::make_shared<OverlongReadDevice>();
+  }
+};
 }// namespace
-
-extern "C" ssize_t __real_write(int fd, void const* buffer, size_t count);
-extern "C" ssize_t __wrap_write(int fd, void const* buffer, size_t count) {
-  if (shorten_next_write && count > 0) {
-    shorten_next_write = false;
-    ++shortened_writes;
-    return __real_write(fd, buffer, count - 1);
-  }
-  return __real_write(fd, buffer, count);
-}
-
-TEST(FileTest, LogSinkRejectsShortWriteWithoutRetrying) {
-  auto random = RandomService::create();
-  ASSERT_TRUE(random);
-  auto directory = File::temporary_directory(**random);
-  ASSERT_TRUE(directory);
-  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-  auto path = File::relative_to(*directory, "short-log-write.log");
-  auto sink = FileLogSink::create(path, LogLevel::Info, true);
-  ASSERT_TRUE(sink);
-  shortened_writes = 0;
-  shorten_next_write = true;
-  auto result = (*sink)->log("short-write-marker", LogLevel::Info);
-  shorten_next_write = false;
-  ASSERT_FALSE(result);
-  EXPECT_TRUE(result.error().is<EofException>());
-  EXPECT_EQ(shortened_writes, 1u);
-  auto written = File::read_file_string(path);
-  ASSERT_TRUE(written);
-  EXPECT_TRUE(written->utf8().ends_with("short-write-marker"));
-  ASSERT_TRUE((*sink)->log("next-complete-marker", LogLevel::Info));
-  auto continued = File::read_file_string(path);
-  ASSERT_TRUE(continued);
-  EXPECT_TRUE(continued->utf8().ends_with("next-complete-marker\n"));
-}
-
-TEST(FileTest, LogSinkCountsPartialWritesBeforeTheNextRotation) {
-  auto random = RandomService::create();
-  ASSERT_TRUE(random);
-  auto directory = File::temporary_directory(**random);
-  ASSERT_TRUE(directory);
-  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-  auto path = File::relative_to(*directory, "partial-size.log");
-  {
-    auto probe = FileLogSink::create(path, LogLevel::Info, true);
-    ASSERT_TRUE(probe);
-    ASSERT_TRUE((*probe)->log("probe", LogLevel::Info));
-  }
-  auto probe = File::read_file_string(path);
-  ASSERT_TRUE(probe);
-  auto limit = 2 * probe->utf8_size() - 1;
-  auto sink = FileLogSink::create(path, LogLevel::Info, true, limit, 1);
-  ASSERT_TRUE(sink);
-  shortened_writes = 0;
-  shorten_next_write = true;
-  auto result = (*sink)->log("short", LogLevel::Info);
-  shorten_next_write = false;
-  ASSERT_FALSE(result);
-  EXPECT_TRUE(result.error().is<EofException>());
-  EXPECT_EQ(shortened_writes, 1u);
-  ASSERT_TRUE((*sink)->log("whole", LogLevel::Info));
-  auto boundary = File::read_file_string(path);
-  ASSERT_TRUE(boundary);
-  EXPECT_EQ(boundary->utf8_size(), limit);
-  EXPECT_EQ(File::exists(path + ".1"), false);
-  ASSERT_TRUE((*sink)->log("third", LogLevel::Info));
-  EXPECT_EQ(File::read_file_string(path + ".1"), *boundary);
-  auto current = File::read_file_string(path);
-  ASSERT_TRUE(current);
-  EXPECT_TRUE(current->utf8().ends_with("third\n"));
-  EXPECT_EQ(current->utf8_size(), probe->utf8_size());
-}
-#endif
-namespace {
-  // An IODevice that reports more bytes than it was asked for, the way
-  // File::pread used to turn a failed read into SIZE_MAX.
-  struct OverlongReadDevice : IODevice {
-    [[nodiscard]] std::expected<std::size_t, StarException> read(std::span<char>) override { return 0; }
-    [[nodiscard]] std::expected<std::size_t, StarException> write(std::span<char const>) override { return 0; }
-    [[nodiscard]] std::expected<StreamOffset, StarException> pos() override { return 0; }
-    [[nodiscard]] std::expected<void, StarException> seek(StreamOffset, IOSeek) override { return {}; }
-    [[nodiscard]] std::expected<std::size_t, StarException> read_absolute(StreamOffset, std::span<char>) override {
-      return std::numeric_limits<std::size_t>::max();
-    }
-    [[nodiscard]] std::expected<std::size_t, StarException> write_absolute(StreamOffset,
-                                                                           std::span<char const>) override {
-      return std::numeric_limits<std::size_t>::max();
-    }
-    [[nodiscard]] std::expected<std::shared_ptr<::Star::IODevice>, StarException> clone() override { return std::make_shared<OverlongReadDevice>(); }
-  };
-}
 
 TEST(FileTest, FullReadRejectsImpossibleLengths) {
   auto device = std::make_shared<OverlongReadDevice>();
@@ -168,17 +91,18 @@ TEST(BufferTest, SeekChecksPreserveMemoryEndConventionAndCursorOnFailure) {
 }
 
 namespace {
-  std::filesystem::path fsPath(String const& path) {
-    return std::filesystem::path(std::u8string_view(reinterpret_cast<char8_t const*>(path.utf8().data()), path.utf8_size()));
-  }
-
-  // Never follows symlinks, so it is safe even when the removal under test
-  // misbehaves.
-  void removeTree(String const& path) {
-    std::error_code ignored;
-    std::filesystem::remove_all(fsPath(path), ignored);
-  }
+std::filesystem::path fsPath(String const& path) {
+  return std::filesystem::path(
+    std::u8string_view(reinterpret_cast<char8_t const*>(path.utf8().data()), path.utf8_size()));
 }
+
+// Never follows symlinks, so it is safe even when the removal under test
+// misbehaves.
+void removeTree(String const& path) {
+  std::error_code ignored;
+  std::filesystem::remove_all(fsPath(path), ignored);
+}
+}// namespace
 
 namespace {
 void in_lock_directory(std::invocable<String const&> auto&& scenario) {
@@ -189,7 +113,7 @@ void in_lock_directory(std::invocable<String const&> auto&& scenario) {
   auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
   scenario(File::relative_to(*directory, "宇宙.lock"));
 }
-}
+}// namespace
 
 TEST(LockFileTest, MoveReleasesTargetAndTransfersExclusiveOwnership) {
   static_assert(!std::is_copy_constructible_v<LockFile> && !std::is_copy_assignable_v<LockFile>);
@@ -301,7 +225,9 @@ private:
   std::optional<int> reap(int options) {
     int status;
     pid_t result;
-    do { result = ::waitpid(pid, &status, options); } while (result < 0 && errno == EINTR);
+    do {
+      result = ::waitpid(pid, &status, options);
+    } while (result < 0 && errno == EINTR);
     if (result != pid)
       return {};
     pid = -1;
@@ -317,7 +243,7 @@ void hold_until_eof(String const& path, int channel) {
   ASSERT_EQ(::read(channel, &byte, 1), 0);
   ASSERT_TRUE(owner.unlock());
 }
-}
+}// namespace
 
 TEST(LockFileTest, ThreeProcessesKeepOneInodeAcrossHandoff) {
   isolated_lock_scenario([](String const& path) {
@@ -339,7 +265,7 @@ TEST(LockFileTest, ThreeProcessesKeepOneInodeAcrossHandoff) {
 
     LockPeer contender;
     ASSERT_TRUE(contender.start([&](int) {
-      ASSERT_EQ(::close(waiter), 0); // C owns no share of B's description.
+      ASSERT_EQ(::close(waiter), 0);// C owns no share of B's description.
       LockFile fresh(path);
       EXPECT_EQ(fresh.lock(), false);
       struct stat named{};
@@ -385,7 +311,7 @@ TEST(LockFileTest, ExecDoesNotRetainAnInheritedLock) {
       ::execlp("sh", "sh", "-c", "printf E; read line; exit 0", static_cast<char*>(nullptr));
       FAIL() << "exec sh: " << std::strerror(errno);
     }));
-    ASSERT_TRUE(shell.reports('E')); // exec completed; shell is still alive.
+    ASSERT_TRUE(shell.reports('E'));// exec completed; shell is still alive.
     ASSERT_TRUE(owner.unlock());
     EXPECT_EQ(LockFile(path).lock(), true);
     ASSERT_EQ(::shutdown(shell.channel, SHUT_WR), 0);
@@ -431,7 +357,7 @@ void report_interrupt(int) {
   (void)::write(signal_channel, "I", 1);
   errno = saved;
 }
-}
+}// namespace
 
 TEST(LockFileTest, BlockingFlockRetriesAfterRealSignalInterruption) {
   isolated_lock_scenario([](String const& path) {
@@ -444,7 +370,7 @@ TEST(LockFileTest, BlockingFlockRetriesAfterRealSignalInterruption) {
       ASSERT_EQ(::close(holder), 0);
       signal_channel = channel;
       struct sigaction action{};
-      action.sa_handler = report_interrupt; // deliberately no SA_RESTART
+      action.sa_handler = report_interrupt;// deliberately no SA_RESTART
       ASSERT_EQ(::sigemptyset(&action.sa_mask), 0);
       ASSERT_EQ(::sigaction(SIGUSR1, &action, nullptr), 0);
       sigset_t unblocked;
@@ -1027,9 +953,8 @@ TEST(FileTest, DirectoryListingPreservesDotsAndUtf8Names) {
   ASSERT_TRUE(entries);
   ASSERT_EQ(entries->size(), 2u);
   auto contains = [](auto const& list, String const& name, bool directoryEntry) {
-    return std::ranges::any_of(list, [&](auto const& entry) {
-      return entry.first == name && entry.second == directoryEntry;
-    });
+    return std::ranges::any_of(
+      list, [&](auto const& entry) { return entry.first == name && entry.second == directoryEntry; });
   };
   EXPECT_TRUE(contains(*entries, child, true));
   EXPECT_TRUE(contains(*entries, file, false));
@@ -1280,17 +1205,17 @@ TEST(FileTest, WholeReadsConsumeStreamsWhoseMetadataSizeIsZero) {
 }
 
 namespace {
-  int descriptorForFile(String const& path) {
-    for (auto const& entry : std::filesystem::directory_iterator("/proc/self/fd")) {
-      std::error_code ec;
-      auto target = std::filesystem::read_symlink(entry.path(), ec);
-      if (!ec && target == fsPath(path))
-        return std::stoi(entry.path().filename().string());
-    }
-    return -1;
+int descriptorForFile(String const& path) {
+  for (auto const& entry : std::filesystem::directory_iterator("/proc/self/fd")) {
+    std::error_code ec;
+    auto target = std::filesystem::read_symlink(entry.path(), ec);
+    if (!ec && target == fsPath(path))
+      return std::stoi(entry.path().filename().string());
   }
-
+  return -1;
 }
+
+}// namespace
 
 TEST(FileTest, AppendSeekFailureReleasesDescriptor) {
   auto randomResult = RandomService::create();

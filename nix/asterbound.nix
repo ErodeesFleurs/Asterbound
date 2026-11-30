@@ -174,6 +174,7 @@ let
     "core_tests"
     "game_tests"
   ]
+  ++ lib.optional (withTests && stdenv.hostPlatform.isLinux) "core_io_fault_tests"
   ++ lib.optional (withTests && guiSupport) "frontend_tests"
   ++ lib.optionals withBenchmarks [
     "core_benchmarks"
