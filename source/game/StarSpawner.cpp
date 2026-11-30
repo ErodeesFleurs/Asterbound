@@ -7,7 +7,6 @@ import star.bi_map;
 import star.vector;
 import star.rect;
 import star.map;
-import star.set;
 import star.color;
 import star.string;
 import star.math_common;
@@ -324,17 +323,17 @@ std::expected<std::optional<SpawnParameters>, StarException> Spawner::spawn_para
   }
 
   using Area = SpawnParameters::Area;
-  Set<Area> spawn_areas;
+  SpawnParameters::AreaMask spawn_areas;
   if (liquid_count > m_settings.spawn_cell_minimum_liquid_tiles)
-    spawn_areas.add(Area::Liquid);
+    spawn_areas.insert(Area::Liquid);
   if (near_surface_count > m_settings.spawn_cell_minimum_near_surface_tiles)
-    spawn_areas.add(Area::Surface);
+    spawn_areas.insert(Area::Surface);
   if (near_ceiling_count > m_settings.spawn_cell_minimum_near_ceiling_tiles)
-    spawn_areas.add(Area::Ceiling);
+    spawn_areas.insert(Area::Ceiling);
   if (air_count > m_settings.spawn_cell_minimum_air_tiles)
-    spawn_areas.add(Area::Air);
+    spawn_areas.insert(Area::Air);
   if (empty_count < m_settings.spawn_cell_minimum_empty_tiles)
-    spawn_areas.add(Area::Solid);
+    spawn_areas.insert(Area::Solid);
 
   if (spawn_areas.empty())
     return std::nullopt;
@@ -343,7 +342,7 @@ std::expected<std::optional<SpawnParameters>, StarException> Spawner::spawn_para
       ? SpawnParameters::Region::Exposed : SpawnParameters::Region::Enclosed;
   auto const spawn_time = m_facade->day_level() >= m_settings.minimum_day_level
       ? SpawnParameters::Time::Day : SpawnParameters::Time::Night;
-  return SpawnParameters(std::move(spawn_areas), spawn_region, spawn_time);
+  return SpawnParameters(spawn_areas, spawn_region, spawn_time);
 }
 
 namespace {
@@ -548,8 +547,7 @@ std::expected<void, StarException> Spawner::resume_spawn_in_cell(Vec2I const& ce
       if (!progress.monster_type) {
         if (std::holds_alternative<WeightedPool<String>>(type.monster_type)) {
           auto const& pool = std::get<WeightedPool<String>>(type.monster_type);
-          static String const empty_monster_type;
-          progress.monster_type = std::cref(pool.empty() ? empty_monster_type : pool.items()[pool.select_index(random)].second);
+          progress.monster_type = std::cref(pool.items()[pool.select_index(random)].second);
         } else {
           progress.monster_type = std::cref(std::get<String>(type.monster_type));
         }
@@ -651,26 +649,25 @@ std::expected<void, StarException> Spawner::debug_show_spawn_cells(List<RectF> c
     if (*is_visible) {
       auto& logger = m_root.spatialLogger();
       logger.log_poly("world", PolyF(region), {128, 0, 0, 255});
-      StringList areas;
-      if (!SpawnParameters::area_names) return std::unexpected(SpawnParameters::area_names.error());
-      for (auto area : info.spawn_parameters.areas) {
-        auto name = SpawnParameters::area_names->get_right(area);
-        if (!name) return std::unexpected(std::move(name.error()));
-        auto short_name = name->get().slice(0, 3);
-        if (!short_name) return std::unexpected(std::move(short_name.error()));
-        areas.push_back(std::move(*short_name));
+      String areas("Areas: ");
+      bool first_area = true;
+      for (auto const& [area, name] : SpawnParameters::area_names) {
+        if (!info.spawn_parameters.areas.contains(area))
+          continue;
+        if (!first_area)
+          areas += ", ";
+        areas += name.substr(0, 3);
+        first_area = false;
       }
-      logger.log_text("world", Star::format("Areas: {}", areas.join(", ")),
+      logger.log_text("world", std::move(areas),
                       region.min() + Vec2F(0.5, 2.5), {255, 255, 255, 255});
-      if (!SpawnParameters::region_names) return std::unexpected(SpawnParameters::region_names.error());
-      auto region_name = SpawnParameters::region_names->get_right(info.spawn_parameters.region);
+      auto region_name = enum_name<SpawnParameters::region_names>(info.spawn_parameters.region);
       if (!region_name) return std::unexpected(std::move(region_name.error()));
-      logger.log_text("world", Star::format("Region: {}", region_name->get()),
+      logger.log_text("world", Star::format("Region: {}", *region_name),
                       region.min() + Vec2F(0.5, 1.5), {255, 255, 255, 255});
-      if (!SpawnParameters::time_names) return std::unexpected(SpawnParameters::time_names.error());
-      auto time_name = SpawnParameters::time_names->get_right(info.spawn_parameters.time);
+      auto time_name = enum_name<SpawnParameters::time_names>(info.spawn_parameters.time);
       if (!time_name) return std::unexpected(std::move(time_name.error()));
-      logger.log_text("world", Star::format("Time: {}", time_name->get()),
+      logger.log_text("world", Star::format("Time: {}", *time_name),
                       region.min() + Vec2F(0.5, 0.5), {255, 255, 255, 255});
       if (info.spawn_attempts > 0)
         logger.log_text("world", Star::format("Spawns: {} / {}", info.spawns, info.spawn_attempts),

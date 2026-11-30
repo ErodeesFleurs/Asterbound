@@ -83,6 +83,18 @@ Leaving the cell until its lease expires, or marking it empty (for example at
 player entry), discards unfinished work. Despawning and shutdown remove only
 the original entities, not later occupants of reused IDs.
 
+Spawn type files assign automatic `seedMix` values in scan order. Explicit
+values, including zero, do not consume the next automatic seed. Group sizes
+must be ordered, nonnegative integers that fit in an `int`; `[0, 0]` is
+valid. Level adjustments must be ordered finite float ranges, and concrete
+monster pools must contain a selectable, named monster.
+
+Biome spawn profiles parse named pools only when referenced. Every group,
+including a zero selection, advances the profile seed once. Duplicate names
+remain distinct weighted entries until selection, then collapse into the
+profile's set. Missing generated `monsterParameters` is an empty object;
+older stored profiles without the field still read back JSON null.
+
 - Bag and custom action-bar indices are zero-based bytes: a 256-slot bag ends at index 255. JSON and Lua reject an out-of-range index rather than wrapping to another item. Bag names cannot be the JSON slot discriminators `equipment`, `swap`, or `trash`. Equipment names such as `headCosmetic` and essential-tool save keys such as `beamAxe` retain their original spelling.
 - Splitting an overfilled item removes only what the new stack can hold. A partially collected drop stays available with its remaining count. Merchant quantities are packs: three packs of five with a stack limit of ten grant ten plus five, and `onBuy` reports fifteen items.
 - Ground drops merge only when the whole source stack fits. The combine radius uses wrapped world distance, including across the horizontal seam. The receiver replicates its new count.

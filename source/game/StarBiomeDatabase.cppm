@@ -5,6 +5,7 @@ import star.string;
 import star.json;
 import star.weather_types;
 import star.sky_types;
+import star.spawn_type_database;
 
 namespace Star {
 class Root;
@@ -58,6 +59,7 @@ private:
 
   ConfigMap m_biomes;
   ConfigMap m_weathers;
+  SpawnProfileCache m_spawn_profile_cache;
 };
 
 }

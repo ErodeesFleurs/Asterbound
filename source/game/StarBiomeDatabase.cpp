@@ -349,7 +349,7 @@ std::expected<std::shared_ptr<Biome>, StarException> BiomeDatabase::create_biome
     if (*spawn_config) {
       auto assets = m_root.assets();
       if (!assets) return std::unexpected(std::move(assets.error()));
-      auto value = construct_spawn_profile(**assets, (*spawn_config)->get(), seed);
+      auto value = construct_spawn_profile(*assets, (*spawn_config)->get(), seed, m_spawn_profile_cache);
       if (!value) return std::unexpected(std::move(value.error()));
       biome->spawn_profile = std::move(*value);
     }

@@ -7,6 +7,7 @@ import star.json;
 import star.json_extra;
 import star.list;
 import star.map;
+import star.math_common;
 import star.set;
 import star.spawn_type_database;
 import star.string;
@@ -15,132 +16,155 @@ import star.weighted_pool;
 
 namespace Star {
 
-SpawnParameters::SpawnParameters(Set<Area> areas, Region region, Time time)
-    : areas(std::move(areas)), region(region), time(time) {}
-
-SpawnParameters::SpawnParameters()
-  : areas{Area::Surface, Area::Ceiling, Area::Air, Area::Liquid, Area::Solid}, region(Region::All), time(Time::All) {}
-
 std::expected<SpawnParameters, StarException> SpawnParameters::create(Json const& config) {
   if (config.is_null())
     return SpawnParameters{};
-  SpawnParameters result({}, Region::All, Time::All);
-  if (!area_names) return std::unexpected(area_names.error());
-  if (!region_names) return std::unexpected(region_names.error());
-  if (!time_names) return std::unexpected(time_names.error());
-  auto area_name = config.opt_string("area");
-  if (!area_name) return std::unexpected(std::move(area_name.error()));
-  if (*area_name) {
-    if (**area_name == "all")
-      result.areas = {Area::Surface, Area::Ceiling, Area::Air, Area::Liquid, Area::Solid};
+  AreaMask areas;
+  auto area_config = config.find("area");
+  if (!area_config) return std::unexpected(std::move(area_config.error()));
+  if (*area_config && !(*area_config)->get().is_null()) {
+    auto name = (*area_config)->get().string_ptr();
+    if (!name) return std::unexpected(std::move(name.error()));
+    // Only this exact scalar spelling is a wildcard; a scalar overrides the array.
+    if (**name == "all")
+      areas = all_areas();
     else {
-      auto area = area_names->get_left(**area_name);
+      auto area = enum_value<area_names>(**name);
       if (!area) return std::unexpected(std::move(area.error()));
-      result.areas.add(area->get());
+      areas.insert(*area);
     }
   } else {
-    auto names = config.opt_array("areas");
-    if (!names) return std::unexpected(std::move(names.error()));
-    if (*names) {
+    auto areas_config = config.find("areas");
+    if (!areas_config) return std::unexpected(std::move(areas_config.error()));
+    if (*areas_config && !(*areas_config)->get().is_null()) {
+      auto names = (*areas_config)->get().array_ptr();
+      if (!names) return std::unexpected(std::move(names.error()));
       for (auto const& entry : **names) {
-        auto name = entry.to_string();
+        auto name = entry.string_ptr();
         if (!name) return std::unexpected(std::move(name.error()));
-        auto area = area_names->get_left(*name);
+        auto area = enum_value<area_names>(**name);
         if (!area) return std::unexpected(std::move(area.error()));
-        result.areas.add(area->get());
+        areas.insert(*area);
       }
     }
   }
-  auto region_name = config.get_string("region");
+  auto required_name = [&config](String const& key) {
+    return config.get(key).and_then([](Json const& value) { return value.string_ptr(); });
+  };
+  auto region_name = required_name("region");
   if (!region_name) return std::unexpected(std::move(region_name.error()));
-  auto region = region_names->get_left(*region_name);
+  auto region = enum_value<region_names>(**region_name);
   if (!region) return std::unexpected(std::move(region.error()));
-  result.region = region->get();
-  auto time_name = config.get_string("time");
+  auto time_name = required_name("time");
   if (!time_name) return std::unexpected(std::move(time_name.error()));
-  auto time = time_names->get_left(*time_name);
+  auto time = enum_value<time_names>(**time_name);
   if (!time) return std::unexpected(std::move(time.error()));
-  result.time = time->get();
-  return result;
+  return SpawnParameters(areas, *region, *time);
 }
 
-bool SpawnParameters::compatible(SpawnParameters const& parameters) const {
-  return areas.has_intersection(parameters.areas)
-      && (region == Region::All || parameters.region == Region::All || region == parameters.region)
-      && (time == Time::All || parameters.time == Time::All || time == parameters.time);
+namespace {
+
+std::expected<double, StarException> float_in_range(Json const& value) {
+  auto number = value.to_double();
+  if (!number) return std::unexpected(std::move(number.error()));
+  if (!is_finite(*number) || std::abs(*number) > std::numeric_limits<float>::max())
+    return std::unexpected(SpawnTypeDatabaseException("Expected a finite float"));
+  return *number;
 }
 
-std::expected<EnumMap<SpawnParameters::Area>, StarException> const SpawnParameters::area_names = EnumMap<Area>::create({
-  {Area::Surface, "surface"}, {Area::Ceiling, "ceiling"}, {Area::Air, "air"}, {Area::Liquid, "liquid"}, {Area::Solid, "solid"}});
+std::expected<int, StarException> member_count(Json const& value) {
+  auto number = value.exact_int();
+  if (!number || *number < 0 || !std::in_range<int>(*number))
+    return std::unexpected(SpawnTypeDatabaseException("Expected a nonnegative integer in range"));
+  return static_cast<int>(*number);
+}
 
-std::expected<EnumMap<SpawnParameters::Region>, StarException> const SpawnParameters::region_names = EnumMap<Region>::create({
-  {Region::All, "all"}, {Region::Enclosed, "enclosed"}, {Region::Exposed, "exposed"}});
+template <typename T>
+concept spawn_range_component = std::same_as<T, int> || std::same_as<T, float>;
 
-std::expected<EnumMap<SpawnParameters::Time>, StarException> const SpawnParameters::time_names = EnumMap<Time>::create({
-  {Time::All, "all"}, {Time::Day, "day"}, {Time::Night, "night"}});
+template <spawn_range_component T>
+std::expected<Vector<T, 2>, StarException> read_range(JsonObject const& object, String const& field,
+    Vector<T, 2> fallback) {
+  auto value = object.find_ref(field);
+  if (!value) return fallback;
+  auto entries = value->get().array_ptr();
+  if (!entries) return std::unexpected(std::move(entries.error()));
+  if ((*entries)->size() != 2)
+    return std::unexpected(SpawnTypeDatabaseException("Expected a two-element range"));
+  auto decode = [](Json const& endpoint) {
+    if constexpr (std::same_as<T, int>) return member_count(endpoint);
+    else return float_in_range(endpoint);
+  };
+  auto low = decode((**entries)[0]);
+  if (!low) return std::unexpected(std::move(low.error()));
+  auto high = decode((**entries)[1]);
+  if (!high) return std::unexpected(std::move(high.error()));
+  if (*low > *high) return std::unexpected(SpawnTypeDatabaseException("Range endpoints are reversed"));
+  return Vector<T, 2>(static_cast<T>(*low), static_cast<T>(*high));
+}
 
-std::expected<SpawnType, StarException> spawn_type_from_json(Json const& config) {
-  SpawnType result;
-  auto name = config.get_string("name");
-  if (!name) return std::unexpected(std::move(name.error()));
-  result.type_name = std::move(*name);
-  auto day_config = config.get("dayLevelAdjustment", JsonArray{0, 0});
-  if (!day_config) return std::unexpected(std::move(day_config.error()));
-  auto day = json_to_vec2f(*day_config);
-  if (!day) return std::unexpected(std::move(day.error()));
-  result.day_level_adjustment = *day;
-  auto night_config = config.get("nightLevelAdjustment", JsonArray{0, 0});
-  if (!night_config) return std::unexpected(std::move(night_config.error()));
-  auto night = json_to_vec2f(*night_config);
-  if (!night) return std::unexpected(std::move(night.error()));
-  result.night_level_adjustment = *night;
-  auto monster_config = config.get("monsterType");
-  if (!monster_config) return std::unexpected(std::move(monster_config.error()));
-  if (monster_config->type() == Json::Type::Array) {
-    auto pool = json_to_weighted_pool<String>(*monster_config);
+std::expected<std::variant<String, WeightedPool<String>>, StarException> read_monster_type(Json const& value) {
+  if (value.is_type(Json::Type::Array)) {
+    auto pool = json_to_weighted_pool<String>(value);
     if (!pool) return std::unexpected(std::move(pool.error()));
-    result.monster_type = std::move(*pool);
-  } else {
-    auto monster_name = monster_config->to_string();
-    if (!monster_name) return std::unexpected(std::move(monster_name.error()));
-    result.monster_type = std::move(*monster_name);
+    if (pool->empty() || std::ranges::any_of(pool->items(), [](WeightedPool<String>::value_type const& entry) { return entry.second.empty(); }))
+      return std::unexpected(SpawnTypeDatabaseException("Expected a nonempty pool of named monsters"));
+    return std::move(*pool);
   }
-  auto parameters = config.get("monsterParameters", JsonObject{});
-  if (!parameters) return std::unexpected(std::move(parameters.error()));
-  result.monster_parameters = std::move(*parameters);
-  auto size_config = config.get("groupSize", JsonArray{1, 1});
-  if (!size_config) return std::unexpected(std::move(size_config.error()));
-  auto size = json_to_vec2i(*size_config);
-  if (!size) return std::unexpected(std::move(size.error()));
-  result.group_size = *size;
-  auto chance = config.get_float("spawnChance");
-  if (!chance) return std::unexpected(std::move(chance.error()));
-  result.spawn_chance = *chance;
-  auto spawn_config = config.get("spawnParameters", {});
-  if (!spawn_config) return std::unexpected(std::move(spawn_config.error()));
-  auto spawn = SpawnParameters::create(*spawn_config);
-  if (!spawn) return std::unexpected(std::move(spawn.error()));
-  result.spawn_parameters = std::move(*spawn);
-  auto seed = config.get_uint("seedMix", 0);
-  if (!seed) return std::unexpected(std::move(seed.error()));
-  result.seed_mix = *seed;
-  return result;
+  auto name = value.to_string();
+  if (!name) return std::unexpected(std::move(name.error()));
+  if (name->empty()) return std::unexpected(SpawnTypeDatabaseException("Expected a nonempty monster name"));
+  return std::move(*name);
 }
 
-SpawnProfile::SpawnProfile() = default;
+std::expected<SpawnType, StarException> read_spawn_type(Json const& config, JsonObject const& object,
+    std::uint64_t& automatic_seed) {
+  auto day = read_range(object, "dayLevelAdjustment", Vec2F(0, 0));
+  if (!day) return std::unexpected(std::move(day.error()).with_context("dayLevelAdjustment"));
+  auto night = read_range(object, "nightLevelAdjustment", Vec2F(0, 0));
+  if (!night) return std::unexpected(std::move(night.error()).with_context("nightLevelAdjustment"));
+  auto monster = config.get("monsterType").and_then(read_monster_type);
+  if (!monster) return std::unexpected(std::move(monster.error()).with_context("monsterType"));
+  auto parameters = object.find_ref("monsterParameters");
+  auto size = read_range(object, "groupSize", Vec2I(1, 1));
+  if (!size) return std::unexpected(std::move(size.error()).with_context("groupSize"));
+  auto chance = config.get("spawnChance").and_then(float_in_range);
+  if (!chance) return std::unexpected(std::move(chance.error()).with_context("spawnChance"));
+  auto restrictions = object.find_ref("spawnParameters");
+  auto spawn = restrictions ? SpawnParameters::create(restrictions->get())
+                            : std::expected<SpawnParameters, StarException>{std::in_place};
+  if (!spawn) return std::unexpected(std::move(spawn.error()).with_context("spawnParameters"));
+  auto seed = object.find_ref("seedMix");
+  std::uint64_t mix = 0;
+  if (!seed) {
+    mix = ++automatic_seed;
+  } else if (!seed->get().is_null()) {
+    auto decoded = seed->get().to_uint();
+    if (!decoded) return std::unexpected(std::move(decoded.error()).with_context("seedMix"));
+    mix = *decoded;
+  }
+  // Explicit JSON null is distinct from an absent monsterParameters field.
+  static Json const empty_parameters = JsonObject{};
+  return SpawnType{*day, *night, std::move(*monster), parameters ? parameters->get() : empty_parameters,
+                   *size, static_cast<float>(*chance), std::move(*spawn), mix};
+}
+
+}
 
 std::expected<SpawnProfile, StarException> SpawnProfile::create(Json const& config) {
-  auto types_config = config.get("spawnTypes", JsonArray());
-  if (!types_config) return std::unexpected(std::move(types_config.error()));
-  auto types = json_to_string_set(*types_config);
+  auto types = config.find("spawnTypes");
   if (!types) return std::unexpected(std::move(types.error()));
+  SpawnProfile profile;
+  if (*types) {
+    auto names = json_to_string_set((*types)->get());
+    if (!names) return std::unexpected(std::move(names.error()));
+    profile.spawn_types = std::move(*names);
+  }
   auto parameters = config.get("monsterParameters", {});
   if (!parameters) return std::unexpected(std::move(parameters.error()));
-  return SpawnProfile(std::move(*types), std::move(*parameters));
+  profile.monster_parameters = std::move(*parameters);
+  return profile;
 }
-
-SpawnProfile::SpawnProfile(StringSet spawn_types, Json monster_parameters)
-  : spawn_types(std::move(spawn_types)), monster_parameters(std::move(monster_parameters)) {}
 
 Json SpawnProfile::to_json() const {
   return JsonObject{
@@ -149,73 +173,189 @@ Json SpawnProfile::to_json() const {
   };
 }
 
-std::expected<SpawnProfile, StarException> construct_spawn_profile(Assets const& assets, Json const& config, std::uint64_t seed) {
-  SpawnProfile result;
-  auto common_groups = assets.json("/spawning.config:spawnGroups");
-  if (!common_groups) return std::unexpected(assets.with_asset_context(std::move(common_groups.error()), "/spawning.config:spawnGroups", "Loading common spawn groups"));
-  auto groups = config.get_array("groups", JsonArray());
-  if (!groups) return std::unexpected(std::move(groups.error()));
-  for (auto const& group : *groups) {
-    auto pool_config = group.get("pool");
-    if (!pool_config) return std::unexpected(std::move(pool_config.error()));
-    bool common_pool = false;
-    if (pool_config->can_convert(Json::Type::String)) {
-      auto name = pool_config->to_string();
-      if (!name) return std::unexpected(std::move(name.error()));
-      auto common = common_groups->get(*name);
-      if (!common) return std::unexpected(assets.with_asset_context(std::move(common.error()), "/spawning.config:spawnGroups", "Loading common spawn group"));
-      pool_config = std::move(common);
-      common_pool = true;
+namespace {
+
+using SpawnGroupPool = WeightedPool<String>;
+using SharedSpawnGroupPool = std::shared_ptr<SpawnGroupPool const>;
+
+struct ParsedSpawnProfile {
+  struct Group {
+    SpawnGroupPool::size_type count;
+    std::variant<SpawnGroupPool, SharedSpawnGroupPool> pool;
+  };
+
+  List<Group> groups;
+  Json monster_parameters;
+
+  SpawnProfile sample(std::uint64_t seed) const {
+    SpawnProfile result;
+    for (auto const& [count, pool] : groups) {
+      auto const& entries = std::holds_alternative<SpawnGroupPool>(pool)
+          ? std::get<SpawnGroupPool>(pool) : *std::get<SharedSpawnGroupPool>(pool);
+      result.spawn_types.insert_range(entries.select_unique(count, ++seed));
     }
-    auto pool = json_to_weighted_pool<String>(*pool_config);
-    if (!pool) {
-      if (common_pool)
-        return std::unexpected(assets.with_asset_context(std::move(pool.error()), "/spawning.config:spawnGroups", "Loading common spawn group"));
-      return std::unexpected(std::move(pool.error()));
-    }
-    auto count = group.get_uint("select");
-    if (!count) return std::unexpected(std::move(count.error()));
-    result.spawn_types.insert_range(pool->select_unique(*count, ++seed));
+    result.monster_parameters = monster_parameters;
+    return result;
   }
-  auto parameters = config.get_object("monsterParameters", JsonObject());
+};
+
+template <typename ResolveNamedPool>
+std::expected<ParsedSpawnProfile, StarException> parse_spawn_profile(Json const& config, ResolveNamedPool&& resolve_named_pool) {
+  ParsedSpawnProfile result;
+  auto groups = config.find("groups");
+  if (!groups) return std::unexpected(std::move(groups.error()));
+  if (*groups && !(*groups)->get().is_null()) {
+    auto entries = (*groups)->get().array_ptr();
+    if (!entries) return std::unexpected(std::move(entries.error()));
+    result.groups.reserve((*entries)->size());
+    for (auto const& group : **entries) {
+      auto pool_config = group.get("pool");
+      if (!pool_config) return std::unexpected(std::move(pool_config.error()));
+      auto read_pool = [&]() -> std::expected<decltype(ParsedSpawnProfile::Group::pool), StarException> {
+        if (pool_config->type() == Json::Type::String)
+          return resolve_named_pool(**pool_config->string_ptr());
+        return json_to_weighted_pool<String>(*pool_config);
+      };
+      auto pool = read_pool();
+      if (!pool) return std::unexpected(std::move(pool.error()));
+      auto count = group.get_uint("select");
+      if (!count) return std::unexpected(std::move(count.error()));
+      result.groups.emplace_back(static_cast<SpawnGroupPool::size_type>(*count), std::move(*pool));
+    }
+  }
+
+  auto parameters = config.find("monsterParameters");
   if (!parameters) return std::unexpected(std::move(parameters.error()));
-  result.monster_parameters = std::move(*parameters);
+  if (*parameters && !(*parameters)->get().is_null()) {
+    auto const& value = (*parameters)->get();
+    if (value.type() != Json::Type::Object)
+      return std::unexpected(std::move(value.object_ptr().error()));
+    result.monster_parameters = value;
+  } else {
+    static Json const empty_parameters = JsonObject{};
+    result.monster_parameters = empty_parameters;
+  }
   return result;
 }
 
-std::expected<std::shared_ptr<SpawnTypeDatabase>, StarException> SpawnTypeDatabase::create(std::shared_ptr<Assets const> const& assets) {
+}
+
+struct SpawnProfileCache::Generation {
+  Generation(std::shared_ptr<Assets const> const& assets, std::uint64_t epoch)
+    : assets(assets), epoch(epoch) {}
+
+  std::weak_ptr<Assets const> assets;
+  std::uint64_t epoch;
+  StringMap<SharedSpawnGroupPool> named_pools;
+  // Json containers are immutable and shared, so identity avoids hashing or copying their contents.
+  std::unordered_map<std::shared_ptr<JsonObject const>, std::shared_ptr<ParsedSpawnProfile const>> profiles;
+};
+
+std::expected<SpawnProfile, StarException> construct_spawn_profile(
+    std::shared_ptr<Assets const> const& assets, Json const& config, std::uint64_t seed, SpawnProfileCache const& cache) {
+  if (config.type() != Json::Type::Object)
+    return std::unexpected(std::move(config.find("groups").error()));
+  auto key = *config.object_ptr();
+
+  for (;;) {
+    auto epoch = assets->reload_epoch();
+    std::shared_ptr<SpawnProfileCache::Generation> generation;
+    std::shared_ptr<SpawnProfileCache::Generation> retired;
+    std::shared_ptr<ParsedSpawnProfile const> parsed;
+    {
+      std::lock_guard lock(cache.m_mutex);
+      if (cache.m_generation && !cache.m_generation->assets.owner_before(assets)
+          && !assets.owner_before(cache.m_generation->assets)) {
+        if (cache.m_generation->epoch > epoch)
+          continue; // Another call already saw the reload.
+        if (cache.m_generation->epoch == epoch)
+          generation = cache.m_generation;
+      }
+      if (!generation) {
+        generation = std::make_shared<SpawnProfileCache::Generation>(assets, epoch);
+        retired = std::exchange(cache.m_generation, generation);
+      }
+      auto found = generation->profiles.find(key);
+      if (found != generation->profiles.end())
+        parsed = found->second;
+    }
+    retired.reset();
+    if (parsed)
+      return parsed->sample(seed);
+
+    std::optional<Json> common_groups;
+    auto resolve_named_pool = [&](String const& name) -> std::expected<SharedSpawnGroupPool, StarException> {
+      {
+        std::lock_guard lock(cache.m_mutex);
+        if (auto found = generation->named_pools.find_ref(name))
+          return found->get();
+      }
+
+      static String const path = "/spawning.config:spawnGroups";
+      if (!common_groups) {
+        auto loaded = assets->json(path);
+        if (!loaded)
+          return std::unexpected(assets->with_asset_context(std::move(loaded.error()), path, "Loading common spawn groups"));
+        common_groups.emplace(std::move(*loaded));
+      }
+      auto loaded = common_groups->get(name).and_then([](Json const& pool) {
+        return json_to_weighted_pool<String>(pool);
+      });
+      if (!loaded)
+        return std::unexpected(assets->with_asset_context(std::move(loaded.error()), path, "Loading common spawn group"));
+
+      auto pool = std::make_shared<SpawnGroupPool const>(std::move(*loaded));
+      std::lock_guard lock(cache.m_mutex);
+      return generation->named_pools.try_emplace(name, std::move(pool)).first->second;
+    };
+    auto loaded = parse_spawn_profile(config, resolve_named_pool);
+    // Asset reads and patch callbacks run unlocked. Never publish a profile assembled across a reload.
+    if (assets->reload_epoch() != epoch)
+      continue;
+    if (!loaded)
+      return std::unexpected(std::move(loaded.error()));
+
+    parsed = std::make_shared<ParsedSpawnProfile const>(std::move(*loaded));
+    {
+      std::lock_guard lock(cache.m_mutex);
+      parsed = generation->profiles.try_emplace(key, parsed).first->second;
+    }
+    return parsed->sample(seed);
+  }
+}
+
+std::expected<std::shared_ptr<SpawnTypeDatabase>, StarException> SpawnTypeDatabase::create(Assets const& assets) {
   auto result = std::make_shared<SpawnTypeDatabase>(ConstructionKey{});
-  auto files = assets->scan_extension("spawntypes");
+  auto files = assets.scan_extension("spawntypes");
   if (!files) return std::unexpected(std::move(files.error()));
-  auto queued = assets->queue_jsons(files->get());
+  auto queued = assets.queue_jsons(files->get());
   if (!queued) return std::unexpected(std::move(queued.error()));
   std::uint64_t seed_mix = 0;
   for (auto const& path : files->get()) {
     auto const& file = path.string();
     auto read_file = [&]() -> std::expected<void, StarException> {
-      auto config = assets->json(file);
+      auto config = assets.json(file);
       if (!config)
         return std::unexpected(std::move(config.error()));
       auto entries = config->iterate_array();
       if (!entries)
         return std::unexpected(std::move(entries.error()));
       for (auto const& entry : *entries) {
-        auto type = spawn_type_from_json(entry);
+        auto name = entry.get_string("name");
+        if (!name) return std::unexpected(std::move(name.error()).with_context("spawn type name"));
+        auto object = entry.object_ptr(); // get_string above established that entry is an object.
+        auto type = read_spawn_type(entry, **object, seed_mix);
         if (!type)
-          return std::unexpected(std::move(type.error()));
-        auto has_seed_mix = entry.contains("seedMix");
-        if (!has_seed_mix)
-          return std::unexpected(std::move(has_seed_mix.error()));
-        if (!*has_seed_mix)
-          type->seed_mix = ++seed_mix;
-        if (!result->m_spawn_types.try_emplace(type->type_name, std::move(*type)).second)
-          return std::unexpected(SpawnTypeDatabaseException::format("Duplicate spawnType named '{}' in config file '{}'", type->type_name, file));
+          return std::unexpected(std::move(type.error()).with_context(Star::format("Reading spawn type '{}'", *name)));
+        auto [it, inserted] = result->m_spawn_types.try_emplace(std::move(*name), std::move(*type));
+        if (!inserted)
+          return std::unexpected(SpawnTypeDatabaseException::format("Duplicate spawnType named '{}' in config file '{}'", it->first, file));
       }
       return {};
     };
     auto loaded = read_file();
     if (!loaded)
-      return std::unexpected(SpawnTypeDatabaseException(Star::format("Error reading spawnType config file {}", file), assets->with_asset_context(std::move(loaded.error()), file, "Loading spawn types")));
+      return std::unexpected(SpawnTypeDatabaseException(Star::format("Error reading spawnType config file {}", file), assets.with_asset_context(std::move(loaded.error()), file, "Loading spawn types")));
   }
   return result;
 }

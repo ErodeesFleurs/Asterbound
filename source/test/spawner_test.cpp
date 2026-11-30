@@ -1,5 +1,6 @@
 import std;
 import star.algorithm;
+import star.assets;
 import star.casting;
 import star.collision_block;
 import star.entity;
@@ -22,6 +23,7 @@ import star.spawner;
 import star.static_random;
 import star.string;
 import star.vector;
+import star.weighted_pool;
 import star.world_geometry;
 import star.world_server;
 
@@ -72,15 +74,17 @@ std::expected<std::unique_ptr<Root>, StarException> test_root(GameTest& test, St
   if (auto result = write("spawning.config", config); !result)
     return std::unexpected(std::move(result.error()));
   auto parameters = monster_parameters();
-  auto spawn_type = [&](String name, JsonArray areas, int size) -> Json {
-    return JsonObject{{"name", std::move(name)}, {"monsterType", "poptop"}, {"monsterParameters", parameters},
+  auto spawn_type = [&](String name, Json monster, JsonArray areas, int size, JsonArray day = {0.25, 1.25}) -> Json {
+    return JsonObject{{"name", std::move(name)}, {"monsterType", std::move(monster)}, {"monsterParameters", parameters},
       {"spawnChance", 1}, {"groupSize", JsonArray{size, size}}, {"seedMix", seed_mix},
-      {"dayLevelAdjustment", JsonArray{0.25, 1.25}},
+      {"dayLevelAdjustment", std::move(day)},
       {"spawnParameters", JsonObject{{"areas", std::move(areas)}, {"time", "all"}, {"region", "all"}}}};
   };
   if (auto result = write("spawner-native-regression.spawntypes", JsonArray{
-      spawn_type("spawner-test-liquid", {"liquid"}, 1), spawn_type("spawner-test-solid", {"solid"}, 1),
-      spawn_type("spawner-test-ceiling", {"surface", "ceiling"}, 1), spawn_type("spawner-test-group", {"air"}, 3)}); !result)
+      spawn_type("spawner-test-liquid", "poptop", {"liquid"}, 1), spawn_type("spawner-test-solid", "poptop", {"solid"}, 1),
+      spawn_type("spawner-test-ceiling", "poptop", {"surface", "ceiling"}, 1), spawn_type("spawner-test-group", "poptop", {"air"}, 3),
+      spawn_type("spawner-test-zero", "poptop", {"air"}, 0),
+      spawn_type("spawner-test-weighted", JsonArray{JsonArray{1, "poptop"}, JsonArray{1, "adultpoptop"}}, {"air"}, 1, {2, 3})}); !result)
     return std::unexpected(std::move(result.error()));
   auto settings = test.rootSettings();
   settings.assetSources.push_back(overlay);
@@ -89,6 +93,7 @@ std::expected<std::unique_ptr<Root>, StarException> test_root(GameTest& test, St
   settings.logDirectory = {};
   settings.logFile = {};
   settings.includeUGC = false;
+  settings.mix_random_entropy = false;
   return Root::create(std::move(settings));
 }
 
@@ -111,7 +116,10 @@ public:
   explicit NativeSpawnerFacade(WorldServer& world) : world(world) {}
 
   void set_type(String name) {
-    m_profile = std::make_shared<SpawnProfile const>(StringSet{std::move(name)}, JsonObject{});
+    set_profile(SpawnProfile(StringSet{std::move(name)}, JsonObject{}));
+  }
+  void set_profile(SpawnProfile profile) {
+    m_profile = std::make_shared<SpawnProfile const>(std::move(profile));
   }
 
   WorldGeometry geometry() const override { return world.geometry(); }
@@ -362,40 +370,59 @@ const GameTestRegistration partial_uninit("SpawnerTest", "UninitResumesAfterPart
   });
 });
 
-const GameTestRegistration detached_and_seeded("SpawnerTest", "DetachedActivationIsInertAndLegacyAirGroupKeepsRandomStream", [](GameTest& test) {
+const GameTestRegistration detached_and_seeded("SpawnerTest", "DetachedActivationIsInertAndGeneratedGroupsKeepMonsterOrderAndRandomStream", [](GameTest& test) {
   with_spawner_world(test, [&](Root& root, Spawner& spawner, std::shared_ptr<NativeSpawnerFacade> const& facade) {
     if (!check_result(test, spawner.activate_region(cell_request), "detached activation is inert")
         || !check_result(test, spawner.activate_empty_region(cell_request), "detached empty activation is inert")
         || !check_result(test, spawner.update(1), "detached update is inert")) return;
-    facade->set_type("spawner-test-group");
+    auto assets = root.assets();
+    if (!check_result(test, assets, "get generation for native spawner profile")) return;
+    Json config = JsonObject{{"groups", JsonArray{JsonObject{{"select", 4},
+        {"pool", JsonArray{JsonArray{1, "spawner-test-group"}, JsonArray{1, "spawner-test-weighted"},
+                            JsonArray{1, "spawner-test-group"}, JsonArray{1, "spawner-test-zero"}}}}}}};
+    SpawnProfileCache cache;
+    auto profile = construct_spawn_profile(*assets, config, world_seed, cache);
+    if (!check_result(test, profile, "generate the grouped profile consumed by the native spawner")) return;
+    facade->set_profile(std::move(*profile));
     spawner.init(facade);
     if (!check_result(test, spawner.activate_region(cell_request), "activation after attachment is not skipped")
-        || !test.check(facade->published.size() == 3, "ordinary air group publishes three monsters")
+        || !test.check(facade->published.size() == 4, "deduplicated groups publish three direct and one weighted monster")
         || !check_result(test, spawner.uninit(), "warm native monster assets before comparing seeded runs")) return;
     auto monsters = root.monster_database();
     if (!check_result(test, monsters, "open monster catalog for legacy RNG oracle")) return;
+    auto weighted = WeightedPool<String>::from_range(std::array<std::pair<double, String>, 2>{{{1, "poptop"}, {1, "adultpoptop"}}});
+    if (!check_result(test, weighted, "build reference monster pool")) return;
     auto parameters = monster_parameters();
     root.random().seed(random_seed);
-    // Replay the legacy eligible-air path. Use native construction/publication so its own RNG costs are included.
-    (void)root.random().uniform_float();
-    auto size = root.random().uniform_int(3, 3);
-    if (!check_result(test, size, "draw legacy group size")) return;
+    // Replay legacy index ordering and only then deduplicate by name; do not read the generated profile in the oracle.
+    StringSet expected_names;
+    for (std::string_view name : {"spawner-test-group", "spawner-test-weighted", "spawner-test-group", "spawner-test-zero"})
+      expected_names.add(String(name));
     auto seed = static_random_u64(seed_mix, world_seed);
     facade->attempts.clear();
     facade->published.clear();
-    for (int i = 0; i < *size; ++i) {
-      auto variant = (*monsters)->monster_variant("poptop", seed, parameters);
-      if (!check_result(test, variant, "build legacy monster variant")) return;
-      auto positions = placement_grid;
-      root.random().shuffle(positions);
-      auto adjustment = root.random().uniform_float(0.25f, 1.25f);
-      if (!check_result(test, adjustment, "draw legacy level adjustment")) return;
-      auto monster = (*monsters)->create_monster(std::move(*variant), threat + *adjustment, JsonObject{});
-      if (!check_result(test, monster, "construct native legacy monster")) return;
-      (*monster)->setPosition(positions.front());
-      (*monster)->setKeepAlive(true);
-      auto id = facade->spawn_entity(*monster);
-      if (!check_result(test, id, "publish legacy member")) return;
+    for (auto const& name : expected_names) {
+      bool choose_monster = name == "spawner-test-weighted";
+      int members = choose_monster ? 1 : name == "spawner-test-zero" ? 0 : 3;
+      (void)root.random().uniform_float();
+      auto size = root.random().uniform_int(members, members);
+      if (!check_result(test, size, "draw legacy group size")) return;
+      for (int i = 0; i < *size; ++i) {
+        auto monster_name = choose_monster ? weighted->select(root.random()) : String("poptop");
+        auto variant = (*monsters)->monster_variant(monster_name, seed, parameters);
+        if (!check_result(test, variant, "build legacy monster variant")) return;
+        auto positions = placement_grid;
+        root.random().shuffle(positions);
+        auto adjustment = choose_monster ? root.random().uniform_float(2.0f, 3.0f)
+                                         : root.random().uniform_float(0.25f, 1.25f);
+        if (!check_result(test, adjustment, "draw legacy level adjustment")) return;
+        auto monster = (*monsters)->create_monster(std::move(*variant), threat + *adjustment, JsonObject{});
+        if (!check_result(test, monster, "construct native legacy monster")) return;
+        (*monster)->setPosition(positions.front());
+        (*monster)->setKeepAlive(true);
+        auto id = facade->spawn_entity(*monster);
+        if (!check_result(test, id, "publish legacy member")) return;
+      }
     }
     auto const expected_next = root.random().next_u64();
     auto const legacy = std::exchange(facade->attempts, {});

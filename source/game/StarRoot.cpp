@@ -810,7 +810,7 @@ std::expected<std::shared_ptr<DanceDatabase const>, StarException> Root::dance_d
 std::expected<std::shared_ptr<SpawnTypeDatabase const>, StarException> Root::spawn_type_database() {
   return load_resource(m_spawn_type_database, "SpawnTypeDatabase", [this] {
     return assets().and_then([](std::shared_ptr<Assets const> const& source) {
-      return SpawnTypeDatabase::create(source);
+      return SpawnTypeDatabase::create(*source);
     });
   });
 }
