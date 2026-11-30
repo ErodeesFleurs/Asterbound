@@ -1,5 +1,6 @@
 import star.static_vector;
 import std;
+import star.test_vector_comparison;
 
 #include "gtest/gtest.h"
 
@@ -65,15 +66,10 @@ TEST(StaticVectorTest, Comparators) {
 }
 
 TEST(StaticVectorTest, EqualityNeedsOnlyContextualInequality) {
-  struct Result {
-    bool value;
-    explicit operator bool() const { return value; }
-    bool operator!() const { return value; }
-  };
   struct Value {
     int value;
     int* comparisons;
-    Result operator!=(Value const& other) const {
+    ContextualVectorComparison operator!=(Value const& other) const {
       ++*comparisons;
       return {value != other.value};
     }
@@ -100,14 +96,9 @@ TEST(StaticVectorTest, EqualityNeedsOnlyContextualInequality) {
 }
 
 TEST(StaticVectorTest, OrderingNeedsOnlyContextualLess) {
-  struct Result {
-    bool value;
-    explicit operator bool() const { return value; }
-    bool operator!() const { return value; }
-  };
   struct Value {
     int value;
-    Result operator<(Value const& other) const { return {value < other.value}; }
+    ContextualVectorComparison operator<(Value const& other) const { return {value < other.value}; }
   };
   StaticVector<Value, 4> left;
   StaticVector<Value, 4> right;

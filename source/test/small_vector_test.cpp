@@ -1,6 +1,7 @@
 import star.small_vector;
 import std;
 import star.format;
+import star.test_vector_comparison;
 
 #include "gtest/gtest.h"
 
@@ -64,12 +65,6 @@ TEST(SmallVectorTest, Destructors) {
 }
 
 namespace {
-struct ContextualVectorComparison {
-  bool value;
-  explicit operator bool() const { return value; }
-  bool operator!() const { return value; }
-};
-
 struct SmallVectorLifetime {
   int alive = 0;
   int copies = 0;

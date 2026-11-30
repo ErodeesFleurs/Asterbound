@@ -92,6 +92,7 @@ set (star_core_tests_SOURCES
 add_executable (core_tests
   $<TARGET_OBJECTS:star_extern> $<TARGET_OBJECTS:star_core>
   ${star_core_tests_SOURCES})
+target_sources(core_tests PRIVATE FILE_SET CXX_MODULES FILES StarTestVectorComparison.cppm)
 if(UNIX)
   target_sources(core_tests PRIVATE signal_handler_test.cpp)
 elseif(WIN32)
