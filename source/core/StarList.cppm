@@ -441,6 +441,13 @@ template <typename Sequence, typename Filter> auto filtered(Sequence const& sour
   }
 }
 
+template <typename Sequence, typename... Comparator>
+Sequence sorted(Sequence const& source, Comparator&&... comparator) {
+  Sequence copy(source);
+  copy.sort(std::forward<Comparator>(comparator)...);
+  return copy;
+}
+
 template <std::ranges::forward_range Range, typename Function>
   requires sequence_callable<Function&, std::ranges::range_reference_t<Range>>
 auto exec(Range& list, Function&& function) {
@@ -702,9 +709,15 @@ public:
   template <typename Comparator>
     requires sequence_comparator<Comparator&, reference, reference>
   List sorted(Comparator&& comparator) const
-    requires std::is_constructible_v<value_type, const_reference>;
+    requires std::is_constructible_v<value_type, const_reference>
+  {
+    return SequenceAlgorithms::sorted(*this, std::forward<Comparator>(comparator));
+  }
   List sorted() const
-    requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>;
+    requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>
+  {
+    return SequenceAlgorithms::sorted(*this);
+  }
 
   template <typename Function>
     requires sequence_mapping<Function&, reference>
@@ -1202,9 +1215,15 @@ public:
   template <typename Comparator>
     requires sequence_comparator<Comparator&, reference, reference>
   StaticList sorted(Comparator&& comparator) const
-    requires std::is_constructible_v<value_type, const_reference>;
+    requires std::is_constructible_v<value_type, const_reference>
+  {
+    return SequenceAlgorithms::sorted(*this, std::forward<Comparator>(comparator));
+  }
   StaticList sorted() const
-    requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>;
+    requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>
+  {
+    return SequenceAlgorithms::sorted(*this);
+  }
 
   template <typename Function>
     requires sequence_mapping<Function&, reference>
@@ -1674,9 +1693,15 @@ public:
   template <typename Comparator>
     requires sequence_comparator<Comparator&, reference, reference>
   SmallList sorted(Comparator&& comparator) const
-    requires std::is_constructible_v<value_type, const_reference>;
+    requires std::is_constructible_v<value_type, const_reference>
+  {
+    return SequenceAlgorithms::sorted(*this, std::forward<Comparator>(comparator));
+  }
   SmallList sorted() const
-    requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>;
+    requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>
+  {
+    return SequenceAlgorithms::sorted(*this);
+  }
 
   template <typename Function>
     requires sequence_mapping<Function&, reference>
@@ -2147,9 +2172,15 @@ public:
   template <typename Comparator>
     requires sequence_comparator<Comparator&, reference, reference>
   Deque sorted(Comparator&& comparator) const
-    requires std::is_constructible_v<value_type, const_reference>;
+    requires std::is_constructible_v<value_type, const_reference>
+  {
+    return SequenceAlgorithms::sorted(*this, std::forward<Comparator>(comparator));
+  }
   Deque sorted() const
-    requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>;
+    requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>
+  {
+    return SequenceAlgorithms::sorted(*this);
+  }
 
   template <typename Function>
     requires sequence_mapping<Function&, reference>
@@ -2720,9 +2751,15 @@ public:
   template <typename Comparator>
     requires sequence_comparator<Comparator&, reference, reference>
   LinkedList sorted(Comparator&& comparator) const
-    requires std::is_constructible_v<value_type, const_reference>;
+    requires std::is_constructible_v<value_type, const_reference>
+  {
+    return SequenceAlgorithms::sorted(*this, std::forward<Comparator>(comparator));
+  }
   LinkedList sorted() const
-    requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>;
+    requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>
+  {
+    return SequenceAlgorithms::sorted(*this);
+  }
 
   template <typename Function>
     requires sequence_mapping<Function&, reference>
@@ -2952,27 +2989,6 @@ auto List<Element, Allocator>::slice(std::optional<int> start, std::optional<int
 }
 
 template <typename Element, typename Allocator>
-template <typename Comparator>
-  requires sequence_comparator<Comparator&, typename List<Element, Allocator>::reference,
-                               typename List<Element, Allocator>::reference>
-auto List<Element, Allocator>::sorted(Comparator&& comparator) const -> List
-  requires std::is_constructible_v<value_type, const_reference>
-{
-  List list(*this);
-  list.sort(std::forward<Comparator>(comparator));
-  return list;
-}
-
-template <typename Element, typename Allocator>
-List<Element, Allocator> List<Element, Allocator>::sorted() const
-  requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>
-{
-  List list(*this);
-  list.sort();
-  return list;
-}
-
-template <typename Element, typename Allocator>
 template <typename Function>
   requires sequence_mapping<Function&, typename List<Element, Allocator>::reference>
 auto List<Element, Allocator>::transformed(Function&& function) {
@@ -3043,27 +3059,6 @@ auto StaticList<Element, fixed_capacity>::slice(std::optional<int> start, std::o
 }
 
 template <typename Element, std::size_t fixed_capacity>
-template <typename Comparator>
-  requires sequence_comparator<Comparator&, typename StaticList<Element, fixed_capacity>::reference,
-                               typename StaticList<Element, fixed_capacity>::reference>
-auto StaticList<Element, fixed_capacity>::sorted(Comparator&& comparator) const -> StaticList
-  requires std::is_constructible_v<value_type, const_reference>
-{
-  StaticList list(*this);
-  list.sort(std::forward<Comparator>(comparator));
-  return list;
-}
-
-template <typename Element, std::size_t fixed_capacity>
-StaticList<Element, fixed_capacity> StaticList<Element, fixed_capacity>::sorted() const
-  requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>
-{
-  StaticList list(*this);
-  list.sort();
-  return list;
-}
-
-template <typename Element, std::size_t fixed_capacity>
 template <typename Function>
   requires sequence_mapping<Function&, typename StaticList<Element, fixed_capacity>::reference>
 auto StaticList<Element, fixed_capacity>::transformed(Function&& function) {
@@ -3097,27 +3092,6 @@ auto SmallList<Element, inline_capacity>::slice(std::optional<int> start, std::o
 }
 
 template <typename Element, std::size_t inline_capacity>
-template <typename Comparator>
-  requires sequence_comparator<Comparator&, typename SmallList<Element, inline_capacity>::reference,
-                               typename SmallList<Element, inline_capacity>::reference>
-auto SmallList<Element, inline_capacity>::sorted(Comparator&& comparator) const -> SmallList
-  requires std::is_constructible_v<value_type, const_reference>
-{
-  SmallList list(*this);
-  list.sort(std::forward<Comparator>(comparator));
-  return list;
-}
-
-template <typename Element, std::size_t inline_capacity>
-SmallList<Element, inline_capacity> SmallList<Element, inline_capacity>::sorted() const
-  requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>
-{
-  SmallList list(*this);
-  list.sort();
-  return list;
-}
-
-template <typename Element, std::size_t inline_capacity>
 template <typename Function>
   requires sequence_mapping<Function&, typename SmallList<Element, inline_capacity>::reference>
 auto SmallList<Element, inline_capacity>::transformed(Function&& function) {
@@ -3147,27 +3121,6 @@ auto Deque<Element, Allocator>::slice(std::optional<int> start, std::optional<in
   requires slice_result<Deque, Deque>
 {
   return Star::slice(*this, start, stop, step);
-}
-
-template <typename Element, typename Allocator>
-template <typename Comparator>
-  requires sequence_comparator<Comparator&, typename Deque<Element, Allocator>::reference,
-                               typename Deque<Element, Allocator>::reference>
-Deque<Element, Allocator> Deque<Element, Allocator>::sorted(Comparator&& comparator) const
-  requires std::is_constructible_v<value_type, const_reference>
-{
-  Deque l(*this);
-  l.sort(std::forward<Comparator>(comparator));
-  return l;
-}
-
-template <typename Element, typename Allocator>
-Deque<Element, Allocator> Deque<Element, Allocator>::sorted() const
-  requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>
-{
-  Deque l(*this);
-  l.sort();
-  return l;
 }
 
 template <typename Element, typename Allocator>
@@ -3215,27 +3168,6 @@ template <typename Container>
   requires sequence_source<Container, Element>
 void LinkedList<Element, Allocator>::append_range(Container&& list) {
   SequenceAlgorithms::append_range(*this, std::forward<Container>(list));
-}
-
-template <typename Element, typename Allocator>
-template <typename Comparator>
-  requires sequence_comparator<Comparator&, typename LinkedList<Element, Allocator>::reference,
-                               typename LinkedList<Element, Allocator>::reference>
-LinkedList<Element, Allocator> LinkedList<Element, Allocator>::sorted(Comparator&& comparator) const
-  requires std::is_constructible_v<value_type, const_reference>
-{
-  LinkedList l(*this);
-  l.sort(std::forward<Comparator>(comparator));
-  return l;
-}
-
-template <typename Element, typename Allocator>
-LinkedList<Element, Allocator> LinkedList<Element, Allocator>::sorted() const
-  requires sequence_less<reference, reference> && std::is_constructible_v<value_type, const_reference>
-{
-  LinkedList l(*this);
-  l.sort();
-  return l;
 }
 
 template <typename Element, typename Allocator>

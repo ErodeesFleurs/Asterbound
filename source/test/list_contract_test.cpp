@@ -190,6 +190,16 @@ TEST(ListContract, IndexedBorrowsDistinguishBoundsFromWrapping) {
   check_both(Deque<int>{10, 20, 30});
 }
 
+TEST(ListContract, LinkedSortedCopyPreservesEquivalentKeyOrderAndSource) {
+  using Entry = std::pair<int, char>;
+  std::initializer_list<Entry> original{{2, 'C'}, {1, 'B'}, {2, 'A'}, {1, 'D'}};
+  LinkedList<Entry> const input(original);
+  auto sorted = input.sorted([](Entry const& a, Entry const& b) { return a.first < b.first; });
+  std::array<Entry, 4> expected{{{1, 'B'}, {1, 'D'}, {2, 'C'}, {2, 'A'}}};
+  EXPECT_TRUE(std::ranges::equal(sorted, expected));
+  EXPECT_TRUE(std::ranges::equal(input, original));
+}
+
 TEST(ListContract, SortedInsertionFollowsEquivalentKeysInComparatorOrder) {
   using Entry = std::pair<int, char>;
   auto check = [](auto&& sequence) {
