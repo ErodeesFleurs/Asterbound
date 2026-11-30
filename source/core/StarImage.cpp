@@ -1,4 +1,4 @@
-#include <png.h>
+#include <spng.h>
 import std;
 import star.format;
 import star.io_device;
@@ -13,185 +13,99 @@ namespace Star {
 
 namespace {
 
-struct PngState {
+constexpr std::string_view PngSignature = "\x89PNG\r\n\x1a\n";
+
+struct PngStream {
   Logger& logger;
   IODevice& device;
-  bool writing;
-  png_structp png = nullptr;
-  png_infop info = nullptr;
-  png_infop end = nullptr;
-  std::optional<StarException> error{};
+  std::unique_ptr<spng_ctx, decltype([](spng_ctx* ctx) { spng_ctx_free(ctx); })> ctx;
+  std::optional<StarException> io_error{};
+  std::string_view prefix{};
 
-  ~PngState() {
-    if (writing)
-      png_destroy_write_struct(&png, &info);
-    else
-      png_destroy_read_struct(&png, &info, &end);
-  }
+  PngStream(Logger& logger, IODevice& device, int flags) : logger(logger), device(device), ctx(spng_ctx_new(flags)) {}
 
-  std::expected<void, StarException> check(bool success, std::string_view message) {
-    if (error)
-      return std::unexpected(std::move(*error));
-    if (!success)
-      return std::unexpected(ImageException(std::string(message)));
-    return {};
-  }
-};
-
-void log_png_message(PngState& state, std::string_view kind, std::string_view message) noexcept {
-  auto name = state.device.device_name();
-  if (!name) {
-    state.error = std::move(name.error());
-    return;
-  }
-  auto logged = state.logger.debug("PNG {} in file: '{}', {}", kind, *name, message);
-  if (!logged)
-    state.error = std::move(logged.error());
-}
-
-void png_error(png_structp png, png_const_charp message) noexcept {
-  auto& state = *static_cast<PngState*>(png_get_error_ptr(png));
-  log_png_message(state, "error", message);
-  if (!state.error)
-    state.error = ImageException(std::string(message));
-  png_longjmp(png, 1);
-}
-
-void png_warning(png_structp png, png_const_charp message) noexcept {
-  auto& state = *static_cast<PngState*>(png_get_error_ptr(png));
-  log_png_message(state, "warning", message);
-  if (state.error)
-    png_longjmp(png, 1);
-}
-
-void read_png_data(png_structp png, png_bytep data, png_size_t length) noexcept {
-  auto& state = *static_cast<PngState*>(png_get_io_ptr(png));
-  {
-    auto result = state.device.read_full({reinterpret_cast<char*>(data), length});
-    if (!result)
-      state.error = std::move(result.error());
-  }
-  // Destroy the result before jumping back through the C decoder.
-  if (state.error)
-    png_longjmp(png, 1);
-}
-
-void write_png_data(png_structp png, png_bytep data, png_size_t length) noexcept {
-  auto& state = *static_cast<PngState*>(png_get_io_ptr(png));
-  {
-    auto result = state.device.write_full({reinterpret_cast<char*>(data), length});
-    if (!result)
-      state.error = std::move(result.error());
-  }
-  if (state.error)
-    png_longjmp(png, 1);
-}
-
-void flush_png_data(png_structp) noexcept {}
-
-// Each jump target lives in a separate frame with only trivial locals. Owners,
-// Images, row arrays and diagnostics live in the caller, never across a jump.
-bool create_png_info(PngState& state) {
-  if (setjmp(png_jmpbuf(state.png)))
-    return false;
-  state.info = png_create_info_struct(state.png);
-  if (!state.info)
-    return false;
-  if (!state.writing) {
-    state.end = png_create_info_struct(state.png);
-    if (!state.end)
-      return false;
-  }
-  return true;
-}
-
-std::expected<void, StarException> initialize_png(PngState& state) {
-  if (state.writing)
-    state.png = png_create_write_struct(PNG_LIBPNG_VER_STRING, &state, png_error, png_warning);
-  else
-    state.png = png_create_read_struct(PNG_LIBPNG_VER_STRING, &state, png_error, png_warning);
-  auto created = state.check(state.png != nullptr, "Internal libPNG error");
-  if (!created)
-    return std::unexpected(std::move(created.error()));
-  return state.check(create_png_info(state), "Internal libPNG error");
-}
-
-struct PngMetadata {
-  png_uint_32 width;
-  png_uint_32 height;
-  png_uint_32 bitdepth;
-  png_uint_32 channels;
-};
-
-bool read_png_info(PngState& state, PngMetadata& metadata, bool strip16) {
-  if (setjmp(png_jmpbuf(state.png)))
-    return false;
-  png_set_read_fn(state.png, &state, read_png_data);
-  png_set_sig_bytes(state.png, 8);
-  png_read_info(state.png, state.info);
-
-  metadata.width = png_get_image_width(state.png, state.info);
-  metadata.height = png_get_image_height(state.png, state.info);
-  metadata.bitdepth = png_get_bit_depth(state.png, state.info);
-  metadata.channels = png_get_channels(state.png, state.info);
-  auto color_type = png_get_color_type(state.png, state.info);
-
-  if (color_type == PNG_COLOR_TYPE_PALETTE) {
-    png_set_palette_to_rgb(state.png);
-    metadata.channels = 3;
-    metadata.bitdepth = 8;
-  }
-  if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA) {
-    if (metadata.bitdepth < 8) {
-      png_set_expand_gray_1_2_4_to_8(state.png);
-      metadata.bitdepth = 8;
-    }
-    png_set_gray_to_rgb(state.png);
-    metadata.channels = color_type == PNG_COLOR_TYPE_GRAY_ALPHA ? 4 : 3;
-  }
-  if (png_get_valid(state.png, state.info, PNG_INFO_tRNS)) {
-    png_set_tRNS_to_alpha(state.png);
-    metadata.channels += 1;
-  }
-  if (strip16 && metadata.bitdepth == 16) {
-    png_set_strip_16(state.png);
-    metadata.bitdepth = 8;
-  }
-  return true;
-}
-
-bool read_png_rows(PngState& state, std::span<png_bytep> rows) {
-  if (setjmp(png_jmpbuf(state.png)))
-    return false;
-  png_read_image(state.png, rows.data());
-  return true;
-}
-
-bool write_png_rows(PngState& state, unsigned width, unsigned height, unsigned channels, std::span<png_bytep> rows) {
-  if (setjmp(png_jmpbuf(state.png)))
-    return false;
-  png_set_IHDR(state.png, state.info, width, height, 8,
-      channels == 3 ? PNG_COLOR_TYPE_RGB : PNG_COLOR_TYPE_RGBA,
-      PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
-  png_set_write_fn(state.png, &state, write_png_data, flush_png_data);
-  png_set_rows(state.png, state.info, rows.data());
-  png_write_png(state.png, state.info, PNG_TRANSFORM_IDENTITY, nullptr);
-  return true;
-}
-
-std::expected<void, StarException> read_png_signature(IODevice& device) {
-  std::array<char, 8> header{};
-  auto result = device.read_full(header);
-  if (!result)
-    return std::unexpected(std::move(result.error()));
-  if (png_sig_cmp(reinterpret_cast<png_const_bytep>(header.data()), 0, header.size())) {
+  StarException failure(int code) {
+    if (io_error)
+      return std::move(*io_error);
     auto name = device.device_name();
     if (!name)
-      return std::unexpected(std::move(name.error()));
-    return std::unexpected(ImageException(Star::format("File {} is not a png image!", *name)));
+      return std::move(name.error());
+    auto message = spng_strerror(code);
+    if (auto logged = logger.debug("PNG error in file: '{}', {}", *name, message); !logged)
+      return std::move(logged.error());
+    return ImageException(std::string(message));
   }
-  return {};
-}
+
+  static int read(spng_ctx*, void* user, void* data, std::size_t length) {
+    auto& stream = *static_cast<PngStream*>(user);
+    std::span out(static_cast<char*>(data), length);
+    if (!stream.prefix.empty()) {
+      auto n = std::min(length, stream.prefix.size());
+      std::ranges::copy(stream.prefix.substr(0, n), out.begin());
+      stream.prefix.remove_prefix(n);
+      out = out.subspan(n);
+    }
+    if (!out.empty()) {
+      if (auto result = stream.device.read_full(out); !result) {
+        stream.io_error = std::move(result.error());
+        return SPNG_IO_ERROR;
+      }
+    }
+    return SPNG_OK;
+  }
+
+  static int write(spng_ctx*, void* user, void* data, std::size_t length) {
+    auto& stream = *static_cast<PngStream*>(user);
+    if (auto result = stream.device.write_full({static_cast<char const*>(data), length}); !result) {
+      stream.io_error = std::move(result.error());
+      return SPNG_IO_ERROR;
+    }
+    return SPNG_OK;
+  }
+
+  int open(spng_rw_fn* transfer) {
+    if (!ctx)
+      return SPNG_EMEM;
+    // Keep the previous codec's per-axis user limits.
+    if (int error = spng_set_image_limits(ctx.get(), 1'000'000, 1'000'000))
+      return error;
+    return spng_set_png_stream(ctx.get(), transfer, this);
+  }
+
+  std::expected<std::tuple<Vec2U, PixelFormat>, StarException> read_metadata() {
+    // Reject a bad signature before fetching the rest of IHDR, even on
+    // non-seekable devices. Replay only these eight bytes to the decoder.
+    std::array<char, PngSignature.size()> header;
+    if (auto result = device.read_full(header); !result)
+      return std::unexpected(std::move(result.error()));
+    if (std::string_view(header.data(), header.size()) != PngSignature) {
+      auto name = device.device_name();
+      if (!name)
+        return std::unexpected(std::move(name.error()));
+      return std::unexpected(ImageException(Star::format("File {} is not a png image!", *name)));
+    }
+    prefix = PngSignature;
+    if (int error = open(read))
+      return std::unexpected(failure(error));
+    if (int error = spng_set_chunk_limits(ctx.get(), 8'000'000, 64'000'000))
+      return std::unexpected(failure(error));
+    spng_ihdr ihdr;
+    if (int error = spng_get_ihdr(ctx.get(), &ihdr))
+      return std::unexpected(failure(error));
+    // Always consume chunks through the first IDAT header, not its pixels.
+    spng_trns trns;
+    int transparency = spng_get_trns(ctx.get(), &trns);
+    if (transparency != SPNG_OK && transparency != SPNG_ECHUNKAVAIL)
+      return std::unexpected(failure(transparency));
+    auto alpha = transparency == SPNG_OK || ihdr.color_type == SPNG_COLOR_TYPE_GRAYSCALE_ALPHA
+      || ihdr.color_type == SPNG_COLOR_TYPE_TRUECOLOR_ALPHA;
+    auto format = alpha ? PixelFormat::RGBA32 : PixelFormat::RGB24;
+    Vec2U size(ihdr.width, ihdr.height);
+    if (auto layout = Image::size_bytes(size, format); !layout)
+      return std::unexpected(std::move(layout.error()));
+    return std::make_tuple(size, format);
+  }
+};
 
 template <std::size_t channel_count>
 concept byte_pixel_channels = channel_count == 3 || channel_count == 4;
@@ -296,64 +210,49 @@ void draw_rows(std::span<std::uint8_t const> input, std::span<std::uint8_t> outp
 }// namespace
 
 std::expected<bool, StarException> Image::is_png(std::shared_ptr<IODevice> device) {
-  std::array<char, 8> header{};
+  std::array<char, PngSignature.size()> header;
   auto read = device->read_absolute(0, header);
   if (!read)
     return std::unexpected(std::move(read.error()));
-  return *read == header.size() && !png_sig_cmp(reinterpret_cast<png_const_bytep>(header.data()), 0, header.size());
+  return *read == header.size() && std::string_view(header.data(), header.size()) == PngSignature;
 }
 
 std::expected<Image, StarException> Image::read_png(Logger& logger, std::shared_ptr<IODevice> device) {
-  auto signature = read_png_signature(*device);
-  if (!signature)
-    return std::unexpected(std::move(signature.error()));
-  PngState state{logger, *device, false};
-  auto initialized = initialize_png(state);
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  PngMetadata metadata{};
-  auto info = state.check(read_png_info(state, metadata, true), "Internal error reading png.");
-  if (!info)
-    return std::unexpected(std::move(info.error()));
-  if (metadata.bitdepth != 8 || (metadata.channels != 3 && metadata.channels != 4))
-    return std::unexpected(ImageException("Unsupported PNG pixel format"));
-
-  Vec2U dimensions(metadata.width, metadata.height);
-  auto format = metadata.channels == 3 ? PixelFormat::RGB24 : PixelFormat::RGBA32;
-  auto layout = size_bytes(dimensions, format);
-  if (!layout)
-    return std::unexpected(std::move(layout.error()));
-  auto image = for_overwrite(dimensions, format);
-  auto rows = std::make_unique_for_overwrite<png_bytep[]>(metadata.height);
+  PngStream stream(logger, *device, 0);
+  auto metadata = stream.read_metadata();
+  if (!metadata)
+    return std::unexpected(std::move(metadata.error()));
+  auto [size, format] = *metadata;
+  auto ctx = stream.ctx.get();
+  auto output = format == PixelFormat::RGB24 ? SPNG_FMT_RGB8 : SPNG_FMT_RGBA8;
+  int code = spng_decode_image(ctx, nullptr, 0, output, SPNG_DECODE_PROGRESSIVE | SPNG_DECODE_TRNS);
+  if (code)
+    return std::unexpected(stream.failure(code));
+  Image image = for_overwrite(size, format);
+  auto stride = std::size_t(size[0]) * image.bytes_per_pixel();
   auto pixels = image.span();
-  std::size_t stride = std::size_t(metadata.width) * metadata.channels;
-  for (std::size_t i = 0; i < metadata.height; ++i)
-    rows[i] = pixels.subspan((metadata.height - i - 1) * stride, stride).data();
-  auto read = state.check(read_png_rows(state, {rows.get(), metadata.height}), "Internal error reading png.");
-  if (!read)
-    return std::unexpected(std::move(read.error()));
+  // Adam7 revisits rows across passes. Decode directly into their final,
+  // bottom-up storage without a second image or a row-pointer table.
+  spng_row_info row;
+  while ((code = spng_get_row_info(ctx, &row)) == SPNG_OK) {
+    auto dest = pixels.subspan(std::size_t(size[1] - 1 - row.row_num) * stride, stride);
+    code = spng_decode_row(ctx, dest.data(), dest.size());
+    if (code)
+      break;
+  }
+  if (code != SPNG_EOI)
+    return std::unexpected(stream.failure(code));
+  // End-of-image means the pixels are complete, not that the last IDAT CRC
+  // has been checked. Finish the PNG before publishing the decoded image.
+  if (int error = spng_decode_chunks(ctx))
+    return std::unexpected(stream.failure(error));
   return image;
 }
 
 std::expected<std::tuple<Vec2U, PixelFormat>, StarException>
 Image::read_png_metadata(Logger& logger, std::shared_ptr<IODevice> device) {
-  auto signature = read_png_signature(*device);
-  if (!signature)
-    return std::unexpected(std::move(signature.error()));
-  PngState state{logger, *device, false};
-  auto initialized = initialize_png(state);
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  PngMetadata metadata{};
-  auto info = state.check(read_png_info(state, metadata, false), "Internal error reading png.");
-  if (!info)
-    return std::unexpected(std::move(info.error()));
-  auto dimensions = Vec2U(metadata.width, metadata.height);
-  auto format = metadata.channels == 3 ? PixelFormat::RGB24 : PixelFormat::RGBA32;
-  auto layout = size_bytes(dimensions, format);
-  if (!layout)
-    return std::unexpected(std::move(layout.error()));
-  return std::make_tuple(dimensions, format);
+  PngStream stream(logger, *device, 0);
+  return stream.read_metadata();
 }
 
 std::expected<std::size_t, StarException> Image::size_bytes(Vec2U size, PixelFormat format) {
@@ -693,17 +592,29 @@ Image Image::convert(PixelFormat format) const {
 std::expected<void, StarException> Image::write_png(Logger& logger, std::shared_ptr<IODevice> device) const {
   if (empty())
     return std::unexpected(ImageException("Cannot write an empty PNG image"));
-  PngState state{logger, *device, true};
-  auto initialized = initialize_png(state);
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  unsigned channels = bytes_per_pixel() == 3 ? 3 : 4;
-  auto rows = std::make_unique_for_overwrite<png_bytep[]>(m_height);
-  std::size_t stride = std::size_t(m_width) * channels;
+  PngStream stream(logger, *device, SPNG_CTX_ENCODER);
+  if (int error = stream.open(PngStream::write))
+    return std::unexpected(stream.failure(error));
+  bool rgb = bytes_per_pixel() == 3;
+  spng_ihdr header{};
+  header.width = m_width;
+  header.height = m_height;
+  header.bit_depth = 8;
+  header.color_type = rgb ? SPNG_COLOR_TYPE_TRUECOLOR : SPNG_COLOR_TYPE_TRUECOLOR_ALPHA;
+  auto ctx = stream.ctx.get();
+  if (int error = spng_set_ihdr(ctx, &header))
+    return std::unexpected(stream.failure(error));
+  if (int error = spng_encode_image(ctx, nullptr, 0, SPNG_FMT_PNG, SPNG_ENCODE_PROGRESSIVE | SPNG_ENCODE_FINALIZE))
+    return std::unexpected(stream.failure(error));
   auto pixels = span();
-  for (std::size_t i = 0; i < m_height; ++i)
-    rows[i] = const_cast<png_bytep>(pixels.subspan((m_height - i - 1) * stride, stride).data());
-  return state.check(write_png_rows(state, m_width, m_height, channels, {rows.get(), m_height}), "Internal error writing png.");
+  std::size_t stride = std::size_t(m_width) * (rgb ? 3 : 4);
+  for (unsigned y = m_height; y != 0; --y) {
+    auto row = pixels.subspan((y - 1) * stride, stride);
+    int code = spng_encode_row(ctx, row.data(), row.size());
+    if (code != (y == 1 ? SPNG_EOI : SPNG_OK))
+      return std::unexpected(stream.failure(code));
+  }
+  return {};
 }
 
 ImageView::ImageView(Image const& image) : size(image.size()), data(image.span()), format(image.pixel_format()) {}

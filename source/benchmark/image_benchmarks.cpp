@@ -632,7 +632,7 @@ void png_case(benchmark::State& state, bool decode, PixelFormat format) {
         return store(out, Image::read_png(logger, encoded));
       },
       bytes, std::size_t(side) * side,
-      "borrowed encoded Buffer; seek plus libpng decode and new owning output allocation/release included",
+      "borrowed encoded Buffer; seek plus libspng decode and new owning output allocation/release included",
       fingerprint(bytes));
   } else {
     auto output = std::make_shared<Buffer>();
@@ -667,7 +667,7 @@ void png_case(benchmark::State& state, bool decode, PixelFormat format) {
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(side) * side);
     state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(bytes.bytes.size()));
     state.SetLabel(std::format("pixels; input-byte throughput; input={:016x}; before={:016x}; after={:016x}; borrowed "
-                               "raw input; new shared Buffer and libpng allocation/release included; encoded-bytes={}",
+                               "raw input; new shared Buffer and libspng encode included; encoded-bytes={}",
                                fingerprint(bytes), fingerprint(snapshot(*decoded)), fingerprint(snapshot(*after)),
                                encoded_size));
   }

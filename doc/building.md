@@ -28,6 +28,11 @@ Run commands from the repository root unless a step changes directories.
 
 GCC, Apple Clang and MSVC builds are unsupported. Windows uses MinGW. Dependencies must use the same C++ runtime; all configurations use static mimalloc with `MI_OVERRIDE=OFF` and must not mix allocator heaps.
 
+Engine PNG reads and writes use libspng 0.7.4 or newer. The pinned vcpkg
+manifest supplies the `SPNG` CMake package, including `spng::spng_static` for
+Windows; no libspng DLL is needed. Nix supplies the `spng` pkg-config module.
+Qt's PNG support still uses its own libpng dependency.
+
 Desktop GUI builds include both OpenGL and Vulkan. Vulkan needs headers/loader
 version 1.3 or later, shaderc's C compiler API, SDL's Vulkan window support, and
 ImGui 1.92.8's Vulkan backend. Nix and the native vcpkg presets provide these

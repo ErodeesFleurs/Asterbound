@@ -3,6 +3,7 @@ import star.image;
 import star.image_scaling;
 import star.image_processing;
 import star.buffer;
+import star.byte_array;
 import star.logging;
 import star.rect;
 import star.vector;
@@ -19,6 +20,32 @@ Image patterned_image(Vec2U size, PixelFormat format) {
   for (std::size_t i = 0; i < image.span().size(); ++i)
     image.span()[i] = static_cast<std::uint8_t>(i * 37 + 19);
   return image;
+}
+
+void expect_png_pixels(std::string_view name, std::string_view png, Vec2U size, PixelFormat format,
+    std::span<Vec4B const> bottom_up_pixels) {
+  SCOPED_TRACE(name);
+  Logger logger;
+  logger.remove_stdout_sink();
+  auto source = std::make_shared<Buffer>(ByteArray::from_string(png));
+  auto metadata = Image::read_png_metadata(logger, source);
+  ASSERT_TRUE(metadata) << metadata.error().what();
+  auto [metadata_size, metadata_format] = *metadata;
+  EXPECT_EQ(metadata_size, size);
+  EXPECT_EQ(metadata_format, format);
+
+  ASSERT_TRUE(source->seek(0));
+  auto decoded = Image::read_png(logger, source);
+  ASSERT_TRUE(decoded) << decoded.error().what();
+  ASSERT_EQ(decoded->size(), size);
+  ASSERT_EQ(decoded->pixel_format(), format);
+  ASSERT_EQ(bottom_up_pixels.size(), size[0] * size[1]);
+  for (unsigned y = 0; y < size[1]; ++y)
+    for (unsigned x = 0; x < size[0]; ++x) {
+      auto pixel = decoded->get(x, y);
+      ASSERT_TRUE(pixel) << pixel.error().what();
+      EXPECT_EQ(*pixel, bottom_up_pixels[y * size[0] + x]) << "at (" << x << ", " << y << ")";
+    }
 }
 }// namespace
 
@@ -227,4 +254,86 @@ TEST(ImageStorageTest, PngUsesThreeRawChannelsForBgrStorageAndRejectsEmptyImages
   EXPECT_TRUE(std::ranges::equal(decoded->span(), source.span()));
   Image empty(Vec2U(0, UINT_MAX));
   EXPECT_FALSE(empty.write_png(logger, std::make_shared<Buffer>()));
+}
+
+TEST(ImageStorageTest, PngExpandsPackedGrayAndIndexedTransparency) {
+  using namespace std::string_view_literals;
+  // Hand-packed scanlines in PNG order (top row first), compressed with zlib.
+  // The palette's third entry is absent from tRNS and must default to opaque.
+  constexpr auto indexed =
+    "\x89PNG\r\n\x1a\n"
+    "\x00\x00\x00\x0d" "IHDR" "\x00\x00\x00\x03\x00\x00\x00\x02\x02\x03\x00\x00\x00\xe0\x1a\x8e\x89"
+    "\x00\x00\x00\x09" "PLTE" "\x0d\x17\x25\x29\x35\x43\x47\x59\x61\x7d\x0d\x98\xd3"
+    "\x00\x00\x00\x02" "tRNS" "\x00\x6d\x45\x90\xd0\xdd"
+    "\x00\x00\x00\x0c" "IDAT" "\x78\x9c\x63\x90\x60\x98\x00\x00\x00\xdc\x00\xa9\x6c\xe7\xc0\x23"
+    "\x00\x00\x00\x00" "IEND" "\xae\x42\x60\x82"sv;
+  constexpr auto packed_gray =
+    "\x89PNG\r\n\x1a\n"
+    "\x00\x00\x00\x0d" "IHDR" "\x00\x00\x00\x03\x00\x00\x00\x02\x04\x00\x00\x00\x00\x7d\xef\xd4\xc7"
+    "\x00\x00\x00\x0e" "IDAT" "\x78\x9c\x63\x90\xf8\xc0\xf0\xc8\x01\x00\x06\x42\x02\x2b\xe6\x74\x9f\xbe"
+    "\x00\x00\x00\x00" "IEND" "\xae\x42\x60\x82"sv;
+  constexpr auto keyed_gray =
+    "\x89PNG\r\n\x1a\n"
+    "\x00\x00\x00\x0d" "IHDR" "\x00\x00\x00\x03\x00\x00\x00\x02\x02\x00\x00\x00\x00\xf2\xaf\x21\x67"
+    "\x00\x00\x00\x02" "tRNS" "\x00\x02\x98\x9d\xac\x14"
+    "\x00\x00\x00\x0c" "IDAT" "\x78\x9c\x63\x90\x60\x78\x02\x00\x01\x30\x00\xfd\x56\xcd\x1c\x73"
+    "\x00\x00\x00\x00" "IEND" "\xae\x42\x60\x82"sv;
+
+  constexpr Vec4B transparent(13, 23, 37, 0), partial(41, 53, 67, 109), opaque(71, 89, 97, 255);
+  expect_png_pixels("2-bit palette with short tRNS", indexed, {3, 2}, PixelFormat::RGBA32,
+      std::array{opaque, partial, transparent, transparent, partial, opaque});
+  expect_png_pixels("4-bit grayscale", packed_gray, {3, 2}, PixelFormat::RGB24,
+      std::array{Vec4B(238, 238, 238, 255), Vec4B(34, 34, 34, 255), Vec4B(68, 68, 68, 255),
+                 Vec4B(17, 17, 17, 255), Vec4B(136, 136, 136, 255), Vec4B(255, 255, 255, 255)});
+  expect_png_pixels("2-bit grayscale with tRNS", keyed_gray, {3, 2}, PixelFormat::RGBA32,
+      std::array{Vec4B(255, 255, 255, 255), Vec4B(170, 170, 170, 0), Vec4B(85, 85, 85, 255),
+                 Vec4B(0, 0, 0, 255), Vec4B(85, 85, 85, 255), Vec4B(170, 170, 170, 0)});
+}
+
+TEST(ImageStorageTest, PngKeepsSixteenBitHighBytesAndComparesFullTransparencyKey) {
+  using namespace std::string_view_literals;
+  // The first two samples have identical high bytes, but only the first
+  // matches the 16-bit tRNS key (12ef, 5680, 9a7f).
+  constexpr auto keyed_rgb16 =
+    "\x89PNG\r\n\x1a\n"
+    "\x00\x00\x00\x0d" "IHDR" "\x00\x00\x00\x03\x00\x00\x00\x01\x10\x02\x00\x00\x00\xc4\x12\x5f\xa0"
+    "\x00\x00\x00\x06" "tRNS" "\x12\xef\x56\x80\x9a\x7f\xce\x7b\xb1\xcc"
+    "\x00\x00\x00\x19" "IDAT" "\x78\x9c\x63\x10\x7a\x1f\xd6\x30\xab\x5e"
+    "\xe8\x1d\x88\xfc\xcf\xc0\xf8\x7f\x66\x3d\x00\x52\xd8\x08\xf7\x09\xda\x8c\x5c"
+    "\x00\x00\x00\x00" "IEND" "\xae\x42\x60\x82"sv;
+  constexpr auto gray_alpha16 =
+    "\x89PNG\r\n\x1a\n"
+    "\x00\x00\x00\x0d" "IHDR" "\x00\x00\x00\x02\x00\x00\x00\x01\x10\x04\x00\x00\x00\x0e\xbb\x6b\x42"
+    "\x00\x00\x00\x11" "IDAT" "\x78\x9c\x63\x30\xff\xcf\xf0\x9f\xb1\x61\xce\x7b\x00\x11\x60\x04\x42\x52\x95\x38\x30"
+    "\x00\x00\x00\x00" "IEND" "\xae\x42\x60\x82"sv;
+
+  expect_png_pixels("16-bit RGB with tRNS", keyed_rgb16, {3, 1}, PixelFormat::RGBA32,
+      std::array{Vec4B(0x12, 0x56, 0x9a, 0), Vec4B(0x12, 0x56, 0x9a, 255), Vec4B(0xff, 0x01, 0x99, 255)});
+  expect_png_pixels("16-bit grayscale with alpha", gray_alpha16, {2, 1}, PixelFormat::RGBA32,
+      std::array{Vec4B(0x37, 0x37, 0x37, 0), Vec4B(0x01, 0x01, 0x01, 0x9c)});
+}
+
+TEST(ImageStorageTest, PngDecodesAdam7BottomUpAndPreservesHiddenRgb) {
+  using namespace std::string_view_literals;
+  // Independently packed RGBA pixels (all seven passes, with a Sub filter
+  // that restarts at each pass row). The coordinate pattern is asymmetric.
+  constexpr auto adam7 =
+    "\x89PNG\r\n\x1a\n"
+    "\x00\x00\x00\x0d" "IHDR" "\x00\x00\x00\x05\x00\x00\x00\x06\x08\x06\x00\x00\x01\x7c\xfc\x64\xdd"
+    "\x00\x00\x00\x72" "IDAT" "\x78\x9c\x63\xe4\x16\x96\x67\x60\x4c\x77"
+    "\x4f\x36\x67\x54\x6f\xf7\x4e\x8f\x31\x71\x99\xc9\x68\xa9\xeb\xa8\xcb\x18"
+    "\xba\x30\xb7\x90\x51\xd2\xd7\xd4\x55\x4f\x4a\x69\x37\x10\x47\x32\x2a\x29"
+    "\x18\x68\x00\x19\x37\x18\x0d\xa2\xdc\xbc\x80\x0c\x2e\x46\xbb\x29\x31\x0c"
+    "\x40\x46\x19\xa3\x90\x81\x96\x89\x38\xaf\xe0\x19\x20\xb6\x03\x62\x56\x20"
+    "\xde\xcb\xa8\x90\xe5\xc0\x00\x64\x44\x43\x05\x16\x00\x71\x16\xa3\xde\x92"
+    "\xb0\x0a\xa8\x40\x33\x10\xb7\x83\xd8\x00\x08\x41\x19\x17\x47\x6a\xf8\x90"
+    "\x00\x00\x00\x00" "IEND" "\xae\x42\x60\x82"sv;
+  std::array<Vec4B, 30> expected;
+  for (unsigned y = 0; y < 6; ++y) {
+    unsigned top_down_y = 5 - y;
+    for (unsigned x = 0; x < 5; ++x)
+      expected[y * 5 + x] = Vec4B(11 + 23 * x + 7 * top_down_y, 19 + 13 * x + 29 * top_down_y,
+          31 + 17 * x + 11 * top_down_y, (x + 2 * top_down_y) % 3 == 0 ? 0 : 35 + 5 * x + 17 * top_down_y);
+  }
+  expect_png_pixels("5x6 Adam7 RGBA", adam7, {5, 6}, PixelFormat::RGBA32, expected);
 }

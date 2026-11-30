@@ -12,7 +12,8 @@
   zlib-ng,
   curl,
   dependencies,
-  libpng,
+  libspng,
+  zlib,
   libjpeg_turbo,
   libwebp,
   freetype,
@@ -226,7 +227,7 @@ let
         stdenv.cc.libc
         zlib-ng
         curl
-        libpng
+        libspng
         freetype
         libogg
         libvorbis
@@ -282,7 +283,8 @@ stdenv.mkDerivation {
     mimalloc
     zlib-ng
     curl
-    libpng
+    libspng
+    zlib # spng.pc requires zlib privately; the Nix package does not propagate it.
     freetype
     libogg
     libvorbis

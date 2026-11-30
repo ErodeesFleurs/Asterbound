@@ -219,34 +219,35 @@ namespace {
     FailingPngBuffer(ByteArray bytes, StreamOffset failAt) : Buffer(std::move(bytes)), m_failAt(failAt) {}
 
     [[nodiscard]] std::expected<void, StarException> read_full(std::span<char> data) override {
-      auto ready = failIfRequested();
-      if (!ready)
-        return std::unexpected(std::move(ready.error()));
-      return Buffer::read_full(data);
+      return transfer(data, [this](auto prefix) { return Buffer::read_full(prefix); });
     }
 
     [[nodiscard]] std::expected<void, StarException> write_full(std::span<char const> data) override {
-      auto ready = failIfRequested();
-      if (!ready)
-        return std::unexpected(std::move(ready.error()));
-      return Buffer::write_full(data);
+      return transfer(data, [this](auto prefix) { return Buffer::write_full(prefix); });
     }
 
     unsigned unwound = 0;
 
   private:
-    [[nodiscard]] std::expected<void, StarException> failIfRequested() {
+    template <class Byte, class Transfer>
+    [[nodiscard]] std::expected<void, StarException> transfer(std::span<Byte> data, Transfer&& transferPrefix) {
       auto position = pos();
       if (!position)
         return std::unexpected(std::move(position.error()));
-      if (*position >= m_failAt) {
-        struct CleanupWitness {
-          unsigned& count;
-          ~CleanupWitness() { ++count; }
-        } witness{unwound};
-        return std::unexpected(PngIoFailure("Injected PNG transfer failure"));
+      // Fail at the same stream position even if a codec batches requests.
+      auto allowed = *position < m_failAt ? static_cast<std::uint64_t>(m_failAt - *position) : 0;
+      if (data.size() <= allowed)
+        return transferPrefix(data);
+      if (allowed != 0) {
+        auto prefix = transferPrefix(data.first(static_cast<std::size_t>(allowed)));
+        if (!prefix)
+          return std::unexpected(std::move(prefix.error()));
       }
-      return {};
+      struct CleanupWitness {
+        unsigned& count;
+        ~CleanupWitness() { ++count; }
+      } witness{unwound};
+      return std::unexpected(PngIoFailure("Injected PNG transfer failure"));
     }
 
     StreamOffset m_failAt;
@@ -276,6 +277,17 @@ namespace {
       return std::unexpected(std::move(written.error()));
     return buffer->take_data();
   }
+
+  // Known 2x2 RGBA PNG with only IHDR, IDAT, and IEND. The corruption and
+  // failure offsets are independent of the engine writer's chunk layout.
+  using namespace std::string_view_literals;
+  constexpr auto png_failure_fixture =
+    "\x89PNG\r\n\x1a\n"
+    "\x00\x00\x00\x0d" "IHDR" "\x00\x00\x00\x02\x00\x00\x00\x02\x08\x06\x00\x00\x00\x72\xb6\x0d\x24"
+    "\x00\x00\x00\x16" "IDAT" "\x78\x9c\x63\x60\x60\xf8\x7f\xe0\xff\x7f"
+    "\x06\x10\x64\x70\x00\x12\x0d\x00\x49\x15\x07\x7b\xbc\x91\x28\x35"
+    "\x00\x00\x00\x00" "IEND" "\xae\x42\x60\x82"sv;
+  constexpr StreamOffset png_fixture_idat_offset = 41;
 }
 
 namespace {
@@ -3616,6 +3628,8 @@ const GameTestRegistration pngRoundTripPreservesPixelsAndMetadata("ImageTest", "
   for (auto format : {PixelFormat::RGB24, PixelFormat::RGBA32}) {
     auto image = pngTestImage(format);
     ASSERT_TRUE(image);
+    if (format == PixelFormat::RGBA32)
+      image->set32(0, 0, {19, 31, 127, 0});
     auto buffer = std::make_shared<Buffer>();
     ASSERT_TRUE(image->write_png(fixture.root().logger(), buffer));
     ASSERT_TRUE(buffer->seek(0));
@@ -3640,15 +3654,11 @@ const GameTestRegistration pngRoundTripPreservesPixelsAndMetadata("ImageTest", "
 });
 
 const GameTestRegistration damagedPngHeaderAndImageDataThrow("ImageTest", "DamagedPngHeaderAndImageDataThrow", [](GameTest& fixture) {
-  auto encoded = pngTestBytes(fixture.root().logger());
-  ASSERT_TRUE(encoded);
-  auto bytes = std::move(*encoded);
-  ASSERT_GT(bytes.size(), 41u);
-  ASSERT_EQ(std::memcmp(bytes.span().data() + 37, "IDAT", 4), 0);
+  auto bytes = ByteArray::from_string(png_failure_fixture);
   auto badHeader = bytes;
   badHeader[29] ^= 1; // IHDR CRC: signature intact, metadata parsing fails.
   auto badPixels = bytes;
-  badPixels[41] = 0; // Invalid zlib header, reached after Image/rows allocation.
+  badPixels[png_fixture_idat_offset] = 0; // Invalid zlib header; metadata should not consume it.
   auto headerMetadata = Image::read_png_metadata(fixture.root().logger(), std::make_shared<Buffer>(badHeader));
   ASSERT_FALSE(headerMetadata);
   EXPECT_TRUE(headerMetadata.error().is<ImageException>());
@@ -3660,27 +3670,38 @@ const GameTestRegistration damagedPngHeaderAndImageDataThrow("ImageTest", "Damag
   auto pixelImage = Image::read_png(fixture.root().logger(), std::make_shared<Buffer>(badPixels));
   ASSERT_FALSE(pixelImage);
   EXPECT_TRUE(pixelImage.error().is<ImageException>());
+
+  auto badIdatCrc = bytes;
+  badIdatCrc[badIdatCrc.size() - 13] ^= 1; // Last CRC byte before the 12-byte IEND; compressed pixels are intact.
+  auto crcMetadata = Image::read_png_metadata(fixture.root().logger(), std::make_shared<Buffer>(badIdatCrc));
+  ASSERT_TRUE(crcMetadata);
+  auto crcImage = Image::read_png(fixture.root().logger(), std::make_shared<Buffer>(std::move(badIdatCrc)));
+  ASSERT_FALSE(crcImage);
+  EXPECT_TRUE(crcImage.error().is<ImageException>());
 });
 
 const GameTestRegistration pngCallbacksRethrowOriginalIoException("ImageTest", "PngCallbacksRethrowOriginalIoException", [](GameTest& fixture) {
-  auto bytes = pngTestBytes(fixture.root().logger());
-  ASSERT_TRUE(bytes);
-  auto metadata = std::make_shared<FailingPngBuffer>(*bytes, 8);
+  auto bytes = ByteArray::from_string(png_failure_fixture);
+  auto metadata = std::make_shared<FailingPngBuffer>(bytes, 8);
   auto metadataResult = Image::read_png_metadata(fixture.root().logger(), metadata);
   ASSERT_FALSE(metadataResult);
   EXPECT_TRUE(metadataResult.error().is<PngIoFailure>());
   EXPECT_EQ(metadata->unwound, 1u);
-  auto header = std::make_shared<FailingPngBuffer>(*bytes, 8);
+  auto header = std::make_shared<FailingPngBuffer>(bytes, 8);
   auto headerResult = Image::read_png(fixture.root().logger(), header);
   ASSERT_FALSE(headerResult);
   EXPECT_TRUE(headerResult.error().is<PngIoFailure>());
   EXPECT_EQ(header->unwound, 1u);
-  auto pixels = std::make_shared<FailingPngBuffer>(*bytes, 41);
+  auto pixels = std::make_shared<FailingPngBuffer>(bytes, png_fixture_idat_offset);
+  auto pixelMetadata = Image::read_png_metadata(fixture.root().logger(), pixels);
+  ASSERT_TRUE(pixelMetadata);
+  EXPECT_EQ(pixels->unwound, 0u);
+  ASSERT_TRUE(pixels->seek(0));
   auto pixelResult = Image::read_png(fixture.root().logger(), pixels);
   ASSERT_FALSE(pixelResult);
   EXPECT_TRUE(pixelResult.error().is<PngIoFailure>());
   EXPECT_EQ(pixels->unwound, 1u);
-  for (StreamOffset failAt : {0, 41}) {
+  for (StreamOffset failAt : {StreamOffset{0}, png_fixture_idat_offset}) {
     auto output = std::make_shared<FailingPngBuffer>(ByteArray{}, failAt);
     auto image = pngTestImage(PixelFormat::RGBA32);
     ASSERT_TRUE(image);
@@ -3692,13 +3713,12 @@ const GameTestRegistration pngCallbacksRethrowOriginalIoException("ImageTest", "
 });
 
 const GameTestRegistration pngErrorCallbackContainsDiagnosticExceptions("ImageTest", "PngErrorCallbackContainsDiagnosticExceptions", [](GameTest& fixture) {
-  auto damaged = pngTestBytes(fixture.root().logger());
-  ASSERT_TRUE(damaged);
-  (*damaged)[29] ^= 1;
-  auto metadata = Image::read_png_metadata(fixture.root().logger(), std::make_shared<FailingPngNameBuffer>(*damaged));
+  auto damaged = ByteArray::from_string(png_failure_fixture);
+  damaged[29] ^= 1;
+  auto metadata = Image::read_png_metadata(fixture.root().logger(), std::make_shared<FailingPngNameBuffer>(damaged));
   ASSERT_FALSE(metadata);
   EXPECT_TRUE(metadata.error().is<PngIoFailure>());
-  auto image = Image::read_png(fixture.root().logger(), std::make_shared<FailingPngNameBuffer>(*damaged));
+  auto image = Image::read_png(fixture.root().logger(), std::make_shared<FailingPngNameBuffer>(std::move(damaged)));
   ASSERT_FALSE(image);
   EXPECT_TRUE(image.error().is<PngIoFailure>());
 });

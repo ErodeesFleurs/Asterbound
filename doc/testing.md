@@ -923,6 +923,10 @@ need not deliver a NaN to the code under test.
   `ImageScalingTest.*` uses narrowly scoped precise-FP scalar references;
   volatile loads alone do not prevent fast-math sampling changes. Keep independent
   nearest/directive checks on both sides of half-integer boundaries.
+- For engine PNG changes, run `core_tests --gtest_filter='Image*Test.*'`.
+  Compare decoded pixels, format and row orientation, not compressed PNG bytes
+  across codecs. The `^Image/Png` benchmark rows measure encode and decode
+  separately and report encoded size alongside raw-pixel throughput.
 - Directives retain exact child text and ordered nonempty-child identity; empty
   appends preserve equality/hash and truth means nonempty. Entry ranges are UTF-8
   byte ranges. Parsed operations publish once and remain immutable; long children
@@ -1015,7 +1019,7 @@ platform search benchmark nor its output fingerprint measures actor tick cost.
 | Logging | `logging_benchmarks --benchmark_filter='^Logging/'` | Ordinary and suppressed messages, whole short/multiline file records, four-recipient local/dedicated map preparation, concurrent callers, and spatial logs. Map timings exclude packet encoding and network I/O. |
 | Audio | `ownership_benchmarks -bootconfig <private-config> --benchmark_filter='^Ownership/Audio/'` | Shared-byte clone/seek/read, PCM resampling, looping mixer callbacks and cold filter lifecycles. |
 | Flat hash storage | `./result/bin/flat_hash_benchmarks --benchmark_filter='FlatHash/'` | Insertion/duplicates, collision rehash, lookup, churn, reuse and sparse iteration. |
-| Images | `./result/bin/image_benchmarks --benchmark_filter='^(Image/\|Vector/ImageBlend/)'` | Ownership, pixel operations, scaling, masks/blends, directives and libpng; historical `Vector/ImageBlend/*` rows now live here, not in `vector_benchmarks`. |
+| Images | `./result/bin/image_benchmarks --benchmark_filter='^(Image/\|Vector/ImageBlend/)'` | Ownership, pixel operations, scaling, masks/blends, directives and libspng; historical `Vector/ImageBlend/*` rows now live here, not in `vector_benchmarks`. |
 | LRU/TTL caches | `./result/bin/lru_benchmarks --benchmark_filter='^(Lru\|Ttl)/'` | Hits/misses, updates, trim/shrink, TTL refresh and cleanup. |
 | Pools and small vectors | `./result/bin/block_allocator_benchmarks --benchmark_filter='^(BlockAllocator\|StdList\|StdMap\|SmallVector)/'` | Family allocation/reuse/release, real list/map nodes and inline/spill vectors. |
 | Type identity and casts | `./result/bin/casting_benchmarks --benchmark_filter='Casting/'` | Identity, graph/owner/borrow casts, diagnostics and real Reader/NetElement graphs. |

@@ -8,7 +8,7 @@
     "libvorbis",
     "zlib-ng",
     "freetype",
-    "libpng",
+    "libspng",
     "libjpeg-turbo",
     { "name": "libwebp", "default-features": false, "features": ["simd"] },
     "opus",

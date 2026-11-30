@@ -311,7 +311,18 @@ target_link_libraries(star_core_dependencies INTERFACE mimalloc-static)
 find_package(zlib-ng CONFIG REQUIRED)
 # Keep project-wide definitions identical across module providers and importers.
 target_compile_definitions(star_build_config INTERFACE WITH_GZFILEOP)
-find_package(PNG REQUIRED)
+# vcpkg exports CMake targets; the Nix Meson package exports spng.pc.
+find_package(SPNG 0.7.4 CONFIG QUIET)
+if(TARGET spng::spng_static)
+  # The static target supplies SPNG_STATIC for the Windows header and links ZLIB.
+  set(STAR_SPNG_TARGET spng::spng_static)
+elseif(TARGET spng::spng)
+  set(STAR_SPNG_TARGET spng::spng)
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(STAR_SPNG REQUIRED IMPORTED_TARGET spng>=0.7.4)
+  set(STAR_SPNG_TARGET PkgConfig::STAR_SPNG)
+endif()
 find_package(Freetype REQUIRED)
 find_package(CURL 8.8 REQUIRED)
 find_package(OggVorbis REQUIRED)
@@ -346,7 +357,7 @@ target_link_libraries(star_vorbis_dependencies INTERFACE
 
 target_include_directories(star_core_dependencies SYSTEM INTERFACE ${FREETYPE_INCLUDE_DIRS})
 target_link_libraries(star_core_dependencies INTERFACE
-  PNG::PNG
+  ${STAR_SPNG_TARGET}
   $<IF:$<TARGET_EXISTS:Freetype::Freetype>,Freetype::Freetype,freetype>
   star_vorbis_dependencies
   $<IF:$<TARGET_EXISTS:zstd::libzstd_shared>,zstd::libzstd_shared,zstd::libzstd_static>
