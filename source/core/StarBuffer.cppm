@@ -36,7 +36,8 @@ public:
 
   [[nodiscard]] std::expected<StreamOffset, StarException> size() override;
 
-  [[nodiscard]] std::expected<std::shared_ptr<IODevice>, StarException> clone() override;
+  // Copies the owned bytes with the same mode and starts at position zero.
+  [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> clone() override;
 
   ByteArray& data();
   ByteArray const& data() const;
@@ -99,7 +100,8 @@ public:
 
   [[nodiscard]] std::expected<StreamOffset, StarException> size() override;
 
-  [[nodiscard]] std::expected<std::shared_ptr<IODevice>, StarException> clone() override;
+  // Copies the cursor and view; the external bytes must also outlive the clone.
+  [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> clone() override;
 
   std::span<char const> span() const { return m_bytes; }
 

@@ -166,6 +166,10 @@ private:
   };
 
   struct LeafNode {
+    LeafNode() = default;
+    LeafNode(LeafNode&&) = default;
+    LeafNode& operator=(LeafNode&&) = default;
+
     std::size_t size() const;
     ByteArray const& key(std::size_t i) const;
     ByteArray const& data(std::size_t i) const;
@@ -180,7 +184,6 @@ private:
     void shift_right(LeafNode& left, std::size_t count);
 
     // i should be index of element that will be the new start of right node.
-    // Returns right index node.
     void split(LeafNode& right, std::size_t i);
 
     struct Element {
@@ -190,7 +193,7 @@ private:
     using ElementList = List<Element>;
     static std::uint32_t element_size(Element const& element);
 
-    BlockIndex self;
+    BlockIndex self = invalid_block_index;
     ElementList elements;
     // Magic and element count plus the encoded key/value payload, excluding tails.
     std::uint32_t encoded_size = 6;
@@ -202,7 +205,7 @@ private:
     using Pointer = BlockIndex;
 
     using Index = std::shared_ptr<IndexNode>;
-    using Leaf = std::shared_ptr<LeafNode>;
+    using Leaf = LeafNode;
 
     explicit BTreeImpl(BTreeDatabase& database) : parent(database) {}
 
@@ -224,7 +227,7 @@ private:
     bool leaf_shift(Leaf& left, Leaf& right);
     std::optional<Leaf> leaf_split(Leaf& leaf);
     [[nodiscard]] std::expected<Pointer, StarException> store_leaf(Leaf leaf);
-    [[nodiscard]] std::expected<void, StarException> delete_leaf(Leaf leaf);
+    [[nodiscard]] std::expected<void, StarException> delete_leaf(Leaf const& leaf);
 
     std::size_t index_pointer_count(Index const& index);
     Pointer index_pointer(Index const& index, std::size_t i);
@@ -258,7 +261,6 @@ private:
   [[nodiscard]] std::expected<FreeIndexBlock, StarException> read_free_index_block(BlockIndex block_index);
   [[nodiscard]] std::expected<void, StarException> write_free_index_block(BlockIndex block_index, FreeIndexBlock const& index_block);
 
-  std::uint32_t leaf_size(std::shared_ptr<LeafNode> const& leaf) const;
   std::uint32_t max_index_pointers() const;
 
   std::uint32_t data_size(ByteArray const& d) const;

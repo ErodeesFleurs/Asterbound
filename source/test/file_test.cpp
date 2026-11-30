@@ -35,6 +35,8 @@ static_assert(!std::is_copy_assignable_v<File>);
 static_assert(!std::is_move_constructible_v<File>);
 static_assert(!std::is_move_assignable_v<File>);
 static_assert(noexcept(std::declval<LogSink const&>().level()));
+static_assert(std::same_as<decltype(std::declval<IODevice&>().clone()),
+                           std::expected<std::unique_ptr<IODevice>, StarException>>);
 
 namespace {
 // An IODevice that reports more bytes than it was asked for, the way
@@ -50,8 +52,8 @@ struct OverlongReadDevice : IODevice {
   [[nodiscard]] std::expected<std::size_t, StarException> write_absolute(StreamOffset, std::span<char const>) override {
     return std::numeric_limits<std::size_t>::max();
   }
-  [[nodiscard]] std::expected<std::shared_ptr<::Star::IODevice>, StarException> clone() override {
-    return std::make_shared<OverlongReadDevice>();
+  [[nodiscard]] std::expected<std::unique_ptr<::Star::IODevice>, StarException> clone() override {
+    return std::make_unique<OverlongReadDevice>();
   }
 };
 }// namespace
@@ -88,6 +90,29 @@ TEST(BufferTest, SeekChecksPreserveMemoryEndConventionAndCursorOnFailure) {
     EXPECT_FALSE(device->seek(-1));
     EXPECT_EQ(device->pos(), 0);
   }
+}
+
+TEST(BufferTest, ClonesRetainIndependentCursorsAndBackingContracts) {
+  Buffer owned(ByteArray::from_string("abcdef"));
+  ASSERT_TRUE(owned.seek(2));
+  auto copied = owned.clone();
+  ASSERT_TRUE(copied);
+  EXPECT_EQ((*copied)->mode(), owned.mode());
+  EXPECT_EQ((*copied)->pos(), 0);
+  ASSERT_TRUE(owned.write_full(std::span("ZZ", 2)));
+  EXPECT_EQ((*copied)->read_bytes(6), ByteArray::from_string("abcdef"));
+  EXPECT_EQ(owned.pos(), 4);
+
+  auto borrowed = [&] {
+    ExternalBuffer buffer(owned.span());
+    EXPECT_TRUE(buffer.seek(2));
+    return buffer.clone();
+  }();
+  ASSERT_TRUE(borrowed);
+  EXPECT_EQ((*borrowed)->mode(), IOMode::Read);
+  EXPECT_EQ((*borrowed)->pos(), 2);
+  EXPECT_EQ((*borrowed)->read_bytes(2), ByteArray::from_string("ZZ"));
+  EXPECT_EQ(owned.pos(), 4);
 }
 
 namespace {
@@ -621,8 +646,10 @@ TEST(FileTest, ClonePreservesTruncatedFileAndIndependentPosition) {
   ASSERT_TRUE(file.seek(2));
   EXPECT_EQ((*cloned)->pos(), 9);
   EXPECT_EQ(File::read_file(path), payload);
-  EXPECT_TRUE((*cloned)->close());
   EXPECT_TRUE(file.close());
+  opened->reset();
+  EXPECT_EQ((*cloned)->read_bytes(2), ByteArray::from_string("9a"));
+  EXPECT_TRUE((*cloned)->close());
 }
 
 TEST(FileTest, CloneDoesNotRecreateAnUnlinkedOriginal) {

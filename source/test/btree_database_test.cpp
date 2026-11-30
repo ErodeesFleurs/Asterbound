@@ -1026,3 +1026,92 @@ TEST(BTreeDatabaseTest, RangeEraseRetainsPerKeyCommitFailures) {
   EXPECT_EQ(*count, 2u);
   EXPECT_TRUE(db.close());
 }
+
+TEST(BTreeDatabaseTest, UnshiftableLeafMutationsSurviveRollbackAndReopen) {
+  for (bool large_on_left : {false, true}) {
+    SCOPED_TRACE(large_on_left);
+    Logger logger;
+    auto device = std::make_shared<Buffer>();
+    BTreeDatabase db(logger, "TestDB", 4);
+    ASSERT_TRUE(db.set_auto_commit(false));
+    ASSERT_TRUE(db.set_block_size(128));
+    ASSERT_TRUE(db.set_io_device(device));
+    ASSERT_TRUE(db.open());
+
+    ByteArray first(large_on_left ? 170 : 12, 'a');
+    ByteArray last(large_on_left ? 12 : 170, 'c');
+    ByteArray middle(52, 'b');
+    ASSERT_TRUE(db.insert(key_bytes(1), first));
+    ASSERT_TRUE(db.insert(key_bytes(2), middle));
+    ASSERT_TRUE(db.insert(key_bytes(3), last));
+    ASSERT_TRUE(db.commit());
+    auto levels = db.index_levels();
+    ASSERT_TRUE(levels);
+    ASSERT_EQ(*levels, 1u);
+
+    // Key 2 shares the smaller leaf. Removing it leaves that leaf under half
+    // full, but its sibling's only record is too large to move or merge.
+    List<std::pair<ByteArray, ByteArray>> survivors = {{key_bytes(1), first}, {key_bytes(3), last}};
+    auto erase_middle = [&] {
+      auto erased = db.erase(key_bytes(2));
+      ASSERT_TRUE(erased) << erased.error().what();
+      ASSERT_TRUE(*erased);
+      auto remaining = db.find(key_bytes(1), key_bytes(4));
+      ASSERT_TRUE(remaining) << remaining.error().what();
+      EXPECT_EQ(*remaining, survivors);
+    };
+    erase_middle();
+    ASSERT_TRUE(db.rollback());
+    auto restored = db.find(key_bytes(2));
+    ASSERT_TRUE(restored);
+    ASSERT_TRUE(*restored);
+    EXPECT_EQ(**restored, middle);
+
+    erase_middle();
+    ASSERT_TRUE(db.commit());
+    ASSERT_TRUE(db.close());
+    ASSERT_TRUE(db.open());
+    auto remaining = db.find(key_bytes(1), key_bytes(4));
+    ASSERT_TRUE(remaining) << remaining.error().what();
+    EXPECT_EQ(*remaining, survivors);
+    check_block_counts(db);
+    EXPECT_TRUE(db.close());
+  }
+}
+
+TEST(BTreeDatabaseTest, CompactionCountsTailsFromRelocatedLeafHead) {
+  Logger logger;
+  auto device = std::make_shared<Buffer>();
+  BTreeDatabase db(logger, "TestDB", 4);
+  ASSERT_TRUE(db.set_auto_commit(false));
+  ASSERT_TRUE(db.set_block_size(128));
+  ASSERT_TRUE(db.set_io_device(device));
+  ASSERT_TRUE(db.open());
+
+  ByteArray small(12, 's');
+  ByteArray large(400, 'l');
+  ASSERT_TRUE(db.insert(key_bytes(1), large));
+  ASSERT_TRUE(db.insert(key_bytes(2), large));
+  ASSERT_TRUE(db.commit());
+  ASSERT_TRUE(db.insert(key_bytes(1), small));
+  ASSERT_TRUE(db.commit());
+  auto before = db.total_block_count();
+  ASSERT_TRUE(before);
+
+  // Shrinking the first leaf leaves free blocks before the second leaf's head.
+  // Compaction can reuse that second leaf's old head as its last overflow block.
+  ASSERT_TRUE(db.close());
+  ASSERT_TRUE(db.open());
+  auto after = db.total_block_count();
+  ASSERT_TRUE(after);
+  EXPECT_LT(*after, *before);
+  auto free = db.free_block_count();
+  ASSERT_TRUE(free);
+  EXPECT_EQ(*free, 0u);
+  List<std::pair<ByteArray, ByteArray>> expected = {{key_bytes(1), small}, {key_bytes(2), large}};
+  auto records = db.find(key_bytes(1), key_bytes(3));
+  ASSERT_TRUE(records) << records.error().what();
+  EXPECT_EQ(*records, expected);
+  check_block_counts(db);
+  EXPECT_TRUE(db.close());
+}

@@ -73,10 +73,11 @@ std::expected<PolyF, StarException> json_to_polyf(Json const& v);
 std::expected<PolyI, StarException> json_to_polyi(Json const& v);
 Json json_from_polyf(PolyF const& poly);
 
-// Expects a size 2 array of size 2 arrays
+// Decodes the first two array entries as Vec2F endpoints.
 std::expected<Line2F, StarException> json_to_line2f(Json const& v);
 Json json_from_line2f(Line2F const& line);
 
+// Decodes the first three array entries as Vec3F rows.
 std::expected<Mat3F, StarException> json_to_mat3f(Json const& v);
 Json json_from_mat3f(Mat3F const& v);
 

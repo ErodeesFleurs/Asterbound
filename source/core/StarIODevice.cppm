@@ -76,8 +76,9 @@ public:
   // Devices without buffered state have nothing to synchronize.
   [[nodiscard]] virtual std::expected<void, StarException> sync();
 
-  // Returns a clone of this device with the same mode.
-  [[nodiscard]] virtual std::expected<std::shared_ptr<IODevice>, StarException> clone() = 0;
+  // Returns an independently owned device and cursor. The initial cursor
+  // position and backing storage lifetime depend on the implementation.
+  [[nodiscard]] virtual std::expected<std::unique_ptr<IODevice>, StarException> clone() = 0;
 
   // Default implementation just prints address of generic IODevice
   [[nodiscard]] virtual std::expected<String, StarException> device_name() const;

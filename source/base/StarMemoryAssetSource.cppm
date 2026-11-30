@@ -137,8 +137,8 @@ std::expected<std::shared_ptr<IODevice>, StarException> MemoryAssetSource::open(
       return m_cursor.seek(offset, mode);
     }
 
-    [[nodiscard]] std::expected<std::shared_ptr<IODevice>, StarException> clone() override {
-      return std::make_shared<AssetReader>(*this);
+    [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> clone() override {
+      return std::make_unique<AssetReader>(*this);
     }
 
   private:

@@ -128,6 +128,11 @@ public:
   std::expected<std::shared_ptr<JsonArray const>, StarException> array_ptr() const;
   std::expected<std::shared_ptr<JsonObject const>, StarException> object_ptr() const;
 
+  // Synchronous, read-only borrow. Keep the owner alive and unchanged for
+  // the entire lifetime of the result.
+  std::expected<std::reference_wrapper<JsonArray const>, StarException> array_ref() const&;
+  std::expected<std::reference_wrapper<JsonArray const>, StarException> array_ref() const&& = delete;
+
   // As a convenience, make it easy to safely and quickly iterate over a
   // JsonArray or JsonObject contents by holding the container pointer.
   std::expected<IteratorWrapper<JsonArray>, StarException> iterate_array() const;
@@ -311,7 +316,6 @@ private:
   friend bool json_partial_match(Json const& base, Json const& compare);
 
   JsonObject merged_object_members(Json const& merger) const;
-  std::expected<std::reference_wrapper<JsonArray const>, StarException> array_ref() const&;
 
   std::variant<std::monostate, double, bool, std::int64_t, std::shared_ptr<String const>,
                std::shared_ptr<JsonArray const>, std::shared_ptr<JsonObject const>>

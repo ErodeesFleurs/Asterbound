@@ -14,6 +14,9 @@ import star.random;
 import star.matrix3;
 import star.vector;
 import star.color;
+import star.line;
+import star.poly;
+import star.rect;
 
 #include "gtest/gtest.h"
 import star.json_patch;
@@ -47,6 +50,77 @@ static_assert(!optional_json_decodable<int, FallibleVoidJsonConverter>);
 static_assert(!optional_json_decodable<int, decltype([](int) { return 1; })>);
 static_assert(optional_json_decodable<bool, RvalueJsonConverter>);
 static_assert(!optional_json_decodable<bool, RvalueJsonConverter&>);
+
+template <typename Owner>
+concept array_borrowable_from = requires(Owner&& owner) {
+  { std::forward<Owner>(owner).array_ref() }
+    -> std::same_as<std::expected<std::reference_wrapper<JsonArray const>, StarException>>;
+};
+
+static_assert(array_borrowable_from<Json&> && array_borrowable_from<Json const&>);
+static_assert(!array_borrowable_from<Json> && !array_borrowable_from<Json const>);
+
+template <typename Value>
+void expect_json_error(std::expected<Value, StarException> const& result, std::string_view reason) {
+  ASSERT_FALSE(result);
+  EXPECT_TRUE(result.error().template is<JsonException>());
+  EXPECT_EQ(result.error().diagnostic_summary()->reason, reason);
+}
+}
+
+TEST(JsonTest, ArrayRefBorrowsWithoutSharingOwnership) {
+  Json const source = JsonArray{1, Json()};
+  auto borrowed = source.array_ref();
+  ASSERT_TRUE(borrowed);
+  EXPECT_TRUE(source.unique());
+  EXPECT_EQ(borrowed->get(), (JsonArray{1, Json()}));
+  Json const wrong_type = JsonObject{};
+  expect_json_error(wrong_type.array_ref(), "Improper conversion to JsonArray from object");
+}
+
+TEST(JsonTest, VectorAndPolygonBorrowsPreserveConversionOrder) {
+  EXPECT_EQ(json_to_vec4b(JsonArray{-1, 256, 2.9, 3}), Vec4B(255, 0, 2, 3));
+  expect_json_error(json_to_vec2u(JsonArray{"bad"}), "Json not an array of size 2 in jsonToVec2I");
+  expect_json_error(json_to_vec3d(JsonObject{}), "Json not an array of size size 3 in jsonToVec3D");
+  expect_json_error(json_to_vec2f(JsonArray{"bad", Json()}), "Improper conversion to double from string");
+
+  auto polygon = json_to_polyf(JsonArray{JsonArray{0, 0}, JsonArray{0, 1}, JsonArray{1, 0}});
+  ASSERT_TRUE(polygon);
+  EXPECT_EQ(json_from_polyf(*polygon), (JsonArray{JsonArray{1, 0}, JsonArray{0, 1}, JsonArray{0, 0}}));
+  expect_json_error(json_to_polyf(Json()), "Improper conversion to JsonArray from null");
+  expect_json_error(json_to_polyf(JsonArray{JsonArray{1, "bad"}, Json()}), "Improper conversion to double from string");
+}
+
+TEST(JsonTest, RectanglesDecodeBothShapesWithExistingErrors) {
+  Json const flat = JsonArray{1, 2, 3, 4};
+  auto from_flat = json_to_recti(flat);
+  auto from_endpoints = json_to_recti(JsonArray{JsonArray{1, 2}, JsonArray{3, 4}});
+  ASSERT_TRUE(from_flat);
+  ASSERT_TRUE(from_endpoints);
+  EXPECT_EQ(json_from_recti(*from_flat), flat);
+  EXPECT_EQ(json_from_recti(*from_endpoints), flat);
+  EXPECT_TRUE(json_to_rectu(JsonArray{-1.5, 2, 3, 4}));
+  expect_json_error(json_to_recti(JsonObject{}), "Json not an array in jsonToRectI");
+  expect_json_error(json_to_recti(JsonArray{1, 2, 3}), "Json not an array of proper size in jsonToRectI");
+  auto malformed = json_to_recti(JsonArray{JsonArray{"bad", 2}, Json()});
+  ASSERT_FALSE(malformed);
+  EXPECT_TRUE(malformed.error().is<JsonException>());
+  auto const& reason = malformed.error().diagnostic_summary()->reason;
+  EXPECT_TRUE(reason.starts_with("Inner position not well formed in jsonToRectI: "));
+  EXPECT_TRUE(reason.contains("Improper conversion to int from string"));
+}
+
+TEST(JsonTest, LineChecksBothIndicesBeforeDecodingEitherEndpoint) {
+  Json const first = JsonArray{1, 2};
+  Json const second = JsonArray{3, 4};
+  auto line = json_to_line2f(JsonArray{first, second, Json()});
+  ASSERT_TRUE(line);
+  EXPECT_EQ(json_from_line2f(*line), (JsonArray{first, second}));
+  expect_json_error(json_to_line2f(JsonObject{}), "Cannot call get with index on Json type object, must be Array type");
+  expect_json_error(json_to_line2f(JsonArray{}), "Json::get(0) out of range");
+  expect_json_error(json_to_line2f(JsonArray{"bad"}), "Json::get(1) out of range");
+  expect_json_error(json_to_line2f(JsonArray{JsonArray{"bad", 2}, Json()}), "Improper conversion to double from string");
+  expect_json_error(json_to_line2f(JsonArray{first, Json()}), "Json not an array of size 2 in jsonToVec2F");
 }
 
 TEST(JsonTest, MatrixRowsRetainAllNineScalars) {
@@ -57,8 +131,14 @@ TEST(JsonTest, MatrixRowsRetainAllNineScalars) {
   ASSERT_TRUE(decoded) << decoded.error().what();
   EXPECT_EQ(*decoded, matrix);
   EXPECT_EQ((*decoded)[2], Vec3F(7, 8, 9));
-  EXPECT_FALSE(json_to_mat3f(JsonArray{JsonArray{1, 2, 3}, JsonArray{4, 5, 6}}));
-  EXPECT_FALSE(json_to_mat3f(JsonArray{JsonArray{1, 2, 3}, JsonArray{4, 5, 6}, JsonArray{7, "bad", 9}}));
+  decoded = json_to_mat3f(JsonArray{JsonArray{1, 2, 3}, JsonArray{4, 5, 6}, JsonArray{7, 8, 9}, Json()});
+  ASSERT_TRUE(decoded);
+  EXPECT_EQ(*decoded, matrix);
+  expect_json_error(json_to_mat3f(Json()), "Cannot call get with index on Json type null, must be Array type");
+  expect_json_error(json_to_mat3f(JsonArray{JsonArray{1, 2, 3}, JsonArray{4, 5, 6}}), "Json::get(2) out of range");
+  expect_json_error(json_to_mat3f(JsonArray{JsonArray{1, "bad", 3}}), "Improper conversion to double from string");
+  expect_json_error(json_to_mat3f(JsonArray{JsonArray{1, 2, 3}, JsonArray{4, 5, 6}, JsonArray{7, Json(), 9}}),
+      "Improper conversion to double from null");
 }
 
 TEST(JsonTest, ColorChannelsRetainIntegerCoercionAndAlphaQuantization) {

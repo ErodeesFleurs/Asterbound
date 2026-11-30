@@ -36,12 +36,12 @@ namespace {
   template <typename Component, std::size_t dimension>
     requires (std::integral<Component> || std::floating_point<Component>)
   std::expected<Vector<Component, dimension>, StarException> json_vector(Json const& source, std::string_view diagnostic) {
-    auto components = source.array_ptr();
-    if (!components || (*components)->size() != dimension)
+    auto components = source.array_ref();
+    if (!components || components->get().size() != dimension)
       return std::unexpected(JsonException(std::string(diagnostic)));
     Vector<Component, dimension> result;
     for (std::size_t i = 0; i < dimension; ++i) {
-      auto const& component = (**components)[i];
+      auto const& component = components->get()[i];
       auto number = [&] {
         if constexpr (std::floating_point<Component>)
           return component.to_double();
@@ -105,15 +105,14 @@ namespace {
   std::expected<Rect, StarException> json_rect(Json const& v, Getter getter, Converter& converter, std::string_view name) {
     if (v.type() != Json::Type::Array)
       return std::unexpected(JsonException(Star::format("Json not an array in {}", name)));
-    auto size = v.size();
-    if (!size)
-      return std::unexpected(std::move(size.error()));
-    if (*size != 4 && *size != 2)
+    auto const& components = v.array_ref()->get();
+    auto size = components.size();
+    if (size != 4 && size != 2)
       return std::unexpected(JsonException(Star::format("Json not an array of proper size in {}", name)));
-    if (*size == 4) {
+    if (size == 4) {
       Vec lower_left, upper_right;
       for (std::size_t i = 0; i < 4; ++i) {
-        auto value = getter(v, i);
+        auto value = getter(components[i], i);
         if (!value)
           return std::unexpected(std::move(value.error()));
         (i < 2 ? lower_left : upper_right)[i % 2] = *value;
@@ -121,16 +120,10 @@ namespace {
       return Rect(lower_left, upper_right);
     }
     auto inner = [&]() -> std::expected<Rect, StarException> {
-      auto lower = v.get(0);
-      if (!lower)
-        return std::unexpected(std::move(lower.error()));
-      auto upper = v.get(1);
-      if (!upper)
-        return std::unexpected(std::move(upper.error()));
-      auto lower_left = converter(*lower);
+      auto lower_left = converter(components[0]);
       if (!lower_left)
         return std::unexpected(std::move(lower_left.error()));
-      auto upper_right = converter(*upper);
+      auto upper_right = converter(components[1]);
       if (!upper_right)
         return std::unexpected(std::move(upper_right.error()));
       return Rect(*lower_left, *upper_right);
@@ -142,7 +135,7 @@ namespace {
 }
 
 std::expected<RectD, StarException> json_to_rectd(Json const& v) {
-  return json_rect<RectD, Vec2D>(v, [](Json const& j, std::size_t i) { return j.get_double(i); }, json_to_vec2d, "jsonToRectD");
+  return json_rect<RectD, Vec2D>(v, [](Json const& j, std::size_t) { return j.to_double(); }, json_to_vec2d, "jsonToRectD");
 }
 std::expected<RectF, StarException> json_to_rectf(Json const& v) {
   auto result = json_to_rectd(v);
@@ -151,14 +144,14 @@ std::expected<RectF, StarException> json_to_rectf(Json const& v) {
   return RectF(*result);
 }
 std::expected<RectI, StarException> json_to_recti(Json const& v) {
-  return json_rect<RectI, Vec2I>(v, [](Json const& j, std::size_t i) { return j.get_int(i); }, json_to_vec2i, "jsonToRectI");
+  return json_rect<RectI, Vec2I>(v, [](Json const& j, std::size_t) { return j.to_int(); }, json_to_vec2i, "jsonToRectI");
 }
 std::expected<RectU, StarException> json_to_rectu(Json const& v) {
   // The first component historically uses signed conversion, the others unsigned.
   return json_rect<RectU, Vec2U>(v, [](Json const& j, std::size_t i) -> std::expected<std::uint64_t, StarException> {
     if (i != 0)
-      return j.get_uint(i);
-    auto value = j.get_int(i);
+      return j.to_uint();
+    auto value = j.to_int();
     if (!value)
       return std::unexpected(std::move(value.error()));
     return static_cast<std::uint64_t>(*value);
@@ -207,12 +200,12 @@ namespace {
       { convert(vertex) } -> std::same_as<std::expected<typename Polygon<Coordinate>::Vertex, StarException>>;
     }
   std::expected<Polygon<Coordinate>, StarException> json_polygon(Json const& source, Converter& convert) {
-    auto vertices = source.array_ptr();
+    auto vertices = source.array_ref();
     if (!vertices)
       return std::unexpected(std::move(vertices.error()));
     Polygon<Coordinate> polygon;
-    polygon.vertices().reserve((*vertices)->size());
-    for (auto const& vertex : **vertices) {
+    polygon.vertices().reserve(vertices->get().size());
+    for (auto const& vertex : vertices->get()) {
       auto converted = convert(vertex);
       if (!converted)
         return std::unexpected(std::move(converted.error()));
@@ -238,17 +231,31 @@ Json json_from_polyf(PolyF const& poly) {
     result.push_back(JsonArray{vertex[0], vertex[1]});
   return result;
 }
+
+namespace {
+  // Match strict indexed get without taking ownership of the selected value.
+  std::expected<std::reference_wrapper<Json const>, StarException> json_array_item(Json const& source, std::size_t index) {
+    auto item = source.find(index);
+    if (!item)
+      return std::unexpected(std::move(item.error()));
+    if (!*item)
+      return std::unexpected(JsonException::format("Json::get({}) out of range", index));
+    return **item;
+  }
+}
+
 std::expected<Line2F, StarException> json_to_line2f(Json const& v) {
-  auto lower = v.get(0);
+  auto lower = json_array_item(v, 0);
   if (!lower)
     return std::unexpected(std::move(lower.error()));
-  auto upper = v.get(1);
+  // Both lookups precede either endpoint conversion.
+  auto upper = json_array_item(v, 1);
   if (!upper)
     return std::unexpected(std::move(upper.error()));
-  auto min = json_to_vec2f(*lower);
+  auto min = json_to_vec2f(lower->get());
   if (!min)
     return std::unexpected(std::move(min.error()));
-  auto max = json_to_vec2f(*upper);
+  auto max = json_to_vec2f(upper->get());
   if (!max)
     return std::unexpected(std::move(max.error()));
   return Line2F(*min, *max);
@@ -257,10 +264,10 @@ Json json_from_line2f(Line2F const& line) { return JsonArray{json_from_vec2f(lin
 std::expected<Mat3F, StarException> json_to_mat3f(Json const& v) {
   std::array<Vec3F, 3> rows;
   for (std::size_t i = 0; i < 3; ++i) {
-    auto item = v.get(i);
+    auto item = json_array_item(v, i);
     if (!item)
       return std::unexpected(std::move(item.error()));
-    auto row = json_to_vec3f(*item);
+    auto row = json_to_vec3f(item->get());
     if (!row)
       return std::unexpected(std::move(row.error()));
     rows[i] = *row;

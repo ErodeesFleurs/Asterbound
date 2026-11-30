@@ -265,7 +265,7 @@ std::expected<void, StarException> TcpServer::set_accept_callback(AcceptCallback
             return std::unexpected(std::move(logged.error()));
           }
         } else if (*connection) {
-          auto status = m_callback(*connection);
+          auto status = m_callback(std::move(*connection));
           if (!status) {
             auto logged = m_logger.error("TcpServer will close, listener callback failed: {}", Star::output_exception(ExceptionDiagnostic(status.error()), true));
             m_listen_socket->close();

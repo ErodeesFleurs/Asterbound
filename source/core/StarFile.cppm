@@ -174,7 +174,7 @@ public:
 
   // Opens the existing named file with an independent cursor at this position.
   // Acquisition-only flags are not replayed. Unnamed open files cannot clone.
-  [[nodiscard]] std::expected<std::shared_ptr<IODevice>, StarException> clone() override;
+  [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> clone() override;
 
 private:
   class NativeFileHandle {

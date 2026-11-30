@@ -142,15 +142,17 @@ values in named locals and preserve first-error, ownership and transaction order
 - Endpoint text splits at the last colon and accepts bracketed or unbracketed IPv6. Ports are complete decimal tokens in `[0, 65535]`; overflow is an error, not a request for ephemeral port zero. Keep invitation text compatible: eight lowercase four-digit groups, no output brackets. Hostname selection stays with the system resolver.
 - Socket timeouts are milliseconds. `set_timeout(0)` disables the send/receive timeout; `Socket::poll(query, 0)` checks readiness without waiting. A closed descriptor is an exception event, not a timeout.
 - For a single socket use `wait_for_data(writable, deadline)`, then attempt nonblocking I/O: a successful wait can also mean timeout or shutdown. Keep the shared native handle alive without holding the socket lock across the wait. On Windows the shutdown wake stays readable for every waiter.
+- The TCP accept callback receives ownership of the accepted socket. Move that owner into the worker when dispatching asynchronously; never capture the callback parameter by reference.
 - `File` exclusively owns its native handle; Unix descriptor zero is valid. Explicit `close()` reports failures and consumes ownership even on error. Never retry it against a possibly reused descriptor. A clone reopens the existing path with an independent cursor and does not replay truncate or append.
+- `IODevice::clone()` returns an exclusively owned reader with its own cursor. Packed readers still retain the pack file, memory asset readers retain their entry, and an `ExternalBuffer` clone still borrows the caller's bytes.
 - `LockFile::try_acquire` distinguishes a busy path (empty optional) from an OS error. `unlock()` consumes the handle even on close failure. On Unix the empty `universe.lock` **must remain in place**: the kernel locks the inode, not its name. Do not delete or replace the file to clear a lock. Stop servers from older versions that unlink it before upgrading a shared universe. Windows uses an exclusive, delete-on-close open.
 - A `UniverseServer` owns its directory lock before Lua initialization and until its storage users are destroyed. A failed contender must not run mod scripts or clean universe files.
 - Exclude lifecycle changes from concurrent file I/O. Unix positioned operations use `pread`/`pwrite`; Windows serializes the cursor save, operation and restore. A sequence of separate public `seek()` and `read()` calls is not atomic.
 - On Windows, `File::at_end()` and `File::clone()` observe the native cursor directly under the cursor lock. A subclass that presents a logical position or size different from the native file must also implement the corresponding end/clone behavior.
 - VLQ adapters accept integral/enum values. Synchronous `deserialize*` borrows unchanged, retained `span<const char>` input; decoded fields own storage and serializers transfer output with `take_data()`.
 - Prefer final `DataStreamReader` for contiguous decoding without read-ahead. Extensible buffers retain virtual `read_data` transformations/failures. Preserve container prefixes and complete-value commits on truncation; memory-device seeks, clone cursors and closed empty reads retain their own contracts, not file semantics.
-- B-tree comparisons and synchronous visitors borrow from retained node handles;
-  owning queries/exports still copy the bytes they retain. Move only node ranges
+- Disk B-tree leaves are local values; only index nodes are shared with the cache.
+  Comparisons and synchronous visitors borrow; owning queries/exports copy the bytes they retain. Move only node ranges
   that are subsequently erased. Maintain the leaf encoded-size total at every
   mutation; it is in-memory metadata, not a new disk field.
 - Database cache settings follow the main-lock-before-cache-lock order. Publish
@@ -218,7 +220,7 @@ values in named locals and preserve first-error, ownership and transaction order
 
 ## JSON values and formatting
 
-- `Json` is immutable. Prefer `find`, `array_ptr`/`object_ptr` and synchronous `iterate_array`/`iterate_object`; `to_array`/`to_object` copy mutable containers. Retain owners for borrowed children. Borrowing generation data must preserve random draws/object traversal order; not every snapshot can become a view.
+- `Json` is immutable. Use `array_ref()` on a live lvalue for synchronous array reads, and `find` for borrowed children. Retain an owner (`array_ptr`/`object_ptr` or an owning iterator range) if the data must survive replacement of the source. `to_array`/`to_object` copy mutable containers. Borrowing generation data must preserve random draws/object traversal order; not every snapshot can become a view.
 - Array `append`, `insert` and `erase` build the final container directly; validate indices before copying and preserve self-aliasing/snapshots. Direct `JsonObject` text output must not construct a temporary owning `Json` or change traversal, UTF-8 checks or partial-output boundaries.
 - Use `json_to_list` for ordered conversion. Preserve missing versus null, source order and first-error behavior in field/default tables. UTF-8 parsing borrows unescaped tokens only during synchronous contiguous-input callbacks; `utf8_remaining()` is a view, not stored pointer state. Escaped/generic input retains decoding, Unicode checks and error order.
 - `JsonBuilderStream` caches the active sentry in existing stack entries. Copies, moves and failed closes must preserve valid nested-container state; moved-from builders remain reusable. Constrain input adapters, UTF-8 iterators, output sinks and serializer/builder protocols independently. Helper concepts use snake_case; state fields use semantic names such as `m_character`, not type prefixes.

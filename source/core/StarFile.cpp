@@ -540,13 +540,13 @@ std::expected<String, StarException> File::device_name() const {
   return m_filename.empty() ? String("<unnamed temp file>") : m_filename;
 }
 
-std::expected<std::shared_ptr<IODevice>, StarException> File::clone() {
+std::expected<std::unique_ptr<IODevice>, StarException> File::clone() {
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
   std::lock_guard lock(m_cursor_mutex);
 #endif
   if (is_open() && m_filename.empty())
     return std::unexpected(IOException("Cannot clone open File without a filename"));
-  auto cloned = std::make_shared<File>(m_filename);
+  auto cloned = std::make_unique<File>(m_filename);
   if (is_open()) {
     auto clone_mode = static_cast<IOMode>(static_cast<std::uint8_t>(mode())
                                           & ~static_cast<std::uint8_t>(IOMode::Truncate | IOMode::Append));
@@ -568,7 +568,7 @@ std::expected<std::shared_ptr<IODevice>, StarException> File::clone() {
     if (!moved)
       return std::unexpected(std::move(moved.error()));
   }
-  return std::shared_ptr<IODevice>(std::move(cloned));
+  return cloned;
 }
 
 }

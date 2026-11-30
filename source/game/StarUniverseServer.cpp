@@ -979,7 +979,7 @@ std::expected<void, StarException> UniverseServer::runLoop(std::stop_token stopT
             return universe.m_root.logger().warn("UniverseServer: maximum pending connections, dropping connection from: {}", socket->remote_address().address());
           if (auto result = universe.m_root.logger().info("UniverseServer: Connection received from: {}", socket->remote_address()); !result)
             return std::unexpected(std::move(result.error()));
-          auto thread = Thread::invoke("UniverseServer::acceptConnection", [&universe, socket]() -> std::expected<void, StarException> {
+          auto thread = Thread::invoke("UniverseServer::acceptConnection", [&universe, socket = std::move(socket)]() -> std::expected<void, StarException> {
             auto packetSocket = TcpPacketSocket::open(universe.m_root.logger(), socket);
             if (!packetSocket)
               return std::unexpected(std::move(packetSocket.error()));

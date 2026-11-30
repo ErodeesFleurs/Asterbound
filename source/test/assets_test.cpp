@@ -1952,6 +1952,7 @@ const GameTestRegistration packedMetadataLengths(
     EXPECT_EQ((*cloned)->pos(), 2);
     EXPECT_EQ((*stream)->read_bytes(5), ByteArray(std::span("e\0two", 5)));
     EXPECT_EQ((*cloned)->pos(), 2);
+    stream->reset();
     EXPECT_EQ((*cloned)->read_bytes(5), ByteArray(std::span("e\0two", 5)));
     auto writable = File::open(packed_path, IOMode::ReadWrite);
     ASSERT_TRUE(writable);
@@ -1984,6 +1985,9 @@ const GameTestRegistration packedMetadataLengths(
     ASSERT_TRUE(after_recovery[1]);
     EXPECT_EQ(*after_recovery[0], 7);
     EXPECT_EQ(*after_recovery[1], 7);
+    packed->reset();
+    ASSERT_TRUE((*cloned)->seek(0));
+    EXPECT_EQ((*cloned)->read_bytes(7), *payload);
 
     for (auto const& entry :
          std::array{std::pair<std::uint64_t, std::uint64_t>{std::numeric_limits<std::uint64_t>::max(), 1},
@@ -3283,6 +3287,7 @@ const GameTestRegistration assetsWavSignaturesAndPcmSamples("AssetsTest", "WavSi
   ASSERT_TRUE(input);
   auto audio = Audio::create(*input, "signature-regression.wav");
   ASSERT_TRUE(audio);
+  input->reset();
   EXPECT_FALSE(audio->compressed());
   EXPECT_EQ(audio->channels(), 1u);
   EXPECT_EQ(audio->sample_rate(), 8000u);
@@ -4249,7 +4254,7 @@ const GameTestRegistration memory_reader_lifetime(
     for (bool use_image : {false, true}) {
       SCOPED_TRACE(use_image ? "image" : "bytes");
       std::shared_ptr<IODevice> reader;
-      std::shared_ptr<IODevice> clone;
+      std::unique_ptr<IODevice> clone;
       std::shared_ptr<IODevice> latest;
       auto const replacement = use_image ? ByteArray::from_string("new") : ByteArray(3, 0);
       {

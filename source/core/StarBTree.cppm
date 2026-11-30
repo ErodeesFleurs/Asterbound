@@ -10,6 +10,8 @@ namespace Star {
   // index deletion is deliberately infallible.  Next-leaf hooks may return no
   // pointer and do nothing, leaving traversal to the index.
   // Key/data reads may own their result or borrow it from the retained node.
+  // A leaf can be move-only. Returning false from leaf_shift leaves both leaves
+  // unchanged so the pending mutation can be stored without touching its sibling.
   template <typename Storage>
   concept btree_storage = requires(Storage& storage,
       typename Storage::Pointer pointer, typename Storage::Key key,
@@ -64,7 +66,7 @@ namespace Star {
       && std::copy_constructible<typename Storage::Data>
       && std::copyable<typename Storage::Pointer>
       && std::copyable<typename Storage::Index>
-      && std::copyable<typename Storage::Leaf>
+      && std::movable<typename Storage::Leaf>
       && (!std::same_as<typename Storage::Index, typename Storage::Leaf>);
 
   // Callbacks are borrowed and invoked as lvalues, including mutable visitors.
@@ -843,22 +845,11 @@ namespace Star {
         info.state = LeafNeedsUpdate;
       } else {
 
-        Leaf left_leaf;
-        Leaf right_leaf;
+        auto sibling_leaf = m_storage.load_leaf(m_storage.index_pointer(index_node, left == i ? right : left));
+        if (!sibling_leaf) return std::unexpected(std::move(sibling_leaf.error()));
 
-        if (left == i) {
-
-          left_leaf = lower_leaf;
-          auto loaded_right_leaf = m_storage.load_leaf(m_storage.index_pointer(index_node, right));
-          if (!loaded_right_leaf) return std::unexpected(std::move(loaded_right_leaf.error()));
-          right_leaf = std::move(*loaded_right_leaf);
-        } else {
-
-          auto loaded_left_leaf = m_storage.load_leaf(m_storage.index_pointer(index_node, left));
-          if (!loaded_left_leaf) return std::unexpected(std::move(loaded_left_leaf.error()));
-          left_leaf = std::move(*loaded_left_leaf);
-          right_leaf = lower_leaf;
-        }
+        Leaf& left_leaf = left == i ? lower_leaf : *sibling_leaf;
+        Leaf& right_leaf = left == i ? *sibling_leaf : lower_leaf;
 
         if (!m_storage.leaf_shift(left_leaf, right_leaf)) {
 
