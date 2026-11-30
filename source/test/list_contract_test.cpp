@@ -220,6 +220,35 @@ TEST(ListContract, OptionalTailRemovalDistinguishesFalseFromEmpty) {
   EXPECT_EQ(bits.try_take_back(), std::nullopt);
 }
 
+TEST(ListContract, FrontRemovalTransfersOwnershipInFifoOrder) {
+  using Owner = std::unique_ptr<int>;
+  auto check = [](auto&& queue) {
+    std::array owners{std::make_unique<int>(1), std::make_unique<int>(2), std::make_unique<int>(3)};
+    auto first_object = owners.front().get();
+    auto third_object = owners.back().get();
+    for (auto& owner : owners)
+      queue.push_back(std::move(owner));
+
+    auto first = queue.take_front();
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first->get(), first_object);
+    ASSERT_TRUE(queue.pop_front_checked());
+    auto third = queue.take_front();
+    ASSERT_TRUE(third);
+    EXPECT_EQ(third->get(), third_object);
+    ASSERT_TRUE(queue.empty());
+
+    auto pop = queue.pop_front_checked();
+    ASSERT_FALSE(pop);
+    EXPECT_TRUE(pop.error().template is<OutOfRangeException>());
+    auto take = queue.take_front();
+    ASSERT_FALSE(take);
+    EXPECT_TRUE(take.error().template is<OutOfRangeException>());
+  };
+  check(Deque<Owner>{});
+  check(LinkedList<Owner>{});
+}
+
 TEST(ListContract, IndexedBorrowsDistinguishBoundsFromWrapping) {
   auto check = []<typename Sequence>(Sequence& values) {
     Sequence empty{};

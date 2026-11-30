@@ -153,6 +153,22 @@ template <typename Sequence> auto try_take_back(Sequence& sequence) -> std::opti
   return take_nonempty_back<std::optional<typename Sequence::value_type>>(sequence);
 }
 
+template <typename Sequence> std::expected<void, StarException> pop_front_checked(Sequence& sequence) {
+  if (sequence.empty())
+    return std::unexpected(OutOfRangeException("pop_front_checked() called on empty list"));
+  sequence.pop_front();
+  return {};
+}
+
+template <typename Sequence>
+auto take_front(Sequence& sequence) -> std::expected<typename Sequence::value_type, StarException> {
+  if (sequence.empty())
+    return std::unexpected(OutOfRangeException("take_front() called on empty list"));
+  typename Sequence::value_type value = std::move(sequence.front());
+  sequence.pop_front();
+  return value;
+}
+
 template <typename Sequence> auto at(Sequence& sequence, std::size_t n) -> ElementBorrow<Sequence> {
   if (n >= sequence.size())
     return std::unexpected(OutOfRangeException(Star::format("out of range list::at({})", n)));
@@ -2470,20 +2486,9 @@ public:
       m_storage.emplace_front(std::move(*i));
   }
 
-  std::expected<void, StarException> pop_front_checked() {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("pop_front_checked() called on empty list"));
-    m_storage.pop_front();
-    return {};
-  }
+  std::expected<void, StarException> pop_front_checked() { return SequenceAlgorithms::pop_front_checked(m_storage); }
 
-  auto take_front() -> std::expected<value_type, StarException> {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("take_front() called on empty list"));
-    value_type e = std::move(*m_storage.begin());
-    m_storage.pop_front();
-    return e;
-  }
+  auto take_front() -> std::expected<value_type, StarException> { return SequenceAlgorithms::take_front(m_storage); }
 
   void truncate_front(std::size_t maximum_size) {
     while (m_storage.size() > maximum_size)
@@ -2857,20 +2862,9 @@ public:
     return all([](auto const& value) -> auto const& { return value; });
   }
 
-  std::expected<void, StarException> pop_front_checked() {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("pop_front_checked() called on empty list"));
-    m_storage.pop_front();
-    return {};
-  }
+  std::expected<void, StarException> pop_front_checked() { return SequenceAlgorithms::pop_front_checked(m_storage); }
 
-  auto take_front() -> std::expected<value_type, StarException> {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("take_front() called on empty list"));
-    value_type e = std::move(*m_storage.begin());
-    m_storage.pop_front();
-    return e;
-  }
+  auto take_front() -> std::expected<value_type, StarException> { return SequenceAlgorithms::take_front(m_storage); }
 
   void truncate_front(std::size_t maximum_size) {
     while (m_storage.size() > maximum_size)
