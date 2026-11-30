@@ -455,6 +455,25 @@ auto append_range(Sequence& sequence, Source&& source) -> typename Sequence::App
     return {};
 }
 
+template <typename Sequence> void check_insert_position(Sequence const& sequence, std::size_t position) {
+  if constexpr (Star::debug_enabled)
+    Star::star_assert_failed(position <= sequence.size());
+}
+
+template <typename Sequence>
+auto insert_at(Sequence& sequence, std::size_t position, typename Sequence::value_type&& value) ->
+  typename Sequence::AppendResult {
+  check_insert_position(sequence, position);
+  if constexpr (std::is_void_v<typename Sequence::AppendResult>) {
+    sequence.insert(sequence.begin() + position, std::move(value));
+  } else {
+    auto inserted = sequence.insert(sequence.begin() + position, std::move(value));
+    if (!inserted)
+      return std::unexpected(std::move(inserted.error()));
+    return {};
+  }
+}
+
 template <sequence_append_target Sequence, typename Source>
   requires std::ranges::random_access_range<Sequence> && sequence_source<Source const&, typename Sequence::value_type>
   && std::ranges::common_range<Source const>
@@ -464,6 +483,7 @@ template <sequence_append_target Sequence, typename Source>
 auto insert_range_at(Sequence& sequence, std::size_t position, Source const& source) ->
   typename Sequence::AppendResult {
   using Result = typename Sequence::AppendResult;
+  check_insert_position(sequence, position);
   if (aliases(sequence, source)) {
     std::vector<typename Sequence::value_type> snapshot(std::ranges::begin(source), std::ranges::end(source));
     return insert_range_at(sequence, position, snapshot);
@@ -1059,16 +1079,12 @@ public:
   void erase_at(std::size_t b, std::size_t e) { SequenceAlgorithms::erase_at(m_storage, b, e); }
 
   auto insert_at(std::size_t pos, value_type e) -> AppendResult {
-    if constexpr (Star::debug_enabled)
-      Star::star_assert_failed((pos <= m_storage.size()));
-    m_storage.insert(m_storage.begin() + pos, std::move(e));
+    return SequenceAlgorithms::insert_at(*this, pos, std::move(e));
   }
 
   template <typename Container>
     requires sequence_source<Container const&, value_type> && std::ranges::common_range<Container const>
   auto insert_range_at(std::size_t pos, Container const& list) -> AppendResult {
-    if constexpr (Star::debug_enabled)
-      Star::star_assert_failed((pos <= m_storage.size()));
     return SequenceAlgorithms::insert_range_at(*this, pos, list);
   }
 
@@ -1524,19 +1540,12 @@ public:
   void erase_at(std::size_t b, std::size_t e) { SequenceAlgorithms::erase_at(m_storage, b, e); }
 
   auto insert_at(std::size_t pos, value_type e) -> AppendResult {
-    if constexpr (Star::debug_enabled)
-      Star::star_assert_failed((pos <= m_storage.size()));
-    auto added = m_storage.insert(m_storage.begin() + pos, std::move(e));
-    if (!added)
-      return std::unexpected(std::move(added.error()));
-    return {};
+    return SequenceAlgorithms::insert_at(*this, pos, std::move(e));
   }
 
   template <typename Container>
     requires sequence_source<Container const&, value_type> && std::ranges::common_range<Container const>
   auto insert_range_at(std::size_t pos, Container const& list) -> AppendResult {
-    if constexpr (Star::debug_enabled)
-      Star::star_assert_failed((pos <= m_storage.size()));
     return SequenceAlgorithms::insert_range_at(*this, pos, list);
   }
 
@@ -1955,16 +1964,12 @@ public:
   void erase_at(std::size_t b, std::size_t e) { SequenceAlgorithms::erase_at(m_storage, b, e); }
 
   auto insert_at(std::size_t pos, value_type e) -> AppendResult {
-    if constexpr (Star::debug_enabled)
-      Star::star_assert_failed((pos <= m_storage.size()));
-    m_storage.insert(m_storage.begin() + pos, std::move(e));
+    return SequenceAlgorithms::insert_at(*this, pos, std::move(e));
   }
 
   template <typename Container>
     requires sequence_source<Container const&, value_type> && std::ranges::common_range<Container const>
   auto insert_range_at(std::size_t pos, Container const& list) -> AppendResult {
-    if constexpr (Star::debug_enabled)
-      Star::star_assert_failed((pos <= m_storage.size()));
     return SequenceAlgorithms::insert_range_at(*this, pos, list);
   }
 
@@ -2390,16 +2395,12 @@ public:
   void erase_at(std::size_t b, std::size_t e) { SequenceAlgorithms::erase_at(m_storage, b, e); }
 
   auto insert_at(std::size_t pos, value_type e) -> AppendResult {
-    if constexpr (Star::debug_enabled)
-      Star::star_assert_failed((pos <= m_storage.size()));
-    m_storage.insert(m_storage.begin() + pos, std::move(e));
+    return SequenceAlgorithms::insert_at(*this, pos, std::move(e));
   }
 
   template <typename Container>
     requires sequence_source<Container const&, value_type> && std::ranges::common_range<Container const>
   auto insert_range_at(std::size_t pos, Container const& list) -> AppendResult {
-    if constexpr (Star::debug_enabled)
-      Star::star_assert_failed((pos <= m_storage.size()));
     return SequenceAlgorithms::insert_range_at(*this, pos, list);
   }
 

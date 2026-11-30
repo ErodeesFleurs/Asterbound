@@ -298,6 +298,12 @@ TEST(ListContractDeathTest, EraseAtRejectsInvalidIndicesBeforeErasing) {
   EXPECT_DEATH(values.erase_at(0, values.size() + 1), "assert failure");
   EXPECT_DEATH(values.erase_at(values.size()), "assert failure");
 }
+
+TEST(ListContractDeathTest, IndexedInsertRejectsPositionsPastEnd) {
+  List<int> values{1, 2};
+  EXPECT_DEATH(values.insert_at(values.size() + 1, 3), "assert failure");
+  EXPECT_DEATH(values.insert_range_at(values.size() + 1, values), "assert failure");
+}
 #endif
 
 namespace {
@@ -315,11 +321,30 @@ template <typename Check> void with_owned_sequences(Check check) {
     check(values, original);
   };
   run(List<Owner>{});
-  run(StaticList<Owner, 3>{});
+  run(StaticList<Owner, 5>{});
   run(SmallList<Owner, 2>{});
   run(Deque<Owner>{});
 }
 }// namespace
+
+TEST(ListContract, InsertAtTransfersOwnershipAtMiddleAndEnd) {
+  with_owned_sequences([](auto& values, auto const& original) {
+    auto middle = std::make_unique<int>(4);
+    auto tail = std::make_unique<int>(5);
+    std::array expected{original[0], middle.get(), original[1], original[2], tail.get()};
+    if constexpr (std::is_void_v<decltype(values.insert_at(1, std::move(middle)))>) {
+      values.insert_at(1, std::move(middle));
+      values.insert_at(values.size(), std::move(tail));
+    } else {
+      ASSERT_TRUE(values.insert_at(1, std::move(middle)));
+      ASSERT_TRUE(values.insert_at(values.size(), std::move(tail)));
+      auto full = values.insert_at(values.size(), std::make_unique<int>(6));
+      ASSERT_FALSE(full);
+      EXPECT_TRUE(full.error().template is<StaticVectorSizeException>());
+    }
+    EXPECT_TRUE(std::ranges::equal(values, expected, {}, &Owner::get));
+  });
+}
 
 TEST(ListContract, MoveKeepsOwnershipAndRelativeOrder) {
   with_owned_sequences([](auto& values, auto const& original) {
