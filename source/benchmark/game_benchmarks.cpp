@@ -1378,7 +1378,7 @@ int main(int argc, char** argv) {
     parameters->night_music_track = "/music/arctic-constellation1.ogg";
     auto world = WorldTemplate::create(session.root, parameters->worldSize);
     if (!world) return session.fail(state, world.error());
-    auto configured = (*world)->setWorldParameters(parameters);
+    auto configured = (*world)->set_world_parameters(std::move(parameters));
     if (!configured) return session.fail(state, configured.error());
     for (auto _ : state) {
       auto ambient = (*world)->ambient_noises(128, 128);

@@ -365,45 +365,47 @@ void WorldServer::setReferenceClock(std::shared_ptr<Clock> clock) {
   m_referenceClock = std::move(clock);
 }
 
-std::expected<void, StarException> WorldServer::setupWeatherDomains(bool preserveNonSurface) {
-  auto previousDomains = std::exchange(m_weatherDomains, {});
-  m_weatherDomains.clear();
-
-  auto effectsActive = [&world = *this](Vec2I const& pos) -> std::expected<bool, StarException> {
-  auto const& tile = world.m_tileArray->tile(pos);
-  return !is_real_material(tile.background);
+std::expected<WorldServer::WeatherDomains, StarException> WorldServer::prepare_weather_domains(
+    List<WorldTemplate::WeatherDomain> const& definitions, bool preserve_non_surface) const {
+  WeatherDomains prepared;
+  prepared.domains.reserve(definitions.size());
+  auto effects_active = [&world = *this](Vec2I const& pos) -> std::expected<bool, StarException> {
+    auto const& tile = world.m_tileArray->tile(pos);
+    return !is_real_material(tile.background);
   };
 
-  for (auto const& domain : m_worldTemplate->weatherDomains()) {
-    if (preserveNonSurface && domain.name != "surface" && previousDomains.contains(domain.name)) {
-      auto result1 = previousDomains.get(domain.name);
-      if (!result1)
-        return std::unexpected(std::move(result1.error()));
-      m_weatherDomains.set(domain.name, result1->get());
-      continue;
+  for (auto const& domain : definitions) {
+    if (preserve_non_surface && domain.name != "surface") {
+      if (auto previous = m_weatherDomains.find(domain.name); previous != m_weatherDomains.end()) {
+        prepared.domains.set(domain.name, previous->second);
+        continue;
+      }
     }
 
-    auto result2 = ServerWeather::create(this->root());
-    if (!result2)
-      return std::unexpected(std::move(result2.error()));
-    auto weather = std::move(*result2);
-    weather->setup(domain.pool, domain.effectsMinHeight, m_geometry, effectsActive);
-    weather->setReferenceClock(m_referenceClock);
-    m_weatherDomains.set(domain.name, std::exchange(weather, {}));
+    auto weather = ServerWeather::create(root());
+    if (!weather)
+      return std::unexpected(std::move(weather.error()));
+    (*weather)->setup(domain.pool, domain.effectsMinHeight, m_geometry, effects_active);
+    (*weather)->setReferenceClock(m_referenceClock);
+    prepared.domains.set(domain.name, std::move(*weather));
   }
 
-  auto result3 = ServerWeather::create(this->root());
-  if (!result3)
-    return std::unexpected(std::move(result3.error()));
-  m_emptyWeather = std::move(*result3);
-  m_emptyWeather->setup({}, 0, m_geometry, effectsActive);
-  m_emptyWeather->setReferenceClock(m_referenceClock);
+  auto empty_weather = ServerWeather::create(root());
+  if (!empty_weather)
+    return std::unexpected(std::move(empty_weather.error()));
+  (*empty_weather)->setup({}, 0, m_geometry, effects_active);
+  (*empty_weather)->setReferenceClock(m_referenceClock);
+  prepared.empty = std::move(*empty_weather);
+  return prepared;
+}
 
-  for (auto const& pair : m_clientInfo) {
-    pair.second->weatherDomain.reset();
-    pair.second->weatherNetVersion = 0;
+void WorldServer::commit_weather_domains(WeatherDomains&& weather) {
+  m_weatherDomains = std::move(weather.domains);
+  m_emptyWeather = std::move(weather.empty);
+  for (auto const& [id, client] : m_clientInfo) {
+    client->weatherDomain.reset();
+    client->weatherNetVersion = 0;
   }
-  return {};
 }
 
 std::shared_ptr<ServerWeather> WorldServer::weatherForDomain(std::optional<String> const& domain) const {
@@ -2520,65 +2522,70 @@ std::expected<void, StarException> WorldServer::setLayerEnvironmentBiome(Vec2I c
   return {};
 }
 
-std::expected<void, StarException> WorldServer::setPlanetType(String const& planetType, String const& primaryBiomeName) {
-  if (auto terrestrialParameters = as<TerrestrialWorldParameters>(m_worldTemplate->worldParameters())) {
-    if (terrestrialParameters->typeName != planetType) {
-      auto newTerrestrialParameters = std::make_shared<TerrestrialWorldParameters>(*terrestrialParameters);
+std::expected<void, StarException> WorldServer::set_planet_type(String const& planet_type, String const& primary_biome_name) {
+  auto old_parameters = as<TerrestrialWorldParameters>(m_worldTemplate->worldParameters());
+  if (!old_parameters || old_parameters->typeName == planet_type)
+    return {};
 
-      newTerrestrialParameters->typeName = planetType;
-      newTerrestrialParameters->primaryBiome = primaryBiomeName;
+  auto parameters = std::make_shared<TerrestrialWorldParameters>(*old_parameters);
+  parameters->typeName = planet_type;
+  parameters->primaryBiome = primary_biome_name;
+  parameters->environmentStatusEffects = {};
+  parameters->terraformed = true;
 
-      auto result283 = this->root().biome_database();
-      if (!result283)
-        return std::unexpected(std::move(result283.error()));
-      auto biome_database = std::move(*result283);
-      auto result284 = biome_database->biome_weathers(primaryBiomeName, m_worldTemplate->worldSeed(), m_worldTemplate->threatLevel());
-      if (!result284)
-        return std::unexpected(std::move(result284.error()));
-      auto newWeatherPool = std::move(*result284);
-      newTerrestrialParameters->weatherPool = newWeatherPool;
+  auto biomes = root().biome_database();
+  if (!biomes)
+    return std::unexpected(std::move(biomes.error()));
+  auto weather_pool = (*biomes)->biome_weathers(primary_biome_name, m_worldTemplate->worldSeed(), parameters->threatLevel);
+  if (!weather_pool)
+    return std::unexpected(std::move(weather_pool.error()));
+  parameters->weatherPool = std::move(*weather_pool);
 
-      auto result285 = biome_database->biome_sky_coloring(primaryBiomeName, m_worldTemplate->worldSeed());
-      if (!result285)
-        return std::unexpected(std::move(result285.error()));
-      auto newSkyColors = std::move(*result285);
-      newTerrestrialParameters->skyColoring = newSkyColors;
+  auto sky_colors = (*biomes)->biome_sky_coloring(primary_biome_name, m_worldTemplate->worldSeed());
+  if (!sky_colors)
+    return std::unexpected(std::move(sky_colors.error()));
+  parameters->skyColoring = std::move(*sky_colors);
 
-      auto result286 = biome_database->biome_is_airless(primaryBiomeName);
-      if (!result286)
-        return std::unexpected(std::move(result286.error()));
-      newTerrestrialParameters->airless = std::move(*result286);
-      newTerrestrialParameters->environmentStatusEffects = {};
+  auto airless = (*biomes)->biome_is_airless(primary_biome_name);
+  if (!airless)
+    return std::unexpected(std::move(airless.error()));
+  parameters->airless = *airless;
 
-      newTerrestrialParameters->terraformed = true;
+  SkyParameters sky_parameters(m_worldTemplate->sky_parameters(), parameters);
+  auto sky = Sky::create(root(), sky_parameters, false);
+  if (!sky)
+    return std::unexpected(std::move(sky.error()));
+  if (auto clock = m_sky->reference_clock())
+    (*sky)->set_reference_clock(clock);
+  else
+    (*sky)->set_epoch_time(m_sky->epoch_time());
 
-      auto result287 = m_worldTemplate->setWorldParameters(newTerrestrialParameters);
-      if (!result287)
-        return std::unexpected(std::move(result287.error()));
+  auto template_update = m_worldTemplate->prepare_world_parameters(std::move(parameters));
+  if (!template_update)
+    return std::unexpected(std::move(template_update.error()));
+  auto weather = prepare_weather_domains(template_update->weather_domains, true);
+  if (!weather)
+    return std::unexpected(std::move(weather.error()));
 
-      for (auto const& pair : m_clientInfo) {
-        auto result288 = net_store_visitable_world_parameters(newTerrestrialParameters);
-        if (!result288)
-          return std::unexpected(std::move(result288.error()));
-        pair.second->outgoingPackets.push_back(std::make_shared<WorldParametersUpdatePacket>(std::move(*result288)));
-      }
+  std::pair new_planet_type(planet_type, primary_biome_name);
+  std::shared_ptr<Packet> packet;
+  if (!m_clientInfo.empty()) {
+    auto payload = net_store_visitable_world_parameters(template_update->parameters);
+    if (!payload)
+      return std::unexpected(std::move(payload.error()));
+    packet = std::make_shared<WorldParametersUpdatePacket>(std::move(*payload));
+    for (auto const& [id, client] : m_clientInfo)
+      client->outgoingPackets.reserve(client->outgoingPackets.size() + 1);
+  }
 
-      auto newSkyParameters = SkyParameters(m_worldTemplate->skyParameters(), newTerrestrialParameters);
-      m_worldTemplate->setSkyParameters(newSkyParameters);
-
-      auto referenceClock = m_sky->reference_clock();
-      auto result290 = Sky::create(this->root(), m_worldTemplate->skyParameters(), false);
-      if (!result290)
-        return std::unexpected(std::move(result290.error()));
-      m_sky = std::move(*result290);
-      m_sky->set_reference_clock(referenceClock);
-
-      auto result291 = setupWeatherDomains(true);
-      if (!result291)
-        return std::unexpected(std::move(result291.error()));
-
-      m_newPlanetType = std::pair<String, String>{planetType, primaryBiomeName};
-    }
+  m_worldTemplate->commit_world_parameters(std::move(*template_update));
+  m_worldTemplate->m_skyParameters = std::move(sky_parameters);
+  m_sky = std::move(*sky);
+  commit_weather_domains(std::move(*weather));
+  m_newPlanetType = std::move(new_planet_type);
+  for (auto const& [id, client] : m_clientInfo) {
+    client->skyNetVersion = 0;
+    client->outgoingPackets.push_back(packet);
   }
   return {};
 }
@@ -2770,7 +2777,7 @@ std::expected<void, StarException> WorldServer::init(bool firstTime) {
     return std::unexpected(std::move(result308.error()));
   m_luaRoot->tune_auto_garbage_collection(std::move(*result307), std::move(*result308));
 
-  auto result309 = Sky::create(this->root(), m_worldTemplate->skyParameters(), false);
+  auto result309 = Sky::create(this->root(), m_worldTemplate->sky_parameters(), false);
   if (!result309)
     return std::unexpected(std::move(result309.error()));
   m_sky = std::move(*result309);
@@ -2816,9 +2823,10 @@ std::expected<void, StarException> WorldServer::init(bool firstTime) {
 
   // Dungeon and spawned entity scripts may query wind or weather while the
   // initial world regions are being generated, so domains must exist first.
-  auto result316 = setupWeatherDomains(false);
-  if (!result316)
-    return std::unexpected(std::move(result316.error()));
+  auto weather = prepare_weather_domains(m_worldTemplate->weatherDomains(), false);
+  if (!weather)
+    return std::unexpected(std::move(weather.error()));
+  commit_weather_domains(std::move(*weather));
 
   if (auto result = setup_force_regions(); !result)
     return std::unexpected(std::move(result.error()));

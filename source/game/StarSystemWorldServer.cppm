@@ -93,7 +93,7 @@ private:
   [[nodiscard]] std::expected<void, StarException> spawnObjects();
   [[nodiscard]] std::expected<Vec2F, StarException> randomObjectSpawnPosition(RandomSource& rand) const;
 
-  [[nodiscard]] std::expected<SkyParameters, StarException> locationSkyParameters(SystemLocation const& location) const;
+  [[nodiscard]] std::expected<SkyParameters, StarException> location_sky_parameters(SystemLocation const& location) const;
 
   // setting this to true asynchronously triggers storage from the server thread
   bool m_triggerStorage{false};

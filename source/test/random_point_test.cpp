@@ -117,7 +117,7 @@ TEST(RandomPointTest, ThinDiagonalGrowsWithReturnedCellsNotBoundingBox) {
   auto callback = [&](RandomSource& random) { ++calls; return random.next_u32(); };
   auto result = generator.generate(area, callback);
   ASSERT_TRUE(result);
-  ASSERT_EQ(result->size(), hit_cells);
+  ASSERT_EQ(std::ssize(*result), hit_cells);
   EXPECT_LT(result->capacity(), 33u * 33u);
   auto repeated = generator.generate(area, callback);
   ASSERT_TRUE(repeated);

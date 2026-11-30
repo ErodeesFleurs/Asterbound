@@ -22,6 +22,13 @@ import star.string;
 import star.time;
 import star.vector;
 import star.math_common;
+import star.color;
+import star.static_random;
+import star.system_world;
+import star.system_world_server;
+import star.system_world_server_thread;
+import star.uuid;
+import star.world_parameters;
 
 #include "gtest/gtest.h"
 
@@ -66,6 +73,75 @@ const GameTestRegistration twinkle_frames("CelestialGraphics", "TwinkleWrapsAtPe
       EXPECT_FALSE(CelestialGraphics::draw_system_twinkle(root, **slave, system, infinity));
     }
   }
+});
+
+const GameTestRegistration sky_derived_parameters(
+    "SkyPresentationTest", "ChangingWorldKindDropsOnlyTerrestrialFields", [](GameTest& fixture) {
+  auto earth = std::make_shared<TerrestrialWorldParameters>();
+  earth->dayLength = 111;
+  earth->spaceLayer.layerMinHeight = 256;
+  earth->atmosphereLayer.layerMinHeight = 128;
+  SkyParameters original;
+  original.seed = 912;
+  original.settings = JsonObject{{"tag", 123}};
+  original.horizon_images.emplace_back("west", "east");
+  original.read_visitable_parameters(earth);
+  if (!fixture.check(original.day_length == 111 && original.space_level == 256 && original.surface_level == 128,
+      "terrestrial sky has an explicit day and both atmosphere levels")) return;
+  auto asteroids = std::make_shared<AsteroidsWorldParameters>();
+  asteroids->ambientLightLevel = Color::rgba(20, 40, 60, 255);
+  auto dungeon = std::make_shared<FloatingDungeonWorldParameters>();
+  dungeon->ambientLightLevel = Color::rgba(80, 100, 120, 255);
+  auto check_barren = [&](std::shared_ptr<VisitableWorldParameters const> const& world, Color expected_light) {
+    SkyParameters derived(original, world);
+    auto light = derived.sky_coloring.maybe_right_ref();
+    fixture.check(!derived.day_length && !derived.space_level && !derived.surface_level
+        && derived.sky_type == SkyType::Barren && !derived.horizon_clouds && light && light->get() == expected_light,
+        "barren sky uses only the new world's ambient light");
+    fixture.check(derived.seed == original.seed && derived.settings == original.settings
+        && derived.horizon_images == original.horizon_images, "derivation retains independent sky fields");
+  };
+  check_barren(asteroids, asteroids->ambientLightLevel);
+  check_barren(dungeon, dungeon->ambientLightLevel);
+  check_barren({}, Color::palette_black);
+});
+
+const GameTestRegistration sky_location_retry(
+    "SkyPresentationTest", "FailedDockSkyRetainsLocationUntilTheSameDockCanBeResolved", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto master = CelestialMasterDatabase::create(root);
+  auto assets = root.assets();
+  if (!fixture.check(master && assets, "load the system database and assets")) return;
+  auto database = CelestialSlaveDatabase::create(*assets, root.random(), (*master)->base_information());
+  if (!fixture.check(bool(database), "create the client celestial catalogue")) return;
+  Vec3I system{41, -23, 7};
+  Json store = JsonObject{{"location", JsonArray{41, -23, 7}}, {"objects", JsonArray{}},
+      {"lastSpawn", 0}, {"objectSpawnTime", 1e10}};
+  auto world = SystemWorldServer::create(root, store, std::make_shared<Clock>(), *database);
+  if (!fixture.check(bool(world), "load an empty system with no scheduled spawns")) return;
+  SystemWorldServerThread thread(system, *world, {});
+  thread.setPause(std::make_shared<std::atomic<bool>>(true));
+  Uuid const ship(root.random()), dock(root.random());
+  SystemLocation const origin(Vec2F{10, 20});
+  if (!fixture.check(bool(thread.addClient(1, ship, 10, origin)), "register a ship at its original position")) return;
+  auto initial = thread.clientSkyParameters(1);
+  auto arrival = SystemClientShip::create(**world, ship, dock);
+  if (!fixture.check(initial && arrival, "prepare a ship state referring to an unavailable dock")) return;
+  auto state = (*arrival)->write_net_state(0);
+  if (!fixture.check(state && (*world)->clientShip(1)->read_net_state(state->first), "apply the arrived ship location")) return;
+  auto failed = thread.update();
+  auto retained = thread.clientSkyParameters(1);
+  if (!fixture.check(!failed && thread.clientShipLocation(1) == origin && retained && retained->seed == initial->seed,
+      "an unresolved dock cannot replace either half of the published location and sky")) return;
+  auto config = (*world)->systemObjectConfig("playerstation", dock);
+  if (!fixture.check(bool(config), "load the station configuration")) return;
+  config->skyParameters.seed = initial->seed ^ 1;
+  auto station = SystemObject::create(root, std::move(*config), dock, Vec2F{20, 30});
+  if (!fixture.check(station && (*world)->addObject(*station) == true, "install the previously unavailable station")) return;
+  auto retried = thread.update();
+  auto published = thread.clientSkyParameters(1);
+  fixture.check(retried && thread.clientShipLocation(1) == SystemLocation(dock)
+      && published && published->seed == (initial->seed ^ 1), "the same arrival now publishes the dock and its own sky");
 });
 
 const GameTestRegistration sky_presentation_time(
@@ -441,22 +517,125 @@ const GameTestRegistration sky_legacy_wire(
 
   if (!fixture.check(bool(snapshot.definition), "snapshot.definition")) return;
   fixture.check(snapshot.definition->parameters.settings == parameters.settings, "snapshot.definition->parameters.settings matches parameters.settings");
+});
 
-  // Only the standalone binary representation is version-gated, not the JSON
-  // parameters nested inside a Sky full record/delta.
+const GameTestRegistration sky_parameter_wire(
+    "SkyParametersTest", "StandaloneWireMatchesLegacyPairBodies", [](GameTest& fixture) {
+  using LegacySkyBody = std::pair<List<std::pair<String, float>>, Vec2F>;
+  std::optional<LegacySkyBody> const legacy_planet = LegacySkyBody{{{"planet", 1.25f}, {"clouds", 0.75f}}, Vec2F(0.5f, 0.25f)};
+  List<LegacySkyBody> const legacy_moons = {
+      LegacySkyBody{{{"first", 2.0f}, {"glow", 0.5f}}, Vec2F(-0.25f, 0.75f)},
+      LegacySkyBody{{{"second", 0.25f}}, Vec2F(0.125f, -0.5f)}};
+  SkyParameters parameters;
+  parameters.seed = 635;
+  parameters.day_length = 123;
+  parameters.nearby_planet = SkyBody{legacy_planet->first, legacy_planet->second};
+  for (auto const& [layers, position] : legacy_moons)
+    parameters.nearby_moons.push_back({layers, position});
+  parameters.horizon_images.emplace_back("west", "east");
+  parameters.horizon_clouds = false;
+  parameters.sky_type = SkyType::Atmospheric;
+  parameters.space_level = 1200;
+  parameters.surface_level = 700;
+  parameters.sun_type = "sun";
+  parameters.settings = JsonObject{{"tag", 35}};
+
   for (unsigned version : {2u, 3u}) {
-    DataStreamBuffer stream;
-    stream.set_stream_compatibility_version(version);
-    if (!fixture.check(bool(parameters.write(stream)), "parameters.write(stream)")) return;
-    auto bytes = stream.take_data();
-    DataStreamReader reader(bytes.span());
+    DataStreamBuffer legacy;
+    legacy.set_stream_compatibility_version(version);
+    auto fields = legacy << parameters.seed << parameters.day_length << legacy_planet << legacy_moons
+        << parameters.horizon_images << parameters.horizon_clouds << parameters.sky_type << parameters.sky_coloring
+        << parameters.space_level << parameters.surface_level << parameters.sun_type;
+    if (!fixture.check(bool(fields), "write legacy fields and pair bodies")) return;
+    if (version >= 3 && !fixture.check(bool(legacy << parameters.settings), "write legacy v3 settings")) return;
+
+    DataStreamBuffer actual;
+    actual.set_stream_compatibility_version(version);
+    if (!fixture.check(bool(parameters.write(actual)), "write standalone sky parameters")) return;
+    fixture.check(actual.data() == legacy.data(), "standalone wire bytes match the legacy pair layout");
+
+    DataStreamReader reader(legacy.span());
     reader.set_stream_compatibility_version(version);
-    SkyParameters roundtrip;
-    if (!fixture.check(bool(roundtrip.read(reader)), "roundtrip.read(reader)")) return;
-    fixture.check(roundtrip.seed == parameters.seed, "roundtrip.seed matches parameters.seed");
-    fixture.check(roundtrip.settings == (version >= 3 ? parameters.settings : Json(JsonObject{})), "only v3 and newer store settings");
+    SkyParameters decoded;
+    if (!fixture.check(bool(decoded.read(reader)), "read legacy standalone sky parameters")) return;
+    fixture.check(decoded.seed == parameters.seed, "decoded seed matches");
+    if (!fixture.check(decoded.nearby_planet.has_value(), "decoded planet is present")) return;
+    fixture.check(decoded.nearby_planet->layers == legacy_planet->first, "decoded planet layers match in order");
+    fixture.check(decoded.nearby_planet->position == legacy_planet->second, "decoded planet position matches");
+    if (!fixture.check(decoded.nearby_moons.size() == legacy_moons.size(), "decoded moon count matches")) return;
+    for (std::size_t i = 0; i < legacy_moons.size(); ++i) {
+      fixture.check(decoded.nearby_moons[i].layers == legacy_moons[i].first, "decoded moon layers match in order");
+      fixture.check(decoded.nearby_moons[i].position == legacy_moons[i].second, "decoded moon position matches");
+    }
+    fixture.check(decoded.settings == (version >= 3 ? parameters.settings : Json(JsonObject{})), "only v3 and newer store settings");
     auto done = reader.at_end();
-    if (!fixture.check(bool(done), "done")) return;
-    fixture.check(bool(*done), "*done");
+    if (!fixture.check(bool(done), "check the legacy stream boundary")) return;
+    fixture.check(*done, "legacy record was consumed in full");
   }
+});
+
+const GameTestRegistration sky_parameter_json(
+    "SkyParametersTest", "JsonBodiesPreservePositionPriorityAndOptionalArrays", [](GameTest& fixture) {
+  for (Json const& config : {Json{}, Json(JsonObject{{"seed", 101}}),
+           Json(JsonObject{{"seed", 101}, {"planet", Json{}}, {"satellites", Json{}}, {"horizonImages", Json{}}})}) {
+    auto sky = SkyParameters::create(config);
+    if (!fixture.check(bool(sky), "null or omitted optional bodies and arrays decode")) return;
+    fixture.check(!sky->nearby_planet, "null or omitted planet is absent");
+    fixture.check(sky->nearby_moons.empty(), "null or omitted satellites are empty");
+    fixture.check(sky->horizon_images.empty(), "null or omitted horizon images are empty");
+  }
+
+  std::uint64_t const sky_seed = 101;
+  std::uint64_t const moon_seed = 37;
+  JsonArray const planet_layers = {
+      JsonObject{{"image", "planet"}, {"scale", 1.25}}, JsonObject{{"image", "clouds"}, {"scale", 0.75}}};
+  JsonArray const horizons = {JsonObject{{"left", "west"}, {"right", "east"}}};
+  Json const coloring = SkyColoring{}.to_json();
+  auto sky = SkyParameters::create(JsonObject{
+      {"seed", sky_seed},
+      {"planet", JsonObject{{"pos", JsonArray{0.25, 0.75}}, {"seed", false}, {"layers", planet_layers}}},
+      {"satellites", JsonArray{
+          JsonObject{{"pos", Json{}}, {"seed", moon_seed}, {"layers", JsonArray{}}},
+          JsonObject{{"layers", JsonArray{}}}}},
+      {"horizonImages", horizons}, {"skyColoring", coloring}, {"ambientLightLevel", false}});
+  if (!fixture.check(bool(sky), "explicit position and coloring take precedence over invalid fallbacks")) return;
+  if (!fixture.check(sky->nearby_planet.has_value(), "planet is present")) return;
+  fixture.check(sky->nearby_planet->position == Vec2F(0.25f, 0.75f), "explicit planet position matches");
+  fixture.check(sky->nearby_planet->layers == List<std::pair<String, float>>{{"planet", 1.25f}, {"clouds", 0.75f}},
+      "planet layers and scales match in order");
+  Vec2F const seeded_position(static_random_float(sky_seed, moon_seed, "x"), static_random_float(sky_seed, moon_seed, "y"));
+  if (!fixture.check(sky->nearby_moons.size() == 2u, "both satellites decode")) return;
+  fixture.check(sky->nearby_moons[0].position == seeded_position, "null position falls back to seed");
+  fixture.check(sky->nearby_moons[1].position == Vec2F(), "omitted position and seed default to zero");
+  fixture.check(sky->horizon_images == List<std::pair<String, String>>{{"west", "east"}}, "horizon images match");
+
+  auto encoded = sky->to_json();
+  if (!fixture.check(bool(encoded), "encode decoded sky parameters as JSON")) return;
+  auto planet = encoded->get("planet");
+  if (!fixture.check(bool(planet), "encoded planet is present")) return;
+  fixture.check(*planet == Json(JsonObject{{"layers", planet_layers}, {"pos", JsonArray{0.25, 0.75}}}),
+      "planet JSON stores ordered layers and explicit position");
+  auto moons = encoded->get("satellites");
+  if (!fixture.check(bool(moons), "encoded satellites are present")) return;
+  fixture.check(*moons == Json(JsonArray{
+      JsonObject{{"layers", JsonArray{}}, {"pos", JsonArray{seeded_position[0], seeded_position[1]}}},
+      JsonObject{{"layers", JsonArray{}}, {"pos", JsonArray{0, 0}}}}), "satellite JSON stores resolved positions in order");
+  auto encoded_coloring = encoded->get("skyColoring");
+  if (!fixture.check(bool(encoded_coloring), "encoded coloring is present")) return;
+  fixture.check(*encoded_coloring == coloring, "preferred sky coloring is preserved");
+
+  for (auto const& key : StringList{"planet", "satellites", "horizonImages"})
+    fixture.check(!SkyParameters::create(JsonObject{{"seed", sky_seed}, {key, false}}), "reject a non-null malformed optional field");
+  fixture.check(!SkyParameters::create(JsonObject{{"seed", sky_seed}, {"satellites", JsonArray{Json{}}}}),
+      "reject a null satellite within the array");
+  fixture.check(!SkyParameters::create(JsonObject{{"seed", sky_seed}, {"horizonImages", JsonArray{false}}}),
+      "reject a malformed horizon entry");
+  fixture.check(!SkyParameters::create(JsonObject{{"seed", sky_seed}, {"planet", JsonObject{}}}),
+      "reject a planet without layers");
+  for (Json const& bad_layers : {Json{}, Json(false), Json(JsonArray{false})})
+    fixture.check(!SkyParameters::create(JsonObject{{"seed", sky_seed}, {"planet", JsonObject{{"layers", bad_layers}}}}),
+        "reject null or malformed layers");
+  fixture.check(!SkyParameters::create(JsonObject{{"seed", sky_seed},
+      {"planet", JsonObject{{"pos", JsonArray{0}}, {"seed", moon_seed}, {"layers", JsonArray{}}}}}),
+      "reject malformed explicit position instead of falling back to a valid seed");
 });

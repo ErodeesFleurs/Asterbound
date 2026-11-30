@@ -161,7 +161,7 @@ const GameTestRegistration weather_retry_and_transition_snapshots(
   ASSERT_TRUE(world_template) << world_template.error().what();
   auto template_data = (*world_template)->store();
   ASSERT_TRUE(template_data) << template_data.error().what();
-  auto sky = Sky::create(root, (*world_template)->skyParameters(), false);
+  auto sky = Sky::create(root, (*world_template)->sky_parameters(), false);
   ASSERT_TRUE(sky) << sky.error().what();
   (*sky)->set_epoch_time(34.0);
   auto sky_update = (*sky)->write_update();

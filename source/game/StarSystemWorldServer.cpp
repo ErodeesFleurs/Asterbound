@@ -224,7 +224,7 @@ std::expected<SkyParameters, StarException> SystemWorldServer::clientSkyParamete
   auto ship = clientShip(clientId);
   if (!ship)
     return std::unexpected(StarException::format("No system ship for client {}", clientId));
-  return locationSkyParameters(ship->systemLocation());
+  return location_sky_parameters(ship->systemLocation());
 }
 
 List<ConnectionId> SystemWorldServer::clients() const {
@@ -701,82 +701,100 @@ std::expected<Vec2F, StarException> SystemWorldServer::randomObjectSpawnPosition
   return Vec2F::with_angle(random.uniform_float() * std::numbers::pi * 2.0, range[0] + random.uniform_float() * (range[1] - range[0]));
 }
 
-std::expected<SkyParameters, StarException> SystemWorldServer::locationSkyParameters(SystemLocation const& location) const {
-  SkyParameters sky = systemConfig().emptySkyParameters;
-  if (std::holds_alternative<CelestialCoordinate>(location)) {
+std::expected<SkyParameters, StarException> SystemWorldServer::location_sky_parameters(SystemLocation const& location) const {
+  if (std::holds_alternative<CelestialCoordinate>(location))
     return SkyParameters::create(root(), std::get<CelestialCoordinate>(location), m_celestial_database);
-  } else if (std::holds_alternative<Vec2F>(location)) {
-    auto const& position = std::get<Vec2F>(location);
-    auto allPlanets = planets();
-    if (!allPlanets)
-      return std::unexpected(std::move(allPlanets.error()));
-    for (auto const& planet : *allPlanets) {
-      auto planetPos = planetPosition(planet);
-      if (!planetPos)
-        return std::unexpected(std::move(planetPos.error()));
-      if (std::abs(position.magnitude() - planetPos->magnitude()) > systemConfig().asteroidBeamDistance)
+
+  auto const& config = systemConfig();
+  if (std::holds_alternative<Vec2F>(location)) {
+    auto radius = std::get<Vec2F>(location).magnitude();
+    auto all_planets = planets();
+    if (!all_planets)
+      return std::unexpected(std::move(all_planets.error()));
+    for (auto const& planet : *all_planets) {
+      auto planet_position = planetPosition(planet);
+      if (!planet_position)
+        return std::unexpected(std::move(planet_position.error()));
+      if (std::abs(radius - planet_position->magnitude()) > config.asteroidBeamDistance)
         continue;
       auto parameters = m_celestial_database->parameters(planet);
       if (!parameters)
         return std::unexpected(std::move(parameters.error()));
       if (*parameters && is<AsteroidsWorldParameters>((**parameters).visitable_parameters()))
-        return SkyParameters::create(root(), planet, m_celestial_database);
+        return SkyParameters::create(root(), planet, *m_celestial_database, **parameters);
     }
-  } else if (!std::holds_alternative<std::monostate>(location)) {
-    CelestialCoordinate target;
-    if (std::holds_alternative<Uuid>(location)) {
-      auto const& uuid = std::get<Uuid>(location);
-      auto object = getObject(uuid);
-      if (!object)
-        return std::unexpected(StarException::format("No system object {} for sky parameters", uuid.hex()));
-      sky = object->skyParameters();
-      if (auto orbitTarget = object->orbitTarget())
-        target = *orbitTarget;
-    } else if (std::holds_alternative<CelestialOrbit>(location)) {
-      target = std::get<CelestialOrbit>(location).target;
-    }
-    if (target.is_planetary_body()) {
-      auto parameters = m_celestial_database->parameters(target);
-      if (!parameters)
-        return std::unexpected(std::move(parameters.error()));
-      if (!*parameters)
-        return std::unexpected(StarException("No celestial parameters for orbited planet"));
-      if (auto visitable = (**parameters).visitable_parameters()) {
-        if (is<TerrestrialWorldParameters>(visitable)) {
-          std::uint64_t seed = static_random_u64(Star::to_string(m_location));
-          List<CelestialParameters> worlds;
-          auto planet = m_celestial_database->parameters(target);
-          if (!planet)
-            return std::unexpected(std::move(planet.error()));
-          if (*planet)
-            worlds.push_back(**planet);
-          auto children = m_celestial_database->children(target);
-          if (!children)
-            return std::unexpected(std::move(children.error()));
-          for (auto const& coordinate : *children) {
-            auto satellite = m_celestial_database->parameters(coordinate);
-            if (!satellite)
-              return std::unexpected(std::move(satellite.error()));
-            if (*satellite)
-              worlds.push_back(**satellite);
-          }
-          for (std::size_t i = 0; i < worlds.size(); ++i) {
-            auto const& world = worlds[i];
-            Vec2F position{static_random_float(seed, world.seed(), "x"), static_random_float(seed, world.seed(), "y")};
-            auto drawables = CelestialGraphics::draw_world(root(), world, i > 0 ? worlds[0] : CelestialParameters());
-            if (!drawables)
-              return std::unexpected(std::move(drawables.error()));
-            sky.nearby_moons.push_back({std::move(*drawables), position});
-          }
-        } else {
-          auto horizons = CelestialGraphics::world_horizon_images(root(), **parameters);
-          if (!horizons)
-            return std::unexpected(std::move(horizons.error()));
-          sky.horizon_images.insert_range_at(0, *horizons);
-        }
-      }
-    }
+    return config.emptySkyParameters;
   }
+
+  CelestialCoordinate target;
+  std::shared_ptr<SystemObject> object;
+  if (std::holds_alternative<Uuid>(location)) {
+    auto const& uuid = std::get<Uuid>(location);
+    object = getObject(uuid);
+    if (!object)
+      return std::unexpected(StarException::format("No system object {} for sky parameters", uuid.hex()));
+    if (auto orbit_target = object->orbitTarget())
+      target = *orbit_target;
+  } else if (std::holds_alternative<CelestialOrbit>(location)) {
+    target = std::get<CelestialOrbit>(location).target;
+  }
+
+  if (!target.is_planetary_body())
+    return object ? object->skyParameters() : config.emptySkyParameters;
+  auto parameters = m_celestial_database->parameters(target);
+  if (!parameters)
+    return std::unexpected(std::move(parameters.error()));
+  if (!*parameters)
+    return std::unexpected(StarException("No celestial parameters for orbited planet"));
+
+  SkyParameters sky = object ? object->skyParameters() : config.emptySkyParameters;
+  auto const& planet = **parameters;
+  auto visitable = planet.visitable_parameters();
+  if (!visitable)
+    return sky;
+  if (!is<TerrestrialWorldParameters>(visitable)) {
+    auto horizons = CelestialGraphics::world_horizon_images(root(), planet);
+    if (!horizons)
+      return std::unexpected(std::move(horizons.error()));
+    if (sky.horizon_images.empty())
+      sky.horizon_images = std::move(*horizons);
+    else
+      sky.horizon_images.insert(sky.horizon_images.begin(),
+          std::make_move_iterator(horizons->begin()), std::make_move_iterator(horizons->end()));
+    return sky;
+  }
+
+  auto children = m_celestial_database->children(target);
+  if (!children)
+    return std::unexpected(std::move(children.error()));
+  // Finish the database queries before drawing, so lookup errors still take
+  // precedence over graphics errors.
+  List<CelestialParameters> satellites;
+  satellites.reserve(children->size());
+  for (auto const& coordinate : *children) {
+    auto satellite = m_celestial_database->parameters(coordinate);
+    if (!satellite)
+      return std::unexpected(std::move(satellite.error()));
+    if (*satellite)
+      satellites.push_back(std::move(**satellite));
+  }
+
+  auto seed = static_random_u64(Star::to_string(m_location));
+  sky.nearby_moons.reserve(sky.nearby_moons.size() + 1 + satellites.size());
+  auto append_body = [&](CelestialParameters const& world, CelestialParameters const& shadow) -> std::expected<void, StarException> {
+    Vec2F position{static_random_float(seed, world.seed(), "x"), static_random_float(seed, world.seed(), "y")};
+    auto layers = CelestialGraphics::draw_world(root(), world, std::cref(shadow));
+    if (!layers)
+      return std::unexpected(std::move(layers.error()));
+    sky.nearby_moons.push_back({std::move(*layers), position});
+    return {};
+  };
+  CelestialParameters const default_shadow;
+  if (auto drawn = append_body(planet, default_shadow); !drawn)
+    return std::unexpected(std::move(drawn.error()));
+  for (auto const& satellite : satellites)
+    if (auto drawn = append_body(satellite, planet); !drawn)
+      return std::unexpected(std::move(drawn.error()));
   return sky;
 }
 

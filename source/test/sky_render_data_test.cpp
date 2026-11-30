@@ -18,6 +18,8 @@ import star.vector;
 using namespace Star;
 
 namespace {
+using LegacySkyBody = std::pair<List<std::pair<String, float>>, Vec2F>;
+
 const GameTestRegistration sky_wire("SkyPresentationTest", "ReadsAndWritesLegacySnapshotFieldOrder", [](GameTest& test) {
   auto definition = std::make_shared<SkyRenderDefinition>();
   definition->settings = JsonObject{{"tag", 17}};
@@ -52,7 +54,7 @@ const GameTestRegistration sky_wire("SkyPresentationTest", "ReadsAndWritesLegacy
     DataStreamBuffer legacy, actual;
     legacy.set_stream_compatibility_version(version);
     actual.set_stream_compatibility_version(version);
-    auto fields = legacy << definition->settings << p.seed << p.day_length << p.nearby_planet << p.nearby_moons
+    auto fields = legacy << definition->settings << p.seed << p.day_length << std::optional<LegacySkyBody>{} << List<LegacySkyBody>{}
         << p.horizon_images << p.horizon_clouds << p.sky_type << p.sky_coloring << p.space_level << p.surface_level << p.sun_type;
     if (version >= 3) fields = fields << p.settings;
     fields = fields << sample.type << sample.day_level << sample.sky_alpha << sample.day_length << sample.time_of_day
@@ -82,8 +84,8 @@ const GameTestRegistration retained_sky("SkyPresentationTest", "OldFrameRetainsI
   parameters.sky_type = SkyType::Atmospheric;
   parameters.settings = JsonObject{{"planetHorizon", JsonObject{{"cloudCount", false}}}};
   parameters.horizon_images.emplace_back("west", "east");
-  parameters.nearby_planet.emplace(List<std::pair<String, float>>{{"planet", 1}}, Vec2F(0.5f, 0.5f));
-  parameters.nearby_moons.emplace_back(List<std::pair<String, float>>{{"moon", 1}, {"moon-light", 2}}, Vec2F(0.25f, 0.75f));
+  parameters.nearby_planet = SkyBody{{{"planet", 1}}, {0.5f, 0.5f}};
+  parameters.nearby_moons.push_back({{{"moon", 1}, {"moon-light", 2}}, {0.25f, 0.75f}});
   auto sky = Sky::create(test.root(), parameters, false);
   if (!test.check(bool(sky), "create sky with unused invalid orbital clouds")) return;
   auto atmospheric = (*sky)->render_data(1);

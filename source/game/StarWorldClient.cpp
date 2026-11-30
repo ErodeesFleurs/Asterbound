@@ -2266,7 +2266,7 @@ std::expected<void, StarException> WorldClient::handleIncomingPackets(List<std::
       auto result148 = net_load_visitable_world_parameters(worldParametersUpdate->parameters_data);
       if (!result148)
         return std::unexpected(std::move(result148.error()));
-      auto result149 = m_worldTemplate->setWorldParameters((std::move(*result148)));
+      auto result149 = m_worldTemplate->set_world_parameters(std::move(*result148));
       if (!result149)
         return std::unexpected(std::move(result149.error()));
     } else if (auto pongPacket = as<PongPacket>(packet)) {

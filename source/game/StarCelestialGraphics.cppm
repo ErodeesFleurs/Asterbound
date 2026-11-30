@@ -26,10 +26,11 @@ public:
   [[nodiscard]] static std::expected<List<std::pair<String, float>>, StarException> draw_system_planetary_object(CelestialParameters const& celestial_parameters);
   [[nodiscard]] static std::expected<List<std::pair<String, float>>, StarException> draw_system_central_body(CelestialParameters const& celestial_parameters);
 
-  // Specify the shadowing parameters in order to use the shadowing
-  // information from that body instead of the primary one.
+  // A shadow override is borrowed only for this call. Without one the world
+  // uses its own shadow parameters.
   [[nodiscard]] static std::expected<List<std::pair<String, float>>, StarException> draw_world(
-      Root& root, CelestialParameters const& celestial_parameters, std::optional<CelestialParameters> const& shadowing_parameters = {});
+      Root& root, CelestialParameters const& celestial_parameters,
+      std::optional<std::reference_wrapper<CelestialParameters const>> shadowing_parameters);
   [[nodiscard]] static std::expected<List<std::pair<String, String>>, StarException> world_horizon_images(Root& root, CelestialParameters const& celestial_parameters);
   [[nodiscard]] static std::expected<int, StarException> world_radial_position(Root& root, CelestialParameters const& celestial_parameters);
 

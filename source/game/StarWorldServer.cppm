@@ -72,6 +72,7 @@ import star.sky_types;
 import star.world_parameters;
 import star.celestial_parameters;
 import star.world_layout;
+import star.world_template;
 import star.collision_generator;
 import star.world_tiles;
 import star.celestial_types;
@@ -111,7 +112,6 @@ namespace Star {
 class Root;
 
 class Player;
-class WorldTemplate;
 class Sky;
 class ServerWeather;
 struct SkyParameters;
@@ -379,7 +379,7 @@ public:
 
   // for terrestrial worlds only. updates the planet type in the celestial as well as local
   // world parameters along with the primary biome and the weather pool
-  [[nodiscard]] std::expected<void, StarException> setPlanetType(String const& planetType, String const& primaryBiomeName);
+  [[nodiscard]] std::expected<void, StarException> set_planet_type(String const& planet_type, String const& primary_biome_name);
 
   // Force the current weather to a specific index from the world's weather pool
   [[nodiscard]] std::expected<void, StarException> setWeatherIndex(std::size_t weatherIndex, bool force = false);
@@ -483,7 +483,13 @@ private:
   bool isFloatingDungeonWorld() const;
 
   [[nodiscard]] std::expected<void, StarException> setup_force_regions();
-  [[nodiscard]] std::expected<void, StarException> setupWeatherDomains(bool preserveNonSurface = false);
+  struct WeatherDomains {
+    StringMap<std::shared_ptr<ServerWeather>> domains;
+    std::shared_ptr<ServerWeather> empty;
+  };
+  [[nodiscard]] std::expected<WeatherDomains, StarException> prepare_weather_domains(
+      List<WorldTemplate::WeatherDomain> const& definitions, bool preserve_non_surface) const;
+  void commit_weather_domains(WeatherDomains&& weather);
   std::shared_ptr<ServerWeather> weatherForDomain(std::optional<String> const& domain) const;
   [[nodiscard]] std::expected<std::shared_ptr<ServerWeather>, StarException> weatherAt(Vec2F const& position) const;
   std::shared_ptr<ServerWeather> surfaceWeather() const;

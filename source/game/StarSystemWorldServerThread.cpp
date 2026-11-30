@@ -127,6 +127,7 @@ List<ConnectionId> SystemWorldServerThread::clients() {
 
 std::expected<void, StarException> SystemWorldServerThread::addClient(ConnectionId clientId, Uuid const& uuid, float shipSpeed, SystemLocation const& location) {
   std::unique_lock locker(m_mutex);
+  std::unique_lock queue_lock(m_queueMutex);
   m_clients.add(clientId);
   m_outgoingPacketQueue.set(clientId, {});
   auto added = m_systemWorld->addClientShip(clientId, uuid, shipSpeed, location);
@@ -153,6 +154,7 @@ std::expected<void, StarException> SystemWorldServerThread::removeClient(Connect
   if (!removed)
     return std::unexpected(std::move(removed.error()));
   m_clients.remove(clientId);
+  std::unique_lock queue_lock(m_queueMutex);
   m_clientShipDestinations.remove(clientId);
   m_clientShipLocations.remove(clientId);
   m_outgoingPacketQueue.remove(clientId);
@@ -199,8 +201,9 @@ void SystemWorldServerThread::stop() {
 }
 
 std::expected<void, StarException> SystemWorldServerThread::update() {
-  std::unique_lock queueLocker(m_queueMutex);
+  // The update callback can read queues while the world lock is held.
   std::unique_lock locker(m_mutex);
+  std::unique_lock queue_lock(m_queueMutex);
   for (auto const& packet : std::exchange(m_incomingPacketQueue, {})) {
     auto handled = m_systemWorld->handleIncomingPacket(packet.first, packet.second);
     if (!handled)
@@ -234,11 +237,10 @@ std::expected<void, StarException> SystemWorldServerThread::update() {
       return std::unexpected(std::move(location.error()));
     auto& stored = m_clientShipLocations[clientId];
     if (stored.first != *location) {
-      stored.first = std::move(*location);
       auto sky = m_systemWorld->clientSkyParameters(clientId);
       if (!sky)
         return std::unexpected(std::move(sky.error()));
-      stored.second = std::move(*sky);
+      stored = {std::move(*location), std::move(*sky)};
     }
     auto warp = m_systemWorld->clientWarpAction(clientId);
     if (!warp)
@@ -248,7 +250,7 @@ std::expected<void, StarException> SystemWorldServerThread::update() {
     else
       m_clientWarpActions.remove(clientId);
   }
-  queueLocker.unlock();
+  queue_lock.unlock();
   if (m_updateAction)
     return m_updateAction(*this);
   return {};

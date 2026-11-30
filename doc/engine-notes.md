@@ -233,6 +233,12 @@ keyframe end times. A rejected destination or network update does not publish
 its configuration. The legacy network field order and the version-3 boundary
 for binary `SkyParameters.settings` are unchanged.
 
+A system ship publishes its location and sky together after resolving the
+destination. A failed lookup leaves both at the last accepted location.
+Re-deriving a sky for an asteroid, floating dungeon, or absent world drops
+the terrestrial day length and atmosphere heights; its seed, celestial
+layers, and custom settings remain those of the original sky.
+
 Parallax composition orders equal-depth, equal-origin layers stably: current
 biome, incoming biome, then weather. A weather overlay's cache key is published
 with its prepared layers so a failed replacement can be retried. Animated

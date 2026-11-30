@@ -76,14 +76,15 @@ std::expected<List<std::pair<String, float>>, StarException> CelestialGraphics::
 }
 
 std::expected<List<std::pair<String, float>>, StarException> CelestialGraphics::draw_world(
-    Root& root, CelestialParameters const& celestial_parameters, std::optional<CelestialParameters> const& override_shadow_parameters) {
+    Root& root, CelestialParameters const& celestial_parameters,
+    std::optional<std::reference_wrapper<CelestialParameters const>> override_shadow_parameters) {
   auto assets = root.assets();
   if (!assets)
     return std::unexpected(std::move(assets.error()));
   auto liquids_database = root.liquids_database();
   if (!liquids_database)
     return std::unexpected(std::move(liquids_database.error()));
-  auto const& shadow_parameters = override_shadow_parameters ? *override_shadow_parameters : celestial_parameters;
+  auto const& shadow_parameters = override_shadow_parameters ? override_shadow_parameters->get() : celestial_parameters;
   auto type = celestial_parameters.get_parameter("worldType").and_then([](Json const& value) { return value.to_string(); });
   if (!type)
     return std::unexpected(std::move(type.error()));
@@ -512,9 +513,10 @@ std::expected<List<std::pair<String, float>>, StarException> CelestialGraphics::
     auto shadow = celestial_database.parameters(*parent);
     if (!shadow)
       return std::unexpected(std::move(shadow.error()));
-    return draw_world(root, **parameters, *shadow);
+    if (*shadow)
+      return draw_world(root, **parameters, std::cref(**shadow));
   }
-  return draw_world(root, **parameters, {});
+  return draw_world(root, **parameters, std::nullopt);
 }
 
 std::expected<List<std::pair<String, String>>, StarException> CelestialGraphics::world_horizon_images(

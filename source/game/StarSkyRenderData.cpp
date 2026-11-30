@@ -28,9 +28,9 @@ SkyRenderDefinition::back_orbiter_settings() const {
       auto area = json_to_vec2f(*area_json);
       if (!area) return std::unexpected(std::move(area.error()));
 
-      std::size_t layer_count = parameters.nearby_planet ? parameters.nearby_planet->first.size() : 0;
+      std::size_t layer_count = parameters.nearby_planet ? parameters.nearby_planet->layers.size() : 0;
       for (auto const& moon : parameters.nearby_moons)
-        layer_count += moon.first.size();
+        layer_count += moon.layers.size();
       return BackOrbiterSettings{*planet_scale, *moon_scale, *area, layer_count};
     }();
   });
@@ -140,10 +140,9 @@ std::expected<List<SkyOrbiter>, StarException> SkyRenderData::back_orbiters(Vec2
   orbiters.reserve(satellite->layer_count);
   auto const center = Vec2F(view_size[0] / 2, 0) - world_offset;
   auto const rotation = Mat3F::rotation(world_rotation, center);
-  auto append = [&](std::pair<List<std::pair<String, float>>, Vec2F> const& object, float scale) {
-    auto const& [layers, position] = object;
-    auto const transformed = rotation.transform_point(position.piecewise_multiply(satellite->area) - world_offset);
-    for (auto const& [image, layer_scale] : layers)
+  auto append = [&](SkyBody const& body, float scale) {
+    auto const transformed = rotation.transform_point(body.position.piecewise_multiply(satellite->area) - world_offset);
+    for (auto const& [image, layer_scale] : body.layers)
       orbiters.emplace_back(SkyOrbiterType::Moon, scale * layer_scale, 0.0f, image, transformed);
   };
 

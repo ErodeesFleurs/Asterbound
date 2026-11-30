@@ -102,7 +102,7 @@ std::expected<std::shared_ptr<WorldTemplate>, StarException> WorldTemplate::crea
   if (!*parameters)
     return std::unexpected(StarException("Celestial parameters for constructing WorldTemplate not found!"));
   result->m_celestial_parameters = std::move(*parameters);
-  result->install_world_parameters(result->m_celestial_parameters->visitable_parameters());
+  result->m_worldParameters = result->m_celestial_parameters->visitable_parameters();
   if (!result->m_worldParameters)
     return std::unexpected(StarException("Cannot create WorldTemplate from non-visitable world"));
   auto sky = SkyParameters::create(root, celestialCoordinate, celestial_database);
@@ -125,7 +125,7 @@ std::expected<std::shared_ptr<WorldTemplate>, StarException> WorldTemplate::crea
   }
   auto name = result->determineWorldName();
   if (!name) return std::unexpected(std::move(name.error()));
-  auto weather = result->setupWeatherDomains();
+  auto weather = result->set_world_parameters(std::move(result->m_worldParameters));
   if (!weather) return std::unexpected(std::move(weather.error()));
   return result;
 }
@@ -136,7 +136,7 @@ std::expected<std::shared_ptr<WorldTemplate>, StarException> WorldTemplate::crea
   if (!initialized) return std::unexpected(std::move(initialized.error()));
   if (!worldParameters)
     return std::unexpected(StarException("Cannot create WorldTemplate from non-visitable world"));
-  result->install_world_parameters(worldParameters);
+  result->m_worldParameters = worldParameters;
   result->m_skyParameters = skyParameters;
   result->m_seed = seed;
   result->m_geometry = WorldGeometry(worldParameters->worldSize);
@@ -155,7 +155,7 @@ std::expected<std::shared_ptr<WorldTemplate>, StarException> WorldTemplate::crea
   }
   auto name = result->determineWorldName();
   if (!name) return std::unexpected(std::move(name.error()));
-  auto weather = result->setupWeatherDomains();
+  auto weather = result->set_world_parameters(std::move(result->m_worldParameters));
   if (!weather) return std::unexpected(std::move(weather.error()));
   return result;
 }
@@ -175,7 +175,7 @@ std::expected<std::shared_ptr<WorldTemplate>, StarException> WorldTemplate::crea
   if (!parametersJson) return std::unexpected(std::move(parametersJson.error()));
   auto parameters = diskLoadVisitableWorldParameters(*parametersJson);
   if (!parameters) return std::unexpected(std::move(parameters.error()));
-  result->install_world_parameters(std::move(*parameters));
+  result->m_worldParameters = std::move(*parameters);
   auto skyJson = store.get("skyParameters");
   if (!skyJson) return std::unexpected(std::move(skyJson.error()));
   auto sky = SkyParameters::create(*skyJson);
@@ -210,7 +210,7 @@ std::expected<std::shared_ptr<WorldTemplate>, StarException> WorldTemplate::crea
   }
   auto name = result->determineWorldName();
   if (!name) return std::unexpected(std::move(name.error()));
-  auto weather = result->setupWeatherDomains();
+  auto weather = result->set_world_parameters(std::move(result->m_worldParameters));
   if (!weather) return std::unexpected(std::move(weather.error()));
   return result;
 }
@@ -253,7 +253,7 @@ std::shared_ptr<VisitableWorldParameters const> WorldTemplate::worldParameters()
   return m_worldParameters;
 }
 
-SkyParameters WorldTemplate::skyParameters() const {
+SkyParameters const& WorldTemplate::sky_parameters() const & {
   return m_skyParameters;
 }
 
@@ -261,44 +261,25 @@ std::shared_ptr<WorldLayout> WorldTemplate::worldLayout() const {
   return m_layout;
 }
 
-void WorldTemplate::install_world_parameters(std::shared_ptr<VisitableWorldParameters const> parameters) {
-  m_worldParameters = std::move(parameters);
-  auto floating = as<FloatingDungeonWorldParameters>(m_worldParameters);
-  if (!floating) {
-    m_ambient_override.reset();
-    m_music_override.reset();
-    return;
-  }
-
-  auto make_override = [](std::optional<String> const& day, std::optional<String> const& night)
-      -> std::shared_ptr<AmbientNoisesDescription const> {
-    if (!day && !night)
-      return {};
-    auto description = std::make_shared<AmbientNoisesDescription>();
-    if (day)
-      description->day_sounds.tracks.push_back(*day);
-    if (night)
-      description->night_sounds.tracks.push_back(*night);
-    return description;
-  };
-  m_ambient_override = make_override(floating->day_ambient_noises, floating->night_ambient_noises);
-  m_music_override = make_override(floating->day_music_track, floating->night_music_track);
+void WorldTemplate::commit_world_parameters(WorldParametersUpdate&& update) {
+  m_worldParameters = std::move(update.parameters);
+  m_ambient_override = std::move(update.ambient_override);
+  m_music_override = std::move(update.music_override);
+  m_weatherDomains = std::move(update.weather_domains);
+  m_weatherLayers = std::move(update.weather_layers);
 }
 
-std::expected<void, StarException> WorldTemplate::setWorldParameters(std::shared_ptr<VisitableWorldParameters> newParameters) {
-  install_world_parameters(std::move(newParameters));
-  return setupWeatherDomains();
+std::expected<void, StarException> WorldTemplate::set_world_parameters(std::shared_ptr<VisitableWorldParameters const> parameters) {
+  auto prepared = prepare_world_parameters(std::move(parameters));
+  if (!prepared)
+    return std::unexpected(std::move(prepared.error()));
+  commit_world_parameters(std::move(*prepared));
+  return {};
 }
 
 void WorldTemplate::setWorldLayout(std::shared_ptr<WorldLayout> newLayout) {
   m_layout = std::exchange(newLayout, {});
   m_blockCache.clear();
-}
-
-void WorldTemplate::setSkyParameters(SkyParameters newParameters) {
-  // SkyParameters constructs an owning JSON object on reset; preserve the
-  // move-before-allocation sequencing rather than constructing it up front.
-  m_skyParameters = take(newParameters);
 }
 
 std::uint64_t WorldTemplate::worldSeed() const {
@@ -890,76 +871,96 @@ std::expected<void, StarException> WorldTemplate::determineWorldName() {
   return {};
 }
 
-std::expected<void, StarException> WorldTemplate::setupWeatherDomains() {
-  m_weatherDomains.clear();
-  m_weatherLayers.clear();
+std::expected<WorldTemplate::WorldParametersUpdate, StarException> WorldTemplate::prepare_world_parameters(
+    std::shared_ptr<VisitableWorldParameters const> parameters) const {
+  WorldParametersUpdate update;
+  update.parameters = std::move(parameters);
+  if (!update.parameters)
+    return update;
 
-  if (!m_worldParameters)
-    return {};
-
-  if (auto terrestrial = as<TerrestrialWorldParameters>(m_worldParameters)) {
+  if (auto terrestrial_parameters = as_ref<TerrestrialWorldParameters>(*update.parameters)) {
+    auto const& terrestrial = terrestrial_parameters->get();
     struct LayerDefinition {
       String name;
       std::reference_wrapper<TerrestrialWorldParameters::TerrestrialLayer const> layer;
-      bool inheritsSurface;
+      bool inherits_surface;
     };
 
     List<LayerDefinition> definitions;
-    definitions.push_back({.name = "core", .layer = std::cref(terrestrial->coreLayer), .inheritsSurface = false});
-    for (std::size_t i = terrestrial->undergroundLayers.size(); i != 0; --i)
+    definitions.reserve(5 + terrestrial.undergroundLayers.size());
+    definitions.push_back({.name = "core", .layer = std::cref(terrestrial.coreLayer), .inherits_surface = false});
+    for (std::size_t i = terrestrial.undergroundLayers.size(); i != 0; --i)
       definitions.push_back({.name = Star::format("underground{}", i),
-                             .layer = std::cref(terrestrial->undergroundLayers[i - 1]),
-                             .inheritsSurface = false});
-    definitions.push_back(
-      {.name = "subsurface", .layer = std::cref(terrestrial->subsurfaceLayer), .inheritsSurface = true});
-    definitions.push_back({.name = "surface", .layer = std::cref(terrestrial->surfaceLayer), .inheritsSurface = false});
-    definitions.push_back(
-      {.name = "atmosphere", .layer = std::cref(terrestrial->atmosphereLayer), .inheritsSurface = true});
-    definitions.push_back({.name = "space", .layer = std::cref(terrestrial->spaceLayer), .inheritsSurface = false});
+                             .layer = std::cref(terrestrial.undergroundLayers[i - 1]),
+                             .inherits_surface = false});
+    definitions.push_back({.name = "subsurface", .layer = std::cref(terrestrial.subsurfaceLayer), .inherits_surface = true});
+    definitions.push_back({.name = "surface", .layer = std::cref(terrestrial.surfaceLayer), .inherits_surface = false});
+    definitions.push_back({.name = "atmosphere", .layer = std::cref(terrestrial.atmosphereLayer), .inherits_surface = true});
+    definitions.push_back({.name = "space", .layer = std::cref(terrestrial.spaceLayer), .inherits_surface = false});
 
-    m_weatherDomains.push_back({.name = "surface",
-                                .pool = terrestrial->weatherPool,
-                                .effectsMinHeight = terrestrial->surfaceLayer.layerMinHeight});
+    update.weather_domains.push_back({.name = "surface",
+                                     .pool = terrestrial.weatherPool,
+                                     .effectsMinHeight = terrestrial.surfaceLayer.layerMinHeight});
+    update.weather_layers.reserve(definitions.size());
 
-    auto biome_database = this->root().biome_database();
-    if (!biome_database) return std::unexpected(std::move(biome_database.error()));
+    auto biome_database = root().biome_database();
+    if (!biome_database)
+      return std::unexpected(std::move(biome_database.error()));
     for (std::size_t i = 0; i < definitions.size(); ++i) {
-      auto const& definition = definitions[i];
-      int minHeight = definition.layer.get().layerMinHeight;
-      int maxHeight = i + 1 < definitions.size() ? definitions[i + 1].layer.get().layerMinHeight
-                                                 : static_cast<int>(m_geometry.height());
+      auto& definition = definitions[i];
+      auto const& layer = definition.layer.get();
+      int min_height = layer.layerMinHeight;
+      int max_height = i + 1 < definitions.size() ? definitions[i + 1].layer.get().layerMinHeight
+                                                  : static_cast<int>(m_geometry.height());
 
       std::optional<String> domain;
       if (definition.name == "surface") {
         domain = String("surface");
       } else {
-        auto has_weather = (*biome_database)->biome_has_weather(definition.layer.get().primaryRegion.biome);
-        if (!has_weather) return std::unexpected(std::move(has_weather.error()));
+        auto has_weather = (*biome_database)->biome_has_weather(layer.primaryRegion.biome);
+        if (!has_weather)
+          return std::unexpected(std::move(has_weather.error()));
         if (*has_weather) {
           domain = definition.name;
-          auto pool = (*biome_database)->biome_weathers(definition.layer.get().primaryRegion.biome, m_seed, threatLevel());
-          if (!pool) return std::unexpected(std::move(pool.error()));
-          m_weatherDomains.push_back(
-            {.name = definition.name, .pool = std::move(*pool), .effectsMinHeight = minHeight});
-        } else if (definition.inheritsSurface) {
+          auto pool = (*biome_database)->biome_weathers(layer.primaryRegion.biome, m_seed, terrestrial.threatLevel);
+          if (!pool)
+            return std::unexpected(std::move(pool.error()));
+          update.weather_domains.push_back({.name = definition.name, .pool = std::move(*pool), .effectsMinHeight = min_height});
+        } else if (definition.inherits_surface) {
           domain = String("surface");
-          m_weatherDomains[0].effectsMinHeight = std::min(m_weatherDomains[0].effectsMinHeight, minHeight);
+          auto& effects_min_height = update.weather_domains.front().effectsMinHeight;
+          effects_min_height = std::min(effects_min_height, min_height);
         }
       }
 
-      m_weatherLayers.push_back(
-        {.name = definition.name, .domain = std::exchange(domain, {}), .minHeight = minHeight, .maxHeight = maxHeight});
+      update.weather_layers.push_back(
+        {.name = std::move(definition.name), .domain = std::move(domain), .minHeight = min_height, .maxHeight = max_height});
     }
   } else {
-    m_weatherDomains.push_back({.name = "surface",
-                                .pool = m_worldParameters->weatherPool,
-                                .effectsMinHeight = static_cast<int>(undergroundLevel())});
-    m_weatherLayers.push_back({.name = "surface",
-                               .domain = std::optional<String>(String("surface")),
-                               .minHeight = 0,
-                               .maxHeight = static_cast<int>(m_geometry.height())});
+    int effects_min_height = 0;
+    if (auto floating_parameters = as_ref<FloatingDungeonWorldParameters>(*update.parameters)) {
+      auto const& floating = floating_parameters->get();
+      auto make_override = [](std::optional<String> const& day, std::optional<String> const& night)
+          -> std::shared_ptr<AmbientNoisesDescription const> {
+        if (!day && !night)
+          return {};
+        auto description = std::make_shared<AmbientNoisesDescription>();
+        if (day)
+          description->day_sounds.tracks.push_back(*day);
+        if (night)
+          description->night_sounds.tracks.push_back(*night);
+        return description;
+      };
+      update.ambient_override = make_override(floating.day_ambient_noises, floating.night_ambient_noises);
+      update.music_override = make_override(floating.day_music_track, floating.night_music_track);
+      effects_min_height = static_cast<int>(static_cast<float>(floating.dungeonUndergroundLevel));
+    }
+    update.weather_domains.push_back(
+      {.name = "surface", .pool = update.parameters->weatherPool, .effectsMinHeight = effects_min_height});
+    update.weather_layers.push_back(
+      {.name = "surface", .domain = String("surface"), .minHeight = 0, .maxHeight = static_cast<int>(m_geometry.height())});
   }
-  return {};
+  return update;
 }
 
 std::expected<std::pair<float, float>, StarException> WorldTemplate::customTerrainWeighting(int x, int y) const {

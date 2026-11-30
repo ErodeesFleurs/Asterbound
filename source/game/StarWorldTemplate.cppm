@@ -61,6 +61,7 @@ import star.sky_parameters;
 namespace Star {
 
 class CelestialDatabase;
+class WorldServer;
 struct AmbientNoisesDescription;
 
 template <typename Sink, typename... Args>
@@ -202,12 +203,12 @@ public:
 
   std::optional<CelestialParameters> const& celestial_parameters() const;
   std::shared_ptr<VisitableWorldParameters const> worldParameters() const;
-  SkyParameters skyParameters() const;
+  SkyParameters const& sky_parameters() const &;
+  SkyParameters const& sky_parameters() const && = delete;
   std::shared_ptr<WorldLayout> worldLayout() const;
 
-  [[nodiscard]] std::expected<void, StarException> setWorldParameters(std::shared_ptr<VisitableWorldParameters> newParameters);
+  [[nodiscard]] std::expected<void, StarException> set_world_parameters(std::shared_ptr<VisitableWorldParameters const> parameters);
   void setWorldLayout(std::shared_ptr<WorldLayout> newLayout);
-  void setSkyParameters(SkyParameters newParameters);
 
   std::uint64_t worldSeed() const;
   String worldName() const;
@@ -299,6 +300,16 @@ public:
   std::uint64_t seedFor(int x, int y) const;
 
 private:
+  friend class WorldServer;
+
+  struct WorldParametersUpdate {
+    std::shared_ptr<VisitableWorldParameters const> parameters;
+    std::shared_ptr<AmbientNoisesDescription const> ambient_override;
+    std::shared_ptr<AmbientNoisesDescription const> music_override;
+    List<WeatherDomain> weather_domains;
+    List<WeatherLayer> weather_layers;
+  };
+
   template <typename Sink>
   [[nodiscard]] static std::expected<void, StarException> sample_biome_items(int x, int y,
       List<BiomeItemDistribution> const& distributions, BiomePlacementArea area, std::optional<BiomePlacementMode> mode, Sink&& sink)
@@ -319,9 +330,10 @@ private:
   WorldTemplate(Root& root);
 
   [[nodiscard]] std::expected<void, StarException> initialize();
-  void install_world_parameters(std::shared_ptr<VisitableWorldParameters const> parameters);
+  [[nodiscard]] std::expected<WorldParametersUpdate, StarException> prepare_world_parameters(
+      std::shared_ptr<VisitableWorldParameters const> parameters) const;
+  void commit_world_parameters(WorldParametersUpdate&& update);
   [[nodiscard]] std::expected<void, StarException> determineWorldName();
-  [[nodiscard]] std::expected<void, StarException> setupWeatherDomains();
 
   [[nodiscard]] std::expected<std::pair<float, float>, StarException> customTerrainWeighting(int x, int y) const;
 

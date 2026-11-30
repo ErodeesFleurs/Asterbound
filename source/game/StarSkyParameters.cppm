@@ -21,6 +21,14 @@ class Root;
 
 struct VisitableWorldParameters;
 
+struct SkyBody {
+  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, SkyBody& body);
+  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, SkyBody const& body);
+
+  List<std::pair<String, float>> layers;
+  Vec2F position;
+};
+
 // This struct is a stripped down version of CelestialParameters that only
 // contains the required information to generate a sky.  It's constructable
 // from a CelestialParameters or importantly from Json.  This allows places
@@ -34,6 +42,7 @@ struct SkyParameters {
   friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, SkyParameters const& value);
   SkyParameters();
   [[nodiscard]] static std::expected<SkyParameters, StarException> create(Root& root, CelestialCoordinate const& coordinate, std::shared_ptr<CelestialDatabase> const& celestial_database);
+  [[nodiscard]] static std::expected<SkyParameters, StarException> create(Root& root, CelestialCoordinate const& coordinate, CelestialDatabase& celestial_database, CelestialParameters const& body);
   SkyParameters(SkyParameters const& old_sky_parameters, std::shared_ptr<VisitableWorldParameters const> new_visitable_parameters);
   [[nodiscard]] static std::expected<SkyParameters, StarException> create(Json const& config);
 
@@ -46,8 +55,8 @@ struct SkyParameters {
 
   std::uint64_t seed;
   std::optional<float> day_length;
-  std::optional<std::pair<List<std::pair<String, float>>, Vec2F>> nearby_planet;
-  List<std::pair<List<std::pair<String, float>>, Vec2F>> nearby_moons;
+  std::optional<SkyBody> nearby_planet;
+  List<SkyBody> nearby_moons;
   List<std::pair<String, String>> horizon_images;
   bool horizon_clouds = true;
   SkyType sky_type = SkyType::Barren;
@@ -65,6 +74,7 @@ struct SkyParameters {
 export module star.sky_parameters;
 
 export namespace Star {
+  using ::Star::SkyBody;
   using ::Star::SkyParameters;
   using ::Star::CelestialParameters;
   using ::Star::CelestialDatabase;

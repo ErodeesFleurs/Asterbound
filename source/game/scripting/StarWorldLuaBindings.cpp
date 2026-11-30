@@ -1237,8 +1237,8 @@ namespace LuaBindings {
         }); !result)
         return std::unexpected(std::move(result.error()));
 
-      if (auto result = callbacks.register_callback("setPlanetType", [serverWorld](String planetType, String primaryBiomeName) {
-          return serverWorld->get().setPlanetType(planetType, primaryBiomeName);
+      if (auto result = callbacks.register_callback("setPlanetType", [serverWorld](String planet_type, String primary_biome_name) {
+          return serverWorld->get().set_planet_type(planet_type, primary_biome_name);
         }); !result)
         return std::unexpected(std::move(result.error()));
 

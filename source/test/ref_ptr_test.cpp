@@ -276,13 +276,14 @@ struct Tracked : RefCounter {
 };
 struct OtherTracked : RefCounter {};
 struct WithPlainBase : PlainBase, RefCounter {};
+// ADL probes for the negative concept assertions below; never called.
 struct NonVoidHook {
-  friend int ref_ptr_inc_ref(NonVoidHook const&) noexcept { return 0; }
-  friend void ref_ptr_dec_ref(NonVoidHook const&) noexcept {}
+  [[maybe_unused]] friend int ref_ptr_inc_ref(NonVoidHook const&) noexcept { return 0; }
+  [[maybe_unused]] friend void ref_ptr_dec_ref(NonVoidHook const&) noexcept {}
 };
 struct ThrowingHook {
-  friend void ref_ptr_inc_ref(ThrowingHook const&) noexcept {}
-  friend void ref_ptr_dec_ref(ThrowingHook const&) {}
+  [[maybe_unused]] friend void ref_ptr_inc_ref(ThrowingHook const&) noexcept {}
+  [[maybe_unused]] friend void ref_ptr_dec_ref(ThrowingHook const&) {}
 };
 
 struct ListNode;
