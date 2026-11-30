@@ -356,6 +356,132 @@ const GameTestRegistration legacy_custom_chunks("ContextTransport", "CustomOnlyD
   EXPECT_FALSE((*server)->custom_world_chunks("legacy"));
 });
 
+const GameTestRegistration custom_world_request_ownership("ContextTransport", "CustomWorldRollbackOwnsOnlyItsRequest", [](GameTest& fixture) {
+  using Request = ServerClientContext::CustomWorldRequest;
+  using Snapshot = ServerClientContext::WorldChunksSnapshot;
+  auto& root = fixture.root();
+  auto context = make_session(root, 3, NetCompatibilityRules(15u));
+  if (!fixture.check(bool(context), "create custom world session"))
+    return;
+  auto transport = UniverseConnectionServer::create(root.logger(), [](UniverseConnectionServer&, ConnectionId,
+      List<std::shared_ptr<Packet>>) -> std::expected<void, StarException> { return {}; }, 1);
+  if (!fixture.check(bool(transport), "create empty transport"))
+    return;
+  auto& session = **context;
+  String name = "garden";
+
+  auto first = session.custom_world_requested(name);
+  if (!fixture.check(first && std::holds_alternative<Request>(*first), "register the first world request"))
+    return;
+  auto const& failed_ticket = std::get<Request>(*first);
+  fixture.check(!session.custom_world_requested(name), "reject a duplicate pending request");
+  auto enqueued = (*transport)->enqueue_packet(session.client_id(), std::make_shared<ClientCustomWorldRequest>(name));
+  if (!fixture.check(!enqueued, "local queue rejects a missing connection")
+      || !fixture.check(bool(session.fail_world_request(name, failed_ticket.id, "Not enqueued")), "roll back the failed request"))
+    return;
+  auto failed = failed_ticket.promise.poll_result();
+  fixture.check(failed && *failed && !**failed && (**failed).error() == String("Not enqueued"), "settle the failed request");
+
+  auto second = session.custom_world_requested(name);
+  if (!fixture.check(second && std::holds_alternative<Request>(*second), "register a retry after rollback"))
+    return;
+  auto const& retry = std::get<Request>(*second);
+  fixture.check(failed_ticket.id != retry.id, "the retry has its own ticket");
+  fixture.check(bool(session.fail_world_request(name, failed_ticket.id, "Stale rollback")), "ignore stale rollback");
+  auto pending = retry.promise.poll_result();
+  fixture.check(pending && !*pending, "stale rollback leaves the retry pending");
+
+  WorldChunks chunks{{ByteArray::from_string("sector"), ByteArray::from_string("tiles")}};
+  if (!fixture.check(bool(session.custom_world_received(name, chunks)), "accept the response")
+      || !fixture.check(bool(session.fail_world_request(name, retry.id, "Response already took ownership")), "ignore rollback after response"))
+    return;
+  auto fulfilled = retry.promise.poll_result();
+  auto snapshot = session.custom_world_chunks(name);
+  fixture.check(fulfilled && *fulfilled && **fulfilled && snapshot && ***fulfilled == snapshot && *snapshot == chunks,
+                "the reply and cache share the received snapshot");
+  fixture.check(!session.custom_world_received(name, {}), "reject a later duplicate response");
+  auto cached = session.custom_world_requested(name);
+  fixture.check(cached && std::holds_alternative<Snapshot>(*cached) && std::get<Snapshot>(*cached) == snapshot,
+                "a duplicate does not overwrite the cached snapshot");
+
+  // Even if a local update beats the inbound reply to the cache, the existing
+  // snapshot wins and the duplicate rejection settles the pending keeper.
+  auto local = session.custom_world_requested("local");
+  if (!fixture.check(local && std::holds_alternative<Request>(*local), "register a request before the local update"))
+    return;
+  session.update_custom_world_chunks("local", chunks);
+  auto local_snapshot = session.custom_world_chunks("local");
+  auto duplicate = session.custom_world_received("local", {});
+  if (!fixture.check(!duplicate, "reject the response that lost the race to the cache"))
+    return;
+  auto local_reply = std::get<Request>(*local).promise.poll_result();
+  fixture.check(local_reply && *local_reply && !**local_reply
+      && (**local_reply).error() == String(std::string_view(duplicate.error().what())), "the pending keeper gets the same rejection");
+  auto local_retry = session.custom_world_requested("local");
+  fixture.check(local_retry && std::holds_alternative<Snapshot>(*local_retry)
+      && local_snapshot && std::get<Snapshot>(*local_retry) == local_snapshot, "the next request uses the original local snapshot");
+
+  auto waiting = session.custom_world_requested("waiting");
+  if (!fixture.check(waiting && std::holds_alternative<Request>(*waiting), "register a request before disconnect")
+      || !fixture.check(session.fail_world_requests() && session.fail_world_requests(), "disconnect settlement is idempotent"))
+    return;
+  auto disconnected = std::get<Request>(*waiting).promise.poll_result();
+  fixture.check(disconnected && *disconnected && !**disconnected && (**disconnected).error() == String("Client disconnected"),
+                "disconnect fails outstanding requests");
+  fixture.check(!session.custom_world_requested("waiting"), "the retired session cannot enqueue requests");
+  fixture.check(session.custom_world_received("waiting", {}) && !session.custom_world_chunks("waiting"),
+                "a late reply does not recreate the cache");
+  fixture.check(!session.activate_custom_world("waiting", {}, snapshot), "the retired session cannot activate a world");
+});
+
+const GameTestRegistration custom_world_activation("ContextTransport", "CustomWorldActivationSurvivesInactiveCacheCleanup", [](GameTest& fixture) {
+  using Snapshot = ServerClientContext::WorldChunksSnapshot;
+  NetCompatibilityRules rules(15u);
+  auto context = make_session(fixture.root(), 3, rules);
+  auto client = ClientContext::create(fixture.root().logger(), Uuid::nil(), Uuid::nil(), 3, rules);
+  if (!fixture.check(context && client, "make both ends of the v15 context"))
+    return;
+  auto& session = **context;
+  auto keep = ByteArray::from_string("keep");
+  auto remove = ByteArray::from_string("remove");
+  WorldChunks before{{keep, ByteArray::from_string("previous")}, {remove, ByteArray::from_string("deleted")}};
+
+  // Unsolicited snapshots still provide a baseline for a future world load.
+  if (!fixture.check(bool(session.custom_world_received("garden", before)), "accept an unsolicited snapshot"))
+    return;
+  auto source = session.custom_world_requested("garden");
+  if (!fixture.check(source && std::holds_alternative<Snapshot>(*source), "use the unsolicited snapshot without requesting again"))
+    return;
+  auto const& snapshot = std::get<Snapshot>(*source);
+  if (!fixture.check(bool(snapshot), "hold the starting snapshot across cleanup"))
+    return;
+  auto deliver = [&] {
+    return session.send_update([&](std::shared_ptr<ClientContextUpdatePacket> const& packet) {
+      return (*client)->read_update(packet->update_data.span());
+    });
+  };
+  if (!fixture.check(deliver() && (*client)->pending_custom_world_updates().empty(), "an inbound snapshot does not echo back")
+      || !fixture.check(session.clean_inactive_custom_worlds() && !session.custom_world_chunks("garden"), "clean the inactive cache"))
+    return;
+  fixture.check(*snapshot == before, "the producer still owns the starting snapshot");
+
+  WorldChunks current{{keep, ByteArray{}}};
+  if (!fixture.check(bool(session.activate_custom_world("garden", current, snapshot)), "activate with the original snapshot alone"))
+    return;
+  auto active = session.custom_world_chunks("garden");
+  fixture.check(active && active != snapshot && *active == current && *snapshot == before, "publish the new immutable snapshot");
+  if (!fixture.check(bool(deliver()), "deliver the v15 activation delta"))
+    return;
+  auto delta = (*client)->pending_custom_world_updates().find_ref("garden");
+  fixture.check(delta && delta->get() == WorldChunks{{remove, std::nullopt}, {keep, ByteArray{}}},
+                "compute deletions and empty payloads against the producer's baseline");
+  fixture.check(session.clean_inactive_custom_worlds() && active && session.custom_world_chunks("garden") == active,
+                "cleanup cannot evict an active world");
+  session.update_custom_world_chunks("garden", std::move(current), false);
+  fixture.check(session.clean_inactive_custom_worlds() && !session.custom_world_chunks("garden"), "cleanup evicts a deactivated world");
+  fixture.check(active && *active == WorldChunks{{keep, ByteArray{}}}, "external snapshots outlive deactivation and cleanup");
+});
+
 const GameTestRegistration world_membership("ContextTransport", "WorldHandlerNeedsCurrentClientMembership", [](GameTest& fixture) {
   auto& root = fixture.root();
   auto storage = File::ephemeral_file(root.random());

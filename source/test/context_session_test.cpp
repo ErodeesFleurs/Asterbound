@@ -1,6 +1,7 @@
 import std;
 import star.algorithm;
 import star.byte_array;
+import star.casting;
 import star.celestial_coordinate;
 import star.client_context;
 import star.damage_types;
@@ -13,11 +14,13 @@ import star.json;
 import star.list;
 import star.map;
 import star.net_compatibility;
+import star.net_packet_socket;
 import star.net_packets;
 import star.player;
 import star.player_factory;
 import star.player_storage;
 import star.player_universe_map;
+import star.player_types;
 import star.root;
 import star.server_client_context;
 import star.set;
@@ -25,20 +28,109 @@ import star.string;
 import star.system_world;
 import star.system_world_client;
 import star.test_universe;
+import star.thread;
 import star.universe_client;
+import star.universe_connection;
+import star.universe_server;
 import star.uuid;
 import star.vector;
 import star.versioning_database;
 import star.warping;
 import star.world_server;
 import star.world_server_thread;
+import star.world_storage;
 #include "gtest/gtest.h"
+
+namespace Star {
+struct UniverseServerPersistenceTestAccess {
+  static auto accept(UniverseServer& server, UniverseConnection connection) {
+    return server.acceptConnection(std::move(connection), {});
+  }
+  static auto context(UniverseServer& server, ConnectionId id) {
+    std::shared_lock lock(server.m_clientsLock);
+    return server.m_clients.value(id);
+  }
+  static auto create_ship(UniverseServer& server, WorldId const& id) {
+    std::lock_guard main_lock(server.m_mainLock);
+    std::shared_lock clients_lock(server.m_clientsLock);
+    return server.createWorld(id);
+  }
+  static auto get_world(UniverseServer& server, WorldId const& id) {
+    std::lock_guard main_lock(server.m_mainLock);
+    std::shared_lock clients_lock(server.m_clientsLock);
+    return server.getWorld(id);
+  }
+  static auto retire_worlds(UniverseServer& server) {
+    return server.shutdownInactiveWorlds();
+  }
+  static auto periodic(UniverseServer& server) {
+    return server.doTriggeredStorage();
+  }
+  static auto sync_candidate(UniverseServer& server, std::shared_ptr<ServerClientContext> const& candidate) {
+    return server.sync_connected_client_storage(candidate);
+  }
+  static auto disconnect(UniverseServer& server, ConnectionId id) {
+    return server.doDisconnection(id, "context persistence test");
+  }
+  static auto reap(UniverseServer& server) {
+    return server.reapConnections();
+  }
+};
+}
 
 using namespace Star;
 
 namespace {
 auto create_context(GameTest& fixture) {
   return ServerClientContext::create(fixture.root(), 1, {}, NetCompatibilityRules(15u), Uuid::nil(), "player", "human", true, {}, {}, {});
+}
+
+struct LocalContextPeer {
+  UniverseConnection connection;
+  ConnectionId id;
+};
+
+std::expected<LocalContextPeer, StarException> connect_local_peer(UniverseServer& server, Uuid const& uuid) {
+  auto [server_socket, client_socket] = LocalPacketSocket::open_pair();
+  UniverseConnection wire(std::move(client_socket));
+  auto accepted = std::async(std::launch::async, [&server, socket = std::move(server_socket)]() mutable {
+    return UniverseServerPersistenceTestAccess::accept(server, UniverseConnection(std::move(socket)));
+  });
+  auto close_failed_peer = make_scope_exit([&] {
+    if (accepted.valid())
+      wire.close();
+  });
+  auto exchange = [&](std::shared_ptr<Packet> request) -> std::expected<std::shared_ptr<Packet>, StarException> {
+    if (auto queued = wire.pushSingle(std::move(request)); !queued)
+      return std::unexpected(std::move(queued.error()));
+    auto sent = wire.sendAll(5000);
+    if (!sent)
+      return std::unexpected(std::move(sent.error()));
+    auto received = wire.receiveAny(5000);
+    if (!received)
+      return std::unexpected(std::move(received.error()));
+    if (!*sent || !*received)
+      return std::unexpected(StarException("Timed out exchanging local context handshake packets"));
+    return wire.pullSingle();
+  };
+  auto protocol = std::make_shared<ProtocolRequestPacket>(star_protocol_version);
+  protocol->set_compression_mode(PacketCompressionMode::Enabled);
+  auto response = exchange(std::move(protocol));
+  if (!response)
+    return std::unexpected(std::move(response.error()));
+  auto allowed = as<ProtocolResponsePacket>(*response);
+  if (!allowed || !allowed->allowed)
+    return std::unexpected(StarException("Local context protocol rejected"));
+  response = exchange(std::make_shared<ClientConnectPacket>(ByteArray{}, true, uuid, "Persistence Test",
+      "human", WorldChunks{}, ShipUpgrades{}, true, "", JsonObject{{"openProtocolVersion", open_protocol_version}}));
+  if (!response)
+    return std::unexpected(std::move(response.error()));
+  if (auto registered = accepted.get(); !registered)
+    return std::unexpected(std::move(registered.error()));
+  auto success = as<ConnectSuccessPacket>(*response);
+  if (!success)
+    return std::unexpected(StarException("Local context login rejected"));
+  return LocalContextPeer{std::move(wire), success->client_id};
 }
 
 const GameTestRegistration online_map("UniverseMap", "OnlineReloadRollbackAndServerPartition", [](GameTest& fixture) {
@@ -133,6 +225,138 @@ const GameTestRegistration persisted_state("ContextSession", "LateLoadErrorLeave
   auto restored = context.store_server_data();
   ASSERT_TRUE(restored);
   EXPECT_EQ(*restored, *updated);
+});
+
+const GameTestRegistration stale_context_storage("ContextSession", "SameUuidReplacementFencesOldSavesAndStoppedShip", [](GameTest& fixture) {
+  using Access = UniverseServerPersistenceTestAccess;
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), directory ? "create temporary universe storage" : directory.error().what()))
+    return;
+  auto cleanup = make_scope_exit([&] {
+    auto removed = File::remove_all(*directory);
+    fixture.check(bool(removed), removed ? "remove temporary universe storage" : removed.error().what());
+  });
+  auto universe = UniverseServer::create(fixture.root(), *directory);
+  if (!fixture.check(bool(universe), universe ? "create local universe" : universe.error().what()))
+    return;
+  auto close = make_scope_exit([&] {
+    auto closed = (*universe)->close();
+    fixture.check(bool(closed), closed ? "close local universe" : closed.error().what());
+  });
+  auto& server = **universe;
+  Uuid uuid(fixture.root().random());
+  auto old_peer = connect_local_peer(server, uuid);
+  if (!fixture.check(bool(old_peer), old_peer ? "connect old session" : old_peer.error().what()))
+    return;
+  // Local login grants administrator permission but leaves the active flag off.
+  auto granted = server.setAdmin(old_peer->id, true);
+  if (!fixture.check(bool(granted), granted ? "enable admin on the old session" : granted.error().what()))
+    return;
+  auto candidate = Access::context(server, old_peer->id);
+  if (!fixture.check(candidate && candidate->is_admin(), "capture the old administrator session"))
+    return;
+  WorldId ship_id = ClientShipWorldId(uuid);
+  auto old_ship = Access::create_ship(server, ship_id);
+  if (!fixture.check(old_ship && *old_ship, old_ship ? "create the old session's real ship world" : old_ship.error().what())
+      || !fixture.check(!candidate->ship_chunks().empty(), "capture the old session's ship chunks"))
+    return;
+
+  // The real administrator takeover retires the old connection while this
+  // storage pass still owns a candidate captured from the previous session.
+  auto replacement = connect_local_peer(server, uuid);
+  if (!fixture.check(bool(replacement), replacement ? "replace the old session" : replacement.error().what()))
+    return;
+  auto current = Access::context(server, replacement->id);
+  if (!fixture.check(current && current != candidate && current->can_become_admin(),
+      "the same UUID has a new context with local takeover permission"))
+    return;
+  fixture.check(!Access::context(server, old_peer->id), "the old registration is removed");
+  auto routed_world = Access::get_world(server, ship_id);
+  fixture.check(routed_world && !*routed_world, routed_world ? "the stopped world is no longer routed" : routed_world.error().what());
+  auto retired_worlds = Access::retire_worlds(server);
+  if (!fixture.check(bool(retired_worlds), retired_worlds ? "retire the stopped world" : retired_worlds.error().what()))
+    return;
+  fixture.check(current->ship_chunks().empty(), "idle retirement does not publish old chunks to the replacement");
+
+  auto filename = File::relative_to(*directory, uuid.hex() + ".clientcontext");
+  auto old_final = VersionedJson::read_file(filename);
+  if (!fixture.check(bool(old_final), old_final ? "read the old final save" : old_final.error().what()))
+    return;
+  auto old_admin = old_final->content.get_bool("isAdmin");
+  fixture.check(old_admin && *old_admin, "the old final save records administrator state");
+  auto changed = server.setAdmin(replacement->id, false);
+  if (!fixture.check(bool(changed), changed ? "change the replacement's admin state" : changed.error().what()))
+    return;
+  auto synced = Access::periodic(server);
+  if (!fixture.check(bool(synced), synced ? "save the replacement in the periodic pass" : synced.error().what()))
+    return;
+  auto stale = Access::sync_candidate(server, candidate);
+  if (!fixture.check(bool(stale), stale ? "resume the stale storage candidate" : stale.error().what()))
+    return;
+  auto saved = VersionedJson::read_file(filename);
+  if (!fixture.check(bool(saved), saved ? "read the replacement save" : saved.error().what()))
+    return;
+  auto current_admin = saved->content.get_bool("isAdmin");
+  fixture.check(current_admin && !*current_admin, "the stale candidate does not overwrite the replacement save");
+  auto old_revive = old_final->content.get("reviveWarp");
+  auto current_revive = saved->content.get("reviveWarp");
+  fixture.check(old_revive && current_revive && *old_revive == *current_revive,
+      "the replacement loaded the previous session's final revive position");
+});
+
+const GameTestRegistration retired_context_retry("ContextSession", "FailedContextWriteKeepsRetiredSessionForRetry", [](GameTest& fixture) {
+  using Access = UniverseServerPersistenceTestAccess;
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), directory ? "create temporary universe storage" : directory.error().what()))
+    return;
+  auto cleanup = make_scope_exit([&] {
+    auto removed = File::remove_all(*directory);
+    fixture.check(bool(removed), removed ? "remove temporary universe storage" : removed.error().what());
+  });
+  auto universe = UniverseServer::create(fixture.root(), *directory);
+  if (!fixture.check(bool(universe), universe ? "create local universe" : universe.error().what()))
+    return;
+  auto close = make_scope_exit([&] {
+    auto closed = (*universe)->close();
+    fixture.check(bool(closed), closed ? "close local universe" : closed.error().what());
+  });
+  auto& server = **universe;
+  Uuid uuid(fixture.root().random());
+  auto peer = connect_local_peer(server, uuid);
+  if (!fixture.check(bool(peer), peer ? "connect context session" : peer.error().what()))
+    return;
+  auto filename = File::relative_to(*directory, uuid.hex() + ".clientcontext");
+  auto blocked = File::create_directory(filename); // Fail the real atomic replacement deterministically.
+  if (!fixture.check(bool(blocked), blocked ? "obstruct the final save path" : blocked.error().what()))
+    return;
+  auto unblock = make_scope_exit([&] {
+    auto removed = File::remove_all(filename);
+    fixture.check(bool(removed), removed ? "remove the save obstruction" : removed.error().what());
+  });
+  if (!fixture.check(!Access::disconnect(server, peer->id), "the final save reports the obstruction"))
+    return;
+  auto retired = Access::context(server, peer->id);
+  if (!fixture.check(bool(retired), "keep the retired context registered for retry"))
+    return;
+  auto periodic = Access::periodic(server);
+  if (!fixture.check(bool(periodic), periodic ? "the active pass skips retired candidates" : periodic.error().what()))
+    return;
+  fixture.check(!VersionedJson::read_file(filename), "there is still no published context file");
+  auto removed = File::remove_all(filename);
+  if (!fixture.check(bool(removed), removed ? "unblock the final save path" : removed.error().what()))
+    return;
+  unblock.release();
+
+  auto retried = Access::reap(server);
+  if (!fixture.check(bool(retried), retried ? "retry the retired context save" : retried.error().what()))
+    return;
+  fixture.check(!Access::context(server, peer->id), "the successful retry removes the old registration");
+  auto saved = VersionedJson::read_file(filename);
+  if (!fixture.check(bool(saved), saved ? "read the retried final save" : saved.error().what()))
+    return;
+  auto expected = retired->store_server_data();
+  fixture.check(expected && saved->content == *expected,
+      expected ? "the retry writes the retained context data unchanged" : expected.error().what());
 });
 
 const GameTestRegistration sub_world_handles("ContextSession", "NullAndClearEraseOnlyTheSelectedSubWorld", [](GameTest& fixture) {

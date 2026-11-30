@@ -387,7 +387,7 @@ std::expected<void, StarException> ServerClientContext::stage_update() {
   auto net = m_net_state.group.write_net_state(m_net_version, m_net_rules);
   if (!net)
     return std::unexpected(std::move(net.error()));
-  if (m_pending_rpc.empty() && m_ship_chunks_update.empty() && !m_custom_chunks_dirty && net->first.empty())
+  if (m_pending_rpc.empty() && m_ship_chunks_update.empty() && m_custom_chunks_update.empty() && net->first.empty())
     return {};
 
   DataStreamBuffer frame;
@@ -407,20 +407,13 @@ std::expected<void, StarException> ServerClientContext::stage_update() {
   if (auto written = write_chunks(m_ship_chunks_update); !written)
     return written;
   if (m_net_rules.version() >= 15) {
-    auto count = m_custom_chunks_dirty ? std::ranges::count_if(m_custom_worlds | std::views::values, [](CustomWorld const& world) {
-      return !world.chunks_update.empty();
-    }) : 0;
-    if (auto written = frame.write_vlq_u(count); !written)
+    if (auto written = frame.write_vlq_u(m_custom_chunks_update.size()); !written)
       return std::unexpected(std::move(written.error()));
-    if (m_custom_chunks_dirty) {
-      for (auto const& [name, world] : m_custom_worlds) {
-        if (world.chunks_update.empty())
-          continue;
-        if (auto written = frame.write(name); !written)
-          return written;
-        if (auto written = write_chunks(world.chunks_update); !written)
-          return written;
-      }
+    for (auto const& [name, chunks] : m_custom_chunks_update) {
+      if (auto written = frame.write(name); !written)
+        return written;
+      if (auto written = write_chunks(chunks); !written)
+        return written;
     }
   }
   if (auto written = frame.write(net->first); !written)
@@ -431,10 +424,7 @@ std::expected<void, StarException> ServerClientContext::stage_update() {
   m_staged_update = std::make_shared<ClientContextUpdatePacket>(frame.take_data());
   m_pending_rpc.clear();
   m_ship_chunks_update.clear();
-  if (std::exchange(m_custom_chunks_dirty, false)) {
-    for (auto& world : m_custom_worlds | std::views::values)
-      world.chunks_update.clear();
-  }
+  m_custom_chunks_update.clear();
   m_net_version = net->second;
   return {};
 }
@@ -543,45 +533,89 @@ void ServerClientContext::set_player_revive_warp(WarpToWorld warp) {
   m_revive_warp = std::move(warp);
 }
 
-std::expected<void, StarException> ServerClientContext::custom_world_requested(String name, RpcPromiseKeeper<WorldChunks> promise) {
+std::expected<ServerClientContext::CustomWorldSource, StarException> ServerClientContext::custom_world_requested(String const& name) {
   std::unique_lock locker(m_mutex, std::defer_lock);
   lock_with_diagnostics(locker);
-  auto added = m_world_requests.add(std::move(name), std::move(promise));
-  if (!added)
-    return std::unexpected(std::move(added.error()));
-  return {};
+  if (m_world_requests_retired)
+    return std::unexpected(StarException("Client disconnected"));
+  if (auto world = m_custom_worlds.find_ref(name))
+    return world->get().chunks;
+  if (m_world_requests.contains(name))
+    return std::unexpected(map_diagnostic_error("Entry with key '{}' already present.",
+                                                "Client custom world request already pending", name));
+  auto [promise, keeper] = RpcPromise<WorldChunksSnapshot>::make_pair();
+  auto id = ++m_next_world_request_id;
+  m_world_requests.try_emplace(name, PendingWorldRequest{id, std::move(keeper)});
+  return CustomWorldRequest{id, std::move(promise)};
+}
+
+std::expected<void, StarException> ServerClientContext::fail_world_request(String const& name, std::uint64_t request_id, String reason) {
+  RpcPromiseKeeper<WorldChunksSnapshot> keeper;
+  {
+    std::unique_lock locker(m_mutex, std::defer_lock);
+    lock_with_diagnostics(locker);
+    auto request = m_world_requests.find(name);
+    if (request == m_world_requests.end() || request->second.id != request_id)
+      return {};
+    keeper = std::move(request->second.keeper);
+    m_world_requests.erase(request);
+  }
+  return keeper.fail(std::move(reason));
 }
 
 std::expected<void, StarException> ServerClientContext::custom_world_received(String name, WorldChunks chunks) {
-  std::unique_lock locker(m_mutex, std::defer_lock);
-  lock_with_diagnostics(locker);
-  if (auto promise = m_world_requests.try_extract_value(name)) {
-    auto fulfilled = promise->fulfill(chunks);
-    if (!fulfilled)
-      return std::unexpected(std::move(fulfilled.error()));
+  WorldChunksSnapshot snapshot;
+  std::optional<PendingWorldRequest> request;
+  bool duplicate = false;
+  {
+    std::unique_lock locker(m_mutex, std::defer_lock);
+    lock_with_diagnostics(locker);
+    if (m_world_requests_retired)
+      return {};
+    auto world = m_custom_worlds.find(name);
+    duplicate = world != m_custom_worlds.end();
+    if (!duplicate)
+      world = m_custom_worlds.try_emplace(std::move(name), CustomWorld{std::make_shared<WorldChunks const>(std::move(chunks))}).first;
+    request = m_world_requests.try_extract_value(world->first);
+    if (request && !duplicate)
+      snapshot = world->second.chunks;
   }
-  auto added = m_custom_worlds.add(std::move(name), CustomWorld{std::move(chunks), {}});
-  if (!added)
-    return std::unexpected(std::move(added.error()));
+  // Only the owner of the extracted keeper can settle it. If an update
+  // already populated the cache, reject the duplicate without replacing it.
+  if (duplicate) {
+    auto error = map_diagnostic_error("Entry with key '{}' already present.", "Client custom world response already cached", name);
+    if (request) {
+      auto failed = request->keeper.fail(String(std::string_view(error.what())));
+      if (!failed)
+        return std::unexpected(error.with_related(failed.error(), "Settling duplicate world response failed"));
+    }
+    return std::unexpected(std::move(error));
+  }
+  if (request)
+    return request->keeper.fulfill(std::move(snapshot));
   return {};
 }
 
 std::expected<void, StarException> ServerClientContext::fail_world_requests() {
-  std::unique_lock locker(m_mutex, std::defer_lock);
-  lock_with_diagnostics(locker);
+  StringMap<PendingWorldRequest> requests;
+  {
+    std::unique_lock locker(m_mutex, std::defer_lock);
+    lock_with_diagnostics(locker);
+    m_world_requests_retired = true;
+    requests.swap(m_world_requests);
+  }
   std::optional<StarException> first_error;
-  for (auto&& entry : m_world_requests) {
-    auto failed = entry.second.fail("Client disconnected");
+  for (auto&& [name, request] : requests) {
+    auto failed = request.keeper.fail("Client disconnected");
     if (!failed && !first_error)
       first_error = std::move(failed.error());
   }
-  m_world_requests.clear();
   if (first_error)
     return std::unexpected(std::move(*first_error));
   return {};
 }
 
-std::optional<WorldChunks> ServerClientContext::custom_world_chunks(String const& name) const {
+ServerClientContext::WorldChunksSnapshot ServerClientContext::custom_world_chunks(String const& name) const {
   std::unique_lock locker(m_mutex, std::defer_lock);
   lock_with_diagnostics(locker);
   if (auto world = m_custom_worlds.find_ref(name))
@@ -589,13 +623,52 @@ std::optional<WorldChunks> ServerClientContext::custom_world_chunks(String const
   return {};
 }
 
-void ServerClientContext::update_custom_world_chunks(String name, WorldChunks new_world_chunks) {
+void ServerClientContext::accumulate_custom_world_update(String const& name, WorldChunks const& previous, WorldChunks const& current) {
+  if (m_net_rules.version() < 15)
+    return;
+  if (auto pending = m_custom_chunks_update.find_ref(name)) {
+    WorldStorage::accumulate_world_chunks_update(pending->get(), previous, current);
+  } else {
+    auto delta = WorldStorage::get_world_chunks_update(previous, current);
+    if (!delta.empty())
+      m_custom_chunks_update.try_emplace(name, std::move(delta));
+  }
+}
+
+void ServerClientContext::publish_custom_world_chunks(String name, WorldChunksSnapshot& snapshot, std::optional<bool> active,
+                                                      WorldChunksSnapshot const& source) {
+  static WorldChunks const empty_chunks{};
+  auto position = m_custom_worlds.find(name);
+  if (position == m_custom_worlds.end()) {
+    accumulate_custom_world_update(name, source ? *source : empty_chunks, *snapshot);
+    m_custom_worlds.try_emplace(std::move(name), CustomWorld{std::move(snapshot), active.value_or(false)});
+  } else {
+    auto& world = position->second;
+    accumulate_custom_world_update(name, *world.chunks, *snapshot);
+    world.chunks.swap(snapshot);
+    if (active)
+      world.active = *active;
+  }
+}
+
+void ServerClientContext::update_custom_world_chunks(String name, WorldChunks new_world_chunks, std::optional<bool> active) {
+  auto snapshot = std::make_shared<WorldChunks const>(std::move(new_world_chunks));
   std::unique_lock locker(m_mutex, std::defer_lock);
   lock_with_diagnostics(locker);
-  auto& world = m_custom_worlds[std::move(name)];
-  if (m_net_rules.version() >= 15 && WorldStorage::accumulate_world_chunks_update(world.chunks_update, world.chunks, new_world_chunks))
-    m_custom_chunks_dirty = true;
-  world.chunks = std::move(new_world_chunks);
+  publish_custom_world_chunks(std::move(name), snapshot, active, {});
+}
+
+std::expected<void, StarException> ServerClientContext::activate_custom_world(String name, WorldChunks new_world_chunks,
+                                                                             WorldChunksSnapshot const& source) {
+  auto snapshot = std::make_shared<WorldChunks const>(std::move(new_world_chunks));
+  std::unique_lock locker(m_mutex, std::defer_lock);
+  lock_with_diagnostics(locker);
+  if (m_world_requests_retired)
+    return std::unexpected(StarException("Client disconnected"));
+  // Cleanup may have removed the inactive cache while the producer was starting.
+  // The original snapshot still supplies the baseline, including removed keys.
+  publish_custom_world_chunks(std::move(name), snapshot, true, source);
+  return {};
 }
 
 void ServerClientContext::set_custom_world_active(String const& name, bool active) {
@@ -615,7 +688,7 @@ std::expected<void, StarException> ServerClientContext::clean_inactive_custom_wo
   std::unique_lock locker(m_mutex, std::defer_lock);
   lock_with_diagnostics(locker);
   for (auto it = m_custom_worlds.begin(); it != m_custom_worlds.end();) {
-    if (it->second.active || !it->second.chunks_update.empty()) {
+    if (it->second.active || m_custom_chunks_update.contains(it->first)) {
       ++it;
       continue;
     }

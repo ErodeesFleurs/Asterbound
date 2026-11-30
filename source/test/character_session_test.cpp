@@ -700,7 +700,7 @@ const GameTestRegistration owned_refunds("CharacterSession", "RejectedTileEditsR
   ASSERT_TRUE(liquid->get().item_drop);
 
   std::array<TileModification, 2> edits{
-      PlaceMaterial{.layer = TileLayer::Foreground, .material = *dirt},
+      PlaceMaterial{.layer = TileLayer::Foreground, .material = *dirt, .materialHueShift = {}},
       PlaceLiquid{.liquid = *water, .liquidLevel = 0.5f}};
   std::array<std::optional<Vec2I>, 2> positions;
   auto ready = update_until(universe, "loaded candidate tiles for material and liquid placement", [&]() -> std::expected<bool, StarException> {

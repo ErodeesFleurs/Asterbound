@@ -19,6 +19,7 @@ import star.net_packets;
 import star.player_types;
 import star.player_universe_map;
 import star.root;
+import star.server_client_context;
 import star.system_world;
 import star.system_world_client;
 import star.test_universe;
@@ -49,6 +50,37 @@ std::expected<ByteArray, StarException> update_packet(NetCompatibilityRules rule
     return std::unexpected(std::move(field.error()));
   return out.take_data();
 }
+
+const GameTestRegistration sparse_worlds("ContextTransport", "InactiveWorldDeltasSurviveCleanupUntilStaged", [](GameTest& fixture) {
+  NetCompatibilityRules rules(15u);
+  auto session = ServerClientContext::create(fixture.root(), 1, {}, rules, Uuid::nil(), "crew", "human", false, {}, {}, {});
+  auto receiver = ClientContext::create(fixture.root().logger(), Uuid::nil(), Uuid::nil(), 1, rules);
+  if (!fixture.check(session && receiver, "create both context endpoints")) return;
+  auto key = ByteArray::from_string("region");
+  WorldChunks initial{{key, ByteArray::from_string("old")}};
+  for (String const& name : StringList{"quiet", "deleted", "empty"}) {
+    if (!fixture.check(bool((*session)->custom_world_received(name, initial)), "cache initial world")) return;
+  }
+  (*session)->update_custom_world_chunks("quiet", initial);
+  (*session)->update_custom_world_chunks("deleted", {{key, ByteArray::from_string("intermediate")}});
+  (*session)->update_custom_world_chunks("empty", {{key, ByteArray{}}});
+  (*session)->update_custom_world_chunks("deleted", {});
+  if (!fixture.check(bool((*session)->clean_inactive_custom_worlds()), "clean before sending")) return;
+  fixture.check(!(*session)->custom_world_chunks("quiet") && (*session)->custom_world_chunks("deleted")
+      && (*session)->custom_world_chunks("empty"), "only worlds with unsent changes survive cleanup");
+  auto delivered = (*session)->send_update([&](std::shared_ptr<ClientContextUpdatePacket> const& packet) {
+    return (*receiver)->read_update(packet->update_data.span());
+  });
+  if (!fixture.check(bool(delivered), "decode the actual staged frame")) return;
+  auto const& pending = (*receiver)->pending_custom_world_updates();
+  auto deleted = pending.find_ref("deleted");
+  auto empty = pending.find_ref("empty");
+  fixture.check(pending.size() == 2 && deleted && deleted->get() == WorldChunks{{key, std::nullopt}}
+      && empty && empty->get() == WorldChunks{{key, ByteArray{}}},
+      "coalesce per world without confusing a deleted chunk with an empty payload");
+  if (!fixture.check(bool((*session)->clean_inactive_custom_worlds()), "clean after sending")) return;
+  fixture.check((*session)->custom_worlds().empty(), "inactive worlds can retire after their changes are staged");
+});
 
 TEST(ContextClient, HandshakeAndHistoricalFullAndSparseUpdates) {
   Logger logger;

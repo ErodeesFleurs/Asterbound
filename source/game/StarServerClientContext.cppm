@@ -132,12 +132,23 @@ public:
   WarpToWorld player_revive_warp() const;
   void set_player_revive_warp(WarpToWorld warp);
 
-  [[nodiscard]] std::expected<void, StarException> custom_world_requested(String name, RpcPromiseKeeper<WorldChunks> promise);
+  using WorldChunksSnapshot = std::shared_ptr<WorldChunks const>;
+  struct CustomWorldRequest {
+    std::uint64_t id;
+    RpcPromise<WorldChunksSnapshot> promise;
+  };
+  using CustomWorldSource = std::variant<WorldChunksSnapshot, CustomWorldRequest>;
+
+  // Returns either a cached snapshot or a new request that still needs enqueueing.
+  [[nodiscard]] std::expected<CustomWorldSource, StarException> custom_world_requested(String const& name);
+  [[nodiscard]] std::expected<void, StarException> fail_world_request(String const& name, std::uint64_t request_id, String reason);
   [[nodiscard]] std::expected<void, StarException> custom_world_received(String name, WorldChunks chunks);
   [[nodiscard]] std::expected<void, StarException> fail_world_requests();
 
-  std::optional<WorldChunks> custom_world_chunks(String const& name) const;
-  void update_custom_world_chunks(String name, WorldChunks new_world_chunks);
+  WorldChunksSnapshot custom_world_chunks(String const& name) const;
+  void update_custom_world_chunks(String name, WorldChunks new_world_chunks, std::optional<bool> active = {});
+  [[nodiscard]] std::expected<void, StarException> activate_custom_world(String name, WorldChunks new_world_chunks,
+                                                                        WorldChunksSnapshot const& source);
   void set_custom_world_active(String const& name, bool active);
   List<String> custom_worlds() const;
 
@@ -150,13 +161,23 @@ public:
   std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> creation_time() const;
 
 private:
+  friend class UniverseServer;
+
   [[nodiscard]] std::expected<void, StarException> initialize();
   [[nodiscard]] std::expected<void, StarException> stage_update();
+  // With m_mutex held. Only worlds with unpublished wire changes enter the map.
+  void accumulate_custom_world_update(String const& name, WorldChunks const& previous, WorldChunks const& current);
+  void publish_custom_world_chunks(String name, WorldChunksSnapshot& snapshot, std::optional<bool> active,
+                                   WorldChunksSnapshot const& source);
 
   struct CustomWorld {
-    WorldChunks chunks;
-    WorldChunks chunks_update;
+    WorldChunksSnapshot chunks;
     bool active = false;
+  };
+
+  struct PendingWorldRequest {
+    std::uint64_t id;
+    RpcPromiseKeeper<WorldChunksSnapshot> keeper;
   };
 
   Root& m_root;
@@ -172,6 +193,7 @@ private:
   bool m_server_debug = false;
 
   mutable std::mutex m_mutex;
+  std::mutex m_storage_mutex;
   WorldChunks m_ship_chunks;
   WorldChunks m_ship_chunks_update;
   SystemLocation m_ship_system_location;
@@ -192,9 +214,11 @@ private:
   std::uint64_t m_net_version = 0;
   std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> const m_creation_time =
       std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() + std::chrono::microseconds(500));
-  StringMap<RpcPromiseKeeper<WorldChunks>> m_world_requests;
+  std::uint64_t m_next_world_request_id = 0;
+  bool m_world_requests_retired = false;
+  StringMap<PendingWorldRequest> m_world_requests;
   StringMap<CustomWorld> m_custom_worlds;
-  bool m_custom_chunks_dirty = false;
+  StringMap<WorldChunks> m_custom_chunks_update;
 };
 
 }

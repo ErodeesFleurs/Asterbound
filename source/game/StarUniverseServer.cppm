@@ -256,6 +256,8 @@ protected:
   [[nodiscard]] std::expected<void, StarException> run() override;
 
 private:
+  friend struct UniverseServerPersistenceTestAccess;
+
   [[nodiscard]] std::expected<void, StarException> initialize();
   [[nodiscard]] std::expected<void, StarException> runLoop(std::stop_token stopToken);
   [[nodiscard]] std::expected<void, StarException> shutdown();
@@ -271,15 +273,21 @@ private:
   };
   
   struct WorldServerPromise {
-    std::variant<WorkerPoolPromise<std::shared_ptr<WorldServerThread>>, RpcPromise<WorldChunks>> currentPromise;
-    std::optional<std::function<WorkerPoolPromise<std::shared_ptr<WorldServerThread>>(WorldChunks)>> producer;
-    WorldServerPromise(std::function<WorkerPoolPromise<std::shared_ptr<WorldServerThread>>(WorldChunks)> producer, RpcPromise<WorldChunks> promise);
-    WorldServerPromise(WorkerPoolPromise<std::shared_ptr<WorldServerThread>> promise);
-    
-    [[nodiscard]] std::expected<bool, StarException> done() const;
+    using Worker = WorkerPoolPromise<std::shared_ptr<WorldServerThread>>;
+    using Snapshot = std::shared_ptr<WorldChunks const>;
+    using Producer = std::function<Worker(Snapshot)>;
+    struct WaitingForChunks {
+      RpcPromise<Snapshot> response;
+      Producer producer;
+    };
+
+    std::variant<Worker, WaitingForChunks> current_promise;
+    WorldServerPromise(Producer producer, RpcPromise<Snapshot> response);
+    WorldServerPromise(Worker promise);
+
+    bool done() const;
     [[nodiscard]] std::expected<bool, StarException> poll();
-    
-    [[nodiscard]] std::expected<std::shared_ptr<WorldServerThread>, StarException> get();
+    [[nodiscard]] std::expected<std::shared_ptr<WorldServerThread>, StarException> get() const;
   };
 
   enum class TcpState : std::uint8_t { No, Yes, Fuck };
@@ -304,6 +312,16 @@ private:
   [[nodiscard]] std::expected<void, StarException> handleUniverseMessages();
   [[nodiscard]] std::expected<void, StarException> shutdownInactiveWorlds();
   [[nodiscard]] std::expected<void, StarException> doTriggeredStorage();
+  [[nodiscard]] std::expected<void, StarException> sync_connected_client_storage(
+      std::shared_ptr<ServerClientContext> const& client);
+
+  enum class ClientStoragePhase { Active, Disconnecting };
+  // Requires the clients lock.
+  bool client_storage_current(std::shared_ptr<ServerClientContext> const& client, ClientStoragePhase phase) const;
+  [[nodiscard]] std::expected<void, StarException> refresh_client_world_chunks(
+      std::shared_ptr<ServerClientContext> const& client, ClientStoragePhase phase);
+  [[nodiscard]] std::expected<void, StarException> save_client_context(
+      std::shared_ptr<ServerClientContext> const& client, ClientStoragePhase phase);
 
   [[nodiscard]] std::expected<void, StarException> saveSettings();
   [[nodiscard]] std::expected<void, StarException> loadSettings();
@@ -338,14 +356,15 @@ private:
   [[nodiscard]] std::expected<WarpToWorld, StarException> resolveWarpAction(WarpAction warpAction, ConnectionId clientId, bool deploy) const;
   [[nodiscard]] std::expected<bool, StarException> canWarpToShip(ConnectionId clientId, Uuid const& targetShipUuid) const;
 
-  [[nodiscard]] std::expected<void, StarException> doDisconnection(ConnectionId clientId, String const& reason);
+  [[nodiscard]] std::expected<void, StarException> doDisconnection(
+      ConnectionId clientId, String const& reason, std::shared_ptr<ServerClientContext> const& expected_client = {});
 
   // Clients read lock must be held when calling
   std::optional<ConnectionId> getClientForUuid(Uuid const& uuid) const;
 
   // Get the world only if it is already loaded, Main lock must be held when
   // calling.
-  [[nodiscard]] std::expected<std::shared_ptr<WorldServerThread>, StarException> getWorld(WorldId const& worldId);
+  [[nodiscard]] std::expected<std::shared_ptr<WorldServerThread>, StarException> getWorld(WorldId const& worldId, bool include_disconnected = false);
 
   // If the world is not created, block and load it, otherwise just return the
   // loaded world.  Main lock and Clients read lock must be held when calling.
@@ -366,7 +385,8 @@ private:
   [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException> celestial_world_promise(CelestialWorldId const& coordinate);
   [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException> instanceWorldPromise(InstanceWorldId const& instanceWorld);
   [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException> customWorldPromise(CustomWorldId const& customWorld, std::optional<std::shared_ptr<WorldTemplate>> worldTemplate = {});
-  [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException> clientCustomWorldPromise(ClientCustomWorldId const& clientCustomWorld, std::optional<std::shared_ptr<WorldTemplate>> worldTemplate = {});
+  [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException> client_custom_world_promise(
+      ClientCustomWorldId const& id, std::optional<std::shared_ptr<WorldTemplate>> world_template = {});
   
   [[nodiscard]] std::expected<std::shared_ptr<WorldServerThread>, StarException> startWorldThread(std::shared_ptr<WorldServerThread> thread, WorldId const& worldId);
 
@@ -417,10 +437,14 @@ private:
   // Retain context/save/removal ownership after a disconnect error without
   // re-running disconnect scripts or treating it as an active service client.
   Set<ConnectionId> m_disconnectingClients;
+  // Only one teardown attempt may release the main lock on a session's behalf.
+  Set<ConnectionId> m_disconnection_attempts;
 
   std::shared_ptr<std::atomic<bool>> m_pause;
   bool m_secureWarps;
   Map<WorldId, std::optional<WorldServerPromise>> m_worlds;
+  // Old session entries await native-world cleanup, not same-UUID routing.
+  Set<WorldId> m_disconnected_client_worlds;
   // Stopped instances awaiting the existing warp/disconnect paths to deliver
   // their clients' final packets.  They must not block same-ID recreation.
   List<std::shared_ptr<WorldServerThread>> m_retiringWorlds;
