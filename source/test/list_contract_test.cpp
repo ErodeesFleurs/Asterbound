@@ -271,6 +271,33 @@ TEST(ListContract, TruncationKeepsPrefixOrSuffixUpToLimit) {
   check({1, 2, 3, 4}, &LinkedList<int>::truncate_front, 4);
 }
 
+TEST(ListContract, TakeAtChecksBoundsBeforeTransferringOwnership) {
+  using Owner = std::unique_ptr<int>;
+  auto check = [](auto&& values) {
+    std::array owners{std::make_unique<int>(1), std::make_unique<int>(2), std::make_unique<int>(3)};
+    std::array original{owners[0].get(), owners[1].get(), owners[2].get()};
+    if constexpr (std::is_void_v<decltype(values.append_range(std::move(owners)))>)
+      values.append_range(std::move(owners));
+    else {
+      ASSERT_TRUE(values.append_range(std::move(owners)));
+    }
+
+    auto rejected = values.take_at(values.size());
+    ASSERT_FALSE(rejected);
+    EXPECT_TRUE(rejected.error().template is<OutOfRangeException>());
+    ASSERT_TRUE(std::ranges::equal(values, original, {}, &Owner::get));
+
+    auto middle = values.take_at(1);
+    ASSERT_TRUE(middle);
+    EXPECT_EQ(middle->get(), original[1]);
+    EXPECT_TRUE(std::ranges::equal(values, std::array{original[0], original[2]}, {}, &Owner::get));
+  };
+  check(List<Owner>{});
+  check(StaticList<Owner, 3>{});
+  check(SmallList<Owner, 2>{});
+  check(Deque<Owner>{});
+}
+
 TEST(ListContract, IndexedBorrowsDistinguishBoundsFromWrapping) {
   auto check = []<typename Sequence>(Sequence& values) {
     Sequence empty{};

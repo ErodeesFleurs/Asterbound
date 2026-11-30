@@ -185,6 +185,15 @@ template <typename Sequence> auto at(Sequence& sequence, std::size_t n) -> Eleme
   return ElementBorrow<Sequence>(std::in_place, sequence[n]);
 }
 
+template <typename Sequence>
+auto take_at(Sequence& sequence, std::size_t i) -> std::expected<typename Sequence::value_type, StarException> {
+  if (i >= sequence.size())
+    return std::unexpected(OutOfRangeException("take_at index out of range"));
+  typename Sequence::value_type value = std::move(sequence[i]);
+  sequence.erase(sequence.begin() + i);
+  return value;
+}
+
 template <typename Sequence> auto wrap(Sequence& sequence, std::size_t n) -> ElementBorrow<Sequence> {
   auto size = sequence.size();
   if (size == 0)
@@ -988,11 +997,7 @@ public:
   }
 
   auto take_at(std::size_t i) -> std::expected<value_type, StarException> {
-    if (i >= size())
-      return std::unexpected(OutOfRangeException("take_at index out of range"));
-    value_type e = std::move(operator[](i));
-    m_storage.erase(m_storage.begin() + i);
-    return e;
+    return SequenceAlgorithms::take_at(m_storage, i);
   }
 
   auto wrap(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
@@ -1473,11 +1478,7 @@ public:
   }
 
   auto take_at(std::size_t i) -> std::expected<value_type, StarException> {
-    if (i >= size())
-      return std::unexpected(OutOfRangeException("take_at index out of range"));
-    value_type e = std::move(operator[](i));
-    m_storage.erase(m_storage.begin() + i);
-    return e;
+    return SequenceAlgorithms::take_at(m_storage, i);
   }
 
   auto wrap(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
@@ -1924,11 +1925,7 @@ public:
   }
 
   auto take_at(std::size_t i) -> std::expected<value_type, StarException> {
-    if (i >= size())
-      return std::unexpected(OutOfRangeException("take_at index out of range"));
-    value_type e = std::move(operator[](i));
-    m_storage.erase(m_storage.begin() + i);
-    return e;
+    return SequenceAlgorithms::take_at(m_storage, i);
   }
 
   auto wrap(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
@@ -2379,11 +2376,7 @@ public:
   }
 
   auto take_at(std::size_t i) -> std::expected<value_type, StarException> {
-    if (i >= size())
-      return std::unexpected(OutOfRangeException("take_at index out of range"));
-    value_type e = std::move(operator[](i));
-    m_storage.erase(m_storage.begin() + i);
-    return e;
+    return SequenceAlgorithms::take_at(m_storage, i);
   }
 
   auto wrap(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
