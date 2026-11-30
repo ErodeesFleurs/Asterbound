@@ -156,6 +156,27 @@ TEST(ListContract, EndpointsBorrowTheStoredElementsOrReportEmpty) {
   check_both(LinkedList<int>{1, 2});
 }
 
+TEST(ListContract, EndpointValuesKeepCopiesAndDistinguishFalseFromEmpty) {
+  auto check = [](auto&& values) {
+    auto front = values.front_value();
+    auto back = values.back_value();
+    *values.begin() = true;
+    *std::prev(values.end()) = false;
+    EXPECT_EQ(front, std::optional<bool>(false));
+    EXPECT_EQ(back, std::optional<bool>(true));
+    values.clear();
+    EXPECT_EQ(values.front_value(), std::nullopt);
+    EXPECT_EQ(values.back_value(), std::nullopt);
+  };
+  check(List<bool>{false, true});
+  check(SmallList<bool, 2>{false, true});
+  auto bounded = StaticList<bool, 2>::create({false, true});
+  ASSERT_TRUE(bounded);
+  check(*bounded);
+  check(Deque<bool>{false, true});
+  check(LinkedList<bool>{false, true});
+}
+
 TEST(ListContract, IndexedBorrowsDistinguishBoundsFromWrapping) {
   auto check = []<typename Sequence>(Sequence& values) {
     Sequence empty{};

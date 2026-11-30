@@ -114,6 +114,19 @@ template <typename Sequence> auto last(Sequence& sequence) -> ElementBorrow<Sequ
   return ElementBorrow<Sequence>(std::in_place, *std::prev(sequence.end()));
 }
 
+template <typename Sequence>
+auto front_value(Sequence const& sequence) -> std::optional<typename Sequence::value_type> {
+  if (sequence.empty())
+    return std::nullopt;
+  return std::optional<typename Sequence::value_type>(std::in_place, *sequence.begin());
+}
+
+template <typename Sequence> auto back_value(Sequence const& sequence) -> std::optional<typename Sequence::value_type> {
+  if (sequence.empty())
+    return std::nullopt;
+  return std::optional<typename Sequence::value_type>(std::in_place, *std::prev(sequence.end()));
+}
+
 template <typename Sequence> auto at(Sequence& sequence, std::size_t n) -> ElementBorrow<Sequence> {
   if (n >= sequence.size())
     return std::unexpected(OutOfRangeException(Star::format("out of range list::at({})", n)));
@@ -762,17 +775,13 @@ public:
   auto front_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
   {
-    if (m_storage.empty())
-      return {};
-    return std::optional<value_type>(std::in_place, *m_storage.begin());
+    return SequenceAlgorithms::front_value(m_storage);
   }
 
   auto back_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
   {
-    if (m_storage.empty())
-      return {};
-    return std::optional<value_type>(std::in_place, *std::prev(m_storage.end()));
+    return SequenceAlgorithms::back_value(m_storage);
   }
 
   std::expected<void, StarException> pop_back_checked() {
@@ -1268,17 +1277,13 @@ public:
   auto front_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
   {
-    if (m_storage.empty())
-      return {};
-    return std::optional<value_type>(std::in_place, *m_storage.begin());
+    return SequenceAlgorithms::front_value(m_storage);
   }
 
   auto back_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
   {
-    if (m_storage.empty())
-      return {};
-    return std::optional<value_type>(std::in_place, *std::prev(m_storage.end()));
+    return SequenceAlgorithms::back_value(m_storage);
   }
 
   std::expected<void, StarException> pop_back_checked() {
@@ -1746,17 +1751,13 @@ public:
   auto front_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
   {
-    if (m_storage.empty())
-      return {};
-    return std::optional<value_type>(std::in_place, *m_storage.begin());
+    return SequenceAlgorithms::front_value(m_storage);
   }
 
   auto back_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
   {
-    if (m_storage.empty())
-      return {};
-    return std::optional<value_type>(std::in_place, *std::prev(m_storage.end()));
+    return SequenceAlgorithms::back_value(m_storage);
   }
 
   std::expected<void, StarException> pop_back_checked() {
@@ -2225,17 +2226,13 @@ public:
   auto front_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
   {
-    if (m_storage.empty())
-      return {};
-    return std::optional<value_type>(std::in_place, *m_storage.begin());
+    return SequenceAlgorithms::front_value(m_storage);
   }
 
   auto back_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
   {
-    if (m_storage.empty())
-      return {};
-    return std::optional<value_type>(std::in_place, *std::prev(m_storage.end()));
+    return SequenceAlgorithms::back_value(m_storage);
   }
 
   std::expected<void, StarException> pop_back_checked() {
@@ -2798,17 +2795,13 @@ public:
   auto front_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
   {
-    if (m_storage.empty())
-      return {};
-    return std::optional<value_type>(std::in_place, *m_storage.begin());
+    return SequenceAlgorithms::front_value(m_storage);
   }
 
   auto back_value() const -> std::optional<value_type>
     requires std::is_constructible_v<value_type, const_reference>
   {
-    if (m_storage.empty())
-      return {};
-    return std::optional<value_type>(std::in_place, *std::prev(m_storage.end()));
+    return SequenceAlgorithms::back_value(m_storage);
   }
 
   std::expected<void, StarException> pop_back_checked() {
