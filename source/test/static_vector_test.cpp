@@ -146,12 +146,8 @@ TEST(StaticVectorTest, CapacityRejectionPreservesLivePrefix) {
     std::reference_wrapper<int> alive;
     int value;
 
-    Value(int& alive, int value) : alive(alive), value(value) {
-      ++alive;
-    }
-    ~Value() {
-      --alive.get();
-    }
+    Value(int& alive, int value) : alive(alive), value(value) { ++alive; }
+    ~Value() { --alive.get(); }
   };
   int alive = 0;
   {
@@ -258,9 +254,7 @@ struct NondefaultStaticValue {
   std::reference_wrapper<StaticVectorLifetime> state;
   int value;
 
-  NondefaultStaticValue(StaticVectorLifetime& state, int value) : state(state), value(value) {
-    ++state.alive;
-  }
+  NondefaultStaticValue(StaticVectorLifetime& state, int value) : state(state), value(value) { ++state.alive; }
   NondefaultStaticValue(NondefaultStaticValue const& other) : state(other.state), value(other.value) {
     ++state.get().copies;
     ++state.get().alive;
@@ -285,7 +279,7 @@ struct NondefaultStaticValue {
     --state.get().alive;
   }
 };
-}
+}// namespace
 
 TEST(StaticVectorTest, NondefaultAssignmentConstructsOnlyNewElements) {
   StaticVectorLifetime state;
@@ -517,4 +511,3 @@ TEST(StaticVectorTest, AliasedEmplaceStagesValue) {
   ASSERT_TRUE(text.emplace(text.begin() + 1, text[0]));
   EXPECT_EQ(text, (StaticVector<std::string, 4>::create({"first", "first", "second"})));
 }
-

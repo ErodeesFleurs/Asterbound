@@ -61,9 +61,7 @@ TEST(ScopeExit, CleanupRunsOnceAndMovePreservesReleaseState) {
     void operator()() & { cleaned.get().push_back((*value)++); }
   };
   Cleanup callback{std::make_unique<int>(2), std::ref(cleaned)};
-  {
-    auto guard = make_scope_exit(std::ref(callback));
-  }
+  { auto guard = make_scope_exit(std::ref(callback)); }
   EXPECT_EQ(*callback.value, 3);
   EXPECT_EQ(cleaned, (std::vector<int>{1, 2}));
 
@@ -217,7 +215,7 @@ TEST(ListPredicates, ExpectedBoolPayloadErrorsAndShortCircuit) {
   EXPECT_EQ(trueValues.all(), true);
 
   List<std::expected<bool, StarException>> anyError{
-      false, std::unexpected(OutOfRangeException("any predicate marker", false)), true};
+    false, std::unexpected(OutOfRangeException("any predicate marker", false)), true};
   auto anyResult = anyError.any();
   ASSERT_FALSE(anyResult);
   EXPECT_TRUE(anyResult.error().is<OutOfRangeException>());
@@ -226,7 +224,7 @@ TEST(ListPredicates, ExpectedBoolPayloadErrorsAndShortCircuit) {
   EXPECT_EQ(anyError.all(), false);
 
   List<std::expected<bool, StarException>> allError{
-      true, std::unexpected(OutOfRangeException("all predicate marker", false)), false};
+    true, std::unexpected(OutOfRangeException("all predicate marker", false)), false};
   auto allResult = allError.all();
   ASSERT_FALSE(allResult);
   EXPECT_TRUE(allResult.error().is<OutOfRangeException>());
@@ -414,9 +412,11 @@ TEST(ComputedSort, MoveOnlyNonDefaultValuesFollowVariedPermutationCycles) {
     Value& operator=(Value&&) = default;
     std::unique_ptr<int> identity;
   };
-  std::vector<std::vector<int>> permutations{
-      {0, 1, 2, 3, 4, 5}, {5, 4, 3, 2, 1, 0}, {1, 2, 3, 4, 5, 0},
-      {1, 0, 3, 2, 5, 4}, {2, 0, 1, 4, 3, 5}};
+  std::vector<std::vector<int>> permutations{{0, 1, 2, 3, 4, 5},
+                                             {5, 4, 3, 2, 1, 0},
+                                             {1, 2, 3, 4, 5, 0},
+                                             {1, 0, 3, 2, 5, 4},
+                                             {2, 0, 1, 4, 3, 5}};
   for (auto const& permutation : permutations) {
     SCOPED_TRACE(testing::PrintToString(permutation));
     for (bool stable : {false, true}) {
