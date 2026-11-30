@@ -97,6 +97,23 @@ concept sequence_set_target =
 
 namespace SequenceAlgorithms {
 
+template <typename Sequence>
+using EndpointBorrow =
+  std::expected<std::reference_wrapper<std::remove_reference_t<std::ranges::range_reference_t<Sequence>>>,
+                StarException>;
+
+template <typename Sequence> auto first(Sequence& sequence) -> EndpointBorrow<Sequence> {
+  if (sequence.empty())
+    return std::unexpected(OutOfRangeException("first() called on empty list"));
+  return EndpointBorrow<Sequence>(std::in_place, *sequence.begin());
+}
+
+template <typename Sequence> auto last(Sequence& sequence) -> EndpointBorrow<Sequence> {
+  if (sequence.empty())
+    return std::unexpected(OutOfRangeException("last() called on empty list"));
+  return EndpointBorrow<Sequence>(std::in_place, *std::prev(sequence.end()));
+}
+
 template <typename Sequence, typename Value>
 std::size_t index_of(Sequence const& sequence, Value const& value, std::size_t from) {
   if (from >= sequence.size())
@@ -672,33 +689,25 @@ public:
   auto first() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("first() called on empty list"));
-    return std::reference_wrapper<value_type>(*m_storage.begin());
+    return SequenceAlgorithms::first(m_storage);
   }
 
   auto first() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("first() called on empty list"));
-    return std::reference_wrapper<value_type const>(*m_storage.begin());
+    return SequenceAlgorithms::first(m_storage);
   }
 
   auto last() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("last() called on empty list"));
-    return std::reference_wrapper<value_type>(*std::prev(m_storage.end()));
+    return SequenceAlgorithms::last(m_storage);
   }
 
   auto last() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("last() called on empty list"));
-    return std::reference_wrapper<value_type const>(*std::prev(m_storage.end()));
+    return SequenceAlgorithms::last(m_storage);
   }
 
   auto front_value() const -> std::optional<value_type>
@@ -1198,33 +1207,25 @@ public:
   auto first() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("first() called on empty list"));
-    return std::reference_wrapper<value_type>(*m_storage.begin());
+    return SequenceAlgorithms::first(m_storage);
   }
 
   auto first() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("first() called on empty list"));
-    return std::reference_wrapper<value_type const>(*m_storage.begin());
+    return SequenceAlgorithms::first(m_storage);
   }
 
   auto last() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("last() called on empty list"));
-    return std::reference_wrapper<value_type>(*std::prev(m_storage.end()));
+    return SequenceAlgorithms::last(m_storage);
   }
 
   auto last() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("last() called on empty list"));
-    return std::reference_wrapper<value_type const>(*std::prev(m_storage.end()));
+    return SequenceAlgorithms::last(m_storage);
   }
 
   auto front_value() const -> std::optional<value_type>
@@ -1694,33 +1695,25 @@ public:
   auto first() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("first() called on empty list"));
-    return std::reference_wrapper<value_type>(*m_storage.begin());
+    return SequenceAlgorithms::first(m_storage);
   }
 
   auto first() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("first() called on empty list"));
-    return std::reference_wrapper<value_type const>(*m_storage.begin());
+    return SequenceAlgorithms::first(m_storage);
   }
 
   auto last() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("last() called on empty list"));
-    return std::reference_wrapper<value_type>(*std::prev(m_storage.end()));
+    return SequenceAlgorithms::last(m_storage);
   }
 
   auto last() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("last() called on empty list"));
-    return std::reference_wrapper<value_type const>(*std::prev(m_storage.end()));
+    return SequenceAlgorithms::last(m_storage);
   }
 
   auto front_value() const -> std::optional<value_type>
@@ -2197,33 +2190,25 @@ public:
   auto first() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("first() called on empty list"));
-    return std::reference_wrapper<value_type>(*m_storage.begin());
+    return SequenceAlgorithms::first(m_storage);
   }
 
   auto first() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("first() called on empty list"));
-    return std::reference_wrapper<value_type const>(*m_storage.begin());
+    return SequenceAlgorithms::first(m_storage);
   }
 
   auto last() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("last() called on empty list"));
-    return std::reference_wrapper<value_type>(*std::prev(m_storage.end()));
+    return SequenceAlgorithms::last(m_storage);
   }
 
   auto last() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("last() called on empty list"));
-    return std::reference_wrapper<value_type const>(*std::prev(m_storage.end()));
+    return SequenceAlgorithms::last(m_storage);
   }
 
   auto front_value() const -> std::optional<value_type>
@@ -2788,33 +2773,25 @@ public:
   auto first() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("first() called on empty list"));
-    return std::reference_wrapper<value_type>(*m_storage.begin());
+    return SequenceAlgorithms::first(m_storage);
   }
 
   auto first() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("first() called on empty list"));
-    return std::reference_wrapper<value_type const>(*m_storage.begin());
+    return SequenceAlgorithms::first(m_storage);
   }
 
   auto last() & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("last() called on empty list"));
-    return std::reference_wrapper<value_type>(*std::prev(m_storage.end()));
+    return SequenceAlgorithms::last(m_storage);
   }
 
   auto last() const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("last() called on empty list"));
-    return std::reference_wrapper<value_type const>(*std::prev(m_storage.end()));
+    return SequenceAlgorithms::last(m_storage);
   }
 
   auto front_value() const -> std::optional<value_type>

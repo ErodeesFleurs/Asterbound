@@ -129,6 +129,36 @@ template <typename Sequence> void expect_range_and_callback_contract() {
 
 }// namespace
 
+TEST(ListContract, EndpointsBorrowTheStoredElementsOrReportEmpty) {
+  auto check = []<typename Sequence>(Sequence& values) {
+    Sequence empty{};
+    auto missing_first = empty.first();
+    auto missing_last = empty.last();
+    ASSERT_FALSE(missing_first);
+    ASSERT_FALSE(missing_last);
+    EXPECT_TRUE(missing_first.error().template is<OutOfRangeException>());
+    EXPECT_TRUE(missing_last.error().template is<OutOfRangeException>());
+
+    auto first = values.first();
+    auto last = values.last();
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(last);
+    EXPECT_EQ(&first->get(), &*values.begin());
+    EXPECT_EQ(&last->get(), &*std::next(values.begin()));
+  };
+  auto check_both = [&](auto&& values) {
+    check(values);
+    check(std::as_const(values));
+  };
+  check_both(List<int>{1, 2});
+  check_both(SmallList<int, 2>{1, 2});
+  auto bounded = StaticList<int, 2>::create({1, 2});
+  ASSERT_TRUE(bounded);
+  check_both(*bounded);
+  check_both(Deque<int>{1, 2});
+  check_both(LinkedList<int>{1, 2});
+}
+
 TEST(ListContract, SetRejectsOverflowWithoutMutation) {
   expect_set_overflow_contract<List<int>>();
   expect_set_overflow_contract<SmallList<int, 4>>();
