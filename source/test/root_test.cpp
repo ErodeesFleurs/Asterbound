@@ -559,7 +559,7 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
     ASSERT_NO_FATAL_FAILURE(expectCatalog("treasureDatabase", root.treasureDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("dungeonDefinitions", root.dungeonDefinitions()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("emoteProcessor", root.emoteProcessor()));
-    ASSERT_NO_FATAL_FAILURE(expectCatalog("speciesDatabase", root.speciesDatabase()));
+    ASSERT_NO_FATAL_FAILURE(expectCatalog("species_database", root.species_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("image_metadata_database", root.image_metadata_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("versioningDatabase", root.versioningDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("questTemplateDatabase", root.quest_template_database()));
@@ -951,7 +951,7 @@ const GameTestRegistration lua_name_seed("NameGeneratorConsumerTest", "LuaSeedOn
   auto created = Root::create(std::move(*settings));
   ASSERT_TRUE(created) << created.error().what();
   auto& root = **created;
-  auto species = root.speciesDatabase();
+  auto species = root.species_database();
   ASSERT_TRUE(species) << species.error().what();
   auto human = (*species)->species("human");
   ASSERT_TRUE(human) << human.error().what();
@@ -2939,7 +2939,7 @@ const GameTestRegistration gender_name_rules("NameGeneratorConsumerTest", "Speci
   ASSERT_TRUE(written) << written.error().what();
   auto root = Root::create(std::move(*settings));
   ASSERT_TRUE(root) << root.error().what();
-  auto species = (*root)->speciesDatabase();
+  auto species = (*root)->species_database();
   ASSERT_TRUE(species) << species.error().what();
   auto npcs = (*root)->npc_database();
   ASSERT_TRUE(npcs) << npcs.error().what();

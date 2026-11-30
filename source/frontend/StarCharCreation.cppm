@@ -90,9 +90,11 @@ private:
   std::shared_ptr<Player> m_previewPlayer;
 
   StringList m_speciesList;
+  std::vector<std::size_t> m_species_overlay_indices;
 
   std::size_t m_speciesChoice;
   std::size_t m_genderChoice;
+  bool m_syncing_gender_button = false;
   std::size_t m_modeChoice;
   std::size_t m_bodyColor;
   std::size_t m_alty;

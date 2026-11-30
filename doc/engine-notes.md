@@ -95,6 +95,17 @@ remain distinct weighted entries until selection, then collapse into the
 profile's set. Missing generated `monsterParameters` is an empty object;
 older stored profiles without the field still read back JSON null.
 
+Species lookups fold ASCII case: `.species` files whose `kind` differs only
+in case are duplicates, not overrides. Native identities keep the spelling
+from the asset. In `root.generateHumanoid`, an explicit seed (including
+zero) does not advance the global random source. Generation still consumes
+its local gender draw even when a gender is supplied.
+
+Native species may list `female` and `male` in either order or provide just
+one option. The selected option determines both appearance and name rules.
+Custom `createScripts` still receive the caller's species spelling and
+numeric option rather than a normalized name or a reordered index.
+
 - Bag and custom action-bar indices are zero-based bytes: a 256-slot bag ends at index 255. JSON and Lua reject an out-of-range index rather than wrapping to another item. Bag names cannot be the JSON slot discriminators `equipment`, `swap`, or `trash`. Equipment names such as `headCosmetic` and essential-tool save keys such as `beamAxe` retain their original spelling.
 - Splitting an overfilled item removes only what the new stack can hold. A partially collected drop stays available with its remaining count. Merchant quantities are packs: three packs of five with a stack limit of ten grant ten plus five, and `onBuy` reports fifteen items.
 - Ground drops merge only when the whole source stack fits. The combine radius uses wrapped world distance, including across the horizontal seam. The receiver replicates its new count.

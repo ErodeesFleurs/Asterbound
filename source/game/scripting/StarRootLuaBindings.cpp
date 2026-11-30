@@ -786,7 +786,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeRootCallbacks(Root& 
   }); !r) return std::unexpected(std::move(r.error()));
 
   if (auto r = callbacks.register_callback("speciesConfig", [&root](String const& species) -> std::expected<Json, StarException> {
-    auto database = root.speciesDatabase();
+    auto database = root.species_database();
     if (!database) return std::unexpected(std::move(database.error()));
     auto definition = (*database)->species(species);
     if (!definition) return std::unexpected(std::move(definition.error()));
@@ -794,15 +794,16 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeRootCallbacks(Root& 
   }); !r) return std::unexpected(std::move(r.error()));
 
   if (auto r = callbacks.register_callback("generateHumanoidIdentity", [&root, itemCatalog](String const& species, std::optional<std::uint64_t> seed, std::optional<String> gender) -> std::expected<LuaTupleReturn<Json, JsonObject, JsonObject>, StarException> {
-    auto database = root.speciesDatabase();
+    auto database = root.species_database();
     if (!database) return std::unexpected(std::move(database.error()));
-    std::optional<Gender> parsedGender;
+    std::optional<Gender> parsed_gender;
     if (gender) {
       auto parsed = enum_value<gender_names>(*gender);
       if (!parsed) return std::unexpected(std::move(parsed.error()));
-      parsedGender = *parsed;
+      parsed_gender = *parsed;
     }
-    auto result = (*database)->generate_humanoid(species, seed.value_or(root.random().next_u64()), parsedGender, itemCatalog);
+    auto result = (*database)->generate_humanoid(
+      species, seed ? *seed : root.random().next_u64(), parsed_gender, itemCatalog);
     if (!result) return std::unexpected(std::move(result.error()));
     auto identity = result->identity.to_json();
     if (!identity) return std::unexpected(std::move(identity.error()));
@@ -811,24 +812,24 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeRootCallbacks(Root& 
   if (auto r = callbacks.copy_callback("generateHumanoidIdentity", "generateHumanoid"); !r) return std::unexpected(std::move(r.error()));
   if (auto r = callbacks.register_callback("createHumanoid", [&root, itemCatalog](
     String name,
-    String speciesChoice,
-    std::size_t genderChoice,
-    std::size_t bodyColorChoice,
+    String const& species_choice,
+    std::size_t gender_choice,
+    std::size_t body_color_choice,
     std::size_t alty,
-    std::size_t hairChoice,
+    std::size_t hair_choice,
     std::size_t heady,
-    std::size_t shirtChoice,
-    std::size_t shirtColor,
-    std::size_t pantsChoice,
-    std::size_t pantsColor,
+    std::size_t shirt_choice,
+    std::size_t shirt_color,
+    std::size_t pants_choice,
+    std::size_t pants_color,
     std::size_t personality,
     LuaVariadic<LuaValue> ext
   ) -> std::expected<LuaTupleReturn<Json, JsonObject, JsonObject>, StarException> {
-    auto database = root.speciesDatabase();
+    auto database = root.species_database();
     if (!database) return std::unexpected(std::move(database.error()));
-    auto result = (*database)->create_humanoid(std::move(name), std::move(speciesChoice), genderChoice, bodyColorChoice,
-                                              alty, hairChoice, heady, shirtChoice, shirtColor, pantsChoice, pantsColor,
-                                              personality, std::move(ext), itemCatalog);
+    auto result = (*database)->create_humanoid(std::move(name), species_choice, gender_choice, body_color_choice,
+                                              alty, hair_choice, heady, shirt_choice, shirt_color, pants_choice,
+                                              pants_color, personality, ext, itemCatalog);
     if (!result) return std::unexpected(std::move(result.error()));
     auto identity = result->identity.to_json();
     if (!identity) return std::unexpected(std::move(identity.error()));

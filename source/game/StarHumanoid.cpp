@@ -703,7 +703,7 @@ std::expected<std::shared_ptr<Humanoid>, StarException> Humanoid::create(Root& r
 std::expected<std::shared_ptr<Humanoid>, StarException> Humanoid::create(Root& root, HumanoidIdentity const& identity, JsonObject parameters, Json config, std::optional<std::reference_wrapper<ItemDatabase const>> item_catalog) {
   auto humanoid = create(root);
   if (!humanoid) return std::unexpected(std::move(humanoid.error()));
-  auto database = root.speciesDatabase();
+  auto database = root.species_database();
   if (!database) return std::unexpected(std::move(database.error()));
   auto base = (*database)->humanoid_config(identity, std::move(parameters), std::move(config), item_catalog);
   if (!base) return std::unexpected(std::move(base.error()));
@@ -2283,10 +2283,10 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
   bool neutral = mode == PortraitMode::FullNeutral || mode == PortraitMode::FullNeutralNude;
   bool dressed = mode != PortraitMode::FullNude && mode != PortraitMode::FullNeutralNude;
   // Keep the selected species alive while borrowing its neutral personality.
-  std::shared_ptr<SpeciesDefinition> species;
+  std::shared_ptr<SpeciesDefinition const> species;
   std::reference_wrapper<Personality const> selected = std::cref(m_identity.personality);
   if (neutral) {
-    auto database = m_root.speciesDatabase();
+    auto database = m_root.species_database();
     if (!database) return std::unexpected(std::move(database.error()));
     auto found = (*database)->species(m_identity.species);
     if (!found) return std::unexpected(std::move(found.error()));
@@ -2442,7 +2442,7 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
 std::expected<List<Drawable>, StarException> Humanoid::render_skull() const {
   auto checked541 = m_root.image_metadata_database();
 if (!checked541) return std::unexpected(std::move(checked541.error()));
-auto checked542 = m_root.speciesDatabase();
+auto checked542 = m_root.species_database();
 if (!checked542) return std::unexpected(std::move(checked542.error()));
 auto checked543 = std::move(*checked542)->species(m_identity.species);
 if (!checked543) return std::unexpected(std::move(checked543.error()));

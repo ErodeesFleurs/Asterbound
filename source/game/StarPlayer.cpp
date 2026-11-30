@@ -774,7 +774,7 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
     return std::unexpected(std::move(loaded_log.error()));
   m_log = std::move(*loaded_log);
   m_inspection_delivery.clear();
-  auto species_database_result = root().speciesDatabase();
+  auto species_database_result = root().species_database();
   if (!species_database_result)
     return std::unexpected(std::move(species_database_result.error()));
   auto species_database = std::move(*species_database_result);
@@ -813,7 +813,7 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
     return std::unexpected(std::move(result.error()));
   if (auto result = reset_humanoid_movement_parameters(); !result)
     return std::unexpected(std::move(result.error()));
-  m_effects_animator->set_global_tag("effectDirectives", species_def->effectDirectives());
+  m_effects_animator->set_global_tag("effectDirectives", species_def->effect_directives());
   m_death_particle_burst.set(humanoid()->default_death_particles());
   auto properties_result = disk_store.get_object("genericProperties");
   if (!properties_result)
@@ -862,7 +862,7 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
   }
   for (auto const& descriptor : m_config->default_blueprints)
     m_blueprints->add(descriptor);
-  for (auto const& descriptor : species_def->defaultBlueprints())
+  for (auto const& descriptor : species_def->default_blueprints())
     m_blueprints->add(descriptor);
   if (m_identity.gender == Gender::Male && m_description == "This gal seems to have nothing to say for herself.")
     m_description = "This guy seems to have nothing to say for himself.";
@@ -912,7 +912,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
     return std::unexpected(std::move(result.error()));
   if (auto result = m_tech_controller->init(*this, *m_movement_controller, *m_status_controller); !result)
     return std::unexpected(std::move(result.error()));
-  auto species_database_result = root().speciesDatabase();
+  auto species_database_result = root().species_database();
   if (!species_database_result)
     return std::unexpected(std::move(species_database_result.error()));
   auto species_database = std::move(*species_database_result);
@@ -923,7 +923,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
   if (mode == EntityMode::Master) {
     m_scripted_animation_parameters.clear();
     m_movement_controller->set_rotation(0);
-    m_status_controller->setStatusProperty("ouchNoise", species_definition->ouchNoise(m_identity.gender));
+    m_status_controller->setStatusProperty("ouchNoise", species_definition->ouch_noise(m_identity.gender));
     m_emote_state = HumanoidEmote::Idle;
     if (auto result = m_quest_manager->init(*this, world); !result)
       return std::unexpected(std::move(result.error()));
@@ -932,7 +932,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
     if (auto result = m_deployment->init(*this, world); !result)
       return std::unexpected(std::move(result.error()));
     m_mission_radio_messages.clear();
-    if (auto result = m_status_controller->setPersistentEffects("species", species_definition->statusEffects());
+    if (auto result = m_status_controller->setPersistentEffects("species", species_definition->status_effects());
         !result)
       return std::unexpected(std::move(result.error()));
     for (auto&& p : m_generic_script_contexts) {
@@ -4257,7 +4257,7 @@ std::expected<void, StarException> Player::set_facial_mask(String const& group, 
 }
 
 std::expected<void, StarException> Player::set_species(String const& species) {
-  auto database_result = root().speciesDatabase();
+  auto database_result = root().species_database();
   if (!database_result)
     return std::unexpected(std::move(database_result.error()));
   auto database = std::move(*database_result);
@@ -4545,7 +4545,7 @@ std::expected<void, StarException> Player::finalize_creation() {
     if (auto result = m_inventory->add_items(item); !result)
       return std::unexpected(std::move(result.error()));
   }
-  auto species_database_result = root().speciesDatabase();
+  auto species_database_result = root().species_database();
   if (!species_database_result)
     return std::unexpected(std::move(species_database_result.error()));
   auto species_database = std::move(*species_database_result);
@@ -4553,7 +4553,7 @@ std::expected<void, StarException> Player::finalize_creation() {
   if (!species_definition_result)
     return std::unexpected(std::move(species_definition_result.error()));
   auto species_definition = std::move(*species_definition_result);
-  for (auto const& descriptor : species_definition->defaultItems()) {
+  for (auto const& descriptor : species_definition->default_items()) {
     auto item_result = database->item(descriptor);
     if (!item_result)
       return std::unexpected(std::move(item_result.error()));
@@ -4563,7 +4563,7 @@ std::expected<void, StarException> Player::finalize_creation() {
   }
   for (auto const& descriptor : m_config->default_blueprints)
     m_blueprints->add(descriptor);
-  for (auto const& descriptor : species_definition->defaultBlueprints())
+  for (auto const& descriptor : species_definition->default_blueprints())
     m_blueprints->add(descriptor);
   if (auto result = refresh_equipment(); !result)
     return std::unexpected(std::move(result.error()));
@@ -4912,7 +4912,7 @@ std::expected<void, StarException> Player::set_secret_property(String const& nam
 }
 
 std::expected<void, StarException> Player::refresh_humanoid_parameters() {
-  auto database_result = root().speciesDatabase();
+  auto database_result = root().species_database();
   if (!database_result)
     return std::unexpected(std::move(database_result.error()));
   auto database = std::move(*database_result);
@@ -4924,9 +4924,9 @@ std::expected<void, StarException> Player::refresh_humanoid_parameters() {
     m_refreshed_humanoid_parameters.trigger();
     if (auto result = install_humanoid(); !result)
       return std::unexpected(std::move(result.error()));
-    m_effects_animator->set_global_tag("effectDirectives", definition->effectDirectives());
+    m_effects_animator->set_global_tag("effectDirectives", definition->effect_directives());
     m_death_particle_burst.set(humanoid()->default_death_particles());
-    m_status_controller->setStatusProperty("ouchNoise", definition->ouchNoise(m_identity.gender));
+    m_status_controller->setStatusProperty("ouchNoise", definition->ouch_noise(m_identity.gender));
     m_scripted_animation_parameters.clear();
   } else {
     m_humanoid_parameters = m_current_net_humanoid->humanoid_parameters();

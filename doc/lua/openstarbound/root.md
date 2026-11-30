@@ -231,23 +231,23 @@ Returns the config for the species.
 
 #### `LuaTupleReturn<Json, JsonObject, JsonObject>` root.generateHumanoidIdentity(`String` species, `Maybe<uint64_t>` seed, `Maybe<String>` gender)
 
-Generates a random humanoid identity for the given species. Optionally supply a seed and or predetermined gender.
+Generates a random humanoid identity for the species. `root.generateHumanoid` is an alias.
+An explicit seed, including zero, does not advance the global random source. If the seed
+is omitted, the call draws one. The optional gender does not change the local draw order.
 
-Additionaly supplies a humanoidParameters object, as well as an object of the clothing that would be chosen with those choices
-
-humanoidParameters will have the `choices` value set to an array of the indexes of the choices made.
+The other two return values are humanoid parameters and clothing. Native generation
+stores the selected option indices in `humanoidParameters.choices`.
 
 ---
 
 #### `LuaTupleReturn<Json, JsonObject, JsonObject>` root.createHumanoid(`String` name, `String` speciesChoice, `size_t` genderChoice, `size_t` bodyColorChoice, `size_t` alty, `size_t` hairChoice, `size_t` heady, `size_t` shirtChoice, `size_t` shirtColor, `size_t` pantsChoice, `size_t` pantsColor, `size_t` personality, `LuaVariadic<LuaValue>` ext)
 
-Generates a the identity for the given choices on the character creation screen for the given species.
+Creates an identity from character creation choices and returns the identity, humanoid
+parameters, and clothing. Native creation records the indices in `humanoidParameters.choices`.
 
-Additionaly supplies a humanoidParameters object, as well as an object of the clothing that would be chosen with those choices
-
-humanoidParameters will have the `choices` value set to an array of the indexes of the choices made.
-
-Additional arguments **ext** are not used by the retail character creation, but will be passed to a species' character creation script if it is defined.
+Custom creation scripts receive additional arguments in order. When the caller and the
+creation script run in different Lua engines, `nil`, booleans and numbers can cross;
+engine-owned references such as tables cannot.
 
 ---
 

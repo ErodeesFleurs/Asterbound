@@ -194,7 +194,7 @@ std::expected<void, StarException> read_display(Root& root, NpcVariant& variant,
 }
 
 std::expected<void, StarException> read_humanoid_config(Root& root, NpcVariant& variant, Json const& config) {
-  auto species_database = root.speciesDatabase();
+  auto species_database = root.species_database();
   if (!species_database) return std::unexpected(std::move(species_database.error()));
   auto species = (*species_database)->species(variant.species);
   if (!species) return std::unexpected(std::move(species.error()));
@@ -302,20 +302,16 @@ variant.level = std::max(std::move(*result10), 0.0f);
   auto scripts = read_script_config(variant, config, true);
   if (!scripts) return std::unexpected(std::move(scripts.error()));
 
-  auto result15 = m_root.speciesDatabase();
-if (!result15) return std::unexpected(std::move(result15.error()));
-auto species_database = std::move(*result15);
-  auto result16 = species_database->species(species);
-if (!result16) return std::unexpected(std::move(result16.error()));
-auto species_definition = std::move(*result16);
-  auto result17 = species_database->generate_humanoid(species, seed, {}, item_catalog);
-if (!result17) return std::unexpected(std::move(result17.error()));
-auto result = std::move(*result17);
-  HumanoidIdentity identity = result.identity;
+  auto database = m_root.species_database();
+  if (!database) return std::unexpected(std::move(database.error()));
+  auto const& species_database = **database;
+  auto generated = species_database.generate_humanoid(species, seed, {}, item_catalog);
+  if (!generated) return std::unexpected(std::move(generated.error()));
+  auto identity = std::move(generated->identity);
 
   auto result18 = config.get_object("humanoidParameters", JsonObject());
 if (!result18) return std::unexpected(std::move(result18.error()));
-auto result19 = json_merge_object(result.humanoid_parameters, *result18);
+auto result19 = json_merge_object(generated->humanoid_parameters, *result18);
 if (!result19) return std::unexpected(std::move(result19.error()));
 variant.humanoid_parameters = std::move(*result19);
 
@@ -374,7 +370,7 @@ if (!result33) return std::unexpected(std::move(result33.error()));
 auto result34 = (*result32)->json(*result33);
 if (!result34) return std::unexpected(std::move(result34.error()));
 variant.humanoid_config = std::move(*result34);
-    auto result35 = species_database->humanoid_config(identity, variant.humanoid_parameters, variant.humanoid_config, item_catalog);
+    auto result35 = species_database.humanoid_config(identity, variant.humanoid_parameters, variant.humanoid_config, item_catalog);
 if (!result35) return std::unexpected(std::move(result35.error()));
 auto used_humanoid_config = std::move(*result35);
     // this only needs to be done if the npc has a unique humanoid config, otherwise the output from generateHumanoid should be fine
@@ -390,9 +386,11 @@ identity.personality = std::move(*result38);
     if (!humanoid_loaded)
       return std::unexpected((*result32)->with_asset_context(std::move(humanoid_loaded.error()), *result33, "Loading NPC humanoid configuration"));
   } else {
-    auto result39 = species_definition->humanoid_config();
-if (!result39) return std::unexpected(std::move(result39.error()));
-variant.humanoid_config = std::move(*result39);
+    auto definition = species_database.species(species);
+    if (!definition) return std::unexpected(std::move(definition.error()));
+    auto humanoid_config = (*definition)->humanoid_config();
+    if (!humanoid_config) return std::unexpected(std::move(humanoid_config.error()));
+    variant.humanoid_config = std::move(*humanoid_config);
   }
 
   // and where it ususally merges the identity

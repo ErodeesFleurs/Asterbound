@@ -183,17 +183,17 @@ m_status_controller = std::move(*result17);
   auto result18 = m_status_controller->setPersistentEffects("innate", m_npc_variant.innate_status_effects);
 if (!result18) return std::unexpected(std::move(result18.error()));
 
-  auto result19 = this->root().speciesDatabase();
+  auto result19 = this->root().species_database();
 if (!result19) return std::unexpected(std::move(result19.error()));
 auto result21 = (*result19)->species(species());
 if (!result21) return std::unexpected(std::move(result21.error()));
 auto species_definition = std::move(*result21);
-  auto result22 = m_status_controller->setPersistentEffects("species", species_definition->statusEffects());
+  auto result22 = m_status_controller->setPersistentEffects("species", species_definition->status_effects());
 if (!result22) return std::unexpected(std::move(result22.error()));
 
   m_status_controller->setStatusProperty("species", species());
   if (!m_status_controller->statusProperty("effectDirectives"))
-    m_status_controller->setStatusProperty("effectDirectives", species_definition->effectDirectives());
+    m_status_controller->setStatusProperty("effectDirectives", species_definition->effect_directives());
 
 auto result25 = Songbook::create(this->root(), species());
 if (!result25) return std::unexpected(std::move(result25.error()));

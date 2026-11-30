@@ -395,7 +395,7 @@ std::expected<void, StarException> Root::fully_load() {
     add(&Root::radio_message_database),
     add(&Root::collection_database),
     add(&Root::statisticsDatabase),
-    add(&Root::speciesDatabase),
+    add(&Root::species_database),
     add(&Root::projectile_database),
     add(&Root::stagehandDatabase),
     add(&Root::damageDatabase),
@@ -750,7 +750,7 @@ std::expected<std::shared_ptr<EmoteProcessor const>, StarException> Root::emoteP
   });
 }
 
-std::expected<std::shared_ptr<SpeciesDatabase const>, StarException> Root::speciesDatabase() {
+std::expected<std::shared_ptr<SpeciesDatabase const>, StarException> Root::species_database() {
   return load_resource(m_species_database, "SpeciesDatabase");
 }
 

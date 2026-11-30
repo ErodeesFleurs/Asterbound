@@ -22,6 +22,7 @@ namespace Star {
 
 std::expected<StringList, StarException> color_directives_from_config(JsonArray const& directives) {
   StringList result;
+  result.reserve(directives.size());
   for (auto const& entry : directives) {
     auto text = entry.type() == Json::Type::Object ? palette_swap_directives_from_config(entry) : entry.to_string();
     if (!text)

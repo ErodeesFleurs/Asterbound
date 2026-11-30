@@ -137,6 +137,10 @@ import star.gui_types;
 import star.player_companions;
 import star.player_tech;
 import star.tech_database;
+import star.asset_texture_group;
+import star.char_creation;
+import star.humanoid;
+import star.portrait_widget;
 #endif
 #include "gtest/gtest.h"
 #include "gtest/gtest-spi.h"
@@ -752,6 +756,180 @@ void run_surface_scenario(GameTest& fixture, SurfaceScenario& scenario, char con
     std::_Exit(testing::Test::HasFailure() ? 1 : 0);
   }, testing::ExitedWithCode(0), "");
 }
+
+std::expected<std::shared_ptr<GuiContext>, StarException> make_creation_context(
+    Root& root, Application const& application, Input& input) {
+  auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2), application.appController());
+  if (!context)
+    return std::unexpected(std::move(context.error()));
+  (*context)->bindInput(input);
+  if (auto initialized = (*context)->renderInit(application.renderer()); !initialized)
+    return std::unexpected(std::move(initialized.error()));
+  return context;
+}
+
+std::expected<void, StarException> release_creation_button(CharCreationPane& pane, String const& name) {
+  auto button = pane.requireChild<ButtonWidget>(name);
+  if (!button)
+    return std::unexpected(std::move(button.error()));
+  if (auto pressed = (*button)->setPressed(true); !pressed)
+    return std::unexpected(std::move(pressed.error()));
+  return (*button)->setPressed(false);
+}
+
+void exercise_stock_creation_preview(GameTest& fixture, Application const& application) {
+  auto& root = fixture.root();
+  auto configuration = root.configuration();
+  ASSERT_TRUE(configuration);
+  ASSERT_TRUE((*configuration)->set("bindings", JsonObject{}));
+  auto input = Input::create(root);
+  ASSERT_TRUE(input) << input.error().what();
+  auto context = make_creation_context(root, application, **input);
+  ASSERT_TRUE(context) << context.error().what();
+  std::shared_ptr<Player> saved;
+  auto pane = CharCreationPane::create(**context, [&](std::shared_ptr<Player> player) -> std::expected<void, StarException> {
+    saved = std::move(player);
+    return {};
+  });
+  ASSERT_TRUE(pane) << pane.error().what();
+  ASSERT_TRUE((*pane)->displayed());
+  ASSERT_TRUE(release_creation_button(**pane, "species.0"));
+  ASSERT_TRUE(release_creation_button(**pane, "gender.0"));
+
+  auto portrait = (*pane)->requireChild<PortraitWidget>("charPreview");
+  ASSERT_TRUE(portrait) << portrait.error().what();
+  auto& renderer = *application.renderer();
+  auto capture_portrait = [&](std::vector<TexturePtr>& textures) {
+    ASSERT_TRUE(renderer.flush());
+    auto rendered = (*portrait)->render((*portrait)->screenBoundRect());
+    ASSERT_TRUE(rendered) << rendered.error().what();
+    for (auto const& primitive : renderer.immediatePrimitives()) {
+      auto quad = std::get_if<RenderQuad>(&primitive);
+      ASSERT_TRUE(quad && quad->texture);
+      textures.push_back(quad->texture);
+    }
+    ASSERT_FALSE(textures.empty());
+  };
+  std::vector<TexturePtr> before;
+  ASSERT_NO_FATAL_FAILURE(capture_portrait(before));
+  auto changed = release_creation_button(**pane, "mainSkinColor.up");
+  ASSERT_TRUE(changed) << changed.error().what();
+  std::vector<TexturePtr> after;
+  ASSERT_NO_FATAL_FAILURE(capture_portrait(after));
+  EXPECT_NE(before, after);
+  ASSERT_TRUE(renderer.flush());
+  ASSERT_TRUE(release_creation_button(**pane, "gender.1"));
+  ASSERT_TRUE(release_creation_button(**pane, "saveChar"));
+  ASSERT_TRUE(saved);
+  EXPECT_EQ(saved->identity().species, "human");
+  EXPECT_EQ(saved->identity().gender, Gender::Female);
+}
+
+const GameTestRegistration stock_creation_preview("CharCreationPreview", "StockButtonsRefreshPortrait",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_stock_creation_preview); });
+
+void exercise_ordered_creation_species(GameTest& fixture, Application const& application) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  ASSERT_TRUE(directory) << directory.error().what();
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+  auto overlay = File::relative_to(*directory, "assets");
+  auto layout_directory = File::relative_to(overlay, "interface/windowconfig");
+  auto species_directory = File::relative_to(overlay, "species");
+  ASSERT_TRUE(File::create_directories(layout_directory));
+  ASSERT_TRUE(File::create_directories(species_directory));
+  ASSERT_TRUE(File::write_file(String(R"({"speciesOrdering":["human","avian","human","Human","glitch","novakid","floran"]})"),
+      File::relative_to(layout_directory, "charcreation.config.patch")));
+  ASSERT_TRUE(File::write_file(String(R"([
+      {"op":"move","from":"/genders/0","path":"/genders/1"},
+      {"op":"replace","path":"/nameGen","value":["/species/previewnames.config:male","/species/previewnames.config:female"]}
+    ])"), File::relative_to(species_directory, "human.species.patch")));
+  ASSERT_TRUE(File::write_file(String(R"([
+      {"op":"remove","path":"/genders/0"},
+      {"op":"replace","path":"/nameGen","value":["/species/previewnames.config:male","/species/previewnames.config:female"]}
+    ])"), File::relative_to(species_directory, "avian.species.patch")));
+  ASSERT_TRUE(File::write_file(String(R"({"male":["Aldren"],"female":["Elinora"]})"),
+      File::relative_to(species_directory, "previewnames.config")));
+  auto private_root = createPrivateOverlayRoot(fixture.rootSettings(), *directory, overlay, "creation-preview.config");
+  ASSERT_TRUE(private_root) << private_root.error().what();
+  auto& root = **private_root;
+  auto configuration = root.configuration();
+  ASSERT_TRUE(configuration);
+  ASSERT_TRUE((*configuration)->set("bindings", JsonObject{}));
+  auto input = Input::create(root);
+  ASSERT_TRUE(input) << input.error().what();
+  auto context = make_creation_context(root, application, **input);
+  ASSERT_TRUE(context) << context.error().what();
+  std::shared_ptr<Player> saved;
+  auto pane = CharCreationPane::create(**context, [&](std::shared_ptr<Player> player) -> std::expected<void, StarException> {
+    saved = std::move(player);
+    return {};
+  });
+  ASSERT_TRUE(pane) << pane.error().what();
+  ASSERT_TRUE((*pane)->displayed());
+  auto name = (*pane)->requireChild<TextBoxWidget>("name");
+  auto first_gender = (*pane)->requireChild<ButtonWidget>("gender.0");
+  auto second_gender = (*pane)->requireChild<ButtonWidget>("gender.1");
+  ASSERT_TRUE(name && first_gender && second_gender);
+  auto& renderer = *application.renderer();
+  auto textures = (*context)->assetTextureGroup();
+  ASSERT_TRUE(textures);
+  auto expect_overlay = [&](String const& button_name, String const& image) {
+    SCOPED_TRACE(button_name.utf8());
+    auto button = (*pane)->requireChild<ButtonWidget>(button_name);
+    ASSERT_TRUE(button) << button.error().what();
+    auto bounds = (*button)->screenBoundRect();
+    // Texture creation submits pending primitives. Warm both widget parts
+    // before inspecting the complete draw list.
+    ASSERT_TRUE((*button)->render(bounds));
+    TexturePtr expected_texture;
+    if (!image.empty()) {
+      auto loaded = textures->get().loadTexture(image);
+      ASSERT_TRUE(loaded) << loaded.error().what();
+      expected_texture = std::move(*loaded);
+    }
+    ASSERT_TRUE(renderer.flush());
+    auto rendered = (*button)->render(bounds);
+    ASSERT_TRUE(rendered) << rendered.error().what();
+    auto const& primitives = renderer.immediatePrimitives();
+    ASSERT_EQ(primitives.size(), image.empty() ? 1u : 2u);
+    if (!image.empty()) {
+      auto quad = std::get_if<RenderQuad>(&primitives.back());
+      ASSERT_TRUE(quad);
+      EXPECT_EQ(quad->texture, expected_texture);
+    }
+  };
+
+  ASSERT_TRUE(release_creation_button(**pane, "species.0"));
+  ASSERT_TRUE(release_creation_button(**pane, "gender.0"));
+  ASSERT_TRUE(release_creation_button(**pane, "randomName"));
+  EXPECT_EQ((*name)->getText(), "Elinora");
+  expect_overlay("species.0", "/interface/title/humanfemale.png");
+  ASSERT_TRUE(release_creation_button(**pane, "gender.1"));
+  ASSERT_TRUE(release_creation_button(**pane, "randomName"));
+  EXPECT_EQ((*name)->getText(), "Aldren");
+  expect_overlay("species.0", "/interface/title/humanmale.png");
+  expect_overlay("species.1", "/interface/title/avianfemale.png");
+  expect_overlay("species.2", "");
+  expect_overlay("species.3", "");
+
+  auto single_option = release_creation_button(**pane, "species.1");
+  ASSERT_TRUE(single_option) << single_option.error().what();
+  EXPECT_TRUE((*first_gender)->isChecked());
+  EXPECT_FALSE((*second_gender)->isChecked());
+  EXPECT_EQ((*name)->getText(), "Elinora");
+  expect_overlay("species.0", "/interface/title/humanmale.png");
+  ASSERT_TRUE(release_creation_button(**pane, "species.3"));
+  EXPECT_EQ((*name)->getText(), "Aldren");
+  ASSERT_TRUE(release_creation_button(**pane, "species.1"));
+  ASSERT_TRUE(renderer.flush());
+  ASSERT_TRUE(release_creation_button(**pane, "saveChar"));
+  ASSERT_TRUE(saved);
+  EXPECT_EQ(saved->identity().species, "avian");
+  EXPECT_EQ(saved->identity().gender, Gender::Female);
+}
+
+const GameTestRegistration ordered_creation_species("CharCreationPreview", "OrderedSpeciesWrapOptions",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_ordered_creation_species); });
 
 void exercise_head_rotation_options(GameTest& fixture, Application const& application) {
   auto directory = File::temporary_directory(fixture.root().random());

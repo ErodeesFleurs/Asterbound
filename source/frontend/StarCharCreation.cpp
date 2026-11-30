@@ -225,6 +225,16 @@ std::expected<void, StarException> CharCreationPane::init(
   m_speciesList = std::move(*speciesList);
   if (m_speciesList.empty())
     return std::unexpected(CharCreationException("Character creation species ordering is empty"));
+  // Only the first literal occurrence of a catalog key receives its overlay.
+  {
+    HashSet<std::string_view> seen;
+    seen.reserve(m_speciesList.size());
+    m_species_overlay_indices.reserve(m_speciesList.size());
+    for (std::size_t i = 0; i < m_speciesList.size(); ++i) {
+      if (seen.emplace(m_speciesList[i].utf8()).second)
+        m_species_overlay_indices.push_back(i);
+    }
+  }
   GuiReader guiReader(context());
   guiReader.registerCallback("cancel", [requestCloseFunc](Widget&) { return requestCloseFunc({}); });
   guiReader.registerCallback("saveChar", [this, requestCloseFunc](Widget&) -> std::expected<void, StarException> {
@@ -292,6 +302,8 @@ std::expected<void, StarException> CharCreationPane::init(
     return {};
   });
   guiReader.registerCallback("gender", [this](Widget& widget) -> std::expected<void, StarException> {
+    if (m_syncing_gender_button)
+      return {};
     auto button = convert_ref<ButtonWidget>(widget);
     if (!button)
       return std::unexpected(std::move(button.error()));
@@ -396,7 +408,7 @@ std::expected<bool, StarException> CharCreationPane::sendEvent(InputEvent const&
 }
 
 std::expected<void, StarException> CharCreationPane::randomize_name() {
-  auto database = context().root().speciesDatabase();
+  auto database = context().root().species_database();
   if (!database)
     return std::unexpected(std::move(database.error()));
   auto species = (*database)->species(m_speciesList[m_speciesChoice]);
@@ -405,13 +417,17 @@ std::expected<void, StarException> CharCreationPane::randomize_name() {
   auto text_box = requireChild<TextBoxWidget>("name");
   if (!text_box)
     return std::unexpected(std::move(text_box.error()));
-  auto gender_option = (*species)->options().genderOptions.wrap(m_genderChoice);
+  auto const& options = (*species)->options().gender_options;
+  auto gender_option = options.wrap(m_genderChoice);
   if (!gender_option)
     return std::unexpected(std::move(gender_option.error()));
   auto generator = context().root().name_generator();
   if (!generator)
     return std::unexpected(std::move(generator.error()));
-  auto const& rules = (*species)->name_gen(gender_option->get().gender);
+  auto gender = gender_option->get().gender;
+  if (!gender)
+    gender = m_genderChoice % options.size() == 0 ? Gender::Male : Gender::Female;
+  auto const& rules = (*species)->name_gen(*gender);
   int limiter = 100;
   while (true) {
     auto name = (*generator)->generate_name(rules);
@@ -438,18 +454,18 @@ std::expected<void, StarException> CharCreationPane::changed() {
   auto textBox = requireChild<TextBoxWidget>("name");
   if (!textBox)
     return std::unexpected(std::move(textBox.error()));
-  auto database = root.speciesDatabase();
+  auto database = root.species_database();
   if (!database)
     return std::unexpected(std::move(database.error()));
   auto speciesDefinition = (*database)->species(m_speciesList[m_speciesChoice]);
   if (!speciesDefinition)
     return std::unexpected(std::move(speciesDefinition.error()));
   auto const& species = (*speciesDefinition)->options();
-  auto genderOptions = species.genderOptions.wrap(m_genderChoice);
-  if (!genderOptions)
-    return std::unexpected(std::move(genderOptions.error()));
-  int genderIdx = positive_mod<std::int64_t>(m_genderChoice, species.genderOptions.size());
-  auto const& labels = (*speciesDefinition)->charGenTextLabels();
+  auto const& gender_options = species.gender_options;
+  if (gender_options.empty())
+    return std::unexpected(OutOfRangeException("wrap() called on empty list"));
+  auto gender_index = m_genderChoice % gender_options.size();
+  auto const& labels = (*speciesDefinition)->char_gen_text_labels();
   for (auto const& [name, index] : {
       std::pair{std::string_view("labelMainSkinColor"), 0}, std::pair{std::string_view("labelHairStyle"), 1},
       std::pair{std::string_view("labelShirt"), 2}, std::pair{std::string_view("labelPants"), 3}, std::pair{std::string_view("labelHeady"), 5},
@@ -482,12 +498,17 @@ std::expected<void, StarException> CharCreationPane::changed() {
     if (auto result = (*speciesButton)->check(); !result)
       return std::unexpected(std::move(result.error()));
   }
-  auto genderButton = fetchChild<ButtonWidget>(Star::format("gender.{}", genderIdx));
+  auto genderButton = fetchChild<ButtonWidget>(Star::format("gender.{}", gender_index));
   if (!genderButton)
     return std::unexpected(std::move(genderButton.error()));
   if (*genderButton) {
-    if (auto result = (*genderButton)->check(); !result)
-      return std::unexpected(std::move(result.error()));
+    // Checking a radio button also invokes its callback. Keep the raw choice
+    // while reflecting the active species' wrapped index.
+    m_syncing_gender_button = true;
+    auto checked = (*genderButton)->check();
+    m_syncing_gender_button = false;
+    if (!checked)
+      return std::unexpected(std::move(checked.error()));
   }
   auto modeButton = requireChild<ButtonWidget>(Star::format("mode.{}", m_modeChoice));
   if (!modeButton)
@@ -499,24 +520,26 @@ std::expected<void, StarException> CharCreationPane::changed() {
     return std::unexpected(std::move(description.error()));
   if (auto result = setRequiredLabel("labelMode", *description); !result)
     return std::unexpected(std::move(result.error()));
-  for (std::size_t i = 0; i < species.genderOptions.size(); ++i) {
+  for (std::size_t i = 0; i < gender_options.size(); ++i) {
     auto button = fetchChild<ButtonWidget>(Star::format("gender.{}", i));
     if (!button)
       return std::unexpected(std::move(button.error()));
     if (*button)
-      (*button)->setOverlayImage(species.genderOptions[i].image);
+      (*button)->setOverlayImage(gender_options[i].image);
   }
-  for (auto const& [name, definition] : (*database)->allSpecies()) {
-    if (auto it = std::ranges::find(m_speciesList, name); it != m_speciesList.end()) {
-      auto button = fetchChild<ButtonWidget>(Star::format("species.{}", static_cast<std::size_t>(it - m_speciesList.begin())));
-      if (!button)
-        return std::unexpected(std::move(button.error()));
-      if (*button) {
-        auto option = definition->options().genderOptions.at(genderIdx);
-        if (!option)
-          return std::unexpected(std::move(option.error()));
-        (*button)->setOverlayImage(option->get().characterImage);
-      }
+  auto const& catalog = (*database)->all_species();
+  for (auto index : m_species_overlay_indices) {
+    auto found = catalog.find(m_speciesList[index]);
+    if (found == catalog.end())
+      continue;
+    auto button = fetchChild<ButtonWidget>(Star::format("species.{}", index));
+    if (!button)
+      return std::unexpected(std::move(button.error()));
+    if (*button) {
+      auto option = found->second->options().gender_options.wrap(m_genderChoice);
+      if (!option)
+        return std::unexpected(std::move(option.error()));
+      (*button)->setOverlayImage(option->get().character_image);
     }
   }
   auto portrait = requireChild<PortraitWidget>("charPreview");
@@ -576,7 +599,7 @@ std::expected<std::shared_ptr<Pane>, StarException> CharCreationPane::createTool
       std::size_t speciesIndex = (*button)->buttonGroupId();
       if (speciesIndex >= m_speciesList.size())
         return std::shared_ptr<Pane>{};
-      auto database = context().root().speciesDatabase();
+      auto database = context().root().species_database();
       if (!database)
         return std::unexpected(std::move(database.error()));
       auto definition = (*database)->species(m_speciesList[speciesIndex]);
@@ -595,13 +618,13 @@ std::expected<std::shared_ptr<Pane>, StarException> CharCreationPane::createTool
         return std::unexpected(std::move(config.error()));
       if (auto result = reader.construct(*config, **tooltip); !result)
         return std::unexpected(std::move(result.error()));
-      auto genderOption = (*definition)->options().genderOptions.wrap(m_genderChoice);
+      auto genderOption = (*definition)->options().gender_options.wrap(m_genderChoice);
       if (!genderOption)
         return std::unexpected(std::move(genderOption.error()));
-      auto icon = ImageWidget::create(context(), genderOption->get().characterImage);
+      auto icon = ImageWidget::create(context(), genderOption->get().character_image);
       if (!icon)
         return std::unexpected(std::move(icon.error()));
-      if (auto result = (*tooltip)->setTitle(*icon, (*definition)->tooltip().title, (*definition)->tooltip().subTitle); !result)
+      if (auto result = (*tooltip)->setTitle(*icon, (*definition)->tooltip().title, (*definition)->tooltip().sub_title); !result)
         return std::unexpected(std::move(result.error()));
       if (auto result = (*tooltip)->setLabel("descriptionLabel", (*definition)->tooltip().description); !result)
         return std::unexpected(std::move(result.error()));
