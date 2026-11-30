@@ -420,6 +420,20 @@ auto filter(Range& list, Filter&& filter) {
   }
 }
 
+template <typename Sequence, typename Filter> auto filtered(Sequence const& source, Filter&& predicate) {
+  Sequence copy(source);
+  if constexpr (std::is_void_v<decltype(copy.filter(std::forward<Filter>(predicate)))>) {
+    copy.filter(std::forward<Filter>(predicate));
+    return copy;
+  } else {
+    using Result = std::expected<Sequence, StarException>;
+    auto status = copy.filter(std::forward<Filter>(predicate));
+    if (!status)
+      return Result(std::unexpected(std::move(status.error())));
+    return Result(std::move(copy));
+  }
+}
+
 template <std::ranges::forward_range Range, typename Function>
   requires sequence_callable<Function&, std::ranges::range_reference_t<Range>>
 auto exec(Range& list, Function&& function) {
@@ -794,16 +808,7 @@ public:
     && sequence_predicate<Filter&, typename Self::reference>
     && requires(typename Self::reference slot, typename Self::value_type&& value) { slot = std::move(value); }
   auto filtered(this Self const& self, Filter&& filter) {
-    Self list(self);
-    if constexpr (std::is_void_v<decltype(list.filter(std::forward<Filter>(filter)))>) {
-      list.filter(std::forward<Filter>(filter));
-      return list;
-    } else {
-      auto filtered = list.filter(std::forward<Filter>(filter));
-      if (!filtered)
-        return std::expected<Self, StarException>(std::unexpected(std::move(filtered.error())));
-      return std::expected<Self, StarException>(std::move(list));
-    }
+    return SequenceAlgorithms::filtered(self, std::forward<Filter>(filter));
   }
 
   template <typename Comparator>
@@ -1305,16 +1310,7 @@ public:
     && sequence_predicate<Filter&, typename Self::reference>
     && requires(typename Self::reference slot, typename Self::value_type&& value) { slot = std::move(value); }
   auto filtered(this Self const& self, Filter&& filter) {
-    Self list(self);
-    if constexpr (std::is_void_v<decltype(list.filter(std::forward<Filter>(filter)))>) {
-      list.filter(std::forward<Filter>(filter));
-      return list;
-    } else {
-      auto filtered = list.filter(std::forward<Filter>(filter));
-      if (!filtered)
-        return std::expected<Self, StarException>(std::unexpected(std::move(filtered.error())));
-      return std::expected<Self, StarException>(std::move(list));
-    }
+    return SequenceAlgorithms::filtered(self, std::forward<Filter>(filter));
   }
 
   template <typename Comparator>
@@ -1788,16 +1784,7 @@ public:
     && sequence_predicate<Filter&, typename Self::reference>
     && requires(typename Self::reference slot, typename Self::value_type&& value) { slot = std::move(value); }
   auto filtered(this Self const& self, Filter&& filter) {
-    Self list(self);
-    if constexpr (std::is_void_v<decltype(list.filter(std::forward<Filter>(filter)))>) {
-      list.filter(std::forward<Filter>(filter));
-      return list;
-    } else {
-      auto filtered = list.filter(std::forward<Filter>(filter));
-      if (!filtered)
-        return std::expected<Self, StarException>(std::unexpected(std::move(filtered.error())));
-      return std::expected<Self, StarException>(std::move(list));
-    }
+    return SequenceAlgorithms::filtered(self, std::forward<Filter>(filter));
   }
 
   template <typename Comparator>
@@ -2272,16 +2259,7 @@ public:
     && sequence_predicate<Filter&, typename Self::reference>
     && requires(typename Self::reference slot, typename Self::value_type&& value) { slot = std::move(value); }
   auto filtered(this Self const& self, Filter&& filter) {
-    Self list(self);
-    if constexpr (std::is_void_v<decltype(list.filter(std::forward<Filter>(filter)))>) {
-      list.filter(std::forward<Filter>(filter));
-      return list;
-    } else {
-      auto filtered = list.filter(std::forward<Filter>(filter));
-      if (!filtered)
-        return std::expected<Self, StarException>(std::unexpected(std::move(filtered.error())));
-      return std::expected<Self, StarException>(std::move(list));
-    }
+    return SequenceAlgorithms::filtered(self, std::forward<Filter>(filter));
   }
 
   template <typename Comparator>
@@ -2850,16 +2828,7 @@ public:
     && sequence_predicate<Filter&, typename Self::reference>
     && requires(typename Self::reference slot, typename Self::value_type&& value) { slot = std::move(value); }
   auto filtered(this Self const& self, Filter&& filter) {
-    Self list(self);
-    if constexpr (std::is_void_v<decltype(list.filter(std::forward<Filter>(filter)))>) {
-      list.filter(std::forward<Filter>(filter));
-      return list;
-    } else {
-      auto filtered = list.filter(std::forward<Filter>(filter));
-      if (!filtered)
-        return std::expected<Self, StarException>(std::unexpected(std::move(filtered.error())));
-      return std::expected<Self, StarException>(std::move(list));
-    }
+    return SequenceAlgorithms::filtered(self, std::forward<Filter>(filter));
   }
 
   template <typename Comparator>
