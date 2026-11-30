@@ -205,6 +205,7 @@ values in named locals and preserve first-error, ownership and transaction order
 
 - Check layout arithmetic in `size_t`, bounded by `PTRDIFF_MAX`; `Image::size_bytes` validates without allocation. `for_overwrite` requires writing every byte. Construction/changed-layout reset zero storage; unchanged-layout reset preserves pixels.
 - Pixel spans borrow unique-owned storage; reallocation invalidates them. Batches borrow retained, non-null reference-wrapped operations. Keep libspng contexts RAII-owned and PNG stream callbacks at the C boundary; translate codec status and device errors to `Image` results.
+- PNG probing, metadata, decoding and encoding synchronously borrow an `IODevice&`. Keep the device (and any `ExternalBuffer` backing bytes) alive for the call; the returned image owns its pixels.
 - Bound bulk ranges without weakening hardening or advancing beyond allocation. Preserve raw BGR order, source-over truncation, self-overlap's forward feedback and legacy float-format byte access. Scalers retain sampling/quantization/hidden RGB/tap behavior; validate actual allocated windows. Fuse color operations only when intermediate byte truncation/parity is preserved; keep HSV/replacement/reference barriers and crop ordering.
 
 ### Logging and native process output

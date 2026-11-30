@@ -206,24 +206,26 @@ namespace {
   };
   using PngIoFailure = StarError<PngIoFailureTag, StarException>;
 
-  class FailingPngNameBuffer : public Buffer {
+  class FailingPngNameBuffer : public ExternalBuffer {
   public:
-    explicit FailingPngNameBuffer(ByteArray bytes) : Buffer(std::move(bytes)) {}
+    using ExternalBuffer::ExternalBuffer;
     [[nodiscard]] std::expected<String, StarException> device_name() const override {
       return std::unexpected(PngIoFailure("Injected PNG device-name failure"));
     }
   };
 
-  class FailingPngBuffer : public Buffer {
+  template <class Device>
+  class FailingPngBuffer : public Device {
   public:
-    FailingPngBuffer(ByteArray bytes, StreamOffset failAt) : Buffer(std::move(bytes)), m_failAt(failAt) {}
+    explicit FailingPngBuffer(StreamOffset failAt, auto&&... args)
+      : Device(std::forward<decltype(args)>(args)...), m_failAt(failAt) {}
 
     [[nodiscard]] std::expected<void, StarException> read_full(std::span<char> data) override {
-      return transfer(data, [this](auto prefix) { return Buffer::read_full(prefix); });
+      return transfer(data, [this](auto prefix) { return Device::read_full(prefix); });
     }
 
     [[nodiscard]] std::expected<void, StarException> write_full(std::span<char const> data) override {
-      return transfer(data, [this](auto prefix) { return Buffer::write_full(prefix); });
+      return transfer(data, [this](auto prefix) { return Device::write_full(prefix); });
     }
 
     unsigned unwound = 0;
@@ -231,7 +233,7 @@ namespace {
   private:
     template <class Byte, class Transfer>
     [[nodiscard]] std::expected<void, StarException> transfer(std::span<Byte> data, Transfer&& transferPrefix) {
-      auto position = pos();
+      auto position = this->pos();
       if (!position)
         return std::unexpected(std::move(position.error()));
       // Fail at the same stream position even if a codec batches requests.
@@ -268,14 +270,14 @@ namespace {
   }
 
   [[nodiscard]] std::expected<ByteArray, StarException> pngTestBytes(Logger& logger) {
-    auto buffer = std::make_shared<Buffer>();
+    Buffer buffer;
     auto image = pngTestImage(PixelFormat::RGBA32);
     if (!image)
       return std::unexpected(std::move(image.error()));
     auto written = image->write_png(logger, buffer);
     if (!written)
       return std::unexpected(std::move(written.error()));
-    return buffer->take_data();
+    return buffer.take_data();
   }
 
   // Known 2x2 RGBA PNG with only IHDR, IDAT, and IEND. The corruption and
@@ -695,10 +697,9 @@ const GameTestRegistration metadata_occupancy("AssetsTest", "MetadataOccupancyQu
   for (unsigned y = 0; y < 8; ++y)
     for (unsigned x = 0; x < 8; ++x)
       ASSERT_TRUE(pattern.set(x, y, Vec4B(7, 11, 3, x <= y ? 1 : 0)));
-  auto buffer = std::make_shared<Buffer>();
+  Buffer buffer;
   ASSERT_TRUE(pattern.write_png(fixture.root().logger(), buffer));
-  auto bytes = buffer->take_data();
-  ASSERT_TRUE(File::write_file(bytes, File::relative_to(overlay, "pattern.png")));
+  ASSERT_TRUE(File::write_file(buffer.span(), File::relative_to(overlay, "pattern.png")));
   ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(overlay, "preload.config")));
   auto settings = fixture.rootSettings();
   settings.assetDirectories.clear();
@@ -3630,15 +3631,15 @@ const GameTestRegistration pngRoundTripPreservesPixelsAndMetadata("ImageTest", "
     ASSERT_TRUE(image);
     if (format == PixelFormat::RGBA32)
       image->set32(0, 0, {19, 31, 127, 0});
-    auto buffer = std::make_shared<Buffer>();
+    Buffer buffer;
     ASSERT_TRUE(image->write_png(fixture.root().logger(), buffer));
-    ASSERT_TRUE(buffer->seek(0));
+    ASSERT_TRUE(buffer.seek(0));
     auto metadata = Image::read_png_metadata(fixture.root().logger(), buffer);
     ASSERT_TRUE(metadata);
     auto [size, decodedFormat] = *metadata;
     EXPECT_EQ(size, image->size());
     EXPECT_EQ(decodedFormat, format);
-    ASSERT_TRUE(buffer->seek(0));
+    ASSERT_TRUE(buffer.seek(0));
     auto decoded = Image::read_png(fixture.root().logger(), buffer);
     ASSERT_TRUE(decoded);
     EXPECT_EQ(decoded->pixel_format(), format);
@@ -3655,76 +3656,83 @@ const GameTestRegistration pngRoundTripPreservesPixelsAndMetadata("ImageTest", "
 
 const GameTestRegistration damagedPngHeaderAndImageDataThrow("ImageTest", "DamagedPngHeaderAndImageDataThrow", [](GameTest& fixture) {
   auto bytes = ByteArray::from_string(png_failure_fixture);
-  auto badHeader = bytes;
-  badHeader[29] ^= 1; // IHDR CRC: signature intact, metadata parsing fails.
-  auto badPixels = bytes;
-  badPixels[png_fixture_idat_offset] = 0; // Invalid zlib header; metadata should not consume it.
-  auto headerMetadata = Image::read_png_metadata(fixture.root().logger(), std::make_shared<Buffer>(badHeader));
+  ExternalBuffer input(bytes.span());
+  bytes[29] ^= 1; // IHDR CRC: signature intact, metadata parsing fails.
+  auto headerMetadata = Image::read_png_metadata(fixture.root().logger(), input);
   ASSERT_FALSE(headerMetadata);
   EXPECT_TRUE(headerMetadata.error().is<ImageException>());
-  auto headerImage = Image::read_png(fixture.root().logger(), std::make_shared<Buffer>(badHeader));
+  ASSERT_TRUE(input.seek(0));
+  auto headerImage = Image::read_png(fixture.root().logger(), input);
   ASSERT_FALSE(headerImage);
   EXPECT_TRUE(headerImage.error().is<ImageException>());
-  auto pixelMetadata = Image::read_png_metadata(fixture.root().logger(), std::make_shared<Buffer>(badPixels));
+  bytes[29] ^= 1;
+  auto zlibHeader = bytes[png_fixture_idat_offset];
+  bytes[png_fixture_idat_offset] = 0; // Invalid zlib header; metadata should not consume it.
+  ASSERT_TRUE(input.seek(0));
+  auto pixelMetadata = Image::read_png_metadata(fixture.root().logger(), input);
   ASSERT_TRUE(pixelMetadata);
-  auto pixelImage = Image::read_png(fixture.root().logger(), std::make_shared<Buffer>(badPixels));
+  ASSERT_TRUE(input.seek(0));
+  auto pixelImage = Image::read_png(fixture.root().logger(), input);
   ASSERT_FALSE(pixelImage);
   EXPECT_TRUE(pixelImage.error().is<ImageException>());
 
-  auto badIdatCrc = bytes;
-  badIdatCrc[badIdatCrc.size() - 13] ^= 1; // Last CRC byte before the 12-byte IEND; compressed pixels are intact.
-  auto crcMetadata = Image::read_png_metadata(fixture.root().logger(), std::make_shared<Buffer>(badIdatCrc));
+  bytes[png_fixture_idat_offset] = zlibHeader;
+  bytes[bytes.size() - 13] ^= 1; // Last CRC byte before the 12-byte IEND; compressed pixels are intact.
+  ASSERT_TRUE(input.seek(0));
+  auto crcMetadata = Image::read_png_metadata(fixture.root().logger(), input);
   ASSERT_TRUE(crcMetadata);
-  auto crcImage = Image::read_png(fixture.root().logger(), std::make_shared<Buffer>(std::move(badIdatCrc)));
+  ASSERT_TRUE(input.seek(0));
+  auto crcImage = Image::read_png(fixture.root().logger(), input);
   ASSERT_FALSE(crcImage);
   EXPECT_TRUE(crcImage.error().is<ImageException>());
 });
 
 const GameTestRegistration pngCallbacksRethrowOriginalIoException("ImageTest", "PngCallbacksRethrowOriginalIoException", [](GameTest& fixture) {
-  auto bytes = ByteArray::from_string(png_failure_fixture);
-  auto metadata = std::make_shared<FailingPngBuffer>(bytes, 8);
+  FailingPngBuffer<ExternalBuffer> metadata(8, png_failure_fixture);
   auto metadataResult = Image::read_png_metadata(fixture.root().logger(), metadata);
   ASSERT_FALSE(metadataResult);
   EXPECT_TRUE(metadataResult.error().is<PngIoFailure>());
-  EXPECT_EQ(metadata->unwound, 1u);
-  auto header = std::make_shared<FailingPngBuffer>(bytes, 8);
+  EXPECT_EQ(metadata.unwound, 1u);
+  FailingPngBuffer<ExternalBuffer> header(8, png_failure_fixture);
   auto headerResult = Image::read_png(fixture.root().logger(), header);
   ASSERT_FALSE(headerResult);
   EXPECT_TRUE(headerResult.error().is<PngIoFailure>());
-  EXPECT_EQ(header->unwound, 1u);
-  auto pixels = std::make_shared<FailingPngBuffer>(bytes, png_fixture_idat_offset);
+  EXPECT_EQ(header.unwound, 1u);
+  FailingPngBuffer<ExternalBuffer> pixels(png_fixture_idat_offset, png_failure_fixture);
   auto pixelMetadata = Image::read_png_metadata(fixture.root().logger(), pixels);
   ASSERT_TRUE(pixelMetadata);
-  EXPECT_EQ(pixels->unwound, 0u);
-  ASSERT_TRUE(pixels->seek(0));
+  EXPECT_EQ(pixels.unwound, 0u);
+  ASSERT_TRUE(pixels.seek(0));
   auto pixelResult = Image::read_png(fixture.root().logger(), pixels);
   ASSERT_FALSE(pixelResult);
   EXPECT_TRUE(pixelResult.error().is<PngIoFailure>());
-  EXPECT_EQ(pixels->unwound, 1u);
+  EXPECT_EQ(pixels.unwound, 1u);
   for (StreamOffset failAt : {StreamOffset{0}, png_fixture_idat_offset}) {
-    auto output = std::make_shared<FailingPngBuffer>(ByteArray{}, failAt);
+    FailingPngBuffer<Buffer> output(failAt);
     auto image = pngTestImage(PixelFormat::RGBA32);
     ASSERT_TRUE(image);
     auto written = image->write_png(fixture.root().logger(), output);
     ASSERT_FALSE(written);
     EXPECT_TRUE(written.error().is<PngIoFailure>());
-    EXPECT_EQ(output->unwound, 1u);
+    EXPECT_EQ(output.unwound, 1u);
   }
 });
 
 const GameTestRegistration pngErrorCallbackContainsDiagnosticExceptions("ImageTest", "PngErrorCallbackContainsDiagnosticExceptions", [](GameTest& fixture) {
   auto damaged = ByteArray::from_string(png_failure_fixture);
   damaged[29] ^= 1;
-  auto metadata = Image::read_png_metadata(fixture.root().logger(), std::make_shared<FailingPngNameBuffer>(damaged));
+  FailingPngNameBuffer input(damaged.span());
+  auto metadata = Image::read_png_metadata(fixture.root().logger(), input);
   ASSERT_FALSE(metadata);
   EXPECT_TRUE(metadata.error().is<PngIoFailure>());
-  auto image = Image::read_png(fixture.root().logger(), std::make_shared<FailingPngNameBuffer>(std::move(damaged)));
+  ASSERT_TRUE(input.seek(0));
+  auto image = Image::read_png(fixture.root().logger(), input);
   ASSERT_FALSE(image);
   EXPECT_TRUE(image.error().is<PngIoFailure>());
 });
 
 const GameTestRegistration invalidPngWriteThrows("ImageTest", "InvalidPngWriteThrows", [](GameTest& fixture) {
-  auto output = std::make_shared<Buffer>();
+  Buffer output;
   auto written = Image().write_png(fixture.root().logger(), output);
   ASSERT_FALSE(written);
   EXPECT_TRUE(written.error().is<ImageException>());

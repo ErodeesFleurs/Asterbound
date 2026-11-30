@@ -51,10 +51,10 @@ concept pixel_writer = pixel_callback<Callback, Vec4B&>;
 // Tightly packed row-major storage, with (0, 0) at the lower-left corner.
 class Image {
 public:
-  [[nodiscard]] static std::expected<Image, StarException> read_png(Logger& logger, std::shared_ptr<IODevice> device);
-  [[nodiscard]] static std::expected<bool, StarException> is_png(std::shared_ptr<IODevice> device);
+  [[nodiscard]] static std::expected<Image, StarException> read_png(Logger& logger, IODevice& device);
+  [[nodiscard]] static std::expected<bool, StarException> is_png(IODevice& device);
   [[nodiscard]] static std::expected<std::tuple<Vec2U, PixelFormat>, StarException>
-  read_png_metadata(Logger& logger, std::shared_ptr<IODevice> device);
+  read_png_metadata(Logger& logger, IODevice& device);
 
   // Validate a layout without allocating; the result is a byte count.
   [[nodiscard]] static std::expected<std::size_t, StarException> size_bytes(Vec2U size, PixelFormat format);
@@ -140,7 +140,7 @@ public:
   [[nodiscard]] std::expected<void, StarException> draw_into(Vec2U const& pos, Image const& image);
   // Retains the existing raw-channel conversion, including BGR ordering.
   Image convert(PixelFormat format) const;
-  [[nodiscard]] std::expected<void, StarException> write_png(Logger& logger, std::shared_ptr<IODevice> device) const;
+  [[nodiscard]] std::expected<void, StarException> write_png(Logger& logger, IODevice& device) const;
 
 private:
   void reallocate(Vec2U size, PixelFormat format, bool initialize);

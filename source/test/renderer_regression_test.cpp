@@ -636,9 +636,9 @@ class OpenGlTileDirectiveRegression : public RendererRegression {
       "pieces":{"half":{"textureSize":[4,8],"texturePosition":[0,0],"colorStride":[0,0]}},
       "matches":[["main",[{"matchAllPoints":[],"pieces":[["half",[0,0]]]}]]]
     })");
-    auto png = std::make_shared<Buffer>();
+    Buffer png;
     checked(Image::filled({4, 8}, {255, 255, 255, 255}).write_png(logger, png));
-    checked(File::write_file(png->take_data(), File::relative_to(overlay, "directive.png")));
+    checked(File::write_file(png.take_data(), File::relative_to(overlay, "directive.png")));
 
     Root::Settings settings{};
     settings.assetSources = {overlay};
@@ -724,9 +724,9 @@ TEST_F(OpenGlRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryT
     checked(File::write_file(text, File::relative_to(overlay, name)));
   };
   auto write_png = [&](String const& name, Image const& image) {
-    auto buffer = std::make_shared<Buffer>();
+    Buffer buffer;
     checked(image.write_png(logger, buffer));
-    checked(File::write_file(buffer->take_data(), File::relative_to(overlay, name)));
+    checked(File::write_file(buffer.take_data(), File::relative_to(overlay, name)));
   };
   write_asset("preload.config", "[]");
   write_asset("parallax_base.frames", R"({"frameList":{"0":[0,4,16,20],"2":[16,0,40,20]},"aliases":{"1":"0"}})");
@@ -829,9 +829,9 @@ class SkyFieldRegression : public OpenGlRendererRegression {
       checked(File::write_file(text, File::relative_to(overlay, name)));
     };
     auto write_png = [&](String const& name, Image const& image) {
-      auto buffer = std::make_shared<Buffer>();
+      Buffer buffer;
       checked(image.write_png(logger, buffer));
-      checked(File::write_file(buffer->take_data(), File::relative_to(overlay, name)));
+      checked(File::write_file(buffer.take_data(), File::relative_to(overlay, name)));
     };
     write_asset("preload.config", "[]");
     write_asset("red_stars.frames", R"({"frameList":{"0":[0,0,4,4]}})");
@@ -957,9 +957,9 @@ TEST_F(OpenGlRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
     }, "backgroundDrain":0
   })");
   write_asset("particle.frames", R"({"frameList":{"0":[0,0,8,4]}})");
-  auto png = std::make_shared<Buffer>();
+  Buffer png;
   checked(Image::filled({8, 4}, {255, 255, 255, 255}).write_png(logger, png));
-  checked(File::write_file(png->take_data(), File::relative_to(overlay, "particle.png")));
+  checked(File::write_file(png.take_data(), File::relative_to(overlay, "particle.png")));
   Root::Settings settings{};
   settings.assetSources = {overlay};
   settings.assetsSettings.asset_time_to_live = 600;

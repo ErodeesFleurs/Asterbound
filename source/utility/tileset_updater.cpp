@@ -219,13 +219,13 @@ std::expected<void, StarException> Tileset::exportTilesetImages(String const& ex
     auto logged = m_logger.info("Updating image {}", imageName);
     if (!logged)
       return std::unexpected(std::move(logged.error()));
-    auto outputFile = File::open(imageName, IOMode::Write);
-    if (!outputFile)
-      return std::unexpected(std::move(outputFile.error()));
-    auto written = tile->image->write_png(m_logger, *outputFile);
+    File output_file(std::move(imageName));
+    if (auto opened = output_file.open(IOMode::Write); !opened)
+      return std::unexpected(std::move(opened.error()));
+    auto written = tile->image->write_png(m_logger, output_file);
     if (!written)
       return std::unexpected(std::move(written.error()));
-    auto closed = (*outputFile)->close();
+    auto closed = output_file.close();
     if (!closed)
       return std::unexpected(std::move(closed.error()));
   }

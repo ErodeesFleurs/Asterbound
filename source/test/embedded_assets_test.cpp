@@ -248,7 +248,8 @@ const GameTestRegistration embeddedImages("EmbeddedAssetsTest", "ImageEmbeddingF
   EXPECT_FALSE(*noFrames);
   auto png = setup.assets->bytes(*plain, true);
   ASSERT_TRUE(png);
-  auto decoded = Image::read_png(setup.logger, std::make_shared<Buffer>(**png));
+  ExternalBuffer source((*png)->span());
+  auto decoded = Image::read_png(setup.logger, source);
   ASSERT_TRUE(decoded) << decoded.error().what();
   expectPixels(*decoded, *image);
 
@@ -569,9 +570,9 @@ const GameTestRegistration embeddedPngBudget(
     ASSERT_TRUE(initialized) << initialized.error().what();
     auto image = embeddedPixels();
     ASSERT_TRUE(image);
-    auto buffer = std::make_shared<Buffer>();
+    Buffer buffer;
     ASSERT_TRUE(image->write_png(setup.logger, buffer));
-    auto png = buffer->take_data();
+    auto& png = buffer.data();
     ASSERT_GE(png.size(), 33u);
     // A tiny valid PNG container with a CRC-valid, over-budget IHDR. Its IDAT
     // stays tiny: the diagnostic must be the size guard, not truncated pixels.

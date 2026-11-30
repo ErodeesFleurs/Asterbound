@@ -184,9 +184,9 @@ const GameTestRegistration parallax_fixed_seed_generation("ParallaxTest", "Fixed
   auto overlay = File::relative_to(*directory, "assets");
   auto base = File::relative_to(overlay, "parallax/images/fixture/varied/base");
   ASSERT_TRUE(File::create_directories(base));
-  auto buffer = std::make_shared<Buffer>();
+  Buffer buffer;
   ASSERT_TRUE(Image(13, 7, PixelFormat::RGBA32).write_png(fixture.root().logger(), buffer));
-  ASSERT_TRUE(File::write_file(buffer->take_data(), File::relative_to(base, "1.png")));
+  ASSERT_TRUE(File::write_file(buffer.take_data(), File::relative_to(base, "1.png")));
   ASSERT_TRUE(File::write_file(String(R"({
     "verticalOrigin": 3,
     "layers": [

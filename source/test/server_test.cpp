@@ -254,9 +254,9 @@ const GameTestRegistration plant_felling("PlantFelling", "WrappedTiesAndRetryAft
   auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
   auto overlay = File::relative_to(*directory, "assets");
   ASSERT_TRUE(File::create_directories(overlay));
-  auto image = std::make_shared<Buffer>();
+  Buffer image;
   ASSERT_TRUE(Image::filled({tile_pixels, tile_pixels}, {255, 255, 255, 255}).write_png(fixture.root().logger(), image));
-  ASSERT_TRUE(File::write_file(image->take_data(), File::relative_to(overlay, "plant-felling-tile.png")));
+  ASSERT_TRUE(File::write_file(image.take_data(), File::relative_to(overlay, "plant-felling-tile.png")));
 
   auto settings = fixture.rootSettings();
   settings.assetSources.push_back(overlay);
@@ -1478,10 +1478,10 @@ const GameTestRegistration plant_particle_budget("PlantDrop", "SparseSamplesResu
     for (unsigned y = 0; y < tile_pixels; ++y)
       for (unsigned x = 0; x < width_in_tiles * tile_pixels; ++x)
         ASSERT_TRUE(image.set(x, y, Vec4B(255, 255, 255, opaque_edge && x < tile_pixels ? 255 : 0)));
-    auto png = std::make_shared<Buffer>();
+    Buffer png;
     ASSERT_TRUE(image.write_png(fixture.root().logger(), png));
     auto name = opaque_edge ? String("plant-sparse.png") : String("plant-transparent.png");
-    ASSERT_TRUE(File::write_file(png->take_data(), File::relative_to(overlay, name)));
+    ASSERT_TRUE(File::write_file(png.take_data(), File::relative_to(overlay, name)));
   }
   auto root = plant_test_root(fixture, *directory, overlay);
   ASSERT_TRUE(root) << root.error().what();

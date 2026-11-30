@@ -602,13 +602,13 @@ void png_case(benchmark::State& state, bool decode, PixelFormat format) {
   auto input = materialize(bytes);
   Logger logger;
   logger.remove_stdout_sink();
-  auto encoded = std::make_shared<Buffer>();
+  Buffer encoded;
   auto written = input.write_png(logger, encoded);
   if (!written) {
     state.SkipWithError(written.error().what());
     return;
   }
-  auto positioned = encoded->seek(0);
+  auto positioned = encoded.seek(0);
   if (!positioned) {
     state.SkipWithError(positioned.error().what());
     return;
@@ -621,12 +621,12 @@ void png_case(benchmark::State& state, bool decode, PixelFormat format) {
   if (!require(state, matches(*decoded, bytes),
                "PNG complete roundtrip differs including hidden RGB and row orientation"))
     return;
-  auto encoded_size = encoded->data_size();
+  auto encoded_size = encoded.data_size();
   if (decode) {
     measure_image(
       state, {},
       [&](Image& out) -> action_result {
-        auto rewound = encoded->seek(0);
+        auto rewound = encoded.seek(0);
         if (!rewound)
           return std::unexpected(std::move(rewound.error()));
         return store(out, Image::read_png(logger, encoded));
@@ -635,24 +635,23 @@ void png_case(benchmark::State& state, bool decode, PixelFormat format) {
       "borrowed encoded Buffer; seek plus libspng decode and new owning output allocation/release included",
       fingerprint(bytes));
   } else {
-    auto output = std::make_shared<Buffer>();
+    Buffer output;
     for (auto _ : state) {
       (void)_;
-      // Fresh ownership is deliberate: do not hide encoded Buffer allocation
-      // by comparing a retained-capacity writer against a new-owner decoder.
-      output = std::make_shared<Buffer>();
+      // Replace, rather than clear, the buffer to release the prior capacity.
+      output = Buffer{};
       auto result = input.write_png(logger, output);
       if (!result) {
         state.SkipWithError(result.error().what());
         break;
       }
-      benchmark::DoNotOptimize(output->span().data());
+      benchmark::DoNotOptimize(output.span().data());
       benchmark::ClobberMemory();
     }
-    if (!require(state, std::ranges::equal(output->span(), encoded->span()),
+    if (!require(state, std::ranges::equal(output.span(), encoded.span()),
                  "Complete PNG encoding differs after timing"))
       return;
-    auto reset = output->seek(0);
+    auto reset = output.seek(0);
     if (!reset) {
       state.SkipWithError(reset.error().what());
       return;
@@ -667,7 +666,7 @@ void png_case(benchmark::State& state, bool decode, PixelFormat format) {
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(side) * side);
     state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(bytes.bytes.size()));
     state.SetLabel(std::format("pixels; input-byte throughput; input={:016x}; before={:016x}; after={:016x}; borrowed "
-                               "raw input; new shared Buffer and libspng encode included; encoded-bytes={}",
+                               "fresh Buffer storage and libspng encode included; encoded-bytes={}",
                                fingerprint(bytes), fingerprint(snapshot(*decoded)), fingerprint(snapshot(*after)),
                                encoded_size));
   }

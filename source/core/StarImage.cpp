@@ -209,16 +209,16 @@ void draw_rows(std::span<std::uint8_t const> input, std::span<std::uint8_t> outp
 
 }// namespace
 
-std::expected<bool, StarException> Image::is_png(std::shared_ptr<IODevice> device) {
+std::expected<bool, StarException> Image::is_png(IODevice& device) {
   std::array<char, PngSignature.size()> header;
-  auto read = device->read_absolute(0, header);
+  auto read = device.read_absolute(0, header);
   if (!read)
     return std::unexpected(std::move(read.error()));
   return *read == header.size() && std::string_view(header.data(), header.size()) == PngSignature;
 }
 
-std::expected<Image, StarException> Image::read_png(Logger& logger, std::shared_ptr<IODevice> device) {
-  PngStream stream(logger, *device, 0);
+std::expected<Image, StarException> Image::read_png(Logger& logger, IODevice& device) {
+  PngStream stream(logger, device, 0);
   auto metadata = stream.read_metadata();
   if (!metadata)
     return std::unexpected(std::move(metadata.error()));
@@ -250,8 +250,8 @@ std::expected<Image, StarException> Image::read_png(Logger& logger, std::shared_
 }
 
 std::expected<std::tuple<Vec2U, PixelFormat>, StarException>
-Image::read_png_metadata(Logger& logger, std::shared_ptr<IODevice> device) {
-  PngStream stream(logger, *device, 0);
+Image::read_png_metadata(Logger& logger, IODevice& device) {
+  PngStream stream(logger, device, 0);
   return stream.read_metadata();
 }
 
@@ -589,10 +589,10 @@ Image Image::convert(PixelFormat format) const {
   return converted;
 }
 
-std::expected<void, StarException> Image::write_png(Logger& logger, std::shared_ptr<IODevice> device) const {
+std::expected<void, StarException> Image::write_png(Logger& logger, IODevice& device) const {
   if (empty())
     return std::unexpected(ImageException("Cannot write an empty PNG image"));
-  PngStream stream(logger, *device, SPNG_CTX_ENCODER);
+  PngStream stream(logger, device, SPNG_CTX_ENCODER);
   if (int error = stream.open(PngStream::write))
     return std::unexpected(stream.failure(error));
   bool rgb = bytes_per_pixel() == 3;

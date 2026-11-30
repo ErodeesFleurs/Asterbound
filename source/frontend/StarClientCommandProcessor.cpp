@@ -989,14 +989,12 @@ std::expected<String, StarException> ClientCommandProcessor::render(String const
     if (auto created = File::create_directory(outputDirectory); !created)
       return std::unexpected(std::move(created.error()));
   }
-  auto buffer = std::make_shared<Buffer>();
+  Buffer buffer;
   if (auto written = image->write_png(m_context.root().logger(), buffer); !written)
     return std::unexpected(std::move(written.error()));
   auto file = File::open(outputPath, IOMode::Write | IOMode::Truncate);
   if (!file) return std::unexpected(std::move(file.error()));
-  auto size = buffer->size();
-  if (!size) return std::unexpected(std::move(size.error()));
-  auto written = (*file)->write_full(buffer->span().first(static_cast<std::size_t>(*size)));
+  auto written = (*file)->write_full(buffer.span());
   auto closed = (*file)->close();
   if (!written) {
     if (!closed)
@@ -1006,7 +1004,7 @@ std::expected<String, StarException> ClientCommandProcessor::render(String const
   if (!closed) return std::unexpected(std::move(closed.error()));
   auto fullPath = File::full_path(outputPath);
   if (!fullPath) return std::unexpected(std::move(fullPath.error()));
-  auto copied = m_context.setClipboardImage(*image, std::ref(buffer->data()), std::cref(*fullPath));
+  auto copied = m_context.setClipboardImage(*image, std::ref(buffer.data()), std::cref(*fullPath));
   if (!copied) return std::unexpected(std::move(copied.error()));
   return Star::format("Saved '{}.png' ({}x{}) and copied to clipboard", outputName, image->width(), image->height());
 }

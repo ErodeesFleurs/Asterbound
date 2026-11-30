@@ -250,13 +250,13 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
       }
     }
 
-    auto outputFile = File::open("mapgen.png", IOMode::Write);
-    if (!outputFile)
-      return std::unexpected(std::move(outputFile.error()));
-    auto written = outputImage->write_png(root->logger(), *outputFile);
+    File output_file("mapgen.png");
+    if (auto opened = output_file.open(IOMode::Write); !opened)
+      return std::unexpected(std::move(opened.error()));
+    auto written = outputImage->write_png(root->logger(), output_file);
     if (!written)
       return std::unexpected(std::move(written.error()));
-    return (*outputFile)->close();
+    return output_file.close();
 }
 
 int main(int argc, char** argv) {

@@ -3,7 +3,6 @@ import star.image;
 import star.image_scaling;
 import star.image_processing;
 import star.buffer;
-import star.byte_array;
 import star.logging;
 import star.rect;
 import star.vector;
@@ -27,14 +26,14 @@ void expect_png_pixels(std::string_view name, std::string_view png, Vec2U size, 
   SCOPED_TRACE(name);
   Logger logger;
   logger.remove_stdout_sink();
-  auto source = std::make_shared<Buffer>(ByteArray::from_string(png));
+  ExternalBuffer source(png);
   auto metadata = Image::read_png_metadata(logger, source);
   ASSERT_TRUE(metadata) << metadata.error().what();
   auto [metadata_size, metadata_format] = *metadata;
   EXPECT_EQ(metadata_size, size);
   EXPECT_EQ(metadata_format, format);
 
-  ASSERT_TRUE(source->seek(0));
+  ASSERT_TRUE(source.seek(0));
   auto decoded = Image::read_png(logger, source);
   ASSERT_TRUE(decoded) << decoded.error().what();
   ASSERT_EQ(decoded->size(), size);
@@ -244,16 +243,17 @@ TEST(ImageStorageTest, PngUsesThreeRawChannelsForBgrStorageAndRejectsEmptyImages
   Logger logger;
   logger.remove_stdout_sink();
   Image source = patterned_image({3, 2}, PixelFormat::BGR24);
-  auto encoded = std::make_shared<Buffer>();
+  Buffer encoded;
   ASSERT_TRUE(source.write_png(logger, encoded));
-  ASSERT_TRUE(encoded->seek(0));
+  ASSERT_TRUE(encoded.seek(0));
   auto decoded = Image::read_png(logger, encoded);
   ASSERT_TRUE(decoded);
   EXPECT_EQ(decoded->pixel_format(), PixelFormat::RGB24);
   EXPECT_EQ(decoded->size(), source.size());
   EXPECT_TRUE(std::ranges::equal(decoded->span(), source.span()));
   Image empty(Vec2U(0, UINT_MAX));
-  EXPECT_FALSE(empty.write_png(logger, std::make_shared<Buffer>()));
+  Buffer output;
+  EXPECT_FALSE(empty.write_png(logger, output));
 }
 
 TEST(ImageStorageTest, PngExpandsPackedGrayAndIndexedTransparency) {

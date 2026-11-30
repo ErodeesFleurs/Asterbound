@@ -1610,9 +1610,9 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
     return succeeded(bytes, "encode a fixture tech") && succeeded(File::write_file(*bytes, tech_file(name)), "write a fixture tech");
   };
   auto write_icon = [&](String const& filename, Vec2U size) {
-    auto png = std::make_shared<Buffer>();
+    Buffer png;
     return succeeded(Image::filled(size, {255, 255, 255, 255}).write_png(fixture.root().logger(), png), "encode a fixture icon")
-        && succeeded(File::write_file(png->data(), File::relative_to(asset_dir, filename)), "write a fixture icon");
+        && succeeded(File::write_file(png.data(), File::relative_to(asset_dir, filename)), "write a fixture icon");
   };
   String const first_icon = "/tech-icon-fixture/one.png";
   String const second_icon = "/tech-icon-fixture/two.png";

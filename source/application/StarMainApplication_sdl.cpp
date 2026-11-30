@@ -590,10 +590,10 @@ public:
 
 #ifdef STAR_SYSTEM_LINUX
   std::expected<Image, StarException> readWindowIcon(String const& path) {
-    auto device = File::open(path, IOMode::Read);
-    if (!device)
-      return std::unexpected(std::move(device.error()));
-    auto image = Image::read_png(m_logger->get(), *device);
+    File device(path);
+    if (auto opened = device.open(IOMode::Read); !opened)
+      return std::unexpected(std::move(opened.error()));
+    auto image = Image::read_png(m_logger->get(), device);
     if (!image)
       return std::unexpected(std::move(image.error()));
     return process_image_operations(List<ImageOperation>{FlipImageOperation{FlipImageOperation::Mode::FlipY}},

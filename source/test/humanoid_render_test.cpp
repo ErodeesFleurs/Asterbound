@@ -446,11 +446,11 @@ const GameTestRegistration companion_portrait_reload("PlayerCompanions", "LuaPub
   if (!fixture.check(bool(File::create_directory(overlay)), "create companion portrait overlay")) return;
   auto image_path = File::relative_to(overlay, "companion-reload-probe.png");
   auto write_image = [&](Vec2U size) -> std::expected<void, StarException> {
-    auto png = std::make_shared<Buffer>();
+    Buffer png;
     auto encoded = Image::filled(size, {255, 255, 255, 255}).write_png(fixture.root().logger(), png);
     if (!encoded)
       return encoded;
-    return File::write_file(png->take_data(), image_path);
+    return File::write_file(png.take_data(), image_path);
   };
   if (!fixture.check(bool(write_image({8, 4})), "write original portrait image")) return;
   auto script = File::relative_to(overlay, "companion-reload-probe.lua");
@@ -3387,9 +3387,9 @@ const GameTestRegistration projectile_presentation(
     auto cleanup = make_scope_exit([&] { GameTest::check(bool(File::remove_all(*directory)), "remove projectile fixture"); });
     auto overlay = File::relative_to(*directory, "assets");
     if (!GameTest::check(bool(File::create_directory(overlay)), "create projectile overlay")) return;
-    auto png = std::make_shared<Buffer>();
+    Buffer png;
     if (!GameTest::check(Image::filled(Vec2U(8, 8), {255, 255, 255, 255}).write_png(fixture.root().logger(), png)
-          && File::write_file(png->take_data(), File::relative_to(overlay, "projectile-render-probe.png")),
+          && File::write_file(png.take_data(), File::relative_to(overlay, "projectile-render-probe.png")),
           "write real projectile spritesheet")) return;
     auto write_frames = [&](bool repaired) {
       return File::write_file(repaired ? String(R"({"frameList":{

@@ -2251,12 +2251,12 @@ std::expected<std::optional<std::pair<Vec2U, PixelFormat>>, StarException> Asset
   auto device = descriptor.source->open(descriptor.source_name);
   if (!device)
     return std::unexpected(std::move(device.error()));
-  auto png = Image::is_png(*device);
+  auto png = Image::is_png(**device);
   if (!png)
     return std::unexpected(std::move(png.error()));
   if (!*png)
     return std::nullopt;
-  auto metadata = Image::read_png_metadata(m_logger, std::move(*device));
+  auto metadata = Image::read_png_metadata(m_logger, **device);
   if (!metadata)
     return std::unexpected(std::move(metadata.error()));
   return std::pair{std::get<0>(*metadata), std::get<1>(*metadata)};
@@ -2277,7 +2277,7 @@ std::expected<std::shared_ptr<Image const>, StarException> Assets::read_image(St
     auto device = file->get().source->open(file->get().source_name);
     if (!device)
       return std::unexpected(std::move(device.error()));
-    auto decoded = Image::read_png(m_logger, std::move(*device));
+    auto decoded = Image::read_png(m_logger, **device);
     if (!decoded)
       return std::unexpected(std::move(decoded.error()));
     image = std::make_shared<Image>(std::move(*decoded));
@@ -2760,17 +2760,17 @@ std::expected<std::shared_ptr<Assets::AssetData>, StarException> Assets::load_im
         return std::unexpected(std::move(embedded.error()));
       if (embedded->type != EmbeddedAssetType::Binary && embedded->type != EmbeddedAssetType::Image)
         return std::unexpected(AssetException("Embedded image requires PNG binary data"));
-      auto device = std::make_shared<ExternalBuffer>(embedded->bytes.span());
+      ExternalBuffer device(embedded->bytes.span());
       auto metadata = Image::read_png_metadata(m_logger, device);
       if (!metadata)
         return std::unexpected(std::move(metadata.error()));
       auto size = std::get<0>(*metadata);
       if (std::uint64_t(size[0]) * size[1] > max_embedded_data_size / 4)
         return std::unexpected(AssetException("Embedded PNG exceeds the 64 MiB decoded pixel limit"));
-      auto rewound = device->seek(0);
+      auto rewound = device.seek(0);
       if (!rewound)
         return std::unexpected(std::move(rewound.error()));
-      auto image = Image::read_png(m_logger, std::move(device));
+      auto image = Image::read_png(m_logger, device);
       if (!image)
         return std::unexpected(std::move(image.error()));
       auto data = std::make_shared<ImageData>();

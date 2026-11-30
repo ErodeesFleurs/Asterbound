@@ -90,11 +90,11 @@ std::expected<void, StarException> writeImagePatchFixture(GameTest& fixture, Str
   auto blue = image.set(1, 0, Vec4B{0, 0, 255, 255});
   if (!blue)
     return std::unexpected(std::move(blue.error()));
-  auto buffer = std::make_shared<Buffer>();
+  Buffer buffer;
   auto encoded = image.write_png(fixture.root().logger(), buffer);
   if (!encoded)
     return std::unexpected(std::move(encoded.error()));
-  written = File::write_file(buffer->take_data(), File::relative_to(directory, "target.png"));
+  written = File::write_file(buffer.take_data(), File::relative_to(directory, "target.png"));
   if (!written)
     return std::unexpected(std::move(written.error()));
   written = File::write_file(patch, File::relative_to(directory, "target.png.patch.lua"));

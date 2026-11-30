@@ -209,9 +209,9 @@ const GameTestRegistration plant_geometry(
       for (unsigned y = 0; y < tile_pixels; ++y)
         for (unsigned x = 0; x < width; ++x)
           ASSERT_TRUE(image.set(x, y, Vec4B(12, 34, 56, 255)));
-      auto png = std::make_shared<Buffer>();
+      Buffer png;
       ASSERT_TRUE(image.write_png(fixture.root().logger(), png));
-      ASSERT_TRUE(File::write_file(png->take_data(), File::relative_to(overlay, filename)));
+      ASSERT_TRUE(File::write_file(png.take_data(), File::relative_to(overlay, filename)));
     };
     ASSERT_NO_FATAL_FAILURE(write_png("plant-geometry-wide.png", 3));
     ASSERT_NO_FATAL_FAILURE(write_png("plant-geometry-narrow.png", 1));

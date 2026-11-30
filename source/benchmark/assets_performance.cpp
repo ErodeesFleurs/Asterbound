@@ -290,10 +290,10 @@ void catalog_work(benchmark::State& state, PerformanceBenchmarkSession& session,
   });
   if (auto written = File::write_file(String("[]"), File::relative_to(*directory, "preload.config")); !written)
     return session.fail(state, written.error());
-  auto png = std::make_shared<Buffer>();
+  Buffer png;
   if (auto encoded = Image::filled({2, 2}, {255, 255, 255, 255}).write_png(session.root.logger(), png); !encoded)
     return session.fail(state, encoded.error());
-  auto bytes = png->take_data();
+  auto bytes = png.take_data();
   auto count = static_cast<std::size_t>(state.range(0));
   StringList paths;
   paths.reserve(count);
