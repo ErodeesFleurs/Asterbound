@@ -98,20 +98,33 @@ concept sequence_set_target = sequence_container<Sequence>
 namespace SequenceAlgorithms {
 
 template <typename Sequence>
-using EndpointBorrow =
+using ElementBorrow =
   std::expected<std::reference_wrapper<std::remove_reference_t<std::ranges::range_reference_t<Sequence>>>,
                 StarException>;
 
-template <typename Sequence> auto first(Sequence& sequence) -> EndpointBorrow<Sequence> {
+template <typename Sequence> auto first(Sequence& sequence) -> ElementBorrow<Sequence> {
   if (sequence.empty())
     return std::unexpected(OutOfRangeException("first() called on empty list"));
-  return EndpointBorrow<Sequence>(std::in_place, *sequence.begin());
+  return ElementBorrow<Sequence>(std::in_place, *sequence.begin());
 }
 
-template <typename Sequence> auto last(Sequence& sequence) -> EndpointBorrow<Sequence> {
+template <typename Sequence> auto last(Sequence& sequence) -> ElementBorrow<Sequence> {
   if (sequence.empty())
     return std::unexpected(OutOfRangeException("last() called on empty list"));
-  return EndpointBorrow<Sequence>(std::in_place, *std::prev(sequence.end()));
+  return ElementBorrow<Sequence>(std::in_place, *std::prev(sequence.end()));
+}
+
+template <typename Sequence> auto at(Sequence& sequence, std::size_t n) -> ElementBorrow<Sequence> {
+  if (n >= sequence.size())
+    return std::unexpected(OutOfRangeException(Star::format("out of range list::at({})", n)));
+  return ElementBorrow<Sequence>(std::in_place, sequence[n]);
+}
+
+template <typename Sequence> auto wrap(Sequence& sequence, std::size_t n) -> ElementBorrow<Sequence> {
+  auto size = sequence.size();
+  if (size == 0)
+    return std::unexpected(OutOfRangeException("wrap() called on empty list"));
+  return ElementBorrow<Sequence>(std::in_place, sequence[n % size]);
 }
 
 template <typename Sequence, typename Value>
@@ -881,17 +894,13 @@ public:
   auto at(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (n >= m_storage.size())
-      return std::unexpected(OutOfRangeException(Star::format("out of range list::at({})", n)));
-    return std::reference_wrapper<value_type const>(operator[](n));
+    return SequenceAlgorithms::at(*this, n);
   }
 
   auto at(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (n >= m_storage.size())
-      return std::unexpected(OutOfRangeException(Star::format("out of range list::at({})", n)));
-    return std::reference_wrapper<value_type>(operator[](n));
+    return SequenceAlgorithms::at(*this, n);
   }
 
   auto operator[](std::size_t n) const -> const_reference {
@@ -925,17 +934,13 @@ public:
   auto wrap(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("wrap() called on empty list"));
-    return std::reference_wrapper<value_type const>(operator[](n % m_storage.size()));
+    return SequenceAlgorithms::wrap(*this, n);
   }
 
   auto wrap(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("wrap() called on empty list"));
-    return std::reference_wrapper<value_type>(operator[](n % m_storage.size()));
+    return SequenceAlgorithms::wrap(*this, n);
   }
 
   void at(std::size_t) && = delete;
@@ -1403,17 +1408,13 @@ public:
   auto at(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (n >= m_storage.size())
-      return std::unexpected(OutOfRangeException(Star::format("out of range list::at({})", n)));
-    return std::reference_wrapper<value_type const>(operator[](n));
+    return SequenceAlgorithms::at(*this, n);
   }
 
   auto at(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (n >= m_storage.size())
-      return std::unexpected(OutOfRangeException(Star::format("out of range list::at({})", n)));
-    return std::reference_wrapper<value_type>(operator[](n));
+    return SequenceAlgorithms::at(*this, n);
   }
 
   auto operator[](std::size_t n) const -> const_reference {
@@ -1447,17 +1448,13 @@ public:
   auto wrap(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("wrap() called on empty list"));
-    return std::reference_wrapper<value_type const>(operator[](n % m_storage.size()));
+    return SequenceAlgorithms::wrap(*this, n);
   }
 
   auto wrap(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("wrap() called on empty list"));
-    return std::reference_wrapper<value_type>(operator[](n % m_storage.size()));
+    return SequenceAlgorithms::wrap(*this, n);
   }
 
   void at(std::size_t) && = delete;
@@ -1891,17 +1888,13 @@ public:
   auto at(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (n >= m_storage.size())
-      return std::unexpected(OutOfRangeException(Star::format("out of range list::at({})", n)));
-    return std::reference_wrapper<value_type const>(operator[](n));
+    return SequenceAlgorithms::at(*this, n);
   }
 
   auto at(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (n >= m_storage.size())
-      return std::unexpected(OutOfRangeException(Star::format("out of range list::at({})", n)));
-    return std::reference_wrapper<value_type>(operator[](n));
+    return SequenceAlgorithms::at(*this, n);
   }
 
   auto operator[](std::size_t n) const -> const_reference {
@@ -1935,17 +1928,13 @@ public:
   auto wrap(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("wrap() called on empty list"));
-    return std::reference_wrapper<value_type const>(operator[](n % m_storage.size()));
+    return SequenceAlgorithms::wrap(*this, n);
   }
 
   auto wrap(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("wrap() called on empty list"));
-    return std::reference_wrapper<value_type>(operator[](n % m_storage.size()));
+    return SequenceAlgorithms::wrap(*this, n);
   }
 
   void at(std::size_t) && = delete;
@@ -2383,17 +2372,13 @@ public:
   auto at(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (n >= m_storage.size())
-      return std::unexpected(OutOfRangeException(Star::format("out of range list::at({})", n)));
-    return std::reference_wrapper<value_type const>(operator[](n));
+    return SequenceAlgorithms::at(*this, n);
   }
 
   auto at(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (n >= m_storage.size())
-      return std::unexpected(OutOfRangeException(Star::format("out of range list::at({})", n)));
-    return std::reference_wrapper<value_type>(operator[](n));
+    return SequenceAlgorithms::at(*this, n);
   }
 
   auto operator[](std::size_t n) const -> const_reference {
@@ -2427,17 +2412,13 @@ public:
   auto wrap(std::size_t n) const& -> std::expected<std::reference_wrapper<value_type const>, StarException>
     requires std::is_lvalue_reference_v<const_reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("wrap() called on empty list"));
-    return std::reference_wrapper<value_type const>(operator[](n % m_storage.size()));
+    return SequenceAlgorithms::wrap(*this, n);
   }
 
   auto wrap(std::size_t n) & -> std::expected<std::reference_wrapper<value_type>, StarException>
     requires std::is_lvalue_reference_v<reference>
   {
-    if (m_storage.empty())
-      return std::unexpected(OutOfRangeException("wrap() called on empty list"));
-    return std::reference_wrapper<value_type>(operator[](n % m_storage.size()));
+    return SequenceAlgorithms::wrap(*this, n);
   }
 
   void at(std::size_t) && = delete;

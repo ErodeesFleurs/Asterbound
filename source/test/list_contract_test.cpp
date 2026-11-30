@@ -156,6 +156,40 @@ TEST(ListContract, EndpointsBorrowTheStoredElementsOrReportEmpty) {
   check_both(LinkedList<int>{1, 2});
 }
 
+TEST(ListContract, IndexedBorrowsDistinguishBoundsFromWrapping) {
+  auto check = []<typename Sequence>(Sequence& values) {
+    Sequence empty{};
+    auto empty_at = empty.at(0);
+    auto empty_wrap = empty.wrap(0);
+    ASSERT_FALSE(empty_at);
+    ASSERT_FALSE(empty_wrap);
+    EXPECT_TRUE(empty_at.error().template is<OutOfRangeException>());
+    EXPECT_TRUE(empty_wrap.error().template is<OutOfRangeException>());
+
+    for (auto n : {3u, 4u}) {
+      auto outside = values.at(n);
+      ASSERT_FALSE(outside);
+      EXPECT_TRUE(outside.error().template is<OutOfRangeException>());
+    }
+    auto indexed = values.at(2);
+    auto wrapped = values.wrap(4);
+    ASSERT_TRUE(indexed);
+    ASSERT_TRUE(wrapped);
+    EXPECT_EQ(&indexed->get(), &values[2]);
+    EXPECT_EQ(&wrapped->get(), &values[1]);
+  };
+  auto check_both = [&](auto&& values) {
+    check(values);
+    check(std::as_const(values));
+  };
+  check_both(List<int>{10, 20, 30});
+  check_both(SmallList<int, 3>{10, 20, 30});
+  auto bounded = StaticList<int, 3>::create({10, 20, 30});
+  ASSERT_TRUE(bounded);
+  check_both(*bounded);
+  check_both(Deque<int>{10, 20, 30});
+}
+
 TEST(ListContract, SetRejectsOverflowWithoutMutation) {
   expect_set_overflow_contract<List<int>>();
   expect_set_overflow_contract<SmallList<int, 4>>();
