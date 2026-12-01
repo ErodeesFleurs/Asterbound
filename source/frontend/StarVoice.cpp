@@ -1,4 +1,4 @@
-#include "opus/opus.h"
+#include <opus.h>
 #include "SDL3/SDL.h"
 import std;
 import star.json;

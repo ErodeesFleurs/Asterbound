@@ -19,6 +19,7 @@ import star.string;
 
 import star.byte_array;
 import star.bytes;
+import star.encode;
 import star.algorithm;
 using namespace Star;
 
@@ -328,6 +329,27 @@ TEST(BTreeDatabaseTest, Consistency) {
   // in maximum index / leaf size calculations.
   for (std::size_t i = 0; i < 16; ++i)
     test_btree_database(30, 2, 2, 2, 200 + i);
+}
+
+TEST(BTreeDatabaseTest, ReopensStoredSha256KeyByOriginalName) {
+  Logger logger;
+  auto device = std::make_shared<Buffer>();
+  auto value = make_block(3);
+  {
+    BTreeDatabase raw(logger, "TestDB", 32);
+    ASSERT_TRUE(raw.set_io_device(device));
+    ASSERT_TRUE(raw.open());
+    ASSERT_TRUE(raw.insert(hex_decode("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"), value));
+    ASSERT_TRUE(raw.close());
+  }
+  BTreeSha256Database hashed(logger);
+  ASSERT_TRUE(hashed.set_io_device(device));
+  ASSERT_TRUE(hashed.open());
+  auto record = hashed.find(String("abc"));
+  ASSERT_TRUE(record) << record.error().what();
+  ASSERT_TRUE(*record);
+  EXPECT_EQ(**record, value);
+  EXPECT_TRUE(hashed.close());
 }
 
 TEST(BTreeDatabaseTest, Threading) {

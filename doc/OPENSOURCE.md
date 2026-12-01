@@ -36,9 +36,9 @@ The standalone interpreter/compiler and upstream build files are not built.
 
 [libsodium](https://libsodium.org/)
 ---------------------------------
-Ed25519 signing and verification use the system or vcpkg libsodium library
-(1.0.21 or newer, including its corrected main-subgroup validation).
-The former bundled Curve25519/Ed25519 implementation is no longer used.
+SHA-256 hashing and Ed25519 signing and verification use the system or vcpkg
+libsodium library (1.0.21 or newer, including its corrected Ed25519
+main-subgroup validation).
 
 > ISC License
 >

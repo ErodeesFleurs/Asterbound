@@ -71,7 +71,6 @@ let
       )
     );
   sdkExtension = stdenv.hostPlatform.extensions.sharedLibrary;
-  opusCmake = callPackage ./opus-cmake-config.nix { };
   luaMetadata = builtins.fromJSON (builtins.readFile ../cmake/dependencies/lua.json);
   luaRevision = builtins.elemAt (
     builtins.match "https://github.com/lua/lua/archive/([0-9a-f]{40})\\.tar\\.gz" luaMetadata.url
@@ -311,7 +310,6 @@ stdenv.mkDerivation {
     libwebp
     patchedSdl3
     libopus
-    opusCmake
   ]
   ++ lib.optionals guiSupport [
     vulkan-headers

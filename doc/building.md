@@ -38,6 +38,9 @@ Ogg audio uses the existing Vorbis decoder. CMake links the vcpkg target
 supplies Ogg and the low-level Vorbis headers. Both dependency sets pin xxHash
 0.8.3. A manual build needs its development headers and CMake config, not the
 runtime library: the engine uses the inline implementation.
+Client voice uses `Opus::opus` or the `opus` pkg-config module. SHA-256 and
+Ed25519 use libsodium 1.0.21 or newer, discovered via vcpkg's
+`unofficial-sodium::sodium` target or the versioned `libsodium` pkg-config check.
 
 `BUILD_TESTING=ON` selects the vcpkg `tests` feature and requires a static
 GoogleTest 1.17.0 built with the same xclang and libc++ as the test executables.

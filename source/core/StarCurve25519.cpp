@@ -1,5 +1,5 @@
 module;
-#include <sodium.h>
+#include "StarSodium.hpp"
 import std;
 import star.format;
 import star.secure_random;
@@ -13,19 +13,6 @@ static_assert(public_key_size == crypto_sign_PUBLICKEYBYTES);
 static_assert(secret_key_size == crypto_sign_SEEDBYTES);
 static_assert(signature_size == crypto_sign_BYTES);
 static_assert(secret_key_size + public_key_size == crypto_sign_SECRETKEYBYTES);
-static_assert(SODIUM_LIBRARY_VERSION_MAJOR > 26
-    || (SODIUM_LIBRARY_VERSION_MAJOR == 26 && SODIUM_LIBRARY_VERSION_MINOR >= 3),
-    "Ed25519 subgroup validation requires libsodium 1.0.21 or newer.");
-
-bool sodium_ready() noexcept {
-  // The same SONAME can cover older releases with incomplete subgroup checks.
-  static bool const ready = [] {
-    auto major = sodium_library_version_major();
-    auto minor = sodium_library_version_minor();
-    return (major > 26 || (major == 26 && minor >= 3)) && sodium_init() >= 0;
-  }();
-  return ready;
-}
 
 struct SeedBuffer {
   SecretKey bytes{};
@@ -57,7 +44,7 @@ bool verify_signature(std::span<Byte const> signature, PublicKey const& public_k
 }
 
 std::expected<KeySet, StarException> KeySet::create() {
-  if (!sodium_ready())
+  if (!Detail::sodium_ready())
     return std::unexpected(StarException("Could not initialize libsodium 1.0.21 or newer."));
   SeedBuffer seed;
   auto filled = secure_random_fill({reinterpret_cast<char*>(seed.bytes.data()), seed.bytes.size()});
@@ -68,7 +55,7 @@ std::expected<KeySet, StarException> KeySet::create() {
 
 std::expected<KeySet, StarException> KeySet::from_seed(
     std::span<std::uint8_t const, secret_key_size> seed) {
-  if (!sodium_ready())
+  if (!Detail::sodium_ready())
     return std::unexpected(StarException("Could not initialize libsodium 1.0.21 or newer."));
   KeySet key_set;
   if (crypto_sign_seed_keypair(key_set.m_public_key_bytes.data(),
@@ -126,7 +113,7 @@ Verifier::Verifier(std::span<std::uint8_t const, public_key_size> public_key) no
 std::expected<Verifier, StarException> Verifier::create(std::span<std::uint8_t const> public_key) {
   if (public_key.size() != public_key_size)
     return std::unexpected(StarException("Ed25519 public key must contain 32 bytes."));
-  if (!sodium_ready())
+  if (!Detail::sodium_ready())
     return std::unexpected(StarException("Could not initialize libsodium 1.0.21 or newer."));
   if (crypto_core_ed25519_is_valid_point(public_key.data()) != 1)
     return std::unexpected(StarException("Ed25519 public key is not a canonical main-subgroup point."));
@@ -145,7 +132,7 @@ bool verify(std::span<std::uint8_t const> signature, std::span<std::uint8_t cons
     std::span<char const> message) {
   if (signature.size() != signature_size || public_key.size() != public_key_size)
     return false;
-  if (!sodium_ready())
+  if (!Detail::sodium_ready())
     return false;
   if (crypto_core_ed25519_is_valid_point(public_key.data()) != 1
       || crypto_core_ed25519_is_valid_point(signature.data()) != 1)

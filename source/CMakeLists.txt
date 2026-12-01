@@ -351,18 +351,13 @@ if(NOT STAR_SYSTEM_HAIKU)
   find_package(re2 CONFIG REQUIRED)
 endif()
 
-# libsodium owns Ed25519 arithmetic; its C ABI may remain a shared dependency.
 find_package(unofficial-sodium CONFIG QUIET)
 if(TARGET unofficial-sodium::sodium)
   set(STAR_SODIUM_TARGET unofficial-sodium::sodium)
 else()
-  find_path(STAR_SODIUM_INCLUDE_DIR NAMES sodium.h REQUIRED)
-  find_library(STAR_SODIUM_LIBRARY NAMES sodium libsodium REQUIRED)
-  add_library(star_sodium UNKNOWN IMPORTED GLOBAL)
-  set_target_properties(star_sodium PROPERTIES
-    IMPORTED_LOCATION "${STAR_SODIUM_LIBRARY}"
-    INTERFACE_INCLUDE_DIRECTORIES "${STAR_SODIUM_INCLUDE_DIR}")
-  set(STAR_SODIUM_TARGET star_sodium)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(STAR_SODIUM REQUIRED IMPORTED_TARGET libsodium>=1.0.21)
+  set(STAR_SODIUM_TARGET PkgConfig::STAR_SODIUM)
 endif()
 # Object closures link the core group explicitly, while the implementation
 # companion needs the module group's include paths and native link dependency.
@@ -404,8 +399,13 @@ if(STAR_BUILD_GUI)
     set(STAR_WEBP_DECODER_TARGET PkgConfig::STAR_WEBP_DECODER)
   endif()
   set(STAR_SDL_TARGET $<IF:$<TARGET_EXISTS:SDL3::SDL3>,SDL3::SDL3,SDL3::SDL3-static>)
-  if(NOT STAR_SYSTEM_HAIKU)
-    find_package(Opus CONFIG REQUIRED)
+  find_package(Opus CONFIG QUIET)
+  if(TARGET Opus::opus)
+    set(STAR_OPUS_TARGET Opus::opus)
+  else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(STAR_OPUS REQUIRED IMPORTED_TARGET opus)
+    set(STAR_OPUS_TARGET PkgConfig::STAR_OPUS)
   endif()
 
   find_package(Vulkan 1.3 REQUIRED)
@@ -428,9 +428,7 @@ if(STAR_BUILD_GUI)
   target_link_libraries(star_application_dependencies INTERFACE
     ${STAR_SDL_TARGET} Vulkan::Vulkan star_shaderc_dependencies
     $<IF:$<TARGET_EXISTS:imgui::imgui_backends>,imgui::imgui_backends,imgui::imgui>)
-  target_link_libraries(star_voice_dependencies INTERFACE
-    ${STAR_SDL_TARGET}
-    $<IF:$<TARGET_EXISTS:Opus::opus>,Opus::opus,opus>)
+  target_link_libraries(star_voice_dependencies INTERFACE ${STAR_SDL_TARGET} ${STAR_OPUS_TARGET})
   target_include_directories(star_client_dependencies SYSTEM INTERFACE ${FREETYPE_INCLUDE_DIRS})
   target_link_libraries(star_client_dependencies INTERFACE
     imgui::imgui

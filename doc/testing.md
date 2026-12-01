@@ -394,10 +394,11 @@ exercises client/server argument boundaries independently of command dispatch.
 
 `ShaTest.*` checks independent digest vectors, chunk boundaries and hasher reuse.
 Repeated `compute()` returns the same digest; the next `push()`, even empty,
-starts a new message. The bit length uses all eight standard big-endian bytes.
-Digests of messages below 512 MiB remain compatible; at and above that size,
-old builds truncated the length. Persisted hash keys derived from such inputs
-may need rebuilding from the original keys. The handshake hashes the unchanged
+starts a new message. The libsodium backend preserves the previous engine's
+32-byte digests, including `BTreeSha256Database` keys. Builds predating the
+64-bit length fix truncated the length for inputs of 512 MiB or more; keys
+written by those historical builds may need rebuilding from the originals.
+The handshake hashes the unchanged
 sequence of UTF-8 password bytes, UTF-8 account bytes and binary salt.
 
 ### Multidimensional storage
