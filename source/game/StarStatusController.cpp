@@ -138,7 +138,7 @@ std::expected<std::shared_ptr<StatusController>, StarException> StatusController
 std::expected<void, StarException> StatusController::configure(Json const& config) {
   auto stats = StatCollection::create(config);
   if (!stats) return std::unexpected(std::move(stats.error()));
-  m_statCollection = std::move(*stats);
+  m_stat_collection = std::move(*stats);
   auto properties = config.get_object("statusProperties", {});
   if (!properties) return std::unexpected(std::move(properties.error()));
   m_statusProperties.reset(std::move(*properties));
@@ -170,7 +170,7 @@ std::expected<void, StarException> StatusController::configure(Json const& confi
   m_recent_hits_given.set_history_limit(*keep_steps);
   m_recent_damage_given.set_history_limit(*keep_steps);
   m_recent_damage_taken.set_history_limit(*keep_steps);
-  if (auto result = m_netGroup.add_net_element(*m_statCollection); !result) return std::unexpected(std::move(result.error()));
+  if (auto result = m_netGroup.add_net_element(*m_stat_collection); !result) return std::unexpected(std::move(result.error()));
   if (auto result = m_netGroup.add_net_element(m_statusProperties); !result) return std::unexpected(std::move(result.error()));
   if (auto result = m_netGroup.add_net_element(m_parentDirectives); !result) return std::unexpected(std::move(result.error()));
   if (auto result = m_netGroup.add_net_element(m_uniqueEffectMetadata); !result) return std::unexpected(std::move(result.error()));
@@ -188,14 +188,12 @@ std::expected<void, StarException> StatusController::configure(Json const& confi
 }
 
 std::expected<Json, StarException> StatusController::diskStore() const {
-  JsonObject resourceValues;
-  JsonObject resourcesLocked;
-  for (auto const& resourceName : resourceNames()) {
-    resourceValues[resourceName] = resource(resourceName);
-    auto locked = resourceLocked(resourceName);
-    if (!locked) return std::unexpected(std::move(locked.error()));
-    resourcesLocked[resourceName] = *locked;
-  }
+  JsonObject resource_values;
+  JsonObject resources_locked;
+  m_stat_collection->for_each_resource([&](String const& name, float value, bool locked) {
+    resource_values[name] = value;
+    resources_locked[name] = locked;
+  });
 
   JsonObject persistentEffectCategories;
   for (auto const& pair : m_persistentEffects) {
@@ -226,8 +224,8 @@ std::expected<Json, StarException> StatusController::diskStore() const {
       {"statusProperties", m_statusProperties.base_map()},
       {"persistentEffectCategories", std::move(persistentEffectCategories)},
       {"ephemeralEffects", std::move(ephemeralEffects)},
-      {"resourceValues", std::move(resourceValues)},
-      {"resourcesLocked", std::move(resourcesLocked)},
+      {"resourceValues", std::move(resource_values)},
+      {"resourcesLocked", std::move(resources_locked)},
   };
 }
 
@@ -292,47 +290,47 @@ void StatusController::setStatusProperty(String const& name, Json value) {
 }
 
 StringList StatusController::statNames() const {
-  return m_statCollection->statNames();
+  return m_stat_collection->stat_names();
 }
 
 float StatusController::stat(String const& statName) const {
-  return m_statCollection->stat(statName);
+  return m_stat_collection->stat(statName);
 }
 
 bool StatusController::statPositive(String const& statName) const {
-  return m_statCollection->statPositive(statName);
+  return m_stat_collection->stat_positive(statName);
 }
 
 StringList StatusController::resourceNames() const {
-  return m_statCollection->resourceNames();
+  return m_stat_collection->resource_names();
 }
 
 bool StatusController::isResource(String const& resourceName) const {
-  return m_statCollection->isResource(resourceName);
+  return m_stat_collection->is_resource(resourceName);
 }
 
 float StatusController::resource(String const& resourceName) const {
-  return m_statCollection->resource(resourceName);
+  return m_stat_collection->resource(resourceName);
 }
 
 bool StatusController::resourcePositive(String const& resourceName) const {
-  return m_statCollection->resourcePositive(resourceName);
+  return m_stat_collection->resource_positive(resourceName);
 }
 
 std::expected<void, StarException> StatusController::setResource(String const& resourceName, float value) {
-  return m_statCollection->setResource(resourceName, value);
+  return m_stat_collection->set_resource(resourceName, value);
 }
 
 std::expected<void, StarException> StatusController::modifyResource(String const& resourceName, float amount) {
-  return m_statCollection->modifyResource(resourceName, amount);
+  return m_stat_collection->modify_resource(resourceName, amount);
 }
 
 float StatusController::giveResource(String const& resourceName, float amount) {
-  return m_statCollection->giveResource(resourceName, amount);
+  return m_stat_collection->give_resource(resourceName, amount);
 }
 
 std::expected<bool, StarException> StatusController::consumeResource(String const& resourceName, float amount) {
-  auto consumed = m_statCollection->consumeResource(resourceName, amount);
+  auto consumed = m_stat_collection->consume_resource(resourceName, amount);
   if (!consumed) return std::unexpected(std::move(consumed.error()));
   if (*consumed) {
     auto notified = m_primaryScript.invoke("notifyResourceConsumed", resourceName, amount);
@@ -342,7 +340,7 @@ std::expected<bool, StarException> StatusController::consumeResource(String cons
 }
 
 std::expected<bool, StarException> StatusController::overConsumeResource(String const& resourceName, float amount) {
-  auto consumed = m_statCollection->overConsumeResource(resourceName, amount);
+  auto consumed = m_stat_collection->over_consume_resource(resourceName, amount);
   if (!consumed) return std::unexpected(std::move(consumed.error()));
   if (*consumed) {
     auto notified = m_primaryScript.invoke("notifyResourceConsumed", resourceName, amount);
@@ -352,35 +350,35 @@ std::expected<bool, StarException> StatusController::overConsumeResource(String 
 }
 
 std::expected<bool, StarException> StatusController::resourceLocked(String const& resourceName) const {
-  return m_statCollection->resourceLocked(resourceName);
+  return m_stat_collection->resource_locked(resourceName);
 }
 
 std::expected<void, StarException> StatusController::setResourceLocked(String const& resourceName, bool locked) {
-  return m_statCollection->setResourceLocked(resourceName, locked);
+  return m_stat_collection->set_resource_locked(resourceName, locked);
 }
 
 std::expected<void, StarException> StatusController::resetResource(String const& resourceName) {
-  return m_statCollection->resetResource(resourceName);
+  return m_stat_collection->reset_resource(resourceName);
 }
 
 std::expected<void, StarException> StatusController::resetAllResources() {
-  return m_statCollection->resetAllResources();
+  return m_stat_collection->reset_all_resources();
 }
 
 std::expected<std::optional<float>, StarException> StatusController::resourceMax(String const& resourceName) const {
-  return m_statCollection->resourceMax(resourceName);
+  return m_stat_collection->resource_max(resourceName);
 }
 
 std::expected<std::optional<float>, StarException> StatusController::resourcePercentage(String const& resourceName) const {
-  return m_statCollection->resourcePercentage(resourceName);
+  return m_stat_collection->resource_percentage(resourceName);
 }
 
 std::expected<float, StarException> StatusController::setResourcePercentage(String const& resourceName, float resourcePercentage) {
-  return m_statCollection->setResourcePercentage(resourceName, resourcePercentage);
+  return m_stat_collection->set_resource_percentage(resourceName, resourcePercentage);
 }
 
 std::expected<float, StarException> StatusController::modifyResourcePercentage(String const& resourceName, float resourcePercentage) {
-  return m_statCollection->modifyResourcePercentage(resourceName, resourcePercentage);
+  return m_stat_collection->modify_resource_percentage(resourceName, resourcePercentage);
 }
 
 List<PersistentStatusEffect> StatusController::getPersistentEffects(String const& statEffectCategory) const {
@@ -402,7 +400,7 @@ std::expected<void, StarException> StatusController::addPersistentEffects(
     String const& statusEffectCategory, List<PersistentStatusEffect> const& effectList) {
   auto& persistentEffectCategory = m_persistentEffects[statusEffectCategory];
   if (!persistentEffectCategory.modifierEffectsGroupId) {
-    auto id = m_statCollection->addStatModifierGroup();
+    auto id = m_stat_collection->add_stat_modifier_group();
     if (!id) return std::unexpected(std::move(id.error()));
     persistentEffectCategory.modifierEffectsGroupId = *id;
   }
@@ -413,7 +411,7 @@ std::expected<void, StarException> StatusController::addPersistentEffects(
     else if (std::holds_alternative<UniqueStatusEffect>(effect))
       persistentEffectCategory.uniqueEffects.add(std::get<UniqueStatusEffect>(effect));
   }
-  if (auto result = m_statCollection->setStatModifierGroup(*persistentEffectCategory.modifierEffectsGroupId, persistentEffectCategory.statModifiers); !result) return std::unexpected(std::move(result.error()));
+  if (auto result = m_stat_collection->set_stat_modifier_group(*persistentEffectCategory.modifierEffectsGroupId, persistentEffectCategory.statModifiers); !result) return std::unexpected(std::move(result.error()));
 
   return updatePersistentUniqueEffects();
 }
@@ -422,7 +420,7 @@ std::expected<void, StarException> StatusController::setPersistentEffects(
     String const& statusEffectCategory, List<PersistentStatusEffect> const& effectList) {
   if (effectList.empty()) {
     if (auto groupId = m_persistentEffects[statusEffectCategory].modifierEffectsGroupId)
-      m_statCollection->removeStatModifierGroup(*groupId);
+      m_stat_collection->remove_stat_modifier_group(*groupId);
     m_persistentEffects.remove(statusEffectCategory);
 
     return updatePersistentUniqueEffects();
@@ -662,7 +660,7 @@ std::expected<void, StarException> StatusController::blank_net_delta(float inter
 }
 
 std::expected<void, StarException> StatusController::tickMaster(float dt) {
-  m_statCollection->tickMaster(dt);
+  m_stat_collection->tick_master(dt);
   m_recent_hits_given.tick();
   m_recent_damage_given.tick();
   m_recent_damage_taken.tick();
@@ -752,7 +750,6 @@ std::expected<void, StarException> StatusController::tickMaster(float dt) {
 }
 
 std::expected<void, StarException> StatusController::tickSlave(float dt) {
-  m_statCollection->tickSlave(dt);
   return updateAnimators(dt);
 }
 
@@ -1152,7 +1149,7 @@ std::expected<void, StarException> StatusController::uninitUniqueEffectScript(Un
   if (auto result = uniqueEffect.script.remove_callbacks("entity"); !result && !error) error = std::move(result.error());
   if (auto result = uniqueEffect.script.remove_callbacks("animator"); !result && !error) error = std::move(result.error());
   if (auto result = uniqueEffect.script.remove_actor_movement_callbacks(); !result && !error) error = std::move(result.error());
-  for (auto group : uniqueEffect.modifierGroups) m_statCollection->removeStatModifierGroup(group);
+  for (auto group : uniqueEffect.modifierGroups) m_stat_collection->remove_stat_modifier_group(group);
   uniqueEffect.modifierGroups.clear();
   if (error) return std::unexpected(std::move(*error));
   return {};
@@ -1184,7 +1181,7 @@ std::expected<LuaCallbacks, StarException> StatusController::makeUniqueEffectCal
     return uniqueEffect.definition.effectConfig.query(name, def);
   }); !result) return std::unexpected(std::move(result.error()));
   if (auto result = callbacks.register_callback("addStatModifierGroup", [&controller = *this, &uniqueEffect](List<StatModifier> const& modifiers) -> std::expected<StatModifierGroupId, StarException> {
-    auto id = controller.m_statCollection->addStatModifierGroup(modifiers);
+    auto id = controller.m_stat_collection->add_stat_modifier_group(modifiers);
     if (!id) return std::unexpected(std::move(id.error()));
     uniqueEffect.modifierGroups.add(*id);
     return *id;
@@ -1192,12 +1189,12 @@ std::expected<LuaCallbacks, StarException> StatusController::makeUniqueEffectCal
   if (auto result = callbacks.register_callback("setStatModifierGroup", [&controller = *this, &uniqueEffect](StatModifierGroupId groupId, List<StatModifier> const& modifiers) -> std::expected<void, StarException> {
     if (!uniqueEffect.modifierGroups.contains(groupId))
       return std::unexpected(StatusException("Cannot set stat modifier group that was not added from this effect"));
-    return controller.m_statCollection->setStatModifierGroup(groupId, modifiers);
+    return controller.m_stat_collection->set_stat_modifier_group(groupId, modifiers);
   }); !result) return std::unexpected(std::move(result.error()));
   if (auto result = callbacks.register_callback("removeStatModifierGroup", [&controller = *this, &uniqueEffect](StatModifierGroupId groupId) -> std::expected<void, StarException> {
     if (!uniqueEffect.modifierGroups.contains(groupId))
       return std::unexpected(StatusException("Cannot remove stat modifier group that was not added from this effect"));
-    controller.m_statCollection->removeStatModifierGroup(groupId);
+    controller.m_stat_collection->remove_stat_modifier_group(groupId);
     uniqueEffect.modifierGroups.remove(groupId);
     return {};
   }); !result) return std::unexpected(std::move(result.error()));

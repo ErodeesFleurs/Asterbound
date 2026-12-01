@@ -279,7 +279,7 @@ private:
   [[nodiscard]] std::expected<LuaCallbacks, StarException> makeUniqueEffectCallbacks(UniqueEffectInstance& uniqueEffect);
 
   NetElementGroup m_netGroup;
-  std::shared_ptr<StatCollection> m_statCollection;
+  std::shared_ptr<StatCollection> m_stat_collection;
   StatusPropertyMap m_statusProperties;
   NetElementData<DirectivesGroup> m_parentDirectives;
   NetElementBool m_toolUsageSuppressed;

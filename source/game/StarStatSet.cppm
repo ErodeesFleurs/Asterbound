@@ -38,112 +38,123 @@ namespace Star {
 // and the max health stat is changed to 200 through any means, the health
 // value will automatically update to 100.
 class StatSet {
-public:
-  [[nodiscard]] std::expected<void, StarException> addStat(String statName, float baseValue = 0.0f);
-  [[nodiscard]] std::expected<void, StarException> removeStat(String const& statName);
+  using ResourceStat = std::variant<std::monostate, String, float>;
 
-  // Only lists base stats added with addStat, not stats that come only from
+public:
+  [[nodiscard]] std::expected<void, StarException> add_stat(String stat_name, float base_value = 0.0f);
+  [[nodiscard]] std::expected<void, StarException> remove_stat(String const& stat_name);
+
+  // Only lists base stats added with add_stat, not stats that come only from
   // modifiers
-  StringList baseStatNames() const;
-  bool isBaseStat(String const& statName) const;
+  StringList base_stat_names() const;
+  bool is_base_stat(String const& stat_name) const;
 
   // Reports a missing base stat.
-  [[nodiscard]] std::expected<float, StarException> statBaseValue(String const& statName) const;
-  [[nodiscard]] std::expected<void, StarException> setStatBaseValue(String const& statName, float value);
+  [[nodiscard]] std::expected<float, StarException> stat_base_value(String const& stat_name) const;
+  [[nodiscard]] std::expected<void, StarException> set_stat_base_value(String const& stat_name, float value);
 
-  List<StatModifierGroupId> statModifierGroupIds() const;
-  [[nodiscard]] std::expected<List<StatModifier>, StarException> statModifierGroup(StatModifierGroupId modifierGroupId) const;
+  List<StatModifierGroupId> stat_modifier_group_ids() const;
+  [[nodiscard]] std::expected<List<StatModifier>, StarException> stat_modifier_group(StatModifierGroupId group_id) const;
 
-  [[nodiscard]] std::expected<StatModifierGroupId, StarException> addStatModifierGroup(List<StatModifier> modifiers = {});
-  [[nodiscard]] std::expected<void, StarException> addStatModifierGroup(StatModifierGroupId groupId, List<StatModifier> modifiers);
-  [[nodiscard]] std::expected<bool, StarException> setStatModifierGroup(StatModifierGroupId groupId, List<StatModifier> modifiers);
-  bool removeStatModifierGroup(StatModifierGroupId modifierGroupId);
-  void clearStatModifiers();
+  [[nodiscard]] std::expected<StatModifierGroupId, StarException> add_stat_modifier_group(List<StatModifier> modifiers = {});
+  [[nodiscard]] std::expected<void, StarException> add_stat_modifier_group(StatModifierGroupId group_id, List<StatModifier> modifiers);
+  [[nodiscard]] std::expected<bool, StarException> set_stat_modifier_group(StatModifierGroupId group_id, List<StatModifier> modifiers);
+  bool remove_stat_modifier_group(StatModifierGroupId group_id);
+  void clear_stat_modifiers();
 
-  StatModifierGroupMap const& allStatModifierGroups() const;
-  void setAllStatModifierGroups(StatModifierGroupMap map);
+  StatModifierGroupMap const& all_stat_modifier_groups() const;
+  void set_all_stat_modifier_groups(StatModifierGroupMap map);
 
-  StringList effectiveStatNames() const;
+  StringList effective_stat_names() const;
 
   // Does this stat exist either from the base stats or the modifiers
-  bool isEffectiveStat(String const& statName) const;
+  bool is_effective_stat(String const& stat_name) const;
 
   // Returns either the base stat value, the modified stat value, or zero.
   // This supports stats that come only from modifiers and have no base value.
-  float statEffectiveValue(String const& statName) const;
+  float stat_effective_value(String const& stat_name) const;
 
-  [[nodiscard]] std::expected<void, StarException> addResource(String resourceName, std::variant<std::monostate, String, float> max = {}, std::variant<std::monostate, String, float> delta = {});
-  [[nodiscard]] std::expected<void, StarException> removeResource(String const& resourceName);
+  [[nodiscard]] std::expected<void, StarException> add_resource(String resource_name, ResourceStat max = {}, ResourceStat delta = {});
+  [[nodiscard]] std::expected<void, StarException> remove_resource(String const& resource_name);
 
-  [[nodiscard]] std::expected<std::variant<std::monostate, String, float>, StarException> resourceMax(String const& resourceName) const;
-  [[nodiscard]] std::expected<std::variant<std::monostate, String, float>, StarException> resourceDelta(String const& resourceName) const;
+  [[nodiscard]] std::expected<ResourceStat, StarException> resource_max(String const& resource_name) const;
+  [[nodiscard]] std::expected<ResourceStat, StarException> resource_delta(String const& resource_name) const;
 
-  StringList resourceNames() const;
-  bool isResource(String const& resourceName) const;
+  StringList resource_names() const;
+  bool is_resource(String const& resource_name) const;
+
+  // Visits resources in storage order. The callback must not invalidate the traversal.
+  template <typename Visitor>
+    requires std::invocable<Visitor&, String const&, float, bool>
+  void for_each_resource(Visitor&& visitor) const {
+    for (auto const& [name, resource] : m_resources)
+      std::invoke(visitor, name, float{resource.value}, bool{resource.locked});
+  }
 
   // Returns either the resource value, or zero for a missing resource.
-  float resourceValue(String const& resourceName) const;
+  float resource_value(String const& resource_name) const;
 
-  [[nodiscard]] std::expected<float, StarException> setResourceValue(String const& resourceName, float value);
-  [[nodiscard]] std::expected<float, StarException> modifyResourceValue(String const& resourceName, float amount);
+  [[nodiscard]] std::expected<float, StarException> set_resource_value(String const& resource_name, float value);
+  [[nodiscard]] std::expected<float, StarException> modify_resource_value(String const& resource_name, float amount);
 
-  // Similar to consumeResource, will add the given amount to a resource if
+  // Similar to consume_resource_value, will add the given amount to a resource if
   // it exists. Returns the amount by which the resource was actually increased.
-  float giveResourceValue(String const& resourceName, float amount);
+  float give_resource_value(String const& resource_name, float amount);
 
   // If a resource exists and has more than the given amount available, and the
   // resource is not locked, then subtracts this amount from the resource and
   // returns true. Otherwise, does nothing and returns false. A negative amount
   // is an error; a missing resource is an ordinary false outcome.
-  [[nodiscard]] std::expected<bool, StarException> consumeResourceValue(String const& resourceName, float amount);
+  [[nodiscard]] std::expected<bool, StarException> consume_resource_value(String const& resource_name, float amount);
 
-  // Like consumeResource, but always succeeds if the resource is unlocked and
+  // Like consume_resource_value, but always succeeds if the resource is unlocked and
   // the amount is nonzero.  If the amount is greater than the available
   // resource, then the resource will be consumed to zero.
-  [[nodiscard]] std::expected<bool, StarException> overConsumeResourceValue(String const& resourceName, float amount);
+  [[nodiscard]] std::expected<bool, StarException> over_consume_resource_value(String const& resource_name, float amount);
 
   // A locked resource cannot be consumed in any way.
-  [[nodiscard]] std::expected<bool, StarException> resourceLocked(String const& resourceName) const;
-  [[nodiscard]] std::expected<void, StarException> setResourceLocked(String const& resourceName, bool locked);
+  [[nodiscard]] std::expected<bool, StarException> resource_locked(String const& resource_name) const;
+  [[nodiscard]] std::expected<void, StarException> set_resource_locked(String const& resource_name, bool locked);
 
-  // A resource without a maximum has no percentage.
-  [[nodiscard]] std::expected<std::optional<float>, StarException> resourceMaxValue(String const& resourceName) const;
-  [[nodiscard]] std::expected<std::optional<float>, StarException> resourcePercentage(String const& resourceName) const;
-  [[nodiscard]] std::expected<float, StarException> setResourcePercentage(String const& resourceName, float resourcePercentage);
-  [[nodiscard]] std::expected<float, StarException> modifyResourcePercentage(String const& resourceName, float resourcePercentage);
+  // A resource without a maximum has no percentage; a zero maximum gives zero.
+  [[nodiscard]] std::expected<std::optional<float>, StarException> resource_max_value(String const& resource_name) const;
+  [[nodiscard]] std::expected<std::optional<float>, StarException> resource_percentage(String const& resource_name) const;
+  [[nodiscard]] std::expected<float, StarException> set_resource_percentage(String const& resource_name, float percentage);
+  [[nodiscard]] std::expected<float, StarException> modify_resource_percentage(String const& resource_name, float percentage);
 
-  void update(float dt);
+  // Stat mutations eagerly refresh effective values and resource bounds/rates.
+  void advance_resources(float dt);
 
 private:
   struct EffectiveStat {
-    float baseValue;
-    // Value with just the base percent modifiers applied and the value
-    // modifiers
-    float baseModifiedValue;
-    // Final modified value that includes the effective modifiers.
-    float effectiveModifiedValue;
+    float base_value = 0.0f;
+    float value = 0.0f;
   };
 
   struct Resource {
-    std::variant<std::monostate, String, float> max;
-    std::variant<std::monostate, String, float> delta;
-    bool locked;
-    float value;
-    std::optional<float> maxValue;
+    ResourceStat max;
+    ResourceStat delta;
+    bool locked = false;
+    float value = 0.0f;
+    std::optional<float> max_value = {};
+    float regen_rate = 0.0f;
 
-    // Sets value and clamps between [0.0, maxStatValue] or just >= 0.0 if
-    // maxStatValue is not given.
-    float setValue(float v);
+    // Clamps to [0, max_value], or only at zero if there is no maximum.
+    float set_value(float v);
   };
 
-  [[nodiscard]] std::expected<std::reference_wrapper<Resource const>, StarException> getResource(String const& resourceName) const;
-  [[nodiscard]] std::expected<std::reference_wrapper<Resource>, StarException> getResource(String const& resourceName);
+  [[nodiscard]] std::expected<std::reference_wrapper<Resource const>, StarException> get_resource(String const& resource_name) const;
+  [[nodiscard]] std::expected<std::reference_wrapper<Resource>, StarException> get_resource(String const& resource_name);
 
-  [[nodiscard]] std::expected<bool, StarException> consumeResourceValue(String const& resourceName, float amount, bool allowOverConsume);
+  [[nodiscard]] std::expected<bool, StarException> consume_resource_value(String const& resource_name, float amount, bool allow_over_consume);
 
-  StringMap<float> m_baseStats;
-  StringMap<EffectiveStat> m_effectiveStats;
-  StatModifierGroupMap m_statModifierGroups;
+  void recompute();
+  void refresh_resource(Resource& resource) const;
+  std::optional<float> resolve_resource_stat(ResourceStat const& stat) const;
+
+  StringMap<float> m_base_stats;
+  StringMap<EffectiveStat> m_effective_stats;
+  StatModifierGroupMap m_stat_modifier_groups;
   StringMap<Resource> m_resources;
 };
 

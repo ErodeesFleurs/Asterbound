@@ -553,6 +553,18 @@ submission, a rejected particle is retryable. An attempted audio submission
 is not replayed: the sink may already have started playback. Unattempted
 events are retained in both cases.
 
+### Status resources
+
+Changing a base stat or modifier immediately updates dependent resource caps
+and regeneration rates. Master ticks apply regeneration, even to locked
+resources; replica values and locks come from the network. An unbounded
+resource has no percentage (`nil` in Lua). A resource with a zero cap has
+percentage `0`, including player health and energy.
+
+Reset unlocks the resource. An `initialValue` is an absolute amount clamped
+against the cap **at reset time**; `initialPercentage` is a fraction of that
+cap. Neither configured default is replaced by the current saved or network value.
+
 ### Shutdown order
 
 Shutdown stops audio callbacks and client services first, releases SDK/GL owners
