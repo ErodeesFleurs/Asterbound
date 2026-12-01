@@ -236,6 +236,14 @@ bool has_pending_plant_effects(std::shared_ptr<Entity> const& entity) {
     return drop->has_pending_render_events();
   return false;
 }
+
+// ceil(x) is in the int range iff min - 1 < x <= max. Widen after
+// subtracting the legacy float bias so INT_MAX is not rounded up to 2^31.
+bool damage_number_in_display_range(float amount) {
+  double const adjusted = amount - 0.1f;
+  return adjusted > static_cast<double>(std::numeric_limits<int>::min()) - 1.0
+      && adjusted <= static_cast<double>(std::numeric_limits<int>::max());
+}
 }
 
 const float WorldClient::DropDist = 6.0f;
@@ -368,10 +376,10 @@ std::expected<void, StarException> WorldClient::initialize(std::shared_ptr<Playe
     return std::unexpected(std::move(result17.error()));
   m_blockDingParticleProbability = (std::move(*result17));
   
-  auto result18 = m_clientConfig.get_float("damageNotificationBatchDuration");
-  if (!result18)
-    return std::unexpected(std::move(result18.error()));
-  m_damageNotificationBatchDuration = std::chrono::duration<float>(std::move(*result18));
+  auto batch_duration = m_clientConfig.get_float("damageNotificationBatchDuration");
+  if (!batch_duration)
+    return std::unexpected(std::move(batch_duration.error()));
+  m_damage_notification_batch_duration = std::chrono::duration<float>(*batch_duration);
   
   auto result19 = assets->json("/interface.config:ambientTrackFadeInTime");
   if (!result19)
@@ -496,10 +504,10 @@ std::expected<void, StarException> WorldClient::initialize(ClientSubWorldId subW
 
   m_latency = std::chrono::milliseconds::zero();
   
-  auto result43 = m_clientConfig.get_float("damageNotificationBatchDuration");
-  if (!result43)
-    return std::unexpected(std::move(result43.error()));
-  m_damageNotificationBatchDuration = std::chrono::duration<float>(std::move(*result43));
+  auto batch_duration = m_clientConfig.get_float("damageNotificationBatchDuration");
+  if (!batch_duration)
+    return std::unexpected(std::move(batch_duration.error()));
+  m_damage_notification_batch_duration = std::chrono::duration<float>(*batch_duration);
   
   auto result44 = clearWorld();
   if (!result44)
@@ -2481,12 +2489,10 @@ std::expected<void, StarException> WorldClient::update(float dt) {
       return std::unexpected(std::move(result163.error()));
   }
 
-  auto result164 = m_damageManager->update(dt);
-  if (!result164)
-    return std::unexpected(std::move(result164.error()));
-  auto result165 = handleDamageNotifications();
-  if (!result165)
-    return std::unexpected(std::move(result165.error()));
+  if (auto updated = m_damageManager->update(dt); !updated)
+    return updated;
+  if (auto presented = handle_damage_notifications(); !presented)
+    return presented;
   
   if (!m_headless) {
     m_parallax_wind_time.begin_update(m_sky->epoch_time());
@@ -3116,135 +3122,138 @@ std::expected<void, StarException> WorldClient::queueUpdatePackets(bool sendEnti
   return {};
 }
 
-std::expected<void, StarException> WorldClient::handleDamageNotifications() {
-  if (!inWorld()) {
+std::expected<void, StarException> WorldClient::handle_damage_notifications() {
+  if (!inWorld())
     return {};
-  }
 
-  auto renderParticle = [&self = *this](Vec2F position, float amount,
-                                        String const& damageNumberParticleKind) -> std::expected<void, StarException> {
-    int displayValue = static_cast<int>(std::ceil(amount - 0.1f));
-    if (displayValue <= 0) {
-      return {};
-    }
-    auto result211 = self.root().particle_database();
-    if (!result211)
-      return std::unexpected(std::move(result211.error()));
-    auto result212 = (std::move(*result211))->particle(damageNumberParticleKind);
-    if (!result212)
-      return std::unexpected(std::move(result212.error()));
-    Particle particle = (std::move(*result212));
-    particle.position += position;
-    auto result213 = particle.string.replace("$dmg$", Star::to_string(displayValue));
-    if (!result213)
-      return std::unexpected(std::move(result213.error()));
-    particle.string = (std::move(*result213));
-    self.m_particles->add(std::move(particle));
-    return {};
-  };
-
-  for (auto it = m_damageNumbers.begin(); it != m_damageNumbers.end();) {
-    auto const& entry = *it;
-    if (std::chrono::time_point_cast<std::chrono::duration<double>>(std::chrono::steady_clock::now()) - entry.second.timestamp > m_damageNotificationBatchDuration) {
-      auto result214 = renderParticle(entry.second.position, entry.second.amount, entry.first.damageNumberParticleKind);
-      if (!result214)
-        return std::unexpected(std::move(result214.error()));
-      it = m_damageNumbers.erase(it);
-    } else {
-      ++it;
-    }
-  }
-  
   if (m_headless) {
     m_damageManager->pull_pending_notifications();
     return {};
   }
-  for (auto const& damageNotification : m_damageManager->pull_pending_notifications()) {
-    auto result215 = this->root().damageDatabase();
-    if (!result215)
-      return std::unexpected(std::move(result215.error()));
-    auto damageDatabase = (std::move(*result215));
-    auto result216 = damageDatabase->damageKind(damageNotification.damage_source_kind);
-    if (!result216)
-      return std::unexpected(std::move(result216.error()));
-    DamageKind const& damageKind = result216->get();
-    auto result217 = damageDatabase->elementalType(damageKind.elementalType);
-    if (!result217)
-      return std::unexpected(std::move(result217.error()));
-    ElementalType const& elementalType = result217->get();
-    
-    auto result218 = elementalType.damageNumberParticles.get(damageNotification.hit_type);
-    if (!result218)
-      return std::unexpected(std::move(result218.error()));
-    auto damageNumberParticleKind = result218->get();
-    auto damageNumberKey = DamageNumberKey{.damageNumberParticleKind = damageNumberParticleKind,
-                                           .sourceEntityId = damageNotification.source_entity_id,
-                                           .targetEntityId = damageNotification.target_entity_id};
 
-    DamageNumber number;
-    if (m_damageNumbers.contains(damageNumberKey)) {
-      auto result219 = m_damageNumbers.extract_value(damageNumberKey);
-      if (!result219)
-        return std::unexpected(std::move(result219.error()));
-      number = (std::move(*result219));
-      
-      if (damageNotification.hit_type == HitType::Kill) {
-        auto result220 = renderParticle(damageNotification.position,
-                    damageNotification.damage_dealt + number.amount,
-                    damageNumberKey.damageNumberParticleKind);
-        if (!result220)
-          return std::unexpected(std::move(result220.error()));
-      }
-    } else {
-      if (damageNotification.hit_type == HitType::Kill) {
-        auto result221 = renderParticle(damageNotification.position, damageNotification.damage_dealt, damageNumberParticleKind);
-        if (!result221)
-          return std::unexpected(std::move(result221.error()));
-      }
-      number.amount = 0;
-      number.timestamp = std::chrono::time_point_cast<std::chrono::duration<double>>(std::chrono::steady_clock::now());
+  // Only validated amounts enter m_damage_numbers or reach this emitter.
+  auto emit_number = [&](Vec2F const& position, float amount,
+                         String const& particle_kind) -> std::expected<void, StarException> {
+    float const rounded = std::ceil(amount - 0.1f);
+    if (rounded <= 0)
+      return {};
+
+    auto particles = root().particle_database();
+    if (!particles)
+      return std::unexpected(std::move(particles.error()));
+    auto particle = (*particles)->particle(particle_kind);
+    if (!particle)
+      return std::unexpected(std::move(particle.error()));
+    particle->position += position;
+    auto text = particle->string.replace("$dmg$", Star::to_string(static_cast<int>(rounded)));
+    if (!text)
+      return std::unexpected(std::move(text.error()));
+    particle->string = std::move(*text);
+    m_particles->add(std::move(*particle));
+    return {};
+  };
+
+  std::expected<void, StarException> logging_status;
+  auto record_logging_failure = [&](std::expected<void, StarException> logged) {
+    if (!logged && logging_status)
+      logging_status = std::move(logged);
+  };
+  for (auto entry = m_damage_numbers.begin(); entry != m_damage_numbers.end();) {
+    if (!(std::chrono::steady_clock::now() - entry->second.timestamp > m_damage_notification_batch_duration)) {
+      ++entry;
+      continue;
     }
-    
-    if (damageNotification.hit_type != HitType::Kill) {
-      number.position = damageNotification.position;
-      number.amount += damageNotification.damage_dealt;
-      m_damageNumbers[damageNumberKey] = number;
-    }
-    
-    String material = damageNotification.target_material_kind;
-    if (!material.empty() && damageKind.effects.contains(material)) {
-      // default to normal hit
-      auto result222 = damageKind.effects.get(material);
-      if (!result222)
-        return std::unexpected(std::move(result222.error()));
-      HitType effectHitType = result222->get().contains(damageNotification.hit_type) ? damageNotification.hit_type : HitType::Hit;
-      auto result223 = damageKind.effects.get(material);
-      if (!result223)
-        return std::unexpected(std::move(result223.error()));
-      auto result224 = result223->get().get(effectHitType);
-      if (!result224)
-        return std::unexpected(std::move(result224.error()));
-      auto result225 = soundsFromDefinition(this->root(), result224->get().sounds, damageNotification.position);
-      if (!result225)
-        return std::unexpected(std::move(result225.error()));
-      m_samples.append_range((std::move(*result225)));
-      auto result226 = damageKind.effects.get(material);
-      if (!result226)
-        return std::unexpected(std::move(result226.error()));
-      auto result227 = result226->get().get(effectHitType);
-      if (!result227)
-        return std::unexpected(std::move(result227.error()));
-      auto result228 = particlesFromDefinition(this->root(), result227->get().particles, damageNotification.position);
-      if (!result228)
-        return std::unexpected(std::move(result228.error()));
-      auto hitParticles = (std::move(*result228));
-      if (auto selected = select_directive(directive_parameters(), damageNotification.target_entity_id))
-        for (auto& particle : hitParticles)
-          particle.directives.append(selected->get());
-      m_particles->add_particles(std::move(hitParticles));
-    }
+    // Expiry is one-shot, even if the configured particle cannot be made.
+    auto expired = m_damage_numbers.extract(entry++);
+    auto const& number = expired.mapped();
+    auto const& key = expired.key();
+    if (auto emitted = emit_number(number.position, number.amount, key.particle_kind); !emitted)
+      record_logging_failure(root().logger().error("WorldClient: Error expiring damage number '{}' ({} -> {}): {}",
+          key.particle_kind, key.source_entity_id, key.target_entity_id, Star::print_exception(emitted.error(), true)));
   }
-  return {};
+
+  if (!m_damageManager->has_pending_notifications())
+    return logging_status;
+  // A catalog failure is global. Do not take any records off the queue yet.
+  auto catalog = root().damage_database();
+  if (!catalog)
+    return std::unexpected(std::move(catalog.error()));
+
+  auto present = [&](DamageNotification const& notification) -> std::expected<void, StarException> {
+    auto kind = (*catalog)->damage_kind(notification.damage_source_kind);
+    if (!kind)
+      return std::unexpected(std::move(kind.error()));
+
+    float amount = notification.damage_dealt;
+    if (is_finite(amount) && damage_number_in_display_range(amount)) {
+      auto particle = kind->get().elemental_type.get().damage_number_particles.get(notification.hit_type);
+      if (!particle)
+        return std::unexpected(std::move(particle.error()));
+      auto const& particle_kind = particle->get();
+      DamageNumberKeyView const key{notification.source_entity_id, notification.target_entity_id, particle_kind.utf8()};
+      auto entry = m_damage_numbers.lower_bound(key);
+      bool const matched = entry != m_damage_numbers.end() && entry->first.view() == key;
+      bool const killing_hit = notification.hit_type == HitType::Kill;
+      if (matched) {
+        amount += entry->second.amount;
+        if (killing_hit)
+          m_damage_numbers.erase(entry);
+      }
+      // Both terms are finite and bounded. Don't add an out-of-range sum
+      // to a live cohort or let an overflowing kill reach the integer cast.
+      if (!matched || damage_number_in_display_range(amount)) {
+        if (killing_hit) {
+          if (auto emitted = emit_number(notification.position, amount, particle_kind); !emitted)
+            return emitted;
+        } else if (matched) {
+          entry->second.amount = amount;
+          entry->second.position = notification.position;
+        } else {
+          m_damage_numbers.emplace_hint(entry,
+              DamageNumberKey{particle_kind, notification.source_entity_id, notification.target_entity_id},
+              DamageNumber{amount, notification.position, std::chrono::steady_clock::now()});
+        }
+      }
+    }
+
+    if (notification.target_material_kind.empty())
+      return {};
+    auto material = kind->get().effects.find_ref(notification.target_material_kind);
+    if (!material)
+      return {};
+    auto const& hits = material->get();
+    auto effect = [&]() -> std::expected<std::reference_wrapper<DamageEffect const>, StarException> {
+      if (notification.hit_type != HitType::Hit) {
+        if (auto exact = hits.find_ref(notification.hit_type))
+          return *exact;
+      }
+      return hits.get(HitType::Hit);
+    }();
+    if (!effect)
+      return std::unexpected(std::move(effect.error()));
+
+    auto sounds = soundsFromDefinition(root(), effect->get().sounds, notification.position);
+    if (!sounds)
+      return std::unexpected(std::move(sounds.error()));
+    m_samples.append_range(std::move(*sounds));
+
+    auto particles = particlesFromDefinition(root(), effect->get().particles, notification.position);
+    if (!particles)
+      return std::unexpected(std::move(particles.error()));
+    if (auto directive = select_directive(directive_parameters(), notification.target_entity_id))
+      for (auto& particle : *particles)
+        particle.directives.append(directive->get());
+    m_particles->add_particles(std::move(*particles));
+    return {};
+  };
+
+  for (auto const& notification : m_damageManager->pull_pending_notifications()) {
+    if (auto presented = present(notification); !presented)
+      record_logging_failure(root().logger().error("WorldClient: Error presenting damage notification '{}' on '{}' ({} -> {}): {}",
+          notification.damage_source_kind, notification.target_material_kind, notification.source_entity_id,
+          notification.target_entity_id, Star::print_exception(presented.error(), true)));
+  }
+  return logging_status;
 }
 
 std::expected<void, StarException> WorldClient::sparkDamagedBlocks() {
@@ -3801,6 +3810,7 @@ std::expected<void, StarException> WorldClient::clearWorld() {
   m_predicted_tiles.clear();
 
   m_damageManager.reset();
+  m_damage_numbers.clear();
 
   m_particles.reset();
 
@@ -4454,11 +4464,6 @@ std::expected<List<ChatAction>, StarException> WorldClient::pull_pending_chat_ac
 
 WorldStructure const& WorldClient::centralStructure() const {
   return m_centralStructure;
-}
-
-bool WorldClient::DamageNumberKey::operator<(DamageNumberKey const& other) const {
-  return std::tie(sourceEntityId, targetEntityId, damageNumberParticleKind)
-      < std::tie(other.sourceEntityId, other.targetEntityId, other.damageNumberParticleKind);
 }
 
 std::expected<void, StarException> WorldClient::renderCollisionDebug() {

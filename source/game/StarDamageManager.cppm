@@ -86,6 +86,7 @@ public:
 
   // Pending *local* notifications.  Sum of all notifications either generated
   // locally or received.
+  [[nodiscard]] bool has_pending_notifications() const;
   List<DamageNotification> pull_pending_notifications();
 
 private:

@@ -248,6 +248,8 @@ List<RemoteDamageNotification> DamageManager::pull_remote_damage_notifications()
   return std::exchange(m_pending_remote_notifications, {});
 }
 
+bool DamageManager::has_pending_notifications() const { return !m_pending_notifications.empty(); }
+
 List<DamageNotification> DamageManager::pull_pending_notifications() { return std::exchange(m_pending_notifications, {}); }
 
 std::expected<SmallList<DamageManager::PendingHit, 4>, StarException> DamageManager::query_hit(DamageSource const& source, EntityId causing_id) const {

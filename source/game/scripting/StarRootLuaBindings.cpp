@@ -711,22 +711,20 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeRootCallbacks(Root& 
     return (*database)->collectables(collection_name, item_catalog);
   }); !r) return std::unexpected(std::move(r.error()));
 
-  if (auto r = callbacks.register_callback("elementalResistance", [&root](String const& damageKindName) -> std::expected<String, StarException> {
-    auto database = root.damageDatabase();
+  if (auto r = callbacks.register_callback("elementalResistance", [&root](String const& damage_kind_name) -> std::expected<String, StarException> {
+    auto database = root.damage_database();
     if (!database) return std::unexpected(std::move(database.error()));
-    auto kind = (*database)->damageKind(damageKindName);
+    auto kind = (*database)->damage_kind(damage_kind_name);
     if (!kind) return std::unexpected(std::move(kind.error()));
-    auto type = (*database)->elementalType(kind->get().elementalType);
-    if (!type) return std::unexpected(std::move(type.error()));
-    return type->get().resistanceStat;
+    return kind->get().elemental_type.get().resistance_stat;
   }); !r) return std::unexpected(std::move(r.error()));
 
-  if (auto r = callbacks.register_callback("elementalType", [&root](String const& damageKindName) -> std::expected<String, StarException> {
-    auto database = root.damageDatabase();
+  if (auto r = callbacks.register_callback("elementalType", [&root](String const& damage_kind_name) -> std::expected<String, StarException> {
+    auto database = root.damage_database();
     if (!database) return std::unexpected(std::move(database.error()));
-    auto kind = (*database)->damageKind(damageKindName);
+    auto kind = (*database)->damage_kind(damage_kind_name);
     if (!kind) return std::unexpected(std::move(kind.error()));
-    return kind->get().elementalType;
+    return kind->get().elemental_type.get().name;
   }); !r) return std::unexpected(std::move(r.error()));
 
   if (auto r = callbacks.register_callback("dungeonMetadata", [&root](String const& name) -> std::expected<JsonObject, StarException> {

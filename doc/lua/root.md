@@ -292,9 +292,17 @@ Returns a list of collectables for the specified collection.
 
 ---
 
-#### `String` root.elementalResistance(`String` elementalType)
+#### `String` root.elementalResistance(`String` damageKind)
 
-Returns the name of the stat used to calculate elemental resistance for the specified elemental type.
+Returns the resistance stat of the element assigned to this damage kind.
+
+---
+
+#### `String` root.elementalType(`String` damageKind)
+
+Returns the elemental type assigned to this damage kind. Both lookups take a
+case-insensitive **damage kind**, not an elemental type name. An empty string
+selects the `default` damage kind; an unknown kind raises an error.
 
 ---
 

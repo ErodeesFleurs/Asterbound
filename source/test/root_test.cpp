@@ -561,7 +561,7 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
     ASSERT_NO_FATAL_FAILURE(expectCatalog("biome_database", root.biome_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("liquids_database", root.liquids_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("statusEffectDatabase", root.status_effect_database()));
-    ASSERT_NO_FATAL_FAILURE(expectCatalog("damageDatabase", root.damageDatabase()));
+    ASSERT_NO_FATAL_FAILURE(expectCatalog("damageDatabase", root.damage_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("particle_database", root.particle_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("effectSourceDatabase", root.effectSourceDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("functionDatabase", root.function_database()));
@@ -1072,6 +1072,42 @@ const GameTestRegistration tech_lifecycle_failure("TechControllerRegression", "L
   }
   return std::move(*lua);
 }
+
+const GameTestRegistration damage_lua_lookup("DamageLuaTest", "ResolvesDamageKindAgainstCurrentElementCatalog", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create damage Lua fixture directory")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove damage Lua fixture"); });
+  auto settings = isolation_settings(fixture.rootSettings(), *directory, "damage-lua");
+  if (!fixture.check(bool(settings), "prepare damage Lua overlay")) return;
+  auto damage_path = File::relative_to(*directory, "assets/damage");
+  if (!fixture.check(bool(File::create_directories(damage_path)), "create isolated damage asset path")) return;
+  auto patch_path = File::relative_to(damage_path, "elementaltypes.config.patch");
+  auto write_element = [&](String const& resistance) {
+    Json const element = JsonObject{{"resistanceStat", resistance}, {"damageNumberParticles", JsonObject{}}};
+    Json const patch = JsonArray{JsonObject{{"op", "add"}, {"path", "/FixtureElement"}, {"value", element}}};
+    return patch.repr().and_then([&](String const& text) { return File::write_file(text, patch_path); });
+  };
+  if (!fixture.check(write_element("firstResistance") && File::write_file(
+      String(R"({"kind":"FixtureKind","elementalType":"FixtureElement"})"), File::relative_to(damage_path, "fixture.damage")),
+      "write independent element and kind")) return;
+  auto root = Root::create(std::move(*settings));
+  if (!fixture.check(bool(root), "initialize damage Lua fixture root")) return;
+  auto lua = isolationLua(**root);
+  if (!fixture.check(bool(lua), "register real root callbacks")) return;
+  auto context = (*lua)->create_context(StringList{});
+  if (!fixture.check(bool(context), "create damage callback context")) return;
+  auto checked = context->eval<bool>(R"LUA(
+    assert(root.elementalType("fIXTUREkIND") == "FixtureElement")
+    assert(root.elementalResistance("fixturekind") == "firstResistance")
+    assert(root.elementalType("") == root.elementalType("DEFAULT"))
+    assert(not pcall(root.elementalResistance, "FixtureElement"))
+    return not pcall(root.elementalType, "FixtureElement")
+  )LUA");
+  if (!fixture.check(checked && *checked, checked ? "callbacks look up kinds, not element names" : checked.error().what())) return;
+  if (!fixture.check(write_element("secondResistance") && (*root)->reload(), "replace the element catalog")) return;
+  auto resistance = context->eval<String>("root.elementalResistance('FixtureKind')");
+  fixture.check(resistance && *resistance == "secondResistance", "the retained Lua callback reads the current catalog");
+});
 
 const GameTestRegistration liquid_config_binding("LiquidsDatabaseTest", "LuaLookupPreservesNameAndIdSemantics", [](GameTest& fixture) {
   auto lua = isolationLua(fixture.root());

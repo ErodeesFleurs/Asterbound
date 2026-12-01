@@ -467,12 +467,16 @@ private:
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> timestamp;
   };
 
-  struct DamageNumberKey {
-    String damageNumberParticleKind;
-    EntityId sourceEntityId;
-    EntityId targetEntityId;
+  using DamageNumberKeyView = std::tuple<EntityId, EntityId, std::string_view>;
 
-    bool operator<(DamageNumberKey const& other) const;
+  struct DamageNumberKey {
+    String particle_kind;
+    EntityId source_entity_id;
+    EntityId target_entity_id;
+
+    DamageNumberKeyView view() const { return {source_entity_id, target_entity_id, particle_kind.utf8()}; }
+    auto operator<=>(DamageNumberKey const& other) const { return view() <=> other.view(); }
+    auto operator<=>(DamageNumberKeyView const& other) const { return view() <=> other; }
   };
 
   using ClientTileGetter = std::function<std::expected<std::reference_wrapper<ClientTile const>, StarException>(Vec2I)>;
@@ -509,7 +513,7 @@ private:
 
   // Queues pending (step based) updates to server,
   [[nodiscard]] std::expected<void, StarException> queueUpdatePackets(bool sendEntityUpdates);
-  [[nodiscard]] std::expected<void, StarException> handleDamageNotifications();
+  [[nodiscard]] std::expected<void, StarException> handle_damage_notifications();
 
   [[nodiscard]] std::expected<void, StarException> sparkDamagedBlocks();
 
@@ -670,8 +674,8 @@ private:
 
   List<std::pair<float, WorldAction>> m_timers;
 
-  Map<DamageNumberKey, DamageNumber> m_damageNumbers;
-  std::chrono::duration<float> m_damageNotificationBatchDuration;
+  std::map<DamageNumberKey, DamageNumber, std::less<>> m_damage_numbers;
+  std::chrono::duration<float> m_damage_notification_batch_duration;
 
   std::shared_ptr<AudioInstance> m_space_sound;
   String m_active_space_sound;

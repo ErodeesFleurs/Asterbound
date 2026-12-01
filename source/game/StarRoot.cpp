@@ -398,7 +398,7 @@ std::expected<void, StarException> Root::fully_load() {
     add(&Root::species_database),
     add(&Root::projectile_database),
     add(&Root::stagehand_database),
-    add(&Root::damageDatabase),
+    add(&Root::damage_database),
     add(&Root::effectSourceDatabase),
     add(&Root::status_effect_database),
     add(&Root::treasureDatabase),
@@ -702,10 +702,10 @@ std::expected<std::shared_ptr<StatusEffectDatabase const>, StarException> Root::
   });
 }
 
-std::expected<std::shared_ptr<DamageDatabase const>, StarException> Root::damageDatabase() {
+std::expected<std::shared_ptr<DamageDatabase const>, StarException> Root::damage_database() {
   return load_resource(m_damage_database, "DamageDatabase", [this] {
     return assets().and_then([](std::shared_ptr<Assets const> const& source) {
-      return DamageDatabase::create(source);
+      return DamageDatabase::create(*source);
     });
   });
 }
