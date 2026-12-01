@@ -89,7 +89,14 @@ std::uint8_t encode_image_channel(double value) {
 }// namespace
 
 FadeToColorImageOperation::FadeToColorImageOperation(Vec3B color, float amount)
-    : color(color), amount(amount), tables(std::make_shared<ColorLookupTables const>(color, amount)) {}
+    : color(color), amount(amount),
+      tables(amount <= 0.0f ? std::shared_ptr<ColorLookupTables const>{}
+                            : std::make_shared<ColorLookupTables const>(color, amount)) {}
+
+ColorLookupTables const& FadeToColorImageOperation::identity_color_tables() {
+  static ColorLookupTables const identity(Vec3B{}, 0.0f);
+  return identity;
+}
 
 ColorLookupTables::ColorLookupTables(Vec3B color, float amount) {
   double weight = std::clamp<double>(amount, 0.0, 1.0);

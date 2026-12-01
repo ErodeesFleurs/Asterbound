@@ -209,6 +209,17 @@ TEST(ImageProcessingTest, FadeKeepsLinearLightPrecisionAtByteBoundaries) {
   EXPECT_EQ(image.get32(0, 0), Vec4B(188, 188, 188, 0));
 }
 
+TEST(ImageProcessingTest, FadeClampsZeroWithoutSwallowingSmallPositiveWeight) {
+  for (float amount : {-1.0f, -0.0f, 0.0f, 0x1p-12f}) {
+    Image image = Image::filled({1, 1}, {0, 0, 0, 73});
+    FadeToColorImageOperation fade(Vec3B(255, 255, 255), amount);
+    EXPECT_EQ(fade.amount, amount);
+    ASSERT_TRUE(process_image_operation(fade, image));
+    auto channel = amount > 0.0f ? 1 : 0;
+    EXPECT_EQ(image.get32(0, 0), Vec4B(channel, channel, channel, 73));
+  }
+}
+
 TEST(ImageProcessingTest, BorderGradientAndCoverageUseExactByteFractions) {
   Image image = Image::filled({1, 1}, {89, 123, 215, 85});
   BorderImageOperation border{2, Vec4B(89, 123, 215, 153), Vec4B(2, 186, 11, 3), false, true};
@@ -675,17 +686,24 @@ TEST(ImageProcessingTest, ListOperationsPreserveInputOnSuccessAndReferenceFailur
 }
 
 TEST(ImageProcessingTest, FadeAndScanLinesCopiesOutliveSourcesAndPreserveEveryChannelByte) {
-  for (float amount : {0.0f, 0.3f, 1.0f}) {
+  for (float amount : {-1.0f, 0.0f, 0.3f, 1.0f, 1.5f}) {
     for (bool scanlines : {false, true}) {
       std::optional<ImageOperation> copied;
       {
         FadeToColorImageOperation first(Vec3B(13, 71, 131), amount);
         FadeToColorImageOperation second(Vec3B(191, 37, 19), 0.6f);
+        // Editing the public directive fields must not replace the selected tables.
+        first.color = Vec3B(255, 0, 255);
+        first.amount = amount <= 0.0f ? 1.0f : 0.0f;
+        second.color = Vec3B(0, 255, 0);
+        second.amount = 0.0f;
         ImageOperation source = scanlines ? ImageOperation(ScanLinesImageOperation{first, second})
                                          : ImageOperation(first);
         copied = source;
         source = NullImageOperation{};
       }
+      ImageOperation moved = std::move(*copied);
+      copied.reset();
       for (auto format : {PixelFormat::RGB24, PixelFormat::BGR24, PixelFormat::RGBA32, PixelFormat::BGRA32}) {
         Image original(256, 4, format);
         for (unsigned y = 0; y < original.height(); ++y)
@@ -708,11 +726,11 @@ TEST(ImageProcessingTest, FadeAndScanLinesCopiesOutliveSourcesAndPreserveEveryCh
           }
         });
         Image actual = original;
-        ASSERT_TRUE(process_image_operation(*copied, actual));
+        ASSERT_TRUE(process_image_operation(moved, actual));
         ASSERT_NO_FATAL_FAILURE(expectPixels(actual, expected));
 
         // Two operations exercise the composed-table consumer as well.
-        List<ImageOperation> operations{*copied, MultiplyImageOperation{Vec4B(255, 127, 31, 79)}};
+        List<ImageOperation> operations{moved, MultiplyImageOperation{Vec4B(255, 127, 31, 79)}};
         expected.for_each_pixel([](unsigned, unsigned, Vec4B& pixel) {
           Vec4B multiplier(255, 127, 31, 79);
           for (unsigned channel = 0; channel < 4; ++channel)

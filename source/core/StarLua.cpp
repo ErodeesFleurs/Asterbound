@@ -115,7 +115,19 @@ std::expected<LuaStackValue, StarException> push_json_metadata(LuaStackValue tab
   return stack.value(-1);
 }
 
-template <typename Container>
+struct BorrowedJson {
+  Json const& value;
+};
+}// namespace
+
+template <>
+struct LuaConverter<BorrowedJson> {
+  [[nodiscard]] static std::expected<void, StarException> from(LuaStack stack, BorrowedJson borrowed);
+};
+
+namespace {
+
+template <bool borrow_children, json_container Container>
 std::expected<void, StarException> push_json_container(LuaStack stack, Container const& values) {
   if (values.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
     return std::unexpected(LuaException("Too many entries for a Lua JSON container"));
@@ -127,15 +139,23 @@ std::expected<void, StarException> push_json_container(LuaStack stack, Container
   auto nils = push_json_metadata(*table, array ? Json::Type::Array : Json::Type::Object);
   if (!nils)
     return std::unexpected(std::move(nils.error()));
+  auto set_entry = [&](auto const& key, Json const& value) {
+    if (!value)
+      return nils->raw_set(key, 0);
+    if constexpr (borrow_children)
+      return table->raw_set(key, BorrowedJson{value});
+    else
+      return table->raw_set(key, value);
+  };
   if constexpr (array) {
     for (std::size_t i = 0; i < values.size(); ++i) {
-      auto set = values[i] ? table->raw_set(i + 1, values[i]) : nils->raw_set(i + 1, 0);
+      auto set = set_entry(i + 1, values[i]);
       if (!set)
         return std::unexpected(std::move(set.error()));
     }
   } else {
     for (auto const& [key, value] : values) {
-      auto set = value ? table->raw_set(key, value) : nils->raw_set(key, 0);
+      auto set = set_entry(key, value);
       if (!set)
         return std::unexpected(std::move(set.error()));
     }
@@ -463,7 +483,8 @@ std::expected<LuaTable, StarException> LuaContext::create_table() {
   return engine().create_table();
 }
 
-std::expected<void, StarException> LuaConverter<Json>::from(LuaStack stack, Json const& v) {
+std::expected<void, StarException> LuaConverter<BorrowedJson>::from(LuaStack stack, BorrowedJson borrowed) {
+  auto const& v = borrowed.value;
   switch (v.type()) {
   case Json::Type::Null: return stack.push(lua_nil);
   case Json::Type::Float: {
@@ -485,25 +506,32 @@ std::expected<void, StarException> LuaConverter<Json>::from(LuaStack stack, Json
     return stack.push(*value);
   }
   case Json::Type::String: {
-    auto value = v.string_ptr();
+    auto value = v.string_ref();
     if (!value)
       return std::unexpected(std::move(value.error()));
-    return stack.push(**value);
+    return stack.push(value->get());
   }
   case Json::Type::Array: {
-    auto values = v.array_ptr();
+    auto values = v.array_ref();
     if (!values)
       return std::unexpected(std::move(values.error()));
-    return push_json_container(stack, **values);
+    return push_json_container<true>(stack, values->get());
   }
   case Json::Type::Object: {
-    auto values = v.object_ptr();
+    auto values = v.object_ref();
     if (!values)
       return std::unexpected(std::move(values.error()));
-    return push_json_container(stack, **values);
+    return push_json_container<true>(stack, values->get());
   }
   }
   std::unreachable();
+}
+
+std::expected<void, StarException> LuaConverter<Json>::from(LuaStack stack, Json const& v) {
+  // Lua allocations can re-enter native code. Retain the immutable tree even
+  // if the caller replaces its Json while the stack is being built.
+  Json const root = v;
+  return LuaConverter<BorrowedJson>::from(stack, {root});
 }
 
 template <typename T>
@@ -553,7 +581,7 @@ std::expected<std::optional<Json>, StarException> LuaConverter<Json>::to(LuaStac
 }
 
 std::expected<void, StarException> LuaConverter<JsonObject>::from(LuaStack stack, JsonObject const& v) {
-  return push_json_container(stack, v);
+  return push_json_container<false>(stack, v);
 }
 
 std::expected<std::optional<JsonObject>, StarException> LuaConverter<JsonObject>::to(LuaStackValue v) {
@@ -561,7 +589,7 @@ std::expected<std::optional<JsonObject>, StarException> LuaConverter<JsonObject>
 }
 
 std::expected<void, StarException> LuaConverter<JsonArray>::from(LuaStack stack, JsonArray const& v) {
-  return push_json_container(stack, v);
+  return push_json_container<false>(stack, v);
 }
 
 std::expected<std::optional<JsonArray>, StarException> LuaConverter<JsonArray>::to(LuaStackValue v) {

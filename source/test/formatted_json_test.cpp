@@ -13,6 +13,11 @@ import star.json_path;
 
 using namespace Star;
 
+using ConstTokenValue = decltype(*std::get<ValueElement>(
+  std::declval<FormattedJson const&>().elements().front()).value);
+static_assert(std::same_as<ConstTokenValue, FormattedJson const&>);
+static_assert(!std::is_assignable_v<ConstTokenValue, FormattedJson>);
+
 TEST(FormattedJsonTest, JsonInterop) {
   Json array1 = JsonArray{1, 2, 3, 4};
   Json array2 = JsonArray{4, 3, 2, 1};
@@ -1042,6 +1047,36 @@ TEST(FormattedJsonTest, BatchArrayPreservesOrderTriviaNumbersAndSnapshots) {
   EXPECT_EQ(*originalNumber, "-0");
 }
 
+TEST(FormattedJsonTest, DirectArrayReprPreservesBytesAndCanReuseSource) {
+  auto empty = FormattedJson::repr_array({});
+  ASSERT_TRUE(empty);
+  EXPECT_EQ(*empty, "[]");
+
+  std::string object = "{\r\n /* 日本語";
+  object.push_back('\0');
+  object += R"( */ "dup":-0, "dup":1.00, "a": [6.25e2, -0.00e+0]})";
+  auto nested = FormattedJson::parse(String(object));
+  auto escaped = FormattedJson::parse(R"("a\u0000b\u0001\u001f\r\n\t\b\f\"\\é")");
+  auto scalar = FormattedJson::parse("9223372036854775807");
+  ASSERT_TRUE(nested);
+  ASSERT_TRUE(escaped);
+  ASSERT_TRUE(scalar);
+  std::array values{std::move(*nested), std::move(*escaped), std::move(*scalar)};
+
+  std::string expected = "[" + object + R"(,"a\u0000b\u0001\u001f\r\n\t\b\f\"\\é",9223372036854775807])";
+  auto emitted = FormattedJson::repr_array(values);
+  auto repeated = FormattedJson::repr_array(values);
+  auto document = FormattedJson::create_array(values);
+  ASSERT_TRUE(emitted);
+  ASSERT_TRUE(repeated);
+  ASSERT_TRUE(document);
+  auto document_text = document->repr();
+  ASSERT_TRUE(document_text);
+  EXPECT_EQ(emitted->utf8(), expected);
+  EXPECT_EQ(*emitted, *document_text);
+  EXPECT_EQ(*repeated, *emitted);
+}
+
 TEST(FormattedJsonTest, BatchArrayUnicodeFailureDoesNotWritePartialOutput) {
   auto invalid = FormattedJson::create(Json(String(std::string(1, static_cast<char>(0xff)))));
   auto valid = FormattedJson::parse("{ \"value\": 1.00 }");
@@ -1056,6 +1091,14 @@ TEST(FormattedJsonTest, BatchArrayUnicodeFailureDoesNotWritePartialOutput) {
   ASSERT_FALSE(written);
   EXPECT_TRUE(written.error().is<UnicodeException>());
   EXPECT_EQ(output.view(), "unchanged");
+
+  auto direct = FormattedJson::repr_array(values);
+  ASSERT_FALSE(direct);
+  EXPECT_TRUE(direct.error().is<UnicodeException>());
+  EXPECT_EQ(std::string_view(direct.error().what()), std::string_view(written.error().what()));
+  auto valid_after_failure = FormattedJson::repr_array(std::span(values).first(1));
+  ASSERT_TRUE(valid_after_failure);
+  EXPECT_EQ(*valid_after_failure, "[{ \"value\": 1.00 }]");
 }
 
 TEST(FormattedJsonTest, ErasingAroundCommentRunsPreservesHistoricalTriviaOwnership) {

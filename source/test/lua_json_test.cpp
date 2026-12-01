@@ -816,3 +816,66 @@ TEST(LuaJsonTest, EmbeddedNullObjectKeysRemainDistinctDuringRoundTrip) {
             Json(JsonArray{"plain", "extended", "leading", String(std::string_view("before\0after", 12)),
                            String(std::string_view("\0a\0\0b\0", 6)), String(std::string_view("你\0好", 7))}));
 }
+
+TEST(LuaJsonTest, ExportRetainsImmutableRootAndRestoresStackOnLuaError) {
+  auto engine = LuaEngine::create(false);
+  ASSERT_TRUE(engine);
+  auto context = (*engine)->create_context();
+  ASSERT_TRUE(context);
+
+  auto const binary = String(std::string_view("start\0end", 9));
+  auto make_source = [&]() -> Json {
+    return JsonObject{{"nested", JsonArray{JsonObject{}, JsonArray{},
+        JsonObject{{binary, binary}, {"null", Json()}}, Json()}}};
+  };
+  auto const expected = make_source();
+  Json source;
+  bool pushing = false;
+  bool replaced = false;
+  auto export_json = (*engine)->create_wrapped_function([&](LuaStack stack) -> std::expected<int, StarException> {
+    auto top = stack.top();
+    pushing = true;
+    auto pushed = stack.push(source);
+    pushing = false;
+    EXPECT_EQ(stack.top(), top + (pushed ? 1 : 0));
+    if (!pushed)
+      return std::unexpected(std::move(pushed.error()));
+    return 1;
+  });
+  ASSERT_TRUE(export_json);
+  ASSERT_TRUE(context->set("exportJson", *export_json));
+  auto replace_source = (*engine)->create_function([&] {
+    if (!pushing || replaced)
+      return false;
+    source = Json("replacement");
+    replaced = true;
+    return true;
+  });
+  ASSERT_TRUE(replace_source);
+  ASSERT_TRUE(context->set("replaceSource", *replace_source));
+  ASSERT_TRUE(context->load(R"LUA(
+    function exportWithHook(fail)
+      debug.sethook(function()
+        if replaceSource() and fail then error("interrupted JSON export") end
+      end, "c")
+      local ok, value = pcall(exportJson, true)
+      debug.sethook()
+      if not ok then error(value) end
+      return value
+    end
+  )LUA"));
+  for (bool fail : {true, false}) {
+    source = make_source();
+    replaced = false;
+    auto exported = context->invoke_path<Json>("exportWithHook", fail);
+    EXPECT_TRUE(replaced);
+    EXPECT_EQ(source, Json("replacement"));
+    if (fail) {
+      ASSERT_FALSE(exported);
+      EXPECT_NE(std::string_view(exported.error().what()).find("interrupted JSON export"), std::string_view::npos);
+    } else {
+      ASSERT_TRUE(exported) << exported.error().what();
+      EXPECT_EQ(*exported, expected);
+    }
+  }
+}

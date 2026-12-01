@@ -149,7 +149,7 @@ public:
   static std::expected<void, StarException> to_json_stream(FormattedJson const& val, JsonStream& stream, bool sort);
 };
 
-ValueElement::ValueElement(FormattedJson json) : value(std::make_shared<FormattedJson>(std::move(json))) {}
+ValueElement::ValueElement(FormattedJson json) : value(std::make_shared<FormattedJson const>(std::move(json))) {}
 
 bool ValueElement::operator==(ValueElement const& v) const { return *value == *v.value; }
 
@@ -656,6 +656,26 @@ std::expected<String, StarException> FormattedJson::repr() const {
   auto written = JsonStreamer<FormattedJson>::to_json_stream(*this, writer, false);
   if (!written)
     return std::unexpected(std::move(written.error()));
+  return String(std::move(result));
+}
+
+std::expected<String, StarException> FormattedJson::repr_array(std::span<FormattedJson const> values) {
+  std::string result;
+  JsonWriter<JsonUtf8StringOutputIterator, true> writer{JsonUtf8StringOutputIterator(result)};
+  if (auto begun = writer.begin_array(); !begun)
+    return std::unexpected(std::move(begun.error()));
+  bool first = true;
+  for (auto const& value : values) {
+    if (!first) {
+      if (auto comma = writer.put_comma(); !comma)
+        return std::unexpected(std::move(comma.error()));
+    }
+    if (auto written = JsonStreamer<FormattedJson>::to_json_stream(value, writer, false); !written)
+      return std::unexpected(std::move(written.error()));
+    first = false;
+  }
+  if (auto ended = writer.end_array(); !ended)
+    return std::unexpected(std::move(ended.error()));
   return String(std::move(result));
 }
 

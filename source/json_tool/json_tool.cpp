@@ -82,11 +82,16 @@ std::expected<FormattedJson, StarException> StringInputFormat::getDefault() cons
   return FormattedJson::create(Json(""));
 }
 
+static void append_line_ending(String& text) {
+  text.append(text.utf8().find('\r') != std::string::npos ? std::string_view{"\r\n"} : std::string_view{"\n"});
+}
+
 std::expected<String, StarException> Star::reprWithLineEnding(FormattedJson const& json) {
   auto repr = json.repr();
   if (!repr)
     return std::unexpected(std::move(repr.error()));
-  return repr->utf8().find('\r') != std::string::npos ? Star::format("{}\r\n", *repr) : Star::format("{}\n", *repr);
+  append_line_ending(*repr);
+  return repr;
 }
 
 std::expected<void, StarException> OutputOnSeparateLines::out(FormattedJson const& json) {
@@ -107,14 +112,21 @@ std::expected<void, StarException> ArrayOutput::out(FormattedJson const& json) {
 }
 
 std::expected<void, StarException> ArrayOutput::flush() {
-  auto array = FormattedJson::create_array(m_results);
-  if (!array)
-    return std::unexpected(std::move(array.error()));
-  auto repr = reprWithLineEnding(*array);
+  auto repr = FormattedJson::repr_array(m_results);
   if (!repr)
     return std::unexpected(std::move(repr.error()));
-  if (auto written = Star::print("{}", *repr); !written)
-    return std::unexpected(std::move(written.error()));
+  append_line_ending(*repr);
+
+  // Serialization is complete before touching stdout; write the existing
+  // buffer by length so no formatter copies it or truncates embedded NULs.
+  auto const& bytes = repr->utf8();
+  auto written = std::fwrite(bytes.data(), 1, bytes.size(), stdout);
+  bool write_failed = written != bytes.size() || std::ferror(stdout);
+  auto flush_status = std::fflush(stdout);
+  if (write_failed)
+    return std::unexpected(IOException("Failed to write console output"));
+  if (flush_status != 0)
+    return std::unexpected(IOException("Failed to flush console output"));
   return {};
 }
 

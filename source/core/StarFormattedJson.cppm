@@ -25,7 +25,7 @@ struct CommaElement;
 struct ValueElement {
   ValueElement(FormattedJson json);
 
-  std::shared_ptr<FormattedJson> value;
+  std::shared_ptr<FormattedJson const> value;
 
   bool operator==(ValueElement const& v) const;
 };
@@ -65,6 +65,8 @@ public:
   static std::expected<FormattedJson, StarException> create(Json const& json);
   // Builds an unspaced array without discarding each value's original formatting.
   static std::expected<FormattedJson, StarException> create_array(std::span<FormattedJson const> values);
+  // Serializes the same unspaced array directly, without constructing a document.
+  [[nodiscard]] static std::expected<String, StarException> repr_array(std::span<FormattedJson const> values);
 
   static FormattedJson of_type(Json::Type type);
 

@@ -118,7 +118,7 @@ void Logger::add_sink(std::shared_ptr<LogSink> sink) {
   }
 }
 
-void Logger::remove_sink(std::shared_ptr<LogSink> sink) {
+void Logger::remove_sink(std::shared_ptr<LogSink> const& sink) {
   std::shared_ptr<SinkRegistry const> retired;
   {
     std::lock_guard locker(m_registry_mutex);
