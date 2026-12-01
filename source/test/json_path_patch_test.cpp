@@ -151,6 +151,36 @@ TEST(JsonPathPatchTest, MergePreservesRootAndStrictTargetRules) {
   EXPECT_EQ(*root, Json(JsonObject{{"v", 4}}));
 }
 
+TEST(JsonPathPatchTest, UpdateRebuildsOriginalTreeWhenCallbackReplacesRoot) {
+  Json root = JsonObject{{"items", JsonArray{JsonObject{{"v", 7}, {"keep", 8}}}}, {"other", 9}};
+  auto result = JsonPath::Pointer("/items/0/v").update(root, [&](Json const& leaf)
+      -> std::expected<std::optional<Json>, StarException> {
+    root = Json("replacement");
+    EXPECT_EQ(leaf, Json(7));
+    return std::optional<Json>(Json(42));
+  });
+  ASSERT_TRUE(result) << result.error().what();
+  ASSERT_TRUE(*result);
+  EXPECT_EQ(root, Json("replacement"));
+  EXPECT_EQ(**result, (Json(JsonObject{{"items", JsonArray{JsonObject{{"v", 42}, {"keep", 8}}}}, {"other", 9}})));
+}
+
+TEST(JsonPathPatchTest, UpdateParserCanReplaceRootBeforeFirstLookup) {
+  Json root = JsonArray{3};
+  auto parser = [&](String& key, String const& path, Utf8Cursor& cursor) {
+    root = JsonArray{99};
+    return JsonPath::parse_pointer(key, path, cursor);
+  };
+  auto result = JsonPath::path_update(root, parser, "/0", [](Json const& leaf)
+      -> std::expected<std::optional<Json>, StarException> {
+    return std::optional<Json>(leaf);
+  });
+  ASSERT_TRUE(result) << result.error().what();
+  ASSERT_TRUE(*result);
+  EXPECT_EQ(**result, Json(JsonArray{3}));
+  EXPECT_EQ(root, Json(JsonArray{99}));
+}
+
 TEST(JsonPathPatchTest, BorrowedLookupKeepsNullAndLazyErrorPrecedence) {
   Json base = JsonObject{{"value", Json()}, {"scalar", 1}, {"/", JsonObject{{"~", JsonObject{{"", 2}}}}}};
   auto nullValue = JsonPath::path_find_ref(base, JsonPath::parse_pointer, "/value");

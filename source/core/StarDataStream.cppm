@@ -228,6 +228,9 @@ private:
 };
 
 namespace detail {
+template <typename Pointer>
+concept stream_shared_pointer = std::same_as<Pointer, std::shared_ptr<typename Pointer::element_type>>;
+
 template <typename Container, typename Decode, typename Commit>
 concept stream_element_decoder = requires(Container& container, Decode& decode, Commit& commit) {
   container.clear();
@@ -394,10 +397,19 @@ template <typename PointerType, typename ReadFunction>
     if constexpr (requires { static_cast<bool>(function); }) {
       if (!function) return std::unexpected(DataStreamException("No pointer read callback supplied"));
     }
-    auto element = std::make_unique<std::remove_cv_t<typename PointerType::element_type>>();
+    using Element = std::remove_cv_t<typename PointerType::element_type>;
+    auto element = [] {
+      if constexpr (detail::stream_shared_pointer<PointerType>)
+        return std::make_shared<Element>();
+      else
+        return std::make_unique<Element>();
+    }();
     auto result = function(*this, *element);
     if (!result) return std::unexpected(std::move(result.error()));
-    pointer.reset(element.release());
+    if constexpr (detail::stream_shared_pointer<PointerType>)
+      pointer = std::move(element);
+    else
+      pointer.reset(element.release());
   } else {
     pointer.reset();
   }
@@ -407,13 +419,16 @@ template <typename PointerType, typename WriteFunction>
   requires(stream_pointer<PointerType> && stream_callback<WriteFunction, typename PointerType::element_type&>)
 [[nodiscard]] std::expected<void, StarException> DataStream::pwrite(PointerType const& pointer,
                                                                     WriteFunction function) {
-  auto result = write((bool)pointer);
+  // Shared ownership must survive reentry from the flag write as well as the payload callback.
+  using Source = std::conditional_t<detail::stream_shared_pointer<PointerType>, PointerType const, PointerType const&>;
+  Source source = pointer;
+  auto result = write((bool)source);
   if (!result) return std::unexpected(std::move(result.error()));
-  if (pointer) {
+  if (source) {
     if constexpr (requires { static_cast<bool>(function); }) {
       if (!function) return std::unexpected(DataStreamException("No pointer write callback supplied"));
     }
-    auto payload = function(*this, *pointer);
+    auto payload = function(*this, *source);
     if (!payload) return std::unexpected(std::move(payload.error()));
   }
   return {};
@@ -430,8 +445,10 @@ template <typename PointerType>
     if (*initialized) {
       auto value = read<Element>();
       if (!value) return std::unexpected(std::move(value.error()));
-      auto element = std::make_unique<Element>(std::move(*value));
-      pointer.reset(element.release());
+      if constexpr (detail::stream_shared_pointer<PointerType>)
+        pointer = std::make_shared<Element>(std::move(*value));
+      else
+        pointer.reset(std::make_unique<Element>(std::move(*value)).release());
     } else {
       pointer.reset();
     }

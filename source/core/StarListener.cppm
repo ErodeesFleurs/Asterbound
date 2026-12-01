@@ -73,6 +73,10 @@ public:
   [[nodiscard]] std::expected<void, StarException> trigger();
 
 private:
+  using Snapshot = std::vector<std::shared_ptr<ListenerRegistration>>;
+
+  void invalidate_snapshot_locked();
+
   // Registry access never invokes callbacks. Dispatch is serial within a group,
   // but permits a callback to trigger that same group recursively.
   std::mutex m_mutex;
@@ -80,6 +84,8 @@ private:
   // An inactive registration may still be running when its owner re-subscribes.
   std::multimap<std::weak_ptr<Listener>, std::shared_ptr<ListenerRegistration>,
       std::owner_less<std::weak_ptr<Listener>>> m_listeners;
+  std::shared_ptr<Snapshot const> m_snapshot;
+  bool m_cache_next_snapshot = false;
 };
 
 inline bool TrackerListener::consume() noexcept {

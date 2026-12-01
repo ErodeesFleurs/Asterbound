@@ -89,7 +89,7 @@ void trigger_consume(benchmark::State& state) {
 
 // Model dispatch after cancellation: both the disconnected handles and their
 // listeners remain alive, so weak-pointer expiration cannot clean them up.
-void dispatch(benchmark::State& state, int disconnected) {
+void dispatch(benchmark::State& state, int disconnected, bool resubscribe) {
   constexpr int live = 64;
   std::int64_t calls = 0;
   ListenerGroup group;
@@ -107,6 +107,10 @@ void dispatch(benchmark::State& state, int disconnected) {
       subscription.disconnect();
   }
   for (auto _ : state) {
+    if (resubscribe) {
+      subscriptions.front().disconnect();
+      subscriptions.front() = group.subscribe(listeners.front());
+    }
     if (auto result = group.trigger(); !result) {
       state.SkipWithError(result.error().what());
       return;
@@ -119,8 +123,9 @@ void dispatch(benchmark::State& state, int disconnected) {
 
 BENCHMARK(idle_consume)->Name("Core/Listener/IdleConsume");
 BENCHMARK(trigger_consume)->Name("Core/Listener/TriggerConsume");
-BENCHMARK_CAPTURE(dispatch, Live, 0)->Name("Core/Listener/Dispatch64");
-BENCHMARK_CAPTURE(dispatch, Retained, 256)->Name("Core/Listener/Dispatch64RetainedDisconnected256");
+BENCHMARK_CAPTURE(dispatch, Live, 0, false)->Name("Core/Listener/Dispatch64");
+BENCHMARK_CAPTURE(dispatch, Retained, 256, false)->Name("Core/Listener/Dispatch64RetainedDisconnected256");
+BENCHMARK_CAPTURE(dispatch, Churn, 0, true)->Name("Core/Listener/Dispatch64ResubscribeEachTime");
 } // namespace ListenerBenchmarks
 
 namespace IdMapBenchmarks {

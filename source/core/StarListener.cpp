@@ -116,12 +116,19 @@ ListenerSubscription ListenerGroup::subscribe(std::weak_ptr<Listener> listener) 
     slot->second = registration;
   else
     m_listeners.emplace_hint(end, std::move(listener), registration);
+  invalidate_snapshot_locked();
   return ListenerSubscription(std::move(registration));
 }
 
 void ListenerGroup::prune() {
   std::lock_guard lock(m_mutex);
-  std::erase_if(m_listeners, [](decltype(m_listeners)::value_type const& entry) { return entry.second->prunable(); });
+  if (std::erase_if(m_listeners, [](decltype(m_listeners)::value_type const& entry) { return entry.second->prunable(); }))
+    invalidate_snapshot_locked();
+}
+
+void ListenerGroup::invalidate_snapshot_locked() {
+  m_snapshot.reset();
+  m_cache_next_snapshot = false;
 }
 
 void ListenerGroup::clear() {
@@ -131,6 +138,7 @@ void ListenerGroup::clear() {
     for (auto const& entry : m_listeners)
       entry.second->deactivate();
     listeners.swap(m_listeners);
+    invalidate_snapshot_locked();
   }
   for (auto const& entry : listeners)
     entry.second->disconnect();
@@ -138,20 +146,31 @@ void ListenerGroup::clear() {
 
 [[nodiscard]] std::expected<void, StarException> ListenerGroup::trigger() {
   std::lock_guard dispatch_lock(m_dispatch_mutex);
-  std::vector<std::shared_ptr<ListenerRegistration>> snapshot;
+  Snapshot transient;
+  std::shared_ptr<Snapshot const> cached;
   {
     std::lock_guard registry_lock(m_mutex);
-    snapshot.reserve(m_listeners.size());
-    for (auto it = m_listeners.begin(); it != m_listeners.end();) {
-      if (it->second->prunable()) {
-        it = m_listeners.erase(it);
-      } else {
-        snapshot.push_back(it->second);
-        ++it;
+    if (m_snapshot && std::ranges::none_of(*m_snapshot, [](auto const& registration) { return registration->prunable(); })) {
+      cached = m_snapshot;
+    } else {
+      m_snapshot.reset();
+      transient.reserve(m_listeners.size());
+      for (auto it = m_listeners.begin(); it != m_listeners.end();) {
+        if (it->second->prunable()) {
+          it = m_listeners.erase(it);
+        } else {
+          transient.push_back(it->second);
+          ++it;
+        }
       }
+      // A group that keeps changing uses only the transient vector. After an
+      // unchanged dispatch, subsequent triggers share an immutable snapshot.
+      if (m_cache_next_snapshot && !transient.empty())
+        cached = m_snapshot = std::make_shared<Snapshot const>(std::move(transient));
+      m_cache_next_snapshot = cached || !transient.empty();
     }
   }
-  for (auto const& registration : snapshot) {
+  for (auto const& registration : cached ? *cached : transient) {
     if (auto result = registration->invoke(); !result)
       return result;
   }

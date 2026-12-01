@@ -34,6 +34,11 @@ operator>>(DataStream& stream, NonDefaultMatrixScalar& value);
 static_assert(stream_readable<Matrix3<NonDefaultMatrixScalar>>);
 static_assert(!stream_read_factory<Matrix3<NonDefaultMatrixScalar>>);
 
+struct SharedPointerPayload : std::enable_shared_from_this<SharedPointerPayload> {
+  SharedPointerPayload() = default;
+  std::uint16_t value = 0;
+};
+
 struct StagedOptionalPayload {
   std::uint8_t value = 0;
   StagedOptionalPayload() = default;
@@ -318,6 +323,153 @@ TEST(DataStreamTest, EmptyOptionalCallbacksAreCheckedOnlyAfterPresenceFlags) {
   ASSERT_FALSE(writeResult);
   EXPECT_TRUE(writeResult.error().is<DataStreamException>());
   EXPECT_EQ(output.data(), ByteArray({"\x00\x01", 2}));
+}
+
+TEST(DataStreamTest, SharedPointerReadStagesConstPayloadUntilComplete) {
+  std::shared_ptr<SharedPointerPayload const> pointer = std::make_shared<SharedPointerPayload>();
+  auto original = pointer;
+  std::weak_ptr<SharedPointerPayload> staged;
+  int calls = 0;
+  auto read = [&](DataStream& source, SharedPointerPayload& value) {
+    ++calls;
+    EXPECT_EQ(pointer, original);
+    staged = value.weak_from_this();
+    EXPECT_FALSE(staged.expired());
+    return source >> value.value;
+  };
+
+  DataStreamReader missing;
+  auto missingResult = missing.pread(pointer, read);
+  ASSERT_FALSE(missingResult);
+  EXPECT_TRUE(missingResult.error().is<EofException>());
+  EXPECT_EQ(pointer, original);
+  EXPECT_EQ(calls, 0);
+
+  DataStreamReader truncated(std::span<char const>("\x01\x12", 2));
+  auto shortRead = truncated.pread(pointer, read);
+  ASSERT_FALSE(shortRead);
+  EXPECT_TRUE(shortRead.error().is<EofException>());
+  EXPECT_EQ(truncated.pos(), 2u);
+  EXPECT_EQ(pointer, original);
+  EXPECT_TRUE(staged.expired());
+  EXPECT_EQ(calls, 1);
+
+  DataStreamReader present(std::span<char const>("\x01\x12\x34\x7e", 4));
+  present.set_byte_order(ByteOrder::BigEndian);
+  ASSERT_TRUE(present.pread(pointer, read));
+  ASSERT_TRUE(pointer);
+  EXPECT_NE(pointer, original);
+  EXPECT_EQ(pointer, staged.lock());
+  EXPECT_EQ(pointer->value, 0x1234);
+  EXPECT_EQ(present.read<std::uint8_t>(), 0x7e);
+
+  DataStreamReader absent(std::span<char const>("\x00\x7e", 2));
+  ASSERT_TRUE(absent.pread(pointer, read));
+  EXPECT_FALSE(pointer);
+  EXPECT_TRUE(staged.expired());
+  EXPECT_EQ(calls, 2);
+  EXPECT_EQ(absent.read<std::uint8_t>(), 0x7e);
+}
+
+TEST(DataStreamTest, SharedPointerReadSupportsDefaultAndFactoryConstElements) {
+  std::shared_ptr<std::uint8_t const> ordinary;
+  DataStreamReader defaultPayload(std::span<char const>("\x01\x42", 2));
+  ASSERT_TRUE(defaultPayload.pread(ordinary));
+  ASSERT_TRUE(ordinary);
+  EXPECT_EQ(*ordinary, 0x42);
+
+  auto identity = Uuid::from_hex("00112233445566778899aabbccddeeff");
+  ASSERT_TRUE(identity);
+  DataStreamBuffer bytes;
+  ASSERT_TRUE(bytes.write(true));
+  ASSERT_TRUE(bytes.write(*identity));
+  ASSERT_TRUE(bytes.write(std::uint8_t{0x7e}));
+
+  std::shared_ptr<Uuid const> factory = std::make_shared<Uuid>(Uuid::nil());
+  auto original = factory;
+  DataStreamReader truncated(bytes.span().first(bytes.size() - 2));
+  auto shortRead = truncated.pread(factory);
+  ASSERT_FALSE(shortRead);
+  EXPECT_TRUE(shortRead.error().is<EofException>());
+  EXPECT_EQ(truncated.pos(), truncated.size());
+  EXPECT_EQ(factory, original);
+
+  DataStreamReader present(bytes.span());
+  ASSERT_TRUE(present.pread(factory));
+  ASSERT_TRUE(factory);
+  EXPECT_NE(factory, original);
+  EXPECT_EQ(*factory, *identity);
+  EXPECT_EQ(present.read<std::uint8_t>(), 0x7e);
+}
+
+TEST(DataStreamTest, SharedPointerWriteKeepsEntryOwnerAcrossReentrantFlagWrite) {
+  for (bool present : {false, true}) {
+    auto owner = std::make_shared<std::uint8_t const>(0x42);
+    std::weak_ptr original = owner;
+    auto pointer = present ? std::move(owner) : std::shared_ptr<std::uint8_t const>(std::move(owner), nullptr);
+    DataStreamBuffer output;
+    DataStreamFunctions stream({}, [&](std::span<char const> bytes) -> std::expected<std::size_t, StarException> {
+      if (output.empty())
+        pointer = std::make_shared<std::uint8_t const>(0x7f);
+      EXPECT_FALSE(original.expired());
+      auto written = output.write_data(bytes);
+      if (!written)
+        return std::unexpected(std::move(written.error()));
+      return bytes.size();
+    });
+    ASSERT_TRUE(stream.pwrite(pointer));
+    EXPECT_EQ(output.data(), present ? ByteArray({"\x01\x42", 2}) : ByteArray({"\x00", 1}));
+    EXPECT_TRUE(original.expired());
+    ASSERT_TRUE(pointer);
+    EXPECT_EQ(*pointer, 0x7f);
+  }
+}
+
+TEST(DataStreamTest, SharedPointerWriteKeepsEntryOwnerAcrossReentrantPayloadCallback) {
+  auto pointer = std::make_shared<std::uint8_t>(0x42);
+  std::weak_ptr original = pointer;
+  DataStreamBuffer stream;
+  auto written = stream.pwrite(pointer, [&](DataStream& destination, std::uint8_t& payload)
+      -> std::expected<void, StarException> {
+    pointer.reset();
+    if (original.expired())
+      return std::unexpected(DataStreamException("Original owner released during payload callback"));
+    return destination.write(payload);
+  });
+  ASSERT_TRUE(written) << written.error().what();
+  EXPECT_FALSE(pointer);
+  EXPECT_TRUE(original.expired());
+  EXPECT_EQ(stream.data(), ByteArray({"\x01\x42", 2}));
+}
+
+TEST(DataStreamTest, UniquePointerStreamPreservesStatefulDeleter) {
+  int deletes = 0;
+  auto deleter = [&deletes](auto value) {
+    ++deletes;
+    std::default_delete<std::uint16_t>{}(value);
+  };
+  std::unique_ptr<std::uint16_t, decltype(deleter)> pointer(nullptr, deleter);
+  DataStreamReader present(std::span<char const>("\x01\x12\x34", 3));
+  present.set_byte_order(ByteOrder::BigEndian);
+  ASSERT_TRUE(present.pread(pointer));
+  ASSERT_TRUE(pointer);
+  EXPECT_EQ(*pointer, 0x1234);
+
+  DataStreamReader truncated(std::span<char const>("\x01\x56", 2));
+  ASSERT_FALSE(truncated.pread(pointer));
+  ASSERT_TRUE(pointer);
+  EXPECT_EQ(*pointer, 0x1234);
+  EXPECT_EQ(deletes, 0);
+
+  DataStreamBuffer output;
+  output.set_byte_order(ByteOrder::BigEndian);
+  ASSERT_TRUE(output.pwrite(pointer));
+  EXPECT_EQ(output.data(), ByteArray({"\x01\x12\x34", 3}));
+
+  DataStreamReader absent(std::span<char const>("\x00", 1));
+  ASSERT_TRUE(absent.pread(pointer));
+  EXPECT_FALSE(pointer);
+  EXPECT_EQ(deletes, 1);
 }
 
 TEST(DataStreamTest, OwnedBufferMovePreservesBytesCursorAndWireSettings) {

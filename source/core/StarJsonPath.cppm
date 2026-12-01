@@ -509,11 +509,11 @@ namespace JsonPath {
         return std::unexpected(std::move(rebuilt.error()));
       return std::optional<Json>(std::move(*rebuilt));
     } else if (value.type() == Json::Type::Object) {
-      auto object = value.object_ptr();
+      auto object = value.object_ref();
       if (!object)
         return std::unexpected(std::move(object.error()));
-      auto child = (*object)->find(buffer);
-      if (child == (*object)->end())
+      auto child = object->get().find(buffer);
+      if (child == object->get().end())
         return std::unexpected(TraversalException::format("No such key '{}' in pathGet(\"{}\")", buffer, path));
       auto changed = update_path(buffer, child->second, parser, path, cursor, operation);
       if (!changed || !*changed)
@@ -546,7 +546,9 @@ namespace JsonPath {
       return std::unexpected(TraversalException("Cannot invoke an empty Json path operation"));
     String buffer;
     buffer.reserve(path.utf8_size());
-    return Detail::update_path(buffer, base, parser, path, Utf8Cursor(path.utf8()), operation);
+    // A parser or leaf callback may replace the caller's root while descendants are borrowed.
+    Json const snapshot = base;
+    return Detail::update_path(buffer, snapshot, parser, path, Utf8Cursor(path.utf8()), operation);
   }
 
   class Path {

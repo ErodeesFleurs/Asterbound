@@ -615,6 +615,33 @@ TEST(Listener, ReentrantTriggerAndSelfDisconnect) {
   EXPECT_EQ(calls, 2);
 }
 
+TEST(Listener, ReentrantSubscribeDoesNotChangeCachedOuterSnapshot) {
+  ListenerGroup group;
+  auto added = std::make_shared<TrackerListener>();
+  ListenerSubscription added_subscription;
+  bool add_listener = false;
+  int calls = 0;
+  auto listener = std::make_shared<CallbackListener>([&]() -> std::expected<void, StarException> {
+    ++calls;
+    if (std::exchange(add_listener, false)) {
+      added_subscription = group.subscribe(added);
+      auto result = group.trigger();
+      EXPECT_TRUE(added->consume());
+      return result;
+    }
+    return {};
+  });
+  auto subscription = group.subscribe(listener);
+  ASSERT_TRUE(group.trigger());
+  ASSERT_TRUE(group.trigger());
+  add_listener = true;
+  ASSERT_TRUE(group.trigger());
+  EXPECT_EQ(calls, 4);
+  EXPECT_FALSE(added->consume());
+  ASSERT_TRUE(group.trigger());
+  EXPECT_TRUE(added->consume());
+}
+
 TEST(Listener, PruningSelfDisconnectedInvocationPreservesClearBarrier) {
   ListenerGroup group;
   ListenerSubscription subscription;
@@ -622,7 +649,10 @@ TEST(Listener, PruningSelfDisconnectedInvocationPreservesClearBarrier) {
   std::shared_ptr<CallbackListener> listener;
   std::latch replaced(1);
   std::latch release(1);
+  bool replace = false;
   listener = std::make_shared<CallbackListener>([&]() -> std::expected<void, StarException> {
+    if (!replace)
+      return {};
     subscription.disconnect();
     group.prune();
     // Snapshot cleanup must also keep an inactive but running registration.
@@ -634,6 +664,9 @@ TEST(Listener, PruningSelfDisconnectedInvocationPreservesClearBarrier) {
     return {};
   });
   subscription = group.subscribe(listener);
+  ASSERT_TRUE(group.trigger());
+  ASSERT_TRUE(group.trigger());
+  replace = true;
   std::thread triggering([&] { EXPECT_TRUE(group.trigger()); });
   replaced.wait();
   std::latch clearing(1);
@@ -743,13 +776,14 @@ TEST(Listener, TrackerCoalescesAndOwningCallbackDoesNotKeepOwnerAlive) {
   auto subscription = group.subscribe(listener);
   cache.reset();
   ASSERT_TRUE(group.trigger());
+  ASSERT_TRUE(group.trigger());
   auto retained_cache = weak_cache.lock();
   ASSERT_TRUE(retained_cache);
-  EXPECT_EQ(*retained_cache, 1);
+  EXPECT_EQ(*retained_cache, 2);
   retained_cache.reset();
   listener.reset();
   EXPECT_TRUE(weak_cache.expired());
-  group.prune();
+  ASSERT_TRUE(group.trigger());
   group.clear();
   EXPECT_TRUE(tracker->consume());
   ASSERT_TRUE(group.trigger());
@@ -758,19 +792,26 @@ TEST(Listener, TrackerCoalescesAndOwningCallbackDoesNotKeepOwnerAlive) {
 
 TEST(Listener, ClearFromCallbackCancelsRemainingSnapshot) {
   ListenerGroup group;
+  bool clear = false;
   int calls = 0;
   auto first = std::make_shared<CallbackListener>([&]() -> std::expected<void, StarException> {
     ++calls;
-    group.clear();
+    if (clear)
+      group.clear();
     return {};
   });
   auto second = std::make_shared<CallbackListener>([&]() -> std::expected<void, StarException> {
     ++calls;
-    group.clear();
+    if (clear)
+      group.clear();
     return {};
   });
   auto first_subscription = group.subscribe(first);
   auto second_subscription = group.subscribe(second);
+  ASSERT_TRUE(group.trigger());
+  ASSERT_TRUE(group.trigger());
+  calls = 0;
+  clear = true;
   ASSERT_TRUE(group.trigger());
   EXPECT_EQ(calls, 1);
   ASSERT_TRUE(group.trigger());
