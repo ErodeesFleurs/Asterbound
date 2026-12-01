@@ -1632,7 +1632,7 @@ namespace Star {
 
       storage.delete_index(index);
       index->self = invalid_block_index;
-      auto stored_root = storage.store_index(index);
+      auto stored_root = storage.store_index(std::move(index));
       if (!stored_root) return std::unexpected(std::move(stored_root.error()));
       m_root = (*stored_root);
     }
@@ -1723,7 +1723,7 @@ namespace Star {
 
             storage.delete_index(child_index);
             child_index->self = invalid_block_index;
-            auto stored_child = storage.store_index(child_index);
+            auto stored_child = storage.store_index(std::move(child_index));
             if (!stored_child) return std::unexpected(std::move(stored_child.error()));
             index->update_pointer(i, (*stored_child));
             can_store = !m_available_blocks.empty();

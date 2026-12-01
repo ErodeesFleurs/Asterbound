@@ -14,6 +14,7 @@ import star.random;
 import star.matrix3;
 import star.vector;
 import star.color;
+import star.directives;
 import star.line;
 import star.poly;
 import star.rect;
@@ -214,6 +215,42 @@ TEST(JsonTest, ColorErrorsRetainTypeAndValidParsingRecovers) {
   EXPECT_TRUE(malformed.error().is<ColorException>());
   EXPECT_EQ(json_to_color(Json("RED")), Color::palette_red);
   EXPECT_EQ(json_to_color(Json("#1234")), Color::rgba(0x11, 0x22, 0x33, 0x44));
+}
+
+TEST(JsonTest, ParsedDirectivesOwnTheirTextAfterSourceReplacement) {
+  Json source = JsonArray{"?replace;112233=445566", "?flipx"};
+  auto directives = json_to_directives_list(source);
+  ASSERT_TRUE(directives);
+  source = Json();
+  EXPECT_EQ(json_from_directives_list(*directives), (Json(JsonArray{"?replace;112233=445566", "?flipx"})));
+}
+
+TEST(JsonTest, BinnedChoiceValidatesAllThresholdsButOnlyReadsSelectedPayload) {
+  Json bins = JsonArray{JsonArray{8}, JsonArray{1, "low"}, JsonArray{4, "middle"}};
+  EXPECT_EQ(binned_choice_from_json(bins, 4), Json("middle"));
+  EXPECT_EQ(binned_choice_from_json(bins, 0, "fallback"), Json("fallback"));
+  EXPECT_FALSE(binned_choice_from_json(bins, 8));
+  EXPECT_FALSE(binned_choice_from_json(JsonArray{JsonArray{1, "match"}, JsonArray{"invalid"}}, 1));
+}
+
+TEST(JsonTest, WeightedChoicePreservesNumericPayloadsAndDrawOrder) {
+  RandomService random(273), reference(273);
+  EXPECT_EQ(weighted_choice_from_json(random, JsonArray{}, "fallback"), Json("fallback"));
+  EXPECT_FALSE(weighted_choice_from_json(random, JsonArray{"valid", 7}, {}));
+  EXPECT_EQ(random.next_u64(), reference.next_u64());
+
+  Json options = JsonArray{"plain", 2.5, 42, 1, "last"};
+  for (unsigned i = 0; i < 32; ++i) {
+    float choice = reference.uniform_float() * 4.5f;
+    Json expected = choice <= 1 ? Json("plain") : choice - 1 <= 2.5f ? Json(42) : Json("last");
+    EXPECT_EQ(weighted_choice_from_json(random, options, {}), expected);
+  }
+  // Zero total selects the first zero weight at the inclusive boundary.
+  EXPECT_EQ(weighted_choice_from_json(random, JsonArray{0, "first", 0, "second"}, {}), Json("first"));
+  reference.uniform_float();
+  EXPECT_EQ(weighted_choice_from_json(random, JsonArray{-1, "only"}, {}), Json("only"));
+  reference.uniform_float();
+  EXPECT_EQ(random.next_u64(), reference.next_u64());
 }
 
 TEST(JsonTest, OptionalNullSkipsConvertersAndFalseRemainsPresent) {

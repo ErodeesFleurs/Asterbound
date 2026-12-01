@@ -16,7 +16,6 @@ import star.matrix3;
 import star.line;
 import star.rect;
 import star.poly;
-import star.algorithm;
 
 namespace Star {
 
@@ -179,10 +178,10 @@ std::expected<Color, StarException> json_to_color(Json const& v) {
     return Color::rgba(channels[0], channels[1], channels[2], channels[3]);
   }
   if (v.type() == Json::Type::String) {
-    auto text = v.to_string();
+    auto text = v.string_ref();
     if (!text)
       return std::unexpected(std::move(text.error()));
-    return Color::create(*text);
+    return Color::create(text->get());
   }
   return std::unexpected(JsonException(Star::format("Json of type {} cannot be converted to color", v.type_name())));
 }
@@ -287,10 +286,10 @@ std::expected<List<Color>, StarException> json_to_color_list(Json const& v) { re
 std::expected<StringSet, StarException> json_to_string_set(Json const& v) { return json_to_set<StringSet>(v, [](Json const& j) { return j.to_string(); }); }
 std::expected<List<Directives>, StarException> json_to_directives_list(Json const& v) {
   return json_to_list<Directives>(v, [](Json const& j) -> std::expected<Directives, StarException> {
-    auto text = j.to_string();
+    auto text = j.string_ref();
     if (!text)
       return std::unexpected(std::move(text.error()));
-    return Directives(*text);
+    return Directives(text->get());
   });
 }
 Json json_from_string_list(List<String> const& v) {
@@ -321,53 +320,55 @@ std::expected<Json, StarException> weighted_choice_from_json(RandomService& rand
     return default_;
   if (source.type() != Json::Type::Array)
     return std::unexpected(StarException("Json of array type expected."));
-  auto array = source.array_ptr();
-  if (!array)
-    return std::unexpected(std::move(array.error()));
-  List<std::pair<float, Json>> options;
-  float sum = 0;
-  for (std::size_t idx = 0; idx < (*array)->size(); ++idx) {
-    float weight = 1;
-    Json entry = (**array)[idx];
-    if (entry.type() == Json::Type::Int || entry.type() == Json::Type::Float) {
-      auto number = entry.to_double();
-      if (!number)
-        return std::unexpected(std::move(number.error()));
-      weight = *number;
-      if (++idx >= (*array)->size())
-        return std::unexpected(StarException("Weighted companion cube cannot cry."));
-      entry = (**array)[idx];
-    }
-    sum += weight;
-    options.push_back(std::pair<float, Json>{weight, std::move(entry)});
-  }
-  if (options.empty())
+  auto const& entries = source.array_ref()->get();
+  if (entries.empty())
     return default_;
-  float choice = random.uniform_float() * sum;
-  for (auto const& entry : options) {
-    if (entry.first >= choice)
-      return entry.second;
-    choice -= entry.first;
+
+  // A numeric prefix is a weight; the following payload can itself be numeric.
+  auto read_weight = [&](std::size_t& index) -> float {
+    auto const& entry = entries[index];
+    auto type = entry.type();
+    if (type != Json::Type::Int && type != Json::Type::Float)
+      return 1.0f;
+    ++index;
+    return *entry.to_float();
+  };
+  float sum = 0;
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    float weight = read_weight(i);
+    if (i == entries.size())
+      return std::unexpected(StarException("Weighted companion cube cannot cry."));
+    sum += weight;
   }
-  return options[options.size() - 1].second;
+
+  float choice = random.uniform_float() * sum;
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    float weight = read_weight(i);
+    if (weight >= choice)
+      return entries[i];
+    choice -= weight;
+  }
+  return entries.back();
 }
 
 std::expected<Json, StarException> binned_choice_from_json(Json const& bins, float target, Json const& def) {
-  auto entries = bins.iterate_array();
-  if (!entries)
-    return std::unexpected(std::move(entries.error()));
-  // Extract checked keys before sorting: a comparator cannot propagate errors.
-  List<std::pair<float, Json>> ordered;
-  for (auto const& entry : *entries) {
-    auto minimum = entry.get_float(0);
+  auto array = bins.array_ref();
+  if (!array)
+    return std::unexpected(std::move(array.error()));
+  auto const& entries = array->get();
+  std::vector<std::pair<float, std::size_t>> ordered;
+  ordered.reserve(entries.size());
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    auto minimum = entries[i].get_float(0);
     if (!minimum)
       return std::unexpected(std::move(minimum.error()));
-    ordered.push_back({*minimum, entry});
+    ordered.emplace_back(*minimum, i);
   }
-  sort_by_key(ordered, [](auto const& entry) { return -entry.first; });
-  for (auto const& entry : ordered)
-    if (entry.first <= target)
-      return entry.second.get(1);
+  // Match the existing descending sort without introducing an index tie-break.
+  std::sort(ordered.begin(), ordered.end(), [](auto const& a, auto const& b) { return a.first > b.first; });
+  for (auto const& [minimum, index] : ordered)
+    if (minimum <= target)
+      return entries[index].get(1);
   return def;
 }
 
