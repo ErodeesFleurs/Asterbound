@@ -239,6 +239,8 @@ JSON and image Lua patch errors identify the target asset, patch path and exact 
 
 Database per-file validation adds the concrete asset path and provider where available, including valid JSON with missing or invalid fields. More specific nested asset and patch attribution takes precedence. Recoverable entries still log and skip or use their existing fallback; diagnostic context does not make them fatal.
 
+For duplicate material, material modifier or liquid IDs and names, the normal error summary names both declaration files. `first declaration provider` identifies the source of the already registered file; `Asset provider` identifies the source of the file being registered. Both may be the same mod. These are the providers of the effective files, not necessarily the authors of patches that changed their IDs.
+
 ### Summaries, full details and failure limits
 
 Error and warning logs use concise, reason-first summaries. Lua syntax/runtime failures, Lua patch syntax/runtime failures and resource failures have separate categories, with execution phase, live script locations and providers where available. Typed causes survive native callbacks and ordinary Lua rethrows. Repeated wrapper contexts and identical provider labels do not obscure the original reason; distinct call sites remain visible.

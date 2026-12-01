@@ -224,6 +224,18 @@ StarException Assets::with_asset_context(StarException error, String const& path
   return std::move(error).with_summary(std::move(summary));
 }
 
+StarException Assets::with_original_declaration(StarException error, String const& path, std::string_view operation) const {
+  auto original = with_asset_context(StarException("Original declaration", false), path, operation);
+  auto const& provider = original.diagnostic_summary()->asset_provider;
+  if (!provider.empty()) {
+    auto summary = *error.diagnostic_summary();
+    summary.reason += "; first declaration provider: ";
+    summary.reason += provider;
+    error = std::move(error).with_summary(std::move(summary));
+  }
+  return std::move(error).with_related(original, "Original declaration");
+}
+
 
 static void add_summary_source(ExceptionSummary& summary, std::string_view source, std::string_view provider) {
   for (auto& location : summary.locations) {

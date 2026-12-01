@@ -96,13 +96,6 @@ String meta_declaration(std::size_t source_entry) {
   return Star::format("'{}' entry #{}", meta_material_path, source_entry);
 }
 
-StarException duplicate_asset(Assets const& assets, StarException error,
-    String const& original_path, std::string_view operation) {
-  auto original = assets.with_asset_context(
-      MaterialException("Original declaration", false), original_path, operation);
-  return std::move(error).with_related(original, "Original declaration");
-}
-
 TileDamageParameters const& default_damage_parameters() {
   static TileDamageParameters const parameters;
   return parameters;
@@ -729,7 +722,7 @@ std::expected<void, StarException> MaterialDatabase::register_material(Assets co
     return std::unexpected(MaterialException::format("materialId {} in '{}' is reserved for metamaterials", id, path));
   if (contains_material(id)) {
     auto const& original = m_materials[id]->asset.path;
-    return std::unexpected(duplicate_asset(assets, MaterialException::format(
+    return std::unexpected(assets.with_original_declaration(MaterialException::format(
         "Duplicate material id {} in '{}', first declared in '{}'", id, path, original), original, "Loading material"));
   }
   if (auto meta_id = m_meta_material_index.maybe(info->name)) {
@@ -737,12 +730,12 @@ std::expected<void, StarException> MaterialDatabase::register_material(Assets co
     auto error = MaterialException::format(
         "Duplicate material name '{}' in '{}', first declared in {}", info->name, path, meta_declaration(meta.source_entry));
     if (meta.source_entry == 0) return std::unexpected(std::move(error));
-    return std::unexpected(duplicate_asset(assets, std::move(error), meta_material_path, "Loading metamaterials"));
+    return std::unexpected(assets.with_original_declaration(std::move(error), meta_material_path, "Loading metamaterials"));
   }
   auto [entry, inserted] = m_material_index.try_emplace(info->name, id);
   if (!inserted) {
     auto const& original = m_materials[entry->second]->asset.path;
-    return std::unexpected(duplicate_asset(assets, MaterialException::format(
+    return std::unexpected(assets.with_original_declaration(MaterialException::format(
         "Duplicate material name '{}' in '{}', first declared in '{}'", info->name, path, original), original, "Loading material"));
   }
   if (id >= m_materials.size())
@@ -757,7 +750,7 @@ std::expected<void, StarException> MaterialDatabase::register_mod(Assets const& 
     return std::unexpected(MaterialException::format("modId {} in '{}' is reserved for metamods", id, path));
   if (contains_mod(id)) {
     auto const& original = m_mods[id]->asset.path;
-    return std::unexpected(duplicate_asset(assets, MaterialException::format(
+    return std::unexpected(assets.with_original_declaration(MaterialException::format(
         "Duplicate mod id {} in '{}', first declared in '{}'", id, path, original), original, "Loading material mod"));
   }
   if (m_meta_mod_index.contains_left(info->name))
@@ -766,7 +759,7 @@ std::expected<void, StarException> MaterialDatabase::register_mod(Assets const& 
   auto [entry, inserted] = m_mod_index.try_emplace(info->name, id);
   if (!inserted) {
     auto const& original = m_mods[entry->second]->asset.path;
-    return std::unexpected(duplicate_asset(assets, MaterialException::format(
+    return std::unexpected(assets.with_original_declaration(MaterialException::format(
         "Duplicate mod name '{}' in '{}', first declared in '{}'", info->name, path, original), original, "Loading material mod"));
   }
   if (id >= m_mods.size())

@@ -69,12 +69,6 @@ std::expected<void, StarException> load_interactions(
   return {};
 }
 
-StarException duplicate_liquid(Assets const& assets, StarException error, String const& original_path) {
-  auto original = assets.with_asset_context(
-    LiquidException("Original liquid declaration", false), original_path, "Loading liquid");
-  return std::move(error).with_related(original, "Original declaration");
-}
-
 }
 
 std::expected<float, StarException> load_liquid_bucket_size(Assets const& assets) {
@@ -188,8 +182,8 @@ std::expected<std::shared_ptr<LiquidsDatabase>, StarException> LiquidsDatabase::
           "Reserved liquidId {} in '{}': the built-in 'empty' liquid already uses it", *id, file));
       if (auto previous = result->liquid_settings(*id)) {
         auto const& original_path = previous->get().path;
-        return std::unexpected(duplicate_liquid(assets, LiquidException::format(
-          "Duplicate liquidId {} in '{}', first declared in '{}'", *id, file, original_path), original_path));
+        return std::unexpected(assets.with_original_declaration(LiquidException::format(
+          "Duplicate liquidId {} in '{}', first declared in '{}'", *id, file, original_path), original_path, "Loading liquid"));
       }
       auto [name_entry, inserted] = result->m_liquid_names.try_emplace(*name, *id);
       if (!inserted) {
@@ -197,8 +191,8 @@ std::expected<std::shared_ptr<LiquidsDatabase>, StarException> LiquidsDatabase::
           return std::unexpected(LiquidException::format(
             "Reserved liquid name '{}' in '{}': the built-in 'empty' liquid already uses it", *name, file));
         auto const& original_path = result->liquid_settings(name_entry->second)->get().path;
-        return std::unexpected(duplicate_liquid(assets, LiquidException::format(
-          "Duplicate liquid name '{}' in '{}', first declared in '{}'", *name, file, original_path), original_path));
+        return std::unexpected(assets.with_original_declaration(LiquidException::format(
+          "Duplicate liquid name '{}' in '{}', first declared in '{}'", *name, file, original_path), original_path, "Loading liquid"));
       }
       entry.name = std::move(*name);
       entry.description = std::move(*description);

@@ -336,18 +336,23 @@ const GameTestRegistration material_catalog_guards("MaterialDatabaseTest", "Reje
     reject(mod ? String("fixture.matmod") : String("fixture.material"), std::move(spec), "shortdescription", false);
   }
 
+  auto both_declarations = [](StarException const& error, std::string_view a, std::string_view b) {
+    auto brief = exception_summary(error);
+    return brief.contains(a) && brief.contains(b) &&
+        brief.contains("first declaration provider: asset source '") && brief.contains("Asset provider: asset source '");
+  };
   for (bool duplicate_id : {false, true}) {
     auto second_id = duplicate_id ? 1 : 2;
     auto second_name = duplicate_id ? String("other") : String("fixture");
     auto materials = load_material_fixtures(fixture, File::relative_to(*directory, std::to_string(case_number++)),
       logger, {{"a.material", material_fixture(1)}, {"b.material", material_fixture(second_id, second_name)}});
     fixture.check(!materials && materials.error().is<MaterialException>() &&
-                    materials.error().what().contains("/a.material") && materials.error().what().contains("/b.material"),
+                    both_declarations(materials.error(), "/a.material", "/b.material"),
                   materials ? "reject duplicate material identity" : materials.error().what());
     auto mods = load_material_fixtures(fixture, File::relative_to(*directory, std::to_string(case_number++)),
       logger, {{"a.matmod", mod_fixture(1)}, {"b.matmod", mod_fixture(second_id, second_name)}});
     fixture.check(!mods && mods.error().is<MaterialException>() &&
-                    mods.error().what().contains("/a.matmod") && mods.error().what().contains("/b.matmod"),
+                    both_declarations(mods.error(), "/a.matmod", "/b.matmod"),
                   mods ? "reject duplicate mod identity" : mods.error().what());
   }
 });

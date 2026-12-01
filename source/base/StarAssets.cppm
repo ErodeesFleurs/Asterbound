@@ -260,6 +260,7 @@ public:
   static std::string source_diagnostic(AssetSource const& source,
       std::optional<std::reference_wrapper<String const>> source_path);
   StarException with_asset_context(StarException error, String const& path, std::string_view operation) const;
+  StarException with_original_declaration(StarException error, String const& path, std::string_view operation) const;
 
   // Scans for all assets with the given suffix in any directory.
   [[nodiscard]] std::expected<StringList, StarException> scan(String const& suffix) const;

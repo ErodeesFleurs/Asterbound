@@ -507,6 +507,39 @@ JsonObject liquid_asset(std::int64_t id, String name, std::int64_t tick_delta = 
                     {"interactions", std::move(interactions)}};
 }
 
+const GameTestRegistration liquid_conflict_providers(
+    "LiquidsDatabaseTest", "SummaryIdentifiesBothDeclarationProviders", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto directory = File::temporary_directory(root.random());
+  ASSERT_TRUE(directory);
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+  auto a = File::relative_to(*directory, "one");
+  auto b = File::relative_to(*directory, "two");
+  ASSERT_TRUE(File::create_directories(a));
+  ASSERT_TRUE(File::create_directories(b));
+  ASSERT_TRUE(File::write_file(String(R"({"name":"mod_a","friendlyName":"Amber"})"), File::relative_to(a, "_metadata")));
+  ASSERT_TRUE(File::write_file(String(R"({"name":"mod_b","friendlyName":"Coral"})"), File::relative_to(b, "_metadata")));
+  ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(a, "preload.config")));
+  Json config = JsonObject{{"liquidEngineParameters", liquid_engine_config()}, {"backgroundDrain", 0}};
+  ASSERT_TRUE(File::write_file(config.print_json().value(), File::relative_to(a, "liquids.config")));
+  ASSERT_TRUE(File::write_file(Json(liquid_asset(12, "amber")).print_json().value(), File::relative_to(a, "a.liquid")));
+  ASSERT_TRUE(File::write_file(Json(liquid_asset(12, "coral")).print_json().value(), File::relative_to(b, "b.liquid")));
+
+  Logger logger;
+  Assets::Settings settings{};
+  settings.worker_pool_size = 1;
+  auto assets = Assets::create(logger, root.random(), root.logMap(), settings, {a, b});
+  ASSERT_TRUE(assets) << assets.error().what();
+  auto materials = root.material_database();
+  ASSERT_TRUE(materials) << materials.error().what();
+  auto catalog = LiquidsDatabase::create(**assets, **materials);
+  ASSERT_FALSE(catalog);
+  auto brief = exception_summary(catalog.error());
+  EXPECT_TRUE(brief.contains("Duplicate liquidId 12")) << brief;
+  EXPECT_TRUE(brief.contains("/a.liquid") && brief.contains("friendlyName 'Amber'")) << brief;
+  EXPECT_TRUE(brief.contains("/b.liquid") && brief.contains("friendlyName 'Coral'")) << brief;
+});
+
 const GameTestRegistration liquid_catalog_identity(
     "LiquidsDatabaseTest", "RejectsDuplicateAndReservedIdentities", [](GameTest& fixture) {
   auto directory = File::temporary_directory(fixture.root().random());
