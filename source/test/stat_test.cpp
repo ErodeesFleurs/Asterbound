@@ -304,3 +304,232 @@ const GameTestRegistration zero_maximum_player_and_lua(
   EXPECT_EQ((*player)->health_percentage(), 0.5f);
   EXPECT_EQ(context->eval<bool>("status.resourcePercentage('health') == 0.5"), true);
 });
+
+const GameTestRegistration resource_caps(
+    "StatBoundaryTest", "NegativeResourceCapsAreBoundedAtZero", [](GameTest& fixture) {
+  StatSet stats;
+  if (!fixture.check(stats.add_resource("literal", -8.0f, 4.0f)
+          && stats.add_stat("cap", 100.0f)
+          && stats.add_resource("bounded", String("cap"))
+          && stats.add_resource("unbounded"),
+          "create literal, stat-backed and unbounded resources"))
+    return;
+
+  fixture.check(stats.resource_max_value("literal") == 0.0f && stats.resource_value("literal") == 0.0f
+          && stats.resource_percentage("literal") == 0.0f,
+      "a negative literal cap has a present numeric zero maximum and percentage");
+  fixture.check(stats.set_resource_value("literal", 20.0f) == 0.0f
+          && stats.set_resource_percentage("literal", 0.5f) == 0.0f,
+      "absolute and percentage writes cannot fill a zero-cap resource");
+  stats.advance_resources(1.0f);
+  fixture.check(stats.resource_value("literal") == 0.0f, "positive regeneration cannot fill a zero-cap resource");
+
+  if (!fixture.check(stats.set_resource_value("bounded", 25.0f) == 25.0f
+          && stats.set_resource_value("unbounded", -1.0f) == 0.0f
+          && stats.set_resource_value("unbounded", 125.0f) == 125.0f,
+          "seed a partial bounded resource and a resource with only a lower bound"))
+    return;
+  auto group = stats.add_stat_modifier_group({StatEffectiveMultiplier{"cap", -1.0f}});
+  if (!fixture.check(bool(group), "apply a modifier that makes the effective cap stat negative"))
+    return;
+  fixture.check(stats.stat_base_value("cap") == 100.0f && stats.stat_effective_value("cap") == -100.0f,
+      "normalization applies only when the stat is used as a resource cap");
+  fixture.check(stats.resource_max_value("bounded") == 0.0f && stats.resource_value("bounded") == 0.0f
+          && stats.resource_percentage("bounded") == 0.0f,
+      "the previously positive cap and balance become zero immediately");
+  fixture.check(stats.resource_max_value("unbounded") == std::nullopt
+          && stats.resource_percentage("unbounded") == std::nullopt
+          && stats.resource_value("unbounded") == 125.0f,
+      "no cap is still distinct from a zero cap");
+
+  if (!fixture.check(stats.remove_stat_modifier_group(*group), "remove the negative cap modifier"))
+    return;
+  fixture.check(stats.resource_max_value("bounded") == 100.0f && stats.resource_value("bounded") == 0.0f,
+      "restoring a positive cap does not restore the balance lost at zero");
+  fixture.check(stats.set_resource_percentage("bounded", 0.25f) == 25.0f,
+      "percentage writes use the restored positive cap");
+});
+
+const GameTestRegistration resource_scaling(
+    "StatBoundaryTest", "ResourceScalingHandlesExtremeAndRoundedRatios", [](GameTest& fixture) {
+  // All caps and expected nonzero balances are normal floats. Their ratios
+  // need not be: the first two caps differ by a factor of 2^200.
+  constexpr float small_cap = 0x1p-100f;
+  constexpr float large_cap = 0x1p100f;
+  constexpr float subnormal_ratio_cap = 0x1.8p-49f;
+  StatSet stats;
+  if (!fixture.check(stats.add_stat("cap", small_cap)
+          && stats.add_resource("partial", String("cap"))
+          && stats.add_resource("empty", String("cap"))
+          && stats.set_resource_value("partial", small_cap / 4.0f) == small_cap / 4.0f,
+          "seed an empty and a quarter-full resource at the small cap"))
+    return;
+
+  auto has_balance = [&](String const& name, float expected) {
+    return std::bit_cast<std::uint32_t>(stats.resource_value(name)) == std::bit_cast<std::uint32_t>(expected);
+  };
+  if (!fixture.check(bool(stats.set_stat_base_value("cap", large_cap)), "increase the cap past the float ratio range"))
+    return;
+  fixture.check(has_balance("partial", large_cap / 4.0f), "an overflowing ratio must not fill the resource");
+  fixture.check(has_balance("empty", 0.0f), "zero stays zero even when the float ratio would overflow");
+
+  if (!fixture.check(bool(stats.set_stat_base_value("cap", subnormal_ratio_cap)), "reduce the cap by a subnormal ratio"))
+    return;
+  fixture.check(has_balance("partial", subnormal_ratio_cap / 4.0f),
+      "a subnormal ratio must not round away part of the balance");
+
+  if (!fixture.check(stats.set_stat_base_value("cap", large_cap)
+          && stats.set_resource_value("partial", large_cap / 4.0f) == large_cap / 4.0f
+          && stats.set_stat_base_value("cap", small_cap), "reduce the cap by a ratio that rounds to zero"))
+    return;
+  fixture.check(has_balance("partial", small_cap / 4.0f), "an underflowing ratio must preserve the representable balance");
+  fixture.check(has_balance("empty", 0.0f), "zero stays zero even when the float ratio would underflow");
+
+  if (!fixture.check(stats.set_stat_base_value("cap", 10.0f)
+          && stats.set_resource_value("partial", 7.0f) == 7.0f
+          && stats.set_stat_base_value("cap", 3.0f), "exercise an ordinary ratio with rounding-sensitive inputs"))
+    return;
+  // Float 3/10 followed by float multiplication differs by one ULP from
+  // doing the entire calculation in double or dividing the balance first.
+  fixture.check(has_balance("partial", 0x1.0ccccep1f), "preserve the historical ratio-first float rounding");
+});
+
+const GameTestRegistration group_submissions(
+    "StatBoundaryTest", "EqualGroupSubmissionsLeaveListsAndStatsUnchanged", [](GameTest& fixture) {
+  StatSet stats;
+  if (!fixture.check(bool(stats.add_stat("cap", 10.0f)), "create a base stat"))
+    return;
+  auto group = stats.add_stat_modifier_group();
+  auto empty_group = stats.add_stat_modifier_group();
+  if (!fixture.check(group && empty_group, "allocate two empty group IDs"))
+    return;
+  List<StatModifier> const modifiers{std::monostate{}, StatValueModifier{"cap", 4.0f}};
+  if (!fixture.check(stats.set_stat_modifier_group(*group, modifiers) == true
+          && stats.stat_effective_value("cap") == 14.0f, "install a mixed list from a const lvalue"))
+    return;
+
+  fixture.check(stats.set_stat_modifier_group(*group, modifiers) == false, "resubmitting an equal lvalue is not a change");
+  auto equal_rvalue = modifiers;
+  fixture.check(stats.set_stat_modifier_group(*group, std::move(equal_rvalue)) == false && equal_rvalue == modifiers,
+      "an equal rvalue is neither installed nor consumed");
+  fixture.check(stats.stat_modifier_group(*group) == modifiers && stats.stat_effective_value("cap") == 14.0f,
+      "repeat submissions leave the stored list and effective stat unchanged");
+
+  List<StatModifier> const no_effect{std::monostate{}};
+  if (!fixture.check(stats.set_stat_modifier_group(*group, {std::monostate{}}) == true
+          && stats.stat_modifier_group(*group) == no_effect && stats.stat_effective_value("cap") == 10.0f,
+          "replacing the group with monostate removes the old effect but keeps the entry"))
+    return;
+  fixture.check(stats.set_stat_modifier_group(*group, no_effect) == false
+          && stats.set_stat_modifier_group(*empty_group, {}) == false,
+      "equal monostate-only and empty lists are both unchanged");
+  fixture.check(stats.remove_stat_modifier_group(*empty_group) && !stats.remove_stat_modifier_group(*empty_group)
+          && stats.stat_modifier_group(*group) == no_effect,
+      "an empty ID can be deleted exactly once without changing a different group");
+  fixture.check(stats.remove_stat_modifier_group(*group) && !stats.remove_stat_modifier_group(*group)
+          && stats.stat_effective_value("cap") == 10.0f,
+      "the stored monostate-only list can also be deleted exactly once");
+});
+
+const GameTestRegistration group_deletions(
+    "StatBoundaryTest", "EmptyAndNonemptyGroupDeletionsReachIndependentReaders", [](GameTest& fixture) {
+  auto config = Json::parse(R"({"stats":{"cap":{"baseValue":100}},
+    "resources":{"amount":{"maxStat":"cap","initialValue":25}}})");
+  if (!fixture.check(bool(config), "parse the replicated resource config"))
+    return;
+  auto source = StatCollection::create(*config);
+  auto fast = StatCollection::create(*config);
+  auto slow = StatCollection::create(*config);
+  if (!fixture.check(source && fast && slow, "create a master and two replicas"))
+    return;
+
+  NetCompatibilityRules rules(2u);
+  NetElementVersion version;
+  auto& master = **source;
+  master.init_net_version(std::cref(version));
+  List<StatModifier> const modifiers{StatValueModifier{"cap", 100.0f}};
+  auto empty = master.add_stat_modifier_group();
+  auto populated = master.add_stat_modifier_group(modifiers);
+  DataStreamBuffer full;
+  if (!fixture.check(empty && populated && master.net_store(full, rules), "publish both group IDs in the full state"))
+    return;
+  for (auto const& peer : {*fast, *slow}) {
+    if (!fixture.check(full.seek(0) && peer->net_load(full, rules)
+            && peer->set_stat_modifier_group(*empty, {})
+            && peer->stat("cap") == 200.0f && peer->resource("amount") == 50.0f,
+            "replica starts with the empty ID and the effect of the nonempty group"))
+      return;
+  }
+
+  auto from_empty_deletion = version.increment();
+  DataStreamBuffer idle;
+  fixture.check(master.set_stat_modifier_group(*populated, modifiers)
+          && master.set_stat_modifier_group(*populated, List<StatModifier>{modifiers})
+          && master.write_net_delta(idle, from_empty_deletion, rules) == false && idle.size() == 0u,
+      "repeated equal lvalue and rvalue submissions produce no delta");
+
+  auto deliver = [&](StatCollection& peer, std::uint64_t since) {
+    DataStreamBuffer delta;
+    return master.write_net_delta(delta, since, rules) == true
+        && delta.seek(0) && peer.read_net_delta(delta, 0.0f, rules);
+  };
+  master.remove_stat_modifier_group(*empty);
+  if (!fixture.check(deliver(**fast, from_empty_deletion), "empty group deletion produces a delta on its own"))
+    return;
+  fixture.check(!(*fast)->set_stat_modifier_group(*empty, {})
+          && (*fast)->stat("cap") == 200.0f && (*fast)->resource("amount") == 50.0f,
+      "the empty ID is absent but the other group and balance survive");
+
+  auto from_populated_deletion = version.increment();
+  master.remove_stat_modifier_group(*populated);
+  fixture.check(master.stat("cap") == 100.0f && master.resource("amount") == 25.0f,
+      "removing the nonempty group immediately recomputes the master cap and balance");
+  for (auto const& [peer, since] : {std::pair{*fast, from_populated_deletion}, std::pair{*slow, from_empty_deletion}}) {
+    if (!fixture.check(deliver(*peer, since), "deliver deletions from the replica's own version"))
+      return;
+    fixture.check(!peer->set_stat_modifier_group(*empty, {}) && !peer->set_stat_modifier_group(*populated, {})
+            && peer->stat("cap") == 100.0f && peer->resource("amount") == 25.0f,
+        "both IDs are gone and the reverted cap and balance are visible");
+  }
+});
+
+const GameTestRegistration negative_maximum_player_and_lua(
+    "StatPlayerTest", "NegativeEffectiveMaximumIsZeroThroughPlayerAndLua", [](GameTest& fixture) {
+  auto factory = fixture.root().player_factory();
+  if (!fixture.check(bool(factory), factory ? "load player factory" : factory.error().what()))
+    return;
+  auto player = (*factory)->create();
+  if (!fixture.check(bool(player), player ? "create player" : player.error().what()))
+    return;
+  auto& status = (*player)->status_controller();
+  auto engine = LuaEngine::create();
+  if (!fixture.check(bool(engine), "create Lua engine"))
+    return;
+  auto context = (*engine)->create_context();
+  auto callbacks = LuaBindings::makeStatusControllerCallbacks(status);
+  if (!fixture.check(context && callbacks && context->set_callbacks("status", *callbacks), "bind real player status callbacks"))
+    return;
+  if (!fixture.check(bool(status.setResourcePercentage("health", 0.25f)), "seed a partially full health resource"))
+    return;
+  auto negative = StatModifier{StatEffectiveMultiplier{"maxHealth", -1.0f}};
+  if (!fixture.check(bool(status.addPersistentEffect("negativeHealthCapTest", negative)), "apply a negative maxHealth multiplier"))
+    return;
+
+  fixture.check((*player)->max_health() == 0.0f && (*player)->health_percentage() == 0.0f,
+      "Player reports a present zero maximum and percentage");
+  fixture.check(context->eval<bool>(R"(
+    status.stat('maxHealth') < 0 and status.resourceMax('health') == 0
+      and status.resource('health') == 0 and status.resourcePercentage('health') == 0
+  )") == true, "Lua sees the negative stat but numeric zero resource bounds and percentage");
+
+  if (!fixture.check(bool(status.clearPersistentEffects("negativeHealthCapTest")), "remove the negative health cap modifier"))
+    return;
+  auto restored_maximum = (*player)->max_health();
+  fixture.check(restored_maximum && *restored_maximum > 0.0f && (*player)->health_percentage() == 0.0f,
+      "the positive cap returns without restoring the old balance");
+  fixture.check(context->eval<bool>(R"(
+    status.setResourcePercentage('health', 0.5)
+    return status.resourcePercentage('health') == 0.5
+  )") == true && (*player)->health_percentage() == 0.5f,
+      "a Lua percentage write fills the player resource normally after recovery");
+});

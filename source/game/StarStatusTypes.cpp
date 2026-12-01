@@ -11,73 +11,61 @@ import star.data_stream_extra;
 
 namespace Star {
 
-bool StatBaseMultiplier::operator==(StatBaseMultiplier const& rhs) const {
-  return std::tie(statName, baseMultiplier) == std::tie(rhs.statName, rhs.baseMultiplier);
-}
-
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, StatBaseMultiplier& value) {
-  return ds >> value.statName >> value.baseMultiplier;
+  return ds >> value.stat_name >> value.base_multiplier;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, StatBaseMultiplier const& value) {
-  return ds << value.statName << value.baseMultiplier;
-}
-
-bool StatValueModifier::operator==(StatValueModifier const& rhs) const {
-  return std::tie(statName, value) == std::tie(rhs.statName, rhs.value);
+  return ds << value.stat_name << value.base_multiplier;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, StatValueModifier& value) {
-  return ds >> value.statName >> value.value;
+  return ds >> value.stat_name >> value.value;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, StatValueModifier const& value) {
-  return ds << value.statName << value.value;
-}
-
-bool StatEffectiveMultiplier::operator==(StatEffectiveMultiplier const& rhs) const {
-  return std::tie(statName, effectiveMultiplier) == std::tie(rhs.statName, rhs.effectiveMultiplier);
+  return ds << value.stat_name << value.value;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, StatEffectiveMultiplier& value) {
-  return ds >> value.statName >> value.effectiveMultiplier;
+  return ds >> value.stat_name >> value.effective_multiplier;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, StatEffectiveMultiplier const& value) {
-  return ds << value.statName << value.effectiveMultiplier;
+  return ds << value.stat_name << value.effective_multiplier;
 }
 
-std::expected<StatModifier, StarException> jsonToStatModifier(Json const& config) {
-  auto statName = config.get_string("stat");
-  if (!statName) return std::unexpected(std::move(statName.error()));
-  auto baseMultiplier = config.opt_float("baseMultiplier");
-  if (!baseMultiplier) return std::unexpected(std::move(baseMultiplier.error()));
-  if (*baseMultiplier)
-    return StatModifier(StatBaseMultiplier{.statName = std::move(*statName), .baseMultiplier = **baseMultiplier});
+std::expected<StatModifier, StarException> json_to_stat_modifier(Json const& config) {
+  auto stat_name = config.get_string("stat");
+  if (!stat_name) return std::unexpected(std::move(stat_name.error()));
+  auto base_multiplier = config.opt_float("baseMultiplier");
+  if (!base_multiplier) return std::unexpected(std::move(base_multiplier.error()));
+  if (*base_multiplier)
+    return StatModifier(StatBaseMultiplier{.stat_name = std::move(*stat_name), .base_multiplier = **base_multiplier});
   auto amount = config.opt_float("amount");
   if (!amount) return std::unexpected(std::move(amount.error()));
   if (*amount)
-    return StatModifier(StatValueModifier{.statName = std::move(*statName), .value = **amount});
-  auto effectiveMultiplier = config.opt_float("effectiveMultiplier");
-  if (!effectiveMultiplier) return std::unexpected(std::move(effectiveMultiplier.error()));
-  if (*effectiveMultiplier)
+    return StatModifier(StatValueModifier{.stat_name = std::move(*stat_name), .value = **amount});
+  auto effective_multiplier = config.opt_float("effectiveMultiplier");
+  if (!effective_multiplier) return std::unexpected(std::move(effective_multiplier.error()));
+  if (*effective_multiplier)
     return StatModifier(
-      StatEffectiveMultiplier{.statName = std::move(*statName), .effectiveMultiplier = **effectiveMultiplier});
+      StatEffectiveMultiplier{.stat_name = std::move(*stat_name), .effective_multiplier = **effective_multiplier});
   return std::unexpected(JsonException("Could not find 'baseMultiplier' or 'effectiveMultiplier' or 'amount' element in stat effect config"));
 }
 
-std::expected<Json, StarException> jsonFromStatModifier(StatModifier const& modifier) {
+std::expected<Json, StarException> json_from_stat_modifier(StatModifier const& modifier) {
   if (std::holds_alternative<StatBaseMultiplier>(modifier)) {
     auto const& value = std::get<StatBaseMultiplier>(modifier);
-    return JsonObject{{"stat", value.statName}, {"baseMultiplier", value.baseMultiplier}};
+    return JsonObject{{"stat", value.stat_name}, {"baseMultiplier", value.base_multiplier}};
   }
   if (std::holds_alternative<StatValueModifier>(modifier)) {
     auto const& value = std::get<StatValueModifier>(modifier);
-    return JsonObject{{"stat", value.statName}, {"amount", value.value}};
+    return JsonObject{{"stat", value.stat_name}, {"amount", value.value}};
   }
   if (std::holds_alternative<StatEffectiveMultiplier>(modifier)) {
     auto const& value = std::get<StatEffectiveMultiplier>(modifier);
-    return JsonObject{{"stat", value.statName}, {"effectiveMultiplier", value.effectiveMultiplier}};
+    return JsonObject{{"stat", value.stat_name}, {"effectiveMultiplier", value.effective_multiplier}};
   }
   return std::unexpected(JsonException("No 'baseMultiplier', 'amount', or 'effectiveMultiplier' member found in json"));
 }
@@ -89,7 +77,7 @@ std::expected<PersistentStatusEffect, StarException> jsonToPersistentStatusEffec
     return PersistentStatusEffect(std::move(*name));
   }
   if (config.is_type(Json::Type::Object)) {
-    auto modifier = jsonToStatModifier(config);
+    auto modifier = json_to_stat_modifier(config);
     if (!modifier) return std::unexpected(std::move(modifier.error()));
     return PersistentStatusEffect(std::move(*modifier));
   }
@@ -100,7 +88,7 @@ std::expected<Json, StarException> jsonFromPersistentStatusEffect(PersistentStat
   if (std::holds_alternative<UniqueStatusEffect>(effect))
     return Json(std::get<UniqueStatusEffect>(effect));
   if (std::holds_alternative<StatModifier>(effect))
-    return jsonFromStatModifier(std::get<StatModifier>(effect));
+    return json_from_stat_modifier(std::get<StatModifier>(effect));
   return Json();
 }
 

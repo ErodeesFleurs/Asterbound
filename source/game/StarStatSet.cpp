@@ -84,24 +84,13 @@ std::expected<void, StarException> StatSet::add_stat_modifier_group(StatModifier
   return {};
 }
 
-std::expected<bool, StarException> StatSet::set_stat_modifier_group(StatModifierGroupId group_id, List<StatModifier> modifiers) {
-  auto group = m_stat_modifier_groups.get(group_id);
-  if (!group) return std::unexpected(std::move(group.error()));
-  auto& list = group->get();
-  if (list != modifiers) {
-    list = std::move(modifiers);
-    recompute();
-    return true;
-  }
-  return false;
-}
-
 bool StatSet::remove_stat_modifier_group(StatModifierGroupId group_id) {
-  if (m_stat_modifier_groups.remove(group_id)) {
+  auto removed = m_stat_modifier_groups.try_extract_value(group_id);
+  if (!removed)
+    return false;
+  if (!removed->empty())
     recompute();
-    return true;
-  }
-  return false;
+  return true;
 }
 
 void StatSet::clear_stat_modifiers() {
@@ -237,7 +226,7 @@ std::expected<float, StarException> StatSet::set_resource_percentage(String cons
   auto resource = get_resource(resource_name);
   if (!resource) return std::unexpected(std::move(resource.error()));
   if (!resource->get().max_value)
-    return std::unexpected(StatusException::format("setResourcePersentage called on resource '{}' which has no maximum", resource_name));
+    return std::unexpected(StatusException::format("setResourcePercentage called on resource '{}' which has no maximum", resource_name));
   return resource->get().set_value(percentage * *resource->get().max_value);
 }
 
@@ -269,12 +258,12 @@ void StatSet::recompute() {
     for (auto const& modifier : modifiers) {
       if (std::holds_alternative<StatBaseMultiplier>(modifier)) {
         auto const& multiplier = std::get<StatBaseMultiplier>(modifier);
-        auto& stat = m_effective_stats[multiplier.statName];
-        stat.value += (multiplier.baseMultiplier - 1.0f) * stat.base_value;
+        auto& stat = m_effective_stats[multiplier.stat_name];
+        stat.value += (multiplier.base_multiplier - 1.0f) * stat.base_value;
       } else if (std::holds_alternative<StatValueModifier>(modifier)) {
         auto const& addition = std::get<StatValueModifier>(modifier);
-        m_effective_stats[addition.statName].value += addition.value;
-      } else {
+        m_effective_stats[addition.stat_name].value += addition.value;
+      } else if (std::holds_alternative<StatEffectiveMultiplier>(modifier)) {
         has_effective_multiplier = true;
       }
     }
@@ -285,7 +274,7 @@ void StatSet::recompute() {
       for (auto const& modifier : modifiers) {
         if (std::holds_alternative<StatEffectiveMultiplier>(modifier)) {
           auto const& multiplier = std::get<StatEffectiveMultiplier>(modifier);
-          m_effective_stats[multiplier.statName].value *= multiplier.effectiveMultiplier;
+          m_effective_stats[multiplier.stat_name].value *= multiplier.effective_multiplier;
         }
       }
     }
@@ -305,13 +294,23 @@ std::optional<float> StatSet::resolve_resource_stat(ResourceStat const& stat) co
 
 void StatSet::refresh_resource(Resource& resource) const {
   auto new_max = resolve_resource_stat(resource.max);
-  // Preserve the old percentage when there was a positive maximum.
-  if (resource.max_value && new_max && *resource.max_value > 0.0f)
-    resource.value *= *new_max / *resource.max_value;
-
-  resource.max_value = new_max;
-  if (new_max)
-    resource.set_value(resource.value);
+  if (new_max && *new_max < 0.0f)
+    new_max = 0.0f;
+  if (new_max != resource.max_value) {
+    if (new_max && *new_max > 0.0f && resource.max_value && *resource.max_value > 0.0f) {
+      // Round ordinary ratios to float as before. Extreme ratios must not
+      // overflow or lose their significant bits before multiplying the value.
+      double ratio = static_cast<double>(*new_max) / *resource.max_value;
+      if (ratio >= std::numeric_limits<float>::min() && ratio <= std::numeric_limits<float>::max()
+          && *new_max != std::numeric_limits<float>::max())
+        resource.value *= static_cast<float>(ratio);
+      else
+        resource.value = static_cast<float>(resource.value * ratio);
+    }
+    resource.max_value = new_max;
+    if (new_max)
+      resource.set_value(resource.value);
+  }
   resource.regen_rate = resolve_resource_stat(resource.delta).value_or(0.0f);
 }
 

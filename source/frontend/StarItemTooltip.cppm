@@ -701,7 +701,7 @@ std::expected<void, StarException> ItemTooltipBuilder::describePersistentEffect(
     if (std::holds_alternative<StatBaseMultiplier>(modifierEffect)) {
       auto const& baseMultiplier = std::get<StatBaseMultiplier>(modifierEffect);
       {
-        auto containsResult874 = statsConfig.contains(baseMultiplier.statName);
+        auto containsResult874 = statsConfig.contains(baseMultiplier.stat_name);
         if (!containsResult874)
           return std::unexpected(std::move(containsResult874.error()));
         if (std::move(*containsResult874)) {
@@ -712,7 +712,7 @@ std::expected<void, StarException> ItemTooltipBuilder::describePersistentEffect(
           auto fetchChildResult876 = listItem->fetchChild<ImageWidget>("statusImage");
           if (!fetchChildResult876)
             return std::unexpected(std::move(fetchChildResult876.error()));
-          auto getResult877 = statsConfig.get(baseMultiplier.statName);
+          auto getResult877 = statsConfig.get(baseMultiplier.stat_name);
           if (!getResult877)
             return std::unexpected(std::move(getResult877.error()));
           auto getStringResult878 = std::move(*getResult877).get_string("icon");
@@ -722,7 +722,7 @@ std::expected<void, StarException> ItemTooltipBuilder::describePersistentEffect(
                       ->setImage(std::move(*getStringResult878));
           if (!setImageResult879)
             return std::unexpected(std::move(setImageResult879.error()));
-          auto setLabelResult880 = listItem->setLabel("statusLabel", Star::format("{:.1f}%", (baseMultiplier.baseMultiplier - 1) * 100));
+          auto setLabelResult880 = listItem->setLabel("statusLabel", Star::format("{:.1f}%", (baseMultiplier.base_multiplier - 1) * 100));
           if (!setLabelResult880)
             return std::unexpected(std::move(setLabelResult880.error()));
         }
@@ -730,7 +730,7 @@ std::expected<void, StarException> ItemTooltipBuilder::describePersistentEffect(
     } else if (std::holds_alternative<StatValueModifier>(modifierEffect)) {
       auto const& valueModifier = std::get<StatValueModifier>(modifierEffect);
       {
-        auto containsResult881 = statsConfig.contains(valueModifier.statName);
+        auto containsResult881 = statsConfig.contains(valueModifier.stat_name);
         if (!containsResult881)
           return std::unexpected(std::move(containsResult881.error()));
         if (std::move(*containsResult881)) {
@@ -741,7 +741,7 @@ std::expected<void, StarException> ItemTooltipBuilder::describePersistentEffect(
           auto fetchChildResult883 = listItem->fetchChild<ImageWidget>("statusImage");
           if (!fetchChildResult883)
             return std::unexpected(std::move(fetchChildResult883.error()));
-          auto getResult884 = statsConfig.get(valueModifier.statName);
+          auto getResult884 = statsConfig.get(valueModifier.stat_name);
           if (!getResult884)
             return std::unexpected(std::move(getResult884.error()));
           auto getStringResult885 = std::move(*getResult884).get_string("icon");
@@ -759,7 +759,7 @@ std::expected<void, StarException> ItemTooltipBuilder::describePersistentEffect(
     } else if (std::holds_alternative<StatEffectiveMultiplier>(modifierEffect)) {
       auto const& effectiveMultiplier = std::get<StatEffectiveMultiplier>(modifierEffect);
       {
-        auto containsResult888 = statsConfig.contains(effectiveMultiplier.statName);
+        auto containsResult888 = statsConfig.contains(effectiveMultiplier.stat_name);
         if (!containsResult888)
           return std::unexpected(std::move(containsResult888.error()));
         if (std::move(*containsResult888)) {
@@ -770,7 +770,7 @@ std::expected<void, StarException> ItemTooltipBuilder::describePersistentEffect(
           auto fetchChildResult890 = listItem->fetchChild<ImageWidget>("statusImage");
           if (!fetchChildResult890)
             return std::unexpected(std::move(fetchChildResult890.error()));
-          auto getResult891 = statsConfig.get(effectiveMultiplier.statName);
+          auto getResult891 = statsConfig.get(effectiveMultiplier.stat_name);
           if (!getResult891)
             return std::unexpected(std::move(getResult891.error()));
           auto getStringResult892 = std::move(*getResult891).get_string("icon");
@@ -780,7 +780,7 @@ std::expected<void, StarException> ItemTooltipBuilder::describePersistentEffect(
                       ->setImage(std::move(*getStringResult892));
           if (!setImageResult893)
             return std::unexpected(std::move(setImageResult893.error()));
-          auto setLabelResult894 = listItem->setLabel("statusLabel", Star::format("{:.1f}%", (effectiveMultiplier.effectiveMultiplier - 1) * 100));
+          auto setLabelResult894 = listItem->setLabel("statusLabel", Star::format("{:.1f}%", (effectiveMultiplier.effective_multiplier - 1) * 100));
           if (!setLabelResult894)
             return std::unexpected(std::move(setLabelResult894.error()));
         }

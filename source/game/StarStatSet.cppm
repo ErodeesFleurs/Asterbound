@@ -12,6 +12,10 @@ import star.status_types;
 
 namespace Star {
 
+template <typename T>
+concept stat_modifier_list = std::same_as<std::remove_cvref_t<T>, List<StatModifier>>
+    && std::assignable_from<List<StatModifier>&, T&&>;
+
 // Manages a collection of Stats and Resources.
 //
 // Stats are named floating point values of any base value, with an arbitrary
@@ -38,9 +42,9 @@ namespace Star {
 // and the max health stat is changed to 200 through any means, the health
 // value will automatically update to 100.
 class StatSet {
+public:
   using ResourceStat = std::variant<std::monostate, String, float>;
 
-public:
   [[nodiscard]] std::expected<void, StarException> add_stat(String stat_name, float base_value = 0.0f);
   [[nodiscard]] std::expected<void, StarException> remove_stat(String const& stat_name);
 
@@ -58,7 +62,16 @@ public:
 
   [[nodiscard]] std::expected<StatModifierGroupId, StarException> add_stat_modifier_group(List<StatModifier> modifiers = {});
   [[nodiscard]] std::expected<void, StarException> add_stat_modifier_group(StatModifierGroupId group_id, List<StatModifier> modifiers);
-  [[nodiscard]] std::expected<bool, StarException> set_stat_modifier_group(StatModifierGroupId group_id, List<StatModifier> modifiers);
+  template <stat_modifier_list Modifiers = List<StatModifier>>
+  [[nodiscard]] std::expected<bool, StarException> set_stat_modifier_group(StatModifierGroupId group_id, Modifiers&& modifiers) {
+    auto group = m_stat_modifier_groups.get(group_id);
+    if (!group) return std::unexpected(std::move(group.error()));
+    if (group->get() == modifiers)
+      return false;
+    group->get() = std::forward<Modifiers>(modifiers);
+    recompute();
+    return true;
+  }
   bool remove_stat_modifier_group(StatModifierGroupId group_id);
   void clear_stat_modifiers();
 
@@ -101,15 +114,14 @@ public:
   // it exists. Returns the amount by which the resource was actually increased.
   float give_resource_value(String const& resource_name, float amount);
 
-  // If a resource exists and has more than the given amount available, and the
+  // If a resource exists and has at least the given amount available, and the
   // resource is not locked, then subtracts this amount from the resource and
   // returns true. Otherwise, does nothing and returns false. A negative amount
   // is an error; a missing resource is an ordinary false outcome.
   [[nodiscard]] std::expected<bool, StarException> consume_resource_value(String const& resource_name, float amount);
 
-  // Like consume_resource_value, but always succeeds if the resource is unlocked and
-  // the amount is nonzero.  If the amount is greater than the available
-  // resource, then the resource will be consumed to zero.
+  // Also consumes a positive remaining balance smaller than the requested amount.
+  // As above, consuming zero succeeds on an existing unlocked resource, even if empty.
   [[nodiscard]] std::expected<bool, StarException> over_consume_resource_value(String const& resource_name, float amount);
 
   // A locked resource cannot be consumed in any way.
@@ -163,5 +175,6 @@ private:
 export module star.stat_set;
 
 export namespace Star {
+  using ::Star::stat_modifier_list;
   using ::Star::StatSet;
 }

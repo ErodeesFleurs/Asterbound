@@ -23,26 +23,26 @@ using StatusException = StarError<StatusExceptionTag, StarException>;
 struct StatBaseMultiplier {
   friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, StatBaseMultiplier& value);
   friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, StatBaseMultiplier const& value);
-  String statName;
-  float baseMultiplier;
+  String stat_name;
+  float base_multiplier;
 
-  bool operator==(StatBaseMultiplier const& rhs) const;
+  bool operator==(StatBaseMultiplier const&) const = default;
 };
 
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, StatBaseMultiplier& baseMultiplier);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, StatBaseMultiplier const& baseMultiplier);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, StatBaseMultiplier& base_multiplier);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, StatBaseMultiplier const& base_multiplier);
 
 struct StatValueModifier {
   friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, StatValueModifier& value);
   friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, StatValueModifier const& value);
-  String statName;
+  String stat_name;
   float value;
 
-  bool operator==(StatValueModifier const& rhs) const;
+  bool operator==(StatValueModifier const&) const = default;
 };
 
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, StatValueModifier& valueModifier);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, StatValueModifier const& valueModifier);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, StatValueModifier& value_modifier);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, StatValueModifier const& value_modifier);
 
 // Unlike base multipliers, these all stack multiplicatively with the final
 // stat value (including all base and value modifiers) such that an effective
@@ -51,19 +51,19 @@ struct StatValueModifier {
 struct StatEffectiveMultiplier {
   friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, StatEffectiveMultiplier& value);
   friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, StatEffectiveMultiplier const& value);
-  String statName;
-  float effectiveMultiplier;
+  String stat_name;
+  float effective_multiplier;
 
-  bool operator==(StatEffectiveMultiplier const& rhs) const;
+  bool operator==(StatEffectiveMultiplier const&) const = default;
 };
 
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, StatEffectiveMultiplier& effectiveMultiplier);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, StatEffectiveMultiplier const& effectiveMultiplier);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, StatEffectiveMultiplier& effective_multiplier);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, StatEffectiveMultiplier const& effective_multiplier);
 
 using StatModifier = std::variant<std::monostate, StatValueModifier, StatBaseMultiplier, StatEffectiveMultiplier>;
 
-[[nodiscard]] std::expected<StatModifier, StarException> jsonToStatModifier(Json const& config);
-[[nodiscard]] std::expected<Json, StarException> jsonFromStatModifier(StatModifier const& modifier);
+[[nodiscard]] std::expected<StatModifier, StarException> json_to_stat_modifier(Json const& config);
+[[nodiscard]] std::expected<Json, StarException> json_from_stat_modifier(StatModifier const& modifier);
 
 using StatModifierGroupId = std::uint32_t;
 using StatModifierGroupMap = IdMap<StatModifierGroupId, List<StatModifier>>;
@@ -112,8 +112,8 @@ export namespace Star {
   using ::Star::StatValueModifier;
   using ::Star::StatEffectiveMultiplier;
   using ::Star::StatModifier;
-  using ::Star::jsonToStatModifier;
-  using ::Star::jsonFromStatModifier;
+  using ::Star::json_to_stat_modifier;
+  using ::Star::json_from_stat_modifier;
   using ::Star::StatModifierGroupId;
   using ::Star::StatModifierGroupMap;
   using ::Star::UniqueStatusEffect;

@@ -72,6 +72,11 @@ commits identify upstream sources; they are not cross-platform validation report
 
 ### Gameplay catalogs and physics
 
+A negative stat can still modify other stats. When used as a resource maximum,
+however, it means a cap of zero: both the resource and its percentage are zero.
+A missing cap still has no percentage. Restoring a positive cap does not refill
+an empty resource.
+
 Stagehand type names are case-sensitive. Omitting `scripts` creates a
 non-scripted entity; an explicit `scripts: []` still selects the scripted
 lifecycle. `scriptDelta` defaults to 5 and must fit an unsigned tick count.

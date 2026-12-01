@@ -437,7 +437,7 @@ LuaConverter<ActorMovementModifiers>::to(LuaStackValue v) {
 }
 
 std::expected<void, StarException> LuaConverter<StatModifier>::from(LuaStack stack, StatModifier const& v) {
-  auto json = jsonFromStatModifier(v);
+  auto json = json_from_stat_modifier(v);
   if (!json)
     return std::unexpected(std::move(json.error()));
   return stack.push(std::move(*json));
@@ -449,7 +449,7 @@ std::expected<std::optional<StatModifier>, StarException> LuaConverter<StatModif
     return std::unexpected(std::move(json.error()));
   if (!*json)
     return std::nullopt;
-  auto modifier = jsonToStatModifier(**json);
+  auto modifier = json_to_stat_modifier(**json);
   if (!modifier) {
     if (modifier.error().is<JsonException>())
       return std::nullopt;

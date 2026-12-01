@@ -350,17 +350,17 @@ std::expected<void, StarException> ArmorItem::refreshStatusEffects() {
       auto factor = (*function)->evaluate(*level);
       if (!factor)
         return std::unexpected(std::move(factor.error()));
-      auto statModifier = jsonToStatModifier(effectConfig);
+      auto statModifier = json_to_stat_modifier(effectConfig);
       if (!statModifier)
         return std::unexpected(std::move(statModifier.error()));
       if (std::holds_alternative<StatBaseMultiplier>(*statModifier)) {
         auto& modifier = std::get<StatBaseMultiplier>(*statModifier);
-        modifier.baseMultiplier = 1 + (modifier.baseMultiplier - 1) * *factor;
+        modifier.base_multiplier = 1 + (modifier.base_multiplier - 1) * *factor;
       } else if (std::holds_alternative<StatValueModifier>(*statModifier)) {
         std::get<StatValueModifier>(*statModifier).value *= *factor;
       } else if (std::holds_alternative<StatEffectiveMultiplier>(*statModifier)) {
         auto& modifier = std::get<StatEffectiveMultiplier>(*statModifier);
-        modifier.effectiveMultiplier = 1 + (modifier.effectiveMultiplier - 1) * *factor;
+        modifier.effective_multiplier = 1 + (modifier.effective_multiplier - 1) * *factor;
       }
       m_statusEffects.push_back(std::move(*statModifier));
     }

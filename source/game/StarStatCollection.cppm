@@ -67,7 +67,14 @@ public:
   [[nodiscard]] std::expected<float, StarException> modify_resource_percentage(String const& resource_name, float resource_percentage);
 
   [[nodiscard]] std::expected<StatModifierGroupId, StarException> add_stat_modifier_group(List<StatModifier> modifiers = {});
-  [[nodiscard]] std::expected<void, StarException> set_stat_modifier_group(StatModifierGroupId modifier_group_id, List<StatModifier> modifiers);
+  template <stat_modifier_list Modifiers = List<StatModifier>>
+  [[nodiscard]] std::expected<void, StarException> set_stat_modifier_group(StatModifierGroupId group_id, Modifiers&& modifiers) {
+    auto changed = m_stats.set_stat_modifier_group(group_id, std::forward<Modifiers>(modifiers));
+    if (!changed) return std::unexpected(std::move(changed.error()));
+    if (*changed)
+      m_stat_modifiers_dirty = true;
+    return {};
+  }
   void remove_stat_modifier_group(StatModifierGroupId modifier_group_id);
   void clear_stat_modifiers();
 

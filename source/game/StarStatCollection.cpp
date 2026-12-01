@@ -17,8 +17,6 @@ import star.stat_collection;
 namespace Star {
 namespace {
 
-using StatOrValue = std::variant<std::monostate, String, float>;
-
 std::expected<std::optional<std::reference_wrapper<JsonObject const>>, StarException>
 borrow_optional_object(Json const& config, String const& key) {
   auto field = config.find(key);
@@ -30,17 +28,17 @@ borrow_optional_object(Json const& config, String const& key) {
   return *object;
 }
 
-std::expected<StatOrValue, StarException> read_stat_or_value(
+std::expected<StatSet::ResourceStat, StarException> read_stat_or_value(
     Json const& config, String const& stat_key, String const& value_key) {
   auto stat = config.opt_string(stat_key);
   if (!stat) return std::unexpected(std::move(stat.error()));
   if (*stat)
-    return StatOrValue(std::move(**stat));
+    return std::move(**stat);
   auto value = config.opt_float(value_key);
   if (!value) return std::unexpected(std::move(value.error()));
   if (*value)
-    return StatOrValue(**value);
-  return StatOrValue{};
+    return **value;
+  return std::monostate{};
 }
 
 }
@@ -218,14 +216,6 @@ std::expected<StatModifierGroupId, StarException> StatCollection::add_stat_modif
   if (added)
     m_stat_modifiers_dirty = true;
   return added;
-}
-
-std::expected<void, StarException> StatCollection::set_stat_modifier_group(StatModifierGroupId modifier_group_id, List<StatModifier> modifiers) {
-  auto set = m_stats.set_stat_modifier_group(modifier_group_id, std::move(modifiers));
-  if (!set) return std::unexpected(std::move(set.error()));
-  if (*set)
-    m_stat_modifiers_dirty = true;
-  return {};
 }
 
 void StatCollection::remove_stat_modifier_group(StatModifierGroupId modifier_group_id) {
