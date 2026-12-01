@@ -275,7 +275,7 @@ if (!result1054) return std::unexpected(std::move(result1054.error()));
 loungePosition.directives.set(std::move(*result1054));
     auto result1055 = pair.second.get("statusEffects", JsonArray{});
 if (!result1055) return std::unexpected(std::move(result1055.error()));
-auto result1056 = json_to_list<PersistentStatusEffect>(std::move(*result1055),jsonToPersistentStatusEffect);
+auto result1056 = json_to_list<PersistentStatusEffect>(std::move(*result1055),json_to_persistent_status_effect);
 if (!result1056) return std::unexpected(std::move(result1056.error()));
 loungePosition.status_effects.set(std::move(*result1056));
     auto result1057 = pair.second.opt_bool("suppressTools");
@@ -1295,7 +1295,7 @@ if (!result1112) return std::unexpected(std::move(result1112.error()));
   auto result1113 = callbacks.register_callback("setLoungeStatusEffects", [this](String const& name, JsonArray const& status_effects)  -> std::expected<void, StarException> {
       auto result988 = m_loungePositions.get(name);
 if (!result988) return std::unexpected(std::move(result988.error()));
-auto result989 = json_to_list<PersistentStatusEffect>(Json(status_effects),jsonToPersistentStatusEffect);
+auto result989 = json_to_list<PersistentStatusEffect>(Json(status_effects),json_to_persistent_status_effect);
 if (!result989) return std::unexpected(std::move(result989.error()));
 result988->get().status_effects.set(std::move(*result989));
       return {};

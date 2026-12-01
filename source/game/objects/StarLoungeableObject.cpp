@@ -316,7 +316,7 @@ std::expected<void, StarException> LoungeableObject::set_orientation_index(std::
     auto effects = std::move(*effectsResult);
     List<PersistentStatusEffect> parsed_effects;
     for (auto const& effect : effects) {
-      auto parsedResult = jsonToPersistentStatusEffect(effect);
+      auto parsedResult = json_to_persistent_status_effect(effect);
       if (!parsedResult)
         return std::unexpected(std::move(parsedResult.error()));
       auto parsed = std::move(*parsedResult);

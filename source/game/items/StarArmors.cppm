@@ -132,7 +132,7 @@ private:
   [[nodiscard]]
   std::expected<void, StarException> refreshIconDrawables();
   [[nodiscard]]
-  std::expected<void, StarException> refreshStatusEffects();
+  std::expected<void, StarException> refresh_status_effects();
 
   List<String> m_colorOptions;
   List<PersistentStatusEffect> m_statusEffects;

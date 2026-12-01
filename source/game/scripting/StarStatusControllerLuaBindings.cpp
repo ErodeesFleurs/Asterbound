@@ -2,7 +2,6 @@ module;
 import std;
 import star.format;
 import star.json;
-import star.json_extra;
 import star.lua;
 import star.list;
 import star.strong_typedef;
@@ -70,17 +69,16 @@ namespace Star::LuaBindings::StatusControllerCallbacks {
   [[nodiscard]] std::expected<std::optional<float>, StarException> resource_percentage(StatusController& stat_controller, String const& arg1);
   [[nodiscard]] std::expected<float, StarException> set_resource_percentage(StatusController& stat_controller, String const& arg1, float arg2);
   [[nodiscard]] std::expected<float, StarException> modify_resource_percentage(StatusController& stat_controller, String const& arg1, float arg2);
-  [[nodiscard]] std::expected<JsonArray, StarException> get_persistent_effects(StatusController& stat_controller, String const& arg1);
-  [[nodiscard]] std::expected<void, StarException> add_persistent_effect(StatusController& stat_controller, String const& arg1, Json const& arg2);
-  [[nodiscard]] std::expected<void, StarException> add_persistent_effects(StatusController& stat_controller, String const& arg1, JsonArray const& arg2);
-  [[nodiscard]] std::expected<void, StarException> set_persistent_effects(StatusController& stat_controller, String const& arg1, JsonArray const& arg2);
+  [[nodiscard]] std::expected<void, StarException> add_persistent_effect(StatusController& stat_controller, String const& category, Json const& json);
+  [[nodiscard]] std::expected<void, StarException> add_persistent_effects(StatusController& stat_controller, String const& category, JsonArray const& input);
+  [[nodiscard]] std::expected<void, StarException> set_persistent_effects(StatusController& stat_controller, String const& category, JsonArray const& input);
   [[nodiscard]] std::expected<void, StarException> clear_persistent_effects(StatusController& stat_controller, String const& arg1);
   [[nodiscard]] std::expected<void, StarException> clear_all_persistent_effects(StatusController& stat_controller);
   [[nodiscard]] std::expected<void, StarException> add_ephemeral_effect(StatusController& stat_controller,
-      String const& unique_effect,
+      String unique_effect,
       std::optional<float> duration,
       std::optional<EntityId> source_entity_id);
-  [[nodiscard]] std::expected<void, StarException> add_ephemeral_effects(StatusController& stat_controller, JsonArray const& arg1, std::optional<EntityId> source_entity_id);
+  [[nodiscard]] std::expected<void, StarException> add_ephemeral_effects(StatusController& stat_controller, JsonArray const& input, std::optional<EntityId> source_entity_id);
   [[nodiscard]] std::expected<void, StarException> remove_ephemeral_effect(StatusController& stat_controller, String const& arg1);
   [[nodiscard]] std::expected<void, StarException> clear_ephemeral_effects(StatusController& stat_controller);
   static LuaTupleReturn<List<Json>, std::uint64_t> history_tuple(StatusController::DamageHistory&& history) {
@@ -232,7 +230,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_status_controller_c
   if (auto result = callbacks.register_callback_with_signature<JsonArray, String>(
         "getPersistentEffects",
         [&stat_controller](String const& group) {
-          return StatusControllerCallbacks::get_persistent_effects(stat_controller, group);
+          return stat_controller.persistent_effects_json(group);
         });
       !result)
     return std::unexpected(std::move(result.error()));
@@ -272,8 +270,8 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_status_controller_c
   if (auto result =
         callbacks.register_callback_with_signature<void, String, std::optional<float>, std::optional<EntityId>>(
           "addEphemeralEffect",
-          [&stat_controller](String const& effect, std::optional<float> duration, std::optional<EntityId> source) {
-            return StatusControllerCallbacks::add_ephemeral_effect(stat_controller, effect, duration, source);
+          [&stat_controller](String effect, std::optional<float> duration, std::optional<EntityId> source) {
+            return StatusControllerCallbacks::add_ephemeral_effect(stat_controller, std::move(effect), duration, source);
           });
       !result)
     return std::unexpected(std::move(result.error()));
@@ -448,42 +446,43 @@ std::expected<float, StarException> LuaBindings::StatusControllerCallbacks::modi
   return stat_controller.modify_resource_percentage(arg1, arg2);
 }
 
-std::expected<JsonArray, StarException> LuaBindings::StatusControllerCallbacks::get_persistent_effects(
-    StatusController& stat_controller, String const& arg1) {
-  JsonArray result;
-  for (auto const& effect : stat_controller.get_persistent_effects(arg1)) {
-    auto json = jsonFromPersistentStatusEffect(effect);
-    if (!json) return std::unexpected(std::move(json.error()));
-    result.push_back(std::move(*json));
+namespace {
+
+template <typename effect_type>
+  requires (std::same_as<effect_type, PersistentStatusEffect> || std::same_as<effect_type, EphemeralStatusEffect>)
+std::expected<List<effect_type>, StarException> decode_status_effects(
+    JsonArray const& input, std::expected<effect_type, StarException> (&decode)(Json const&)) {
+  List<effect_type> effects;
+  effects.reserve(input.size());
+  for (auto const& json : input) {
+    auto effect = decode(json);
+    if (!effect) return std::unexpected(std::move(effect.error()));
+    effects.push_back(std::move(*effect));
   }
-  return result;
+  return effects;
+}
+
 }
 
 std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::add_persistent_effect(
-    StatusController& stat_controller, String const& arg1, Json const& arg2) {
-  return add_persistent_effects(std::ref(stat_controller), arg1, JsonArray{arg2});
+    StatusController& stat_controller, String const& category, Json const& json) {
+  auto effect = json_to_persistent_status_effect(json);
+  if (!effect) return std::unexpected(std::move(effect.error()));
+  return stat_controller.add_persistent_effect(category, *effect);
 }
 
 std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::add_persistent_effects(
-    StatusController& stat_controller, String const& arg1, JsonArray const& arg2) {
-  List<PersistentStatusEffect> effects;
-  for (auto const& json : arg2) {
-    auto effect = jsonToPersistentStatusEffect(json);
-    if (!effect) return std::unexpected(std::move(effect.error()));
-    effects.push_back(std::move(*effect));
-  }
-  return stat_controller.add_persistent_effects(arg1, effects);
+    StatusController& stat_controller, String const& category, JsonArray const& input) {
+  auto effects = decode_status_effects(input, json_to_persistent_status_effect);
+  if (!effects) return std::unexpected(std::move(effects.error()));
+  return stat_controller.add_persistent_effects(category, *effects);
 }
 
 std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::set_persistent_effects(
-    StatusController& stat_controller, String const& arg1, JsonArray const& arg2) {
-  List<PersistentStatusEffect> effects;
-  for (auto const& json : arg2) {
-    auto effect = jsonToPersistentStatusEffect(json);
-    if (!effect) return std::unexpected(std::move(effect.error()));
-    effects.push_back(std::move(*effect));
-  }
-  return stat_controller.set_persistent_effects(arg1, effects);
+    StatusController& stat_controller, String const& category, JsonArray const& input) {
+  auto effects = decode_status_effects(input, json_to_persistent_status_effect);
+  if (!effects) return std::unexpected(std::move(effects.error()));
+  return stat_controller.set_persistent_effects(category, *effects);
 }
 
 std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::clear_persistent_effects(
@@ -496,20 +495,16 @@ std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::clear
 }
 
 std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::add_ephemeral_effect(
-    StatusController& stat_controller, String const& arg1, std::optional<float> arg2, std::optional<EntityId> source_entity_id) {
+    StatusController& stat_controller, String unique_effect, std::optional<float> duration, std::optional<EntityId> source_entity_id) {
   return stat_controller.add_ephemeral_effect(
-    EphemeralStatusEffect{.uniqueEffect = UniqueStatusEffect{arg1}, .duration = arg2}, source_entity_id);
+    EphemeralStatusEffect{.unique_effect = std::move(unique_effect), .duration = duration}, source_entity_id);
 }
 
 std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::add_ephemeral_effects(
-    StatusController& stat_controller, JsonArray const& arg1, std::optional<EntityId> source_entity_id) {
-  List<EphemeralStatusEffect> effects;
-  for (auto const& json : arg1) {
-    auto effect = jsonToEphemeralStatusEffect(json);
-    if (!effect) return std::unexpected(std::move(effect.error()));
-    effects.push_back(std::move(*effect));
-  }
-  return stat_controller.add_ephemeral_effects(effects, source_entity_id);
+    StatusController& stat_controller, JsonArray const& input, std::optional<EntityId> source_entity_id) {
+  auto effects = decode_status_effects(input, json_to_ephemeral_status_effect);
+  if (!effects) return std::unexpected(std::move(effects.error()));
+  return stat_controller.add_ephemeral_effects(*effects, source_entity_id);
 }
 
 std::expected<void, StarException> LuaBindings::StatusControllerCallbacks::remove_ephemeral_effect(

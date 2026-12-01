@@ -116,7 +116,7 @@ public:
   [[nodiscard]] std::expected<float, StarException> set_resource_percentage(String const& resource_name, float resource_percentage);
   [[nodiscard]] std::expected<float, StarException> modify_resource_percentage(String const& resource_name, float resource_percentage);
 
-  List<PersistentStatusEffect> get_persistent_effects(String const& stat_effect_category) const;
+  [[nodiscard]] std::expected<JsonArray, StarException> persistent_effects_json(String const& stat_effect_category) const;
   [[nodiscard]] std::expected<void, StarException> add_persistent_effect(String const& stat_effect_category, PersistentStatusEffect const& persistent_effect);
   [[nodiscard]] std::expected<void, StarException> add_persistent_effects(String const& stat_effect_category, List<PersistentStatusEffect> const& persistent_effects);
   [[nodiscard]] std::expected<void, StarException> set_persistent_effects(String const& stat_effect_category, List<PersistentStatusEffect> const& persistent_effects);
@@ -246,6 +246,9 @@ private:
     StringMap<bool> unique_effects;
   };
 
+  using SinglePersistentEffect = std::ranges::single_view<std::reference_wrapper<PersistentStatusEffect const>>;
+  [[nodiscard]] static std::expected<JsonArray, StarException> encode_persistent_effects(PersistentEffectCategory const& category);
+
   struct UniqueEffectInstance {
     UniqueEffectInstance(Root& root, std::shared_ptr<StatusEffectDatabase const> database,
         UniqueStatusEffectConfig const& definition, std::shared_ptr<UniqueEffectMetadata> metadata)
@@ -269,9 +272,10 @@ private:
 
   [[nodiscard]] std::expected<void, StarException> update_animators(float dt);
   [[nodiscard]] std::expected<void, StarException> update_persistent_unique_effects();
-  template <typename Entry>
-    requires (std::same_as<Entry, String> || std::same_as<Entry, PersistentStatusEffect>)
-  std::expected<void, StarException> apply_persistent_effects(String const& category_name, List<Entry> const& effects, bool replace);
+  template <typename effects_type>
+  [[nodiscard]] std::expected<void, StarException> apply_persistent_effects(String const& category_name, effects_type const& effects, bool replace)
+    requires (std::same_as<effects_type, StringList> || std::same_as<effects_type, List<PersistentStatusEffect>>
+        || std::same_as<effects_type, SinglePersistentEffect>);
 
   [[nodiscard]] std::shared_ptr<EffectSnapshot const> effect_snapshot();
   template <status_effect_call call_type>

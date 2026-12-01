@@ -154,7 +154,7 @@ std::expected<void, StarException> read_movement_and_status(Root& root, NpcVaria
   auto energy = multiplier("npcLevelEnergyMultiplier");
   if (!energy) return std::unexpected(std::move(energy.error()));
   auto effects = config.get("innateStatusEffects", JsonArray()).and_then([](Json const& effects) {
-    return json_to_list<PersistentStatusEffect>(effects, jsonToPersistentStatusEffect);
+    return json_to_list<PersistentStatusEffect>(effects, json_to_persistent_status_effect);
   });
   if (!effects) return std::unexpected(std::move(effects.error()));
   auto touch_damage = config.get("touchDamage", {});

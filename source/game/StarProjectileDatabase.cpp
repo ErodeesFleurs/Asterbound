@@ -398,7 +398,7 @@ ProjectileDatabase::read_config(Assets const& assets, String const& path) {
         return std::unexpected(std::move(effects.error()));
       config->status_effects.reserve(effects->container->size());
       for (auto const& effect : *effects) {
-        auto parsed = jsonToEphemeralStatusEffect(effect);
+        auto parsed = json_to_ephemeral_status_effect(effect);
         if (!parsed)
           return std::unexpected(std::move(parsed.error()));
         config->status_effects.push_back(std::move(*parsed));
@@ -453,7 +453,7 @@ ProjectileDatabase::read_config(Assets const& assets, String const& path) {
         return std::unexpected(std::move(effects.error()));
       config->persistent_status_effects.reserve(effects->container->size());
       for (auto const& effect : *effects) {
-        auto parsed = jsonToPersistentStatusEffect(effect);
+        auto parsed = json_to_persistent_status_effect(effect);
         if (!parsed)
           return std::unexpected(std::move(parsed.error()));
         config->persistent_status_effects.push_back(std::move(*parsed));

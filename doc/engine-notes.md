@@ -94,6 +94,12 @@ invalid. An omitted `effectConfig` is an empty object, whereas an explicit
 `null` remains `null` in `root.effectConfig`. Script, animation, and icon paths
 are resolved relative to the defining asset.
 
+When native Lua bindings read an ephemeral effect from a table, `duration`
+takes precedence, including zero. Only a missing or `nil` duration permits
+the legacy `duratino` spelling; a malformed `duration` is not replaced by
+the legacy field or the effect's default. JSON descriptors, including those
+passed to `status.addEphemeralEffects`, use `duration` only.
+
 Stagehand type names are case-sensitive. Omitting `scripts` creates a
 non-scripted entity; an explicit `scripts: []` still selects the scripted
 lifecycle. `scriptDelta` defaults to 5 and must fit an unsigned tick count.

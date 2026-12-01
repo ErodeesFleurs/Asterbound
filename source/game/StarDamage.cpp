@@ -67,7 +67,7 @@ std::expected<List<EphemeralStatusEffect>, StarException> read_status_effects(Js
     return std::unexpected(std::move(effects.error()));
   if (!*effects || (*effects)->get().is_null())
     return List<EphemeralStatusEffect>{};
-  return json_to_list<EphemeralStatusEffect>((*effects)->get(), jsonToEphemeralStatusEffect);
+  return json_to_list<EphemeralStatusEffect>((*effects)->get(), json_to_ephemeral_status_effect);
 }
 }
 
@@ -185,7 +185,7 @@ std::expected<Json, StarException> DamageSource::to_json() const {
                     {"damageRepeatGroup", json_from_optional(damage_repeat_group)},
                     {"damageRepeatTimeout", json_from_optional(damage_repeat_timeout)},
                     {"damageSourceKind", damage_source_kind},
-                    {"statusEffects", status_effects.transformed(jsonFromEphemeralStatusEffect)},
+                    {"statusEffects", status_effects.transformed(json_from_ephemeral_status_effect)},
                     {"knockback", std::move(knockback_json)},
                     {"rayCheck", ray_check}};
   // Keep the legacy Lua-visible array. Only two-point shapes need a discriminator.
@@ -298,7 +298,7 @@ std::expected<Json, StarException> DamageRequest::to_json() const {
                     {"knockbackMomentum", json_from_vec2f(knockback_momentum)},
                     {"sourceEntityId", source_entity_id},
                     {"damageSourceKind", damage_source_kind},
-                    {"statusEffects", status_effects.transformed(jsonFromEphemeralStatusEffect)}};
+                    {"statusEffects", status_effects.transformed(json_from_ephemeral_status_effect)}};
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, DamageRequest const& request) {

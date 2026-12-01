@@ -1984,7 +1984,7 @@ std::expected<void, StarException> Projectile::setup() {
           result.combined_status_effects.reserve(defaults.size() + effects->container->size());
           result.combined_status_effects.append_range(defaults);
           for (auto const& effect : *effects) {
-            auto parsed = jsonToEphemeralStatusEffect(effect);
+            auto parsed = json_to_ephemeral_status_effect(effect);
             if (!parsed)
               return std::unexpected(std::move(parsed.error()));
             result.combined_status_effects.push_back(std::move(*parsed));

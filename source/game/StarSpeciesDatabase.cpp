@@ -404,7 +404,7 @@ std::expected<void, StarException> SpeciesDefinition::init(Json const& config) {
   }
   m_personalities = std::move(*personalities);
 
-  auto effects = read_defaulted_list<PersistentStatusEffect>(config, "statusEffects", jsonToPersistentStatusEffect);
+  auto effects = read_defaulted_list<PersistentStatusEffect>(config, "statusEffects", json_to_persistent_status_effect);
   if (!effects) return std::unexpected(std::move(effects.error()));
   m_status_effects = std::move(*effects);
   auto directives = config.get_string("effectDirectives", "");

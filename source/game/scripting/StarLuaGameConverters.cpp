@@ -460,13 +460,13 @@ std::expected<std::optional<StatModifier>, StarException> LuaConverter<StatModif
 
 std::expected<void, StarException> LuaConverter<EphemeralStatusEffect>::from(LuaStack stack,
                                                                              EphemeralStatusEffect const& v) {
-  return makeTable(stack, "effect", v.uniqueEffect, "duration", v.duration);
+  return makeTable(stack, "effect", v.unique_effect, "duration", v.duration);
 }
 
 std::expected<std::optional<EphemeralStatusEffect>, StarException>
 LuaConverter<EphemeralStatusEffect>::to(LuaStackValue v) {
   if (v.is<LuaString>())
-    return EphemeralStatusEffect{.uniqueEffect = UniqueStatusEffect(v.to_string()), .duration = {}};
+    return EphemeralStatusEffect{.unique_effect = UniqueStatusEffect(v.to_string()), .duration = {}};
   if (!v.is<LuaTable>())
     return std::nullopt;
   auto const& table = v;
@@ -476,13 +476,14 @@ LuaConverter<EphemeralStatusEffect>::to(LuaStackValue v) {
   auto duration = maybeField<std::optional<float>>(table, "duration");
   if (!duration)
     return std::unexpected(std::move(duration.error()));
-  if (!*duration) {
+  // Only Lua nil permits the legacy spelling; an empty outer optional is a type mismatch.
+  if (*duration && !**duration) {
     duration = maybeField<std::optional<float>>(table, "duratino");
     if (!duration)
       return std::unexpected(std::move(duration.error()));
   }
   if (*effect && *duration)
-    return EphemeralStatusEffect{.uniqueEffect = std::move(**effect), .duration = std::move(**duration)};
+    return EphemeralStatusEffect{.unique_effect = std::move(**effect), .duration = **duration};
   return std::nullopt;
 }
 

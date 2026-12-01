@@ -94,6 +94,7 @@ import star.line;
 import star.poly;
 import star.stored_functions;
 import star.status_controller;
+import star.status_controller_lua_bindings;
 import star.status_effect_database;
 import star.status_types;
 import star.consumable_item;
@@ -3115,7 +3116,8 @@ const GameTestRegistration status_catalog_missing(
         {"appliesEnvironmentStatusEffects", false}, {"appliesWeatherStatusEffects", false}});
     if (!check_status_catalog_result(status, "create status controller")) return;
     check_status_catalog_result((*status)->add_persistent_effect("equipment", missing), "ignore missing persistent effect");
-    fixture.check(sink->warnings == 1 && sink->wrong_level == 0 && (*status)->get_persistent_effects("equipment").empty()
+    auto equipment = (*status)->persistent_effects_json("equipment");
+    fixture.check(sink->warnings == 1 && sink->wrong_level == 0 && equipment && equipment->empty()
         && !(*status)->unique_status_effect_active(missing), "missing persistent effect warns once and is not installed");
 
     auto ephemeral = (*status)->add_ephemeral_effect({missing, {}});
@@ -3125,6 +3127,95 @@ const GameTestRegistration status_catalog_missing(
     fixture.check(sink->warnings == 1 && sink->wrong_level == 0 && !(*status)->unique_status_effect_active(missing),
         "missing ephemeral effect adds neither a warning nor an active effect");
   });
+});
+
+const GameTestRegistration status_lua_codec(
+    "StatusControllerTest", "LuaBatchDecodingAndLegacyPersistentExportOrder", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!check_status_catalog_result(directory, "create status Lua fixture directory")) return;
+  auto cleanup = make_scope_exit([&] {
+    check_status_catalog_result(File::remove_all(*directory), "remove status Lua fixture directory");
+  });
+  auto settings = isolation_settings(fixture.rootSettings(), *directory, "status-lua-codec");
+  if (!check_status_catalog_result(settings, "isolate status Lua fixture assets")) return;
+  auto overlay = File::relative_to(*directory, "assets");
+  StringList names{"status-lua-g", "status-lua-d", "status-lua-e", "status-lua-a", "status-lua-f", "status-lua-b", "status-lua-c"};
+  for (auto const& name : names) {
+    auto path = File::relative_to(overlay, name + ".statuseffect");
+    auto content = String(Star::format(R"({{"name":"{}","defaultDuration":5}})", name));
+    if (!check_status_catalog_result(File::write_file(content, path), "write status Lua effect definition")) return;
+  }
+  auto root = Root::create(std::move(*settings));
+  if (!check_status_catalog_result(root, "create isolated status Lua Root")) return;
+  auto players = (*root)->player_factory();
+  auto objects = (*root)->object_database();
+  if (!check_status_catalog_result(players, "load player factory")
+      || !check_status_catalog_result(objects, "load object database")) return;
+  auto player = (*players)->create();
+  auto object = (*objects)->create_object("stoneteleporter");
+  if (!check_status_catalog_result(player, "create player")
+      || !check_status_catalog_result(object, "create nonactor object")) return;
+  auto& status = (*player)->status_controller();
+  auto engine = LuaEngine::create();
+  if (!check_status_catalog_result(engine, "create Lua engine")) return;
+  auto context = (*engine)->create_context();
+  auto callbacks = LuaBindings::make_status_controller_callbacks(status);
+  if (!check_status_catalog_result(context, "create status Lua context")
+      || !check_status_catalog_result(callbacks, "make status Lua callbacks")
+      || !check_status_catalog_result(context->set_callbacks("status", *callbacks), "install status callbacks")
+      || !check_status_catalog_result(context->set("actor", std::static_pointer_cast<Entity>(*player)), "install actor userdata")
+      || !check_status_catalog_result(context->set("nonactor", std::static_pointer_cast<Entity>(*object)), "install nonactor userdata")
+      || !check_status_catalog_result(context->set("names", names), "install effect names")) return;
+
+  StringMap<bool> legacy_keys;
+  auto check_export = [&](JsonArray expected) {
+    // Model the old Lua getter: snapshot the hash map before traversing keys.
+    auto snapshot = legacy_keys;
+    for (auto const& name : snapshot.key_view())
+      expected.emplace_back(name);
+    auto callback_export = context->eval<JsonArray>("return status.getPersistentEffects('codec')");
+    auto actor_export = context->eval<JsonArray>("return actor:getPersistentEffects('codec')");
+    auto disk = status.disk_store();
+    if (!check_status_catalog_result(callback_export, "export category through status callbacks")
+        || !check_status_catalog_result(actor_export, "export category through entity userdata")
+        || !check_status_catalog_result(disk, "store status categories")) return;
+    auto disk_export = disk->get("persistentEffectCategories").and_then([](Json const& categories) {
+      return categories.get_array("codec");
+    });
+    fixture.check(callback_export == expected && actor_export == expected && disk_export == expected,
+        "status callbacks, entity userdata and disk preserve modifier order and the legacy key snapshot order");
+  };
+
+  if (!check_status_catalog_result(context->eval<void>(R"LUA(
+    assert(type(status.getPersistentEffects("missing")) == "table" and #status.getPersistentEffects("missing") == 0)
+    assert(type(actor:getPersistentEffects("missing")) == "table" and #actor:getPersistentEffects("missing") == 0)
+    assert(nonactor:getPersistentEffects("missing") == nil)
+    status.addPersistentEffect("codec", {stat = "powerMultiplier", amount = 2})
+    local effects = {names[1], {stat = "protection", amount = 3}}
+    for i = 2, #names - 1 do effects[#effects + 1] = names[i] end
+    effects[#effects + 1] = names[1]
+    status.addPersistentEffects("codec", effects)
+    assert(not pcall(status.addPersistentEffects, "codec", {{stat = "protection", amount = 123}, 99}))
+    assert(not pcall(status.setPersistentEffects, "codec", {{stat = "powerMultiplier", amount = 123}, 99}))
+    assert(not pcall(status.addEphemeralEffects, {names[#names], {effect = names[#names], duration = {}}}))
+    assert(not status.uniqueStatusEffectActive(names[#names]))
+    status.addEphemeralEffect(names[#names], 2)
+    assert(status.uniqueStatusEffectActive(names[#names]))
+  )LUA"), "apply single and mixed effects and reject malformed batches")) return;
+  for (std::size_t i = 0; i + 1 < names.size(); ++i)
+    legacy_keys.try_emplace(names[i], false);
+  check_export({JsonObject{{"stat", "powerMultiplier"}, {"amount", 2}}, JsonObject{{"stat", "protection"}, {"amount", 3}}});
+
+  if (!check_status_catalog_result(context->eval<void>(R"LUA(
+    status.clearPersistentEffects("codec")
+    assert(#actor:getPersistentEffects("codec") == 0)
+    status.setPersistentEffects("codec", {names[5], names[3], {stat = "protection", baseMultiplier = 2}})
+    status.addPersistentEffect("codec", names[1])
+  )LUA"), "clear and repopulate persistent category")) return;
+  legacy_keys = StringMap<bool>{};
+  for (std::size_t index : {4u, 2u, 0u})
+    legacy_keys.try_emplace(names[index], false);
+  check_export({JsonObject{{"stat", "protection"}, {"baseMultiplier", 2}}});
 });
 
 const GameTestRegistration status_lifecycle("StatusControllerTest", "ReentrantLuaRemovalPreservesInstanceIdentity", [](GameTest& fixture) {

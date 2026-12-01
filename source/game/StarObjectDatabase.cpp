@@ -1385,7 +1385,7 @@ std::expected<std::shared_ptr<ObjectConfig>, StarException> ObjectDatabase::read
       return std::unexpected(std::move(field34Result.error()));
     auto field34 = std::move(*field34Result);
     for (auto const& effect : field34) {
-    auto field35Result = jsonToPersistentStatusEffect(effect);
+    auto field35Result = json_to_persistent_status_effect(effect);
     if (!field35Result)
       return std::unexpected(std::move(field35Result.error()));
     auto field35 = std::move(*field35Result);

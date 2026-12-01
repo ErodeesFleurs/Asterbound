@@ -759,7 +759,7 @@ std::expected<std::shared_ptr<BeamMiningTool>, StarException> BeamMiningTool::cr
   if (!effects)
     return std::unexpected(std::move(effects.error()));
   for (auto const& value : *effects) {
-    auto effect = jsonToPersistentStatusEffect(value);
+    auto effect = json_to_persistent_status_effect(value);
     if (!effect)
       return std::unexpected(std::move(effect.error()));
     item->m_inhandStatusEffects.push_back(std::move(*effect));

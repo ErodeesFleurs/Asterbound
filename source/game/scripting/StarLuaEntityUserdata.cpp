@@ -500,14 +500,9 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
           "getPersistentEffects",
           [&](std::shared_ptr<Entity> entity, String name) -> std::expected<std::optional<JsonArray>, StarException> {
             if (auto actor = as_ref<ActorEntity>(*entity)) {
-              JsonArray effects;
-              for (auto const& effect : actor->get().status_controller().get_persistent_effects(name)) {
-                auto json = jsonFromPersistentStatusEffect(effect);
-                if (!json)
-                  return std::unexpected(std::move(json.error()));
-                effects.push_back(std::move(*json));
-              }
-              return effects;
+              auto effects = actor->get().status_controller().persistent_effects_json(name);
+              if (!effects) return std::unexpected(std::move(effects.error()));
+              return std::move(*effects);
             }
             return {};
           });

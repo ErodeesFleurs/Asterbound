@@ -44,6 +44,7 @@ import star.currency_item;
 import star.player_inventory;
 import star.inventory_types;
 import star.armors;
+import star.status_types;
 import star.net_element_top;
 import star.net_compatibility;
 import star.map;
@@ -111,6 +112,31 @@ import star.system_world;
 using namespace Star;
 
 namespace {
+
+const GameTestRegistration armor_effect_arrays("ArmorEffects", "PreservesOverridesAugmentOrderAndCosmeticIsolation", [](GameTest& fixture) {
+  String const icon = "/interface/inventory/portrait.png";
+  Json const config = JsonObject{{"itemName", "fixture-armor-effects"}, {"rarity", "common"}, {"shortdescription", "Effects"},
+      {"inventoryIcon", icon}, {"maleFrames", icon}, {"femaleFrames", icon}, {"mask", ""},
+      {"statusEffects", JsonArray{"base"}}, {"cosmeticStatusEffects", JsonArray{"cosmetic"}}};
+  auto armor = HeadArmor::create(fixture.root(), config, "/", JsonObject{
+      {"statusEffects", JsonArray{"override", "override"}},
+      {"currentAugment", JsonObject{{"effects", JsonArray{JsonObject{{"stat", "power"}, {"amount", 2}}, "augment"}}}}});
+  if (!fixture.check(bool(armor), "construct armor with parameter overrides and an augment")) return;
+  auto effects = (*armor)->statusEffects();
+  List<PersistentStatusEffect> const expected{String("override"), String("override"),
+      StatModifier{StatValueModifier{"power", 2}}, String("augment")};
+  fixture.check(effects && *effects == expected, "overrides replace the base list; augment entries follow in source order");
+  fixture.check((*armor)->cosmetic_status_effects() == List<PersistentStatusEffect>{String("cosmetic")}, "cosmetic effects remain separate");
+  for (Json const& augment : {Json(JsonObject{}), Json(JsonObject{{"effects", Json{}}})}) {
+    auto plain = HeadArmor::create(fixture.root(), config, "/", JsonObject{{"currentAugment", augment}});
+    if (!fixture.check(bool(plain), "missing or null augment effects are permitted")) return;
+    auto base = (*plain)->statusEffects();
+    fixture.check(base && *base == List<PersistentStatusEffect>{String("base")}, "empty augment preserves base effects");
+  }
+  auto malformed = HeadArmor::create(fixture.root(), config, "/", JsonObject{
+      {"currentAugment", JsonObject{{"effects", "not an array"}}}});
+  fixture.check(!malformed && malformed.error().is<JsonException>(), "wrong augment effects type remains a JSON error");
+});
 
 TEST(ItemDescriptorTest, UsesCustomGoogleTestPrinter) {
   auto descriptor = ItemDescriptor::create("fixture", 3);

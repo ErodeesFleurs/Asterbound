@@ -5,7 +5,6 @@ import star.string;
 import star.list;
 import star.format;
 import star.json;
-import star.strong_typedef;
 import star.data_stream;
 import star.id_map;
 
@@ -79,27 +78,27 @@ using ActiveUniqueStatusEffectSummary = List<std::pair<UniqueStatusEffect, std::
 using PersistentStatusEffect = std::variant<std::monostate, StatModifier, UniqueStatusEffect>;
 
 // Reads either a name of a unique stat effect or a stat modifier object
-[[nodiscard]] std::expected<PersistentStatusEffect, StarException> jsonToPersistentStatusEffect(Json const& config);
-[[nodiscard]] std::expected<Json, StarException> jsonFromPersistentStatusEffect(PersistentStatusEffect const& effect);
+[[nodiscard]] std::expected<PersistentStatusEffect, StarException> json_to_persistent_status_effect(Json const& config);
+[[nodiscard]] std::expected<Json, StarException> json_from_persistent_status_effect(PersistentStatusEffect const& effect);
 
 // Ephemeral effects are always unique effects and either use the default
 // duration in their config or optionally the default
 struct EphemeralStatusEffect {
   friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, EphemeralStatusEffect& value);
   friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, EphemeralStatusEffect const& value);
-  UniqueStatusEffect uniqueEffect;
+  UniqueStatusEffect unique_effect;
   std::optional<float> duration;
 
-  bool operator==(EphemeralStatusEffect const& rhs) const;
+  bool operator==(EphemeralStatusEffect const&) const = default;
 };
 
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, EphemeralStatusEffect& ephemeralStatusEffect);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, EphemeralStatusEffect const& ephemeralStatusEffect);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, EphemeralStatusEffect& ephemeral_status_effect);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, EphemeralStatusEffect const& ephemeral_status_effect);
 
 // Reads either a name of a unique stat effect or an object containing the
 // type name and optionally the duration.
-[[nodiscard]] std::expected<EphemeralStatusEffect, StarException> jsonToEphemeralStatusEffect(Json const& config);
-Json jsonFromEphemeralStatusEffect(EphemeralStatusEffect const& effect);
+[[nodiscard]] std::expected<EphemeralStatusEffect, StarException> json_to_ephemeral_status_effect(Json const& config);
+Json json_from_ephemeral_status_effect(EphemeralStatusEffect const& effect);
 
 }
 
@@ -119,9 +118,9 @@ export namespace Star {
   using ::Star::UniqueStatusEffect;
   using ::Star::ActiveUniqueStatusEffectSummary;
   using ::Star::PersistentStatusEffect;
-  using ::Star::jsonToPersistentStatusEffect;
-  using ::Star::jsonFromPersistentStatusEffect;
+  using ::Star::json_to_persistent_status_effect;
+  using ::Star::json_from_persistent_status_effect;
   using ::Star::EphemeralStatusEffect;
-  using ::Star::jsonToEphemeralStatusEffect;
-  using ::Star::jsonFromEphemeralStatusEffect;
+  using ::Star::json_to_ephemeral_status_effect;
+  using ::Star::json_from_ephemeral_status_effect;
 }

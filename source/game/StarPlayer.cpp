@@ -4020,7 +4020,7 @@ std::expected<void, StarException> Player::teleport_in() {
   auto array = std::move(*array_result);
   List<EphemeralStatusEffect> effects;
   for (auto const& entry : array) {
-    auto effect_result = jsonToEphemeralStatusEffect(entry);
+    auto effect_result = json_to_ephemeral_status_effect(entry);
     if (!effect_result)
       return std::unexpected(std::move(effect_result.error()));
     auto effect = std::move(*effect_result);

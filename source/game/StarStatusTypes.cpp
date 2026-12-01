@@ -3,9 +3,7 @@ import std;
 import star.string;
 import star.json;
 import star.json_extra;
-import star.strong_typedef;
 import star.data_stream;
-import star.id_map;
 import star.status_types;
 import star.data_stream_extra;
 
@@ -70,7 +68,7 @@ std::expected<Json, StarException> json_from_stat_modifier(StatModifier const& m
   return std::unexpected(JsonException("No 'baseMultiplier', 'amount', or 'effectiveMultiplier' member found in json"));
 }
 
-std::expected<PersistentStatusEffect, StarException> jsonToPersistentStatusEffect(Json const& config) {
+std::expected<PersistentStatusEffect, StarException> json_to_persistent_status_effect(Json const& config) {
   if (config.is_type(Json::Type::String)) {
     auto name = config.to_string();
     if (!name) return std::unexpected(std::move(name.error()));
@@ -84,7 +82,7 @@ std::expected<PersistentStatusEffect, StarException> jsonToPersistentStatusEffec
   return std::unexpected(JsonException("Json is wrong type for persistent stat effect config"));
 }
 
-std::expected<Json, StarException> jsonFromPersistentStatusEffect(PersistentStatusEffect const& effect) {
+std::expected<Json, StarException> json_from_persistent_status_effect(PersistentStatusEffect const& effect) {
   if (std::holds_alternative<UniqueStatusEffect>(effect))
     return Json(std::get<UniqueStatusEffect>(effect));
   if (std::holds_alternative<StatModifier>(effect))
@@ -92,36 +90,32 @@ std::expected<Json, StarException> jsonFromPersistentStatusEffect(PersistentStat
   return Json();
 }
 
-bool EphemeralStatusEffect::operator==(EphemeralStatusEffect const& rhs) const {
-  return std::tie(uniqueEffect, duration) == std::tie(rhs.uniqueEffect, rhs.duration);
-}
-
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, EphemeralStatusEffect& value) {
-  return ds >> value.uniqueEffect >> value.duration;
+  return ds >> value.unique_effect >> value.duration;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, EphemeralStatusEffect const& value) {
-  return ds << value.uniqueEffect << value.duration;
+  return ds << value.unique_effect << value.duration;
 }
 
-std::expected<EphemeralStatusEffect, StarException> jsonToEphemeralStatusEffect(Json const& config) {
+std::expected<EphemeralStatusEffect, StarException> json_to_ephemeral_status_effect(Json const& config) {
   if (config.is_type(Json::Type::String)) {
     auto name = config.to_string();
     if (!name) return std::unexpected(std::move(name.error()));
-    return EphemeralStatusEffect{.uniqueEffect = std::move(*name), .duration = {}};
+    return EphemeralStatusEffect{.unique_effect = std::move(*name), .duration = {}};
   }
   if (config.is_type(Json::Type::Object)) {
     auto name = config.get_string("effect");
     if (!name) return std::unexpected(std::move(name.error()));
     auto duration = config.opt_float("duration");
     if (!duration) return std::unexpected(std::move(duration.error()));
-    return EphemeralStatusEffect{.uniqueEffect = std::move(*name), .duration = *duration};
+    return EphemeralStatusEffect{.unique_effect = std::move(*name), .duration = *duration};
   }
   return std::unexpected(JsonException("Json is wrong type for ephemeral stat effect config"));
 }
 
-Json jsonFromEphemeralStatusEffect(EphemeralStatusEffect const& effect) {
-  return JsonObject{{"effect", effect.uniqueEffect}, {"duration", json_from_optional(effect.duration)}};
+Json json_from_ephemeral_status_effect(EphemeralStatusEffect const& effect) {
+  return JsonObject{{"effect", effect.unique_effect}, {"duration", json_from_optional(effect.duration)}};
 }
 
 }

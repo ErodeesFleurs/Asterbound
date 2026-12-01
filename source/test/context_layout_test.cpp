@@ -628,7 +628,7 @@ const GameTestRegistration projectile_template_contracts("ProjectileLifecycle", 
   auto const& baseline = default_sources->front();
   GameTest::check(std::holds_alternative<PolyF>(baseline.damage_area) && std::holds_alternative<float>(baseline.knockback)
           && std::get<float>(baseline.knockback) == 2.0f
-          && baseline.status_effects.size() == 1 && baseline.status_effects.front().uniqueEffect == "fixtureBaseEffect",
+          && baseline.status_effects.size() == 1 && baseline.status_effects.front().unique_effect == "fixtureBaseEffect",
       "default source borrows the type's effects and retains scalar knockback");
 
   (*directional)->set_power_multiplier(2);
@@ -643,8 +643,8 @@ const GameTestRegistration projectile_template_contracts("ProjectileLifecycle", 
           && std::abs(std::get<Vec2F>(source.knockback)[0]) < 0.001f
           && std::abs(std::get<Vec2F>(source.knockback)[1] - 4.0f) < 0.001f,
       "damage uses live team, power multiplier and heading");
-  GameTest::check(source.status_effects.size() == 2 && source.status_effects[0].uniqueEffect == "fixtureBaseEffect"
-          && source.status_effects[1].uniqueEffect == "fixtureAddedEffect" && source.status_effects[1].duration == 2.0f,
+  GameTest::check(source.status_effects.size() == 2 && source.status_effects[0].unique_effect == "fixtureBaseEffect"
+          && source.status_effects[1].unique_effect == "fixtureAddedEffect" && source.status_effects[1].duration == 2.0f,
       "instance status effects append to the unmodified type defaults");
   GameTest::check(!(*malformed)->damage_sources(),
       "an active damage query still reports its malformed instance status effect");

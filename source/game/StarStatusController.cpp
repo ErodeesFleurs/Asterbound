@@ -197,16 +197,9 @@ std::expected<Json, StarException> StatusController::disk_store() const {
 
   JsonObject persistent_effect_categories;
   for (auto const& [name, category] : m_persistent_effects) {
-    JsonArray effects;
-    effects.reserve(category.stat_modifiers.size() + category.unique_effects.size());
-    for (auto const& modifier : category.stat_modifiers) {
-      auto json = json_from_stat_modifier(modifier);
-      if (!json) return std::unexpected(std::move(json.error()));
-      effects.push_back(std::move(*json));
-    }
-    for (auto const& effect : category.unique_effects.key_view())
-      effects.emplace_back(effect);
-    persistent_effect_categories[name] = std::move(effects);
+    auto effects = encode_persistent_effects(category);
+    if (!effects) return std::unexpected(std::move(effects.error()));
+    persistent_effect_categories[name] = std::move(*effects);
   }
 
   JsonArray ephemeral_effects;
@@ -238,7 +231,7 @@ std::expected<void, StarException> StatusController::disk_load(Json const& store
     if (!entries) return std::unexpected(std::move(entries.error()));
     persistent_effects.reserve(entries->get().size());
     for (auto const& [name, values] : entries->get()) {
-      auto effects = json_to_list<PersistentStatusEffect>(values, jsonToPersistentStatusEffect);
+      auto effects = json_to_list<PersistentStatusEffect>(values, json_to_persistent_status_effect);
       if (!effects) return std::unexpected(std::move(effects.error()));
       persistent_effects.emplace_back(std::cref(name), std::move(*effects));
     }
@@ -246,7 +239,7 @@ std::expected<void, StarException> StatusController::disk_load(Json const& store
 
   auto ephemeral = store.get("ephemeralEffects");
   if (!ephemeral) return std::unexpected(std::move(ephemeral.error()));
-  auto ephemeral_effects = json_to_list<EphemeralStatusEffect>(*ephemeral, jsonToEphemeralStatusEffect);
+  auto ephemeral_effects = json_to_list<EphemeralStatusEffect>(*ephemeral, json_to_ephemeral_status_effect);
   if (!ephemeral_effects) return std::unexpected(std::move(ephemeral_effects.error()));
 
   auto values = store.opt("resourceValues");
@@ -400,19 +393,30 @@ std::expected<float, StarException> StatusController::modify_resource_percentage
   return m_stat_collection->modify_resource_percentage(resource_name, resource_percentage);
 }
 
-List<PersistentStatusEffect> StatusController::get_persistent_effects(String const& stat_effect_category) const {
-  // Keep the category snapshot's hash-set iteration order in the returned list.
-  auto category = m_persistent_effects.maybe(stat_effect_category).value_or(PersistentEffectCategory{});
-  List<PersistentStatusEffect> persistent_effects;
-  persistent_effects.reserve(category.stat_modifiers.size() + category.unique_effects.size());
-  std::ranges::transform(category.stat_modifiers, std::back_inserter(persistent_effects), Construct<PersistentStatusEffect>());
-  std::ranges::transform(category.unique_effects.key_view(), std::back_inserter(persistent_effects), Construct<PersistentStatusEffect>());
-  return persistent_effects;
+std::expected<JsonArray, StarException> StatusController::persistent_effects_json(String const& stat_effect_category) const {
+  if (auto category = m_persistent_effects.find_ref(stat_effect_category))
+    return encode_persistent_effects(category->get());
+  return JsonArray{};
+}
+
+std::expected<JsonArray, StarException> StatusController::encode_persistent_effects(PersistentEffectCategory const& category) {
+  JsonArray effects;
+  effects.reserve(category.stat_modifiers.size() + category.unique_effects.size());
+  for (auto const& modifier : category.stat_modifiers) {
+    auto json = json_from_stat_modifier(modifier);
+    if (!json) return std::unexpected(std::move(json.error()));
+    effects.push_back(std::move(*json));
+  }
+  // FlatHashMap copies bucket positions verbatim, so borrowing the keys
+  // preserves the order of the old Lua category snapshot and of disk saves.
+  for (auto const& name : category.unique_effects.key_view())
+    effects.emplace_back(name);
+  return effects;
 }
 
 std::expected<void, StarException> StatusController::add_persistent_effect(
     String const& status_effect_category, PersistentStatusEffect const& persistent_effect) {
-  return add_persistent_effects(status_effect_category, {persistent_effect});
+  return apply_persistent_effects(status_effect_category, std::views::single(std::cref(persistent_effect)), false);
 }
 
 std::expected<void, StarException> StatusController::add_persistent_effects(
@@ -430,10 +434,11 @@ concept status_component_callback = requires(Callback& callback, Component const
   { callback(component) } -> std::same_as<bool>;
 };
 
-template <typename Entry>
-  requires (std::same_as<Entry, String> || std::same_as<Entry, PersistentStatusEffect>)
+template <typename effects_type>
 std::expected<void, StarException> StatusController::apply_persistent_effects(
-    String const& category_name, List<Entry> const& effects, bool replace) {
+    String const& category_name, effects_type const& effects, bool replace)
+  requires (std::same_as<effects_type, StringList> || std::same_as<effects_type, List<PersistentStatusEffect>>
+      || std::same_as<effects_type, SinglePersistentEffect>) {
   if (replace && effects.empty()) {
     if (auto removed = m_persistent_effects.try_extract_value(category_name)) {
       if (removed->modifier_effects_group_id)
@@ -447,12 +452,15 @@ std::expected<void, StarException> StatusController::apply_persistent_effects(
   auto visit = [&]<status_component_callback<StatModifier> Modifier, status_component_callback<String> Name>(
       Modifier&& modifier, Name&& name) {
     for (auto const& entry : effects) {
-      if constexpr (std::same_as<Entry, String>) {
+      if constexpr (std::same_as<effects_type, StringList>) {
         if (!name(entry)) return false;
-      } else if (std::holds_alternative<StatModifier>(entry)) {
-        if (!modifier(std::get<StatModifier>(entry))) return false;
-      } else if (std::holds_alternative<String>(entry) && !name(std::get<String>(entry))) {
-        return false;
+      } else {
+        PersistentStatusEffect const& effect = entry;
+        if (std::holds_alternative<StatModifier>(effect)) {
+          if (!modifier(std::get<StatModifier>(effect))) return false;
+        } else if (std::holds_alternative<String>(effect) && !name(std::get<String>(effect))) {
+          return false;
+        }
       }
     }
     return true;
@@ -509,7 +517,7 @@ std::expected<void, StarException> StatusController::clear_all_persistent_effect
 }
 
 std::expected<void, StarException> StatusController::add_ephemeral_effect(EphemeralStatusEffect const& effect, std::optional<EntityId> source_entity_id) {
-  if (auto existing = m_unique_effects.find_ref(effect.uniqueEffect)) {
+  if (auto existing = m_unique_effects.find_ref(effect.unique_effect)) {
     auto const& instance = *existing->get();
     auto& metadata = *instance.metadata;
     if (metadata.duration) {
@@ -522,7 +530,7 @@ std::expected<void, StarException> StatusController::add_ephemeral_effect(Epheme
     }
     return {};
   }
-  auto added = add_unique_effect(effect.uniqueEffect, true, effect.duration, source_entity_id);
+  auto added = add_unique_effect(effect.unique_effect, true, effect.duration, source_entity_id);
   if (!added) return std::unexpected(std::move(added.error()));
   return {};
 }
@@ -751,7 +759,7 @@ std::expected<void, StarException> StatusController::tick_master(float dt) {
     if (!database) return std::unexpected(std::move(database.error()));
     if (auto settings = (*database)->liquid_settings(m_movement_controller->get().liquid_id())) {
       for (auto const& value : settings->get().status_effects) {
-        auto effect = jsonToEphemeralStatusEffect(value);
+        auto effect = json_to_ephemeral_status_effect(value);
         if (!effect) return std::unexpected(std::move(effect.error()));
         if (auto result = add_ephemeral_effect(*effect, {}); !result) return std::unexpected(std::move(result.error()));
       }
@@ -784,7 +792,7 @@ std::expected<void, StarException> StatusController::tick_master(float dt) {
     if (!status_immune && m_applies_environment_status_effects) {
       auto values = world->get().environmentStatusEffects(m_parent_entity->get().position());
       if (!values) return std::unexpected(std::move(values.error()));
-      if (auto applied = apply_persistent_effects<String>("environment", *values, true); !applied)
+      if (auto applied = apply_persistent_effects("environment", *values, true); !applied)
         return std::unexpected(std::move(applied.error()));
     } else if (auto cleared = clear_persistent_effects("environment"); !cleared) {
       return std::unexpected(std::move(cleared.error()));

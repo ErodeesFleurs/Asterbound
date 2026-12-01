@@ -274,7 +274,7 @@ std::expected<void, StarException> ConsumableItem::triggerEffects() {
       return std::unexpected(std::move(option.error()));
     List<EphemeralStatusEffect> effects;
     for (auto const& value : *option) {
-      auto effect = jsonToEphemeralStatusEffect(value);
+      auto effect = json_to_ephemeral_status_effect(value);
       if (!effect)
         return std::unexpected(std::move(effect.error()));
       effects.push_back(std::move(*effect));
@@ -290,7 +290,7 @@ std::expected<void, StarException> ConsumableItem::triggerEffects() {
       return std::unexpected(std::move(percentage.error()));
     if (*percentage == 1.0f) {
       auto added = itemOwner->get().status_controller().add_ephemeral_effect(
-        EphemeralStatusEffect{.uniqueEffect = UniqueStatusEffect("wellfed"), .duration = {}});
+        EphemeralStatusEffect{.unique_effect = UniqueStatusEffect("wellfed"), .duration = {}});
       if (!added)
         return std::unexpected(std::move(added.error()));
     }

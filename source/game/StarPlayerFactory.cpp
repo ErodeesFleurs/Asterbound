@@ -208,7 +208,7 @@ std::expected<std::shared_ptr<PlayerConfig const>, StarException> PlayerConfig::
     auto& effects = field.get();
     effects.reserve((*entries)->size());
     for (auto const& entry : **entries) {
-      auto effect = jsonToPersistentStatusEffect(entry);
+      auto effect = json_to_persistent_status_effect(entry);
       if (!effect)
         return std::unexpected(std::move(effect.error()).with_context(Star::format("Reading {}", key)));
       effects.push_back(std::move(*effect));

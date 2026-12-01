@@ -119,7 +119,7 @@ std::expected<void, StarException> ArmorItem::initializeArmor(Json const& config
   auto swingable = initializeSwingable(config);
   if (!swingable)
     return std::unexpected(std::move(swingable.error()));
-  auto effects = refreshStatusEffects();
+  auto effects = refresh_status_effects();
   if (!effects)
     return std::unexpected(std::move(effects.error()));
   auto sources = instance_value("effectSources", JsonArray()).and_then(json_to_string_set);
@@ -314,18 +314,29 @@ std::expected<void, StarException> ArmorItem::refreshIconDrawables() {
   return set_icon_drawables(std::move(*drawables));
 }
 
-std::expected<void, StarException> ArmorItem::refreshStatusEffects() {
-  for (auto const& [key, target] : {std::pair{std::string_view("statusEffects"), std::ref(m_statusEffects)}, std::pair{std::string_view("cosmeticStatusEffects"), std::ref(m_cosmeticStatusEffects)}}) {
-    auto values = instance_value(key, JsonArray()).and_then([](Json const& value) { return value.to_array(); });
+std::expected<void, StarException> ArmorItem::refresh_status_effects() {
+  auto append_effects = [](List<PersistentStatusEffect>& target, Json const& source) -> std::expected<void, StarException> {
+    auto values = source.array_ref();
     if (!values)
       return std::unexpected(std::move(values.error()));
-    target.get().clear();
-    for (auto const& value : *values) {
-      auto effect = jsonToPersistentStatusEffect(value);
+    target.reserve(target.size() + values->get().size());
+    for (auto const& value : values->get()) {
+      auto effect = json_to_persistent_status_effect(value);
       if (!effect)
         return std::unexpected(std::move(effect.error()));
-      target.get().push_back(std::move(*effect));
+      target.push_back(std::move(*effect));
     }
+    return {};
+  };
+  static Json const empty_effects = JsonArray{};
+  for (auto const& [key, target] : {std::pair{std::string_view("statusEffects"), std::ref(m_statusEffects)},
+                                   std::pair{std::string_view("cosmeticStatusEffects"), std::ref(m_cosmeticStatusEffects)}}) {
+    auto source = instance_value(key, empty_effects);
+    if (!source)
+      return std::unexpected(std::move(source.error()));
+    target.get().clear();
+    if (auto appended = append_effects(target.get(), *source); !appended)
+      return appended;
   }
   auto leveled = instance_value("leveledStatusEffects", Json());
   if (!leveled)
@@ -337,11 +348,12 @@ std::expected<void, StarException> ArmorItem::refreshStatusEffects() {
     auto level = instance_value("level", 1).and_then([](Json const& value) { return value.to_float(); });
     if (!level)
       return std::unexpected(std::move(level.error()));
-    auto values = leveled->iterate_array();
+    auto values = leveled->array_ref();
     if (!values)
       return std::unexpected(std::move(values.error()));
-    for (auto const& effectConfig : *values) {
-      auto name = effectConfig.get_string("levelFunction");
+    m_statusEffects.reserve(m_statusEffects.size() + values->get().size());
+    for (auto const& effect_config : values->get()) {
+      auto name = effect_config.get_string("levelFunction");
       if (!name)
         return std::unexpected(std::move(name.error()));
       auto function = (*database)->function(*name);
@@ -350,34 +362,30 @@ std::expected<void, StarException> ArmorItem::refreshStatusEffects() {
       auto factor = (*function)->evaluate(*level);
       if (!factor)
         return std::unexpected(std::move(factor.error()));
-      auto statModifier = json_to_stat_modifier(effectConfig);
-      if (!statModifier)
-        return std::unexpected(std::move(statModifier.error()));
-      if (std::holds_alternative<StatBaseMultiplier>(*statModifier)) {
-        auto& modifier = std::get<StatBaseMultiplier>(*statModifier);
+      auto stat_modifier = json_to_stat_modifier(effect_config);
+      if (!stat_modifier)
+        return std::unexpected(std::move(stat_modifier.error()));
+      if (std::holds_alternative<StatBaseMultiplier>(*stat_modifier)) {
+        auto& modifier = std::get<StatBaseMultiplier>(*stat_modifier);
         modifier.base_multiplier = 1 + (modifier.base_multiplier - 1) * *factor;
-      } else if (std::holds_alternative<StatValueModifier>(*statModifier)) {
-        std::get<StatValueModifier>(*statModifier).value *= *factor;
-      } else if (std::holds_alternative<StatEffectiveMultiplier>(*statModifier)) {
-        auto& modifier = std::get<StatEffectiveMultiplier>(*statModifier);
+      } else if (std::holds_alternative<StatValueModifier>(*stat_modifier)) {
+        std::get<StatValueModifier>(*stat_modifier).value *= *factor;
+      } else if (std::holds_alternative<StatEffectiveMultiplier>(*stat_modifier)) {
+        auto& modifier = std::get<StatEffectiveMultiplier>(*stat_modifier);
         modifier.effective_multiplier = 1 + (modifier.effective_multiplier - 1) * *factor;
       }
-      m_statusEffects.push_back(std::move(*statModifier));
+      m_statusEffects.push_back(std::move(*stat_modifier));
     }
   }
   auto augment = instance_value("currentAugment", Json());
   if (!augment)
     return std::unexpected(std::move(augment.error()));
   if (*augment) {
-    auto values = augment->get_array("effects", JsonArray());
+    auto values = augment->find("effects");
     if (!values)
       return std::unexpected(std::move(values.error()));
-    for (auto const& value : *values) {
-      auto effect = jsonToPersistentStatusEffect(value);
-      if (!effect)
-        return std::unexpected(std::move(effect.error()));
-      m_statusEffects.push_back(std::move(*effect));
-    }
+    if (*values && !(*values)->get().is_null())
+      return append_effects(m_statusEffects, (*values)->get());
   }
   return {};
 }
