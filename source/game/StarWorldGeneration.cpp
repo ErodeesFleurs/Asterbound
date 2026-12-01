@@ -927,24 +927,17 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawnNpc(Vec2F const& 
   return {};
 }
 
-std::expected<void, StarException> DungeonGeneratorWorld::spawnStagehand(Vec2F const& position, Json const& definition) {
-  auto& generationRoot = m_worldServer.root();
-  auto autostagehandResult1 = generationRoot.stagehandDatabase();
-  if (!autostagehandResult1) return std::unexpected(std::move(autostagehandResult1.error()));
-  auto autostagehandResult2 = definition.get_string("type");
-  if (!autostagehandResult2) return std::unexpected(std::move(autostagehandResult2.error()));
-  auto autostagehandResult3 = definition.get("parameters", Json());
-  if (!autostagehandResult3) return std::unexpected(std::move(autostagehandResult3.error()));
-  auto autostagehandResult4 = (*autostagehandResult1)->createStagehand((*autostagehandResult2), (*autostagehandResult3));
-  if (!autostagehandResult4) return std::unexpected(std::move(autostagehandResult4.error()));
-  auto stagehand = std::move((*autostagehandResult4));
-  stagehand->setPosition(position);
-  {
-    auto operationResult1 = m_worldServer.addEntity(stagehand);
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-
-  return {};
+std::expected<void, StarException> DungeonGeneratorWorld::spawn_stagehand(Vec2F const& position, Json const& definition) {
+  auto database = m_worldServer.root().stagehand_database();
+  if (!database) return std::unexpected(std::move(database.error()));
+  auto type = definition.get_string("type");
+  if (!type) return std::unexpected(std::move(type.error()));
+  auto parameters = definition.get("parameters", Json());
+  if (!parameters) return std::unexpected(std::move(parameters.error()));
+  auto stagehand = (*database)->create_stagehand(*type, *parameters);
+  if (!stagehand) return std::unexpected(std::move(stagehand.error()));
+  (*stagehand)->set_position(position);
+  return m_worldServer.addEntity(std::move(*stagehand));
 }
 
 std::expected<void, StarException> DungeonGeneratorWorld::setLiquid(Vec2I const& pos, LiquidStore const& liquid) {

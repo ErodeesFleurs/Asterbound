@@ -97,6 +97,7 @@ public:
 protected:
   [[nodiscard]] virtual std::expected<void, StarException> context_setup();
   [[nodiscard]] virtual std::expected<void, StarException> context_shutdown();
+  [[nodiscard]] StringList take_scripts() && { return std::move(m_scripts); }
   bool has_callbacks(String const& groupName) const;
   enum class ErrorPolicy { KeepContext, DisableContext };
   enum class Entry { ReadyContext, Lifecycle, Update };
@@ -173,6 +174,9 @@ public:
   [[nodiscard]] std::expected<JsonObject, StarException> read_storage() const;
   [[nodiscard]] std::expected<void, StarException> finish_shutdown(std::expected<JsonObject, StarException> storage, std::expected<void, StarException> shutdown);
 private:
+  friend class LuaStoredEntityScript;
+  [[nodiscard]] JsonObject take_saved_storage() && { return std::move(m_storage); }
+
   LuaBaseComponent& m_host;
   JsonObject m_storage;
 };
@@ -592,7 +596,7 @@ private:
 
 // Persistent entities snapshot storage before child-thread shutdown, then commit
 // that snapshot after the producer queue has stopped and every promise is settled.
-class LuaStoredEntityScript final : public LuaBaseComponent {
+class LuaStoredEntityScript : public LuaBaseComponent {
 public:
   explicit LuaStoredEntityScript(Root& root) : LuaBaseComponent(root), m_world(*this), m_update(*this), m_storage(*this), m_messages(*this) {}
   ~LuaStoredEntityScript() override { m_update.destroy(); }
@@ -617,6 +621,7 @@ public:
   }
 protected:
   using LuaBaseComponent::set_lua_root;
+  [[nodiscard]] JsonObject take_saved_storage() && { return std::move(m_storage).take_saved_storage(); }
   [[nodiscard]] std::expected<void, StarException> context_setup() override {
     if (auto result = LuaBaseComponent::context_setup(); !result)
       return std::unexpected(std::move(result.error()));

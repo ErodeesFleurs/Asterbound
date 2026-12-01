@@ -123,6 +123,17 @@ import star.npc_database;
 import star.net_compatibility;
 import star.byte_array;
 namespace Star {
+namespace {
+template <typename T>
+concept net_storable_entity = std::derived_from<T, Entity> && requires(T& entity, NetCompatibilityRules rules) {
+  { entity.net_store(rules) } -> std::same_as<std::expected<ByteArray, StarException>>;
+};
+
+template <typename T>
+concept disk_storable_entity = std::derived_from<T, Entity> && requires(T& entity) {
+  { entity.disk_store() } -> std::same_as<std::expected<Json, StarException>>;
+};
+}
 
 std::expected<EnumMap<EntityType>, StarException> const EntityFactory::entity_storage_identifiers = EnumMap<EntityType>::create({
   {EntityType::Player, "PlayerEntity"},
@@ -175,7 +186,7 @@ std::expected<ByteArray, StarException> EntityFactory::net_store_entity(std::sha
   if (!entity)
     return std::unexpected(EntityFactoryException::format("Cannot make net store for a null entity"));
   auto type = entity->entity_type();
-  auto store = [&]<typename T>() -> std::expected<ByteArray, StarException> {
+  auto store = [&]<net_storable_entity T>() -> std::expected<ByteArray, StarException> {
     auto typed = convert_ref<T>(*entity);
     if (!typed) return std::unexpected(std::move(typed.error()));
     return typed->get().net_store(rules);
@@ -258,39 +269,27 @@ std::expected<Json, StarException> EntityFactory::disk_store_entity_locked(std::
   if (!entity)
     return std::unexpected(EntityFactoryException::format("Cannot make disk store for a null entity"));
   auto type = entity->entity_type();
-  auto store = [&]<typename T>() -> std::expected<Json, StarException> {
+  auto store = [&]<disk_storable_entity T>() -> std::expected<Json, StarException> {
     auto typed = convert_ref<T>(*entity);
     if (!typed) return std::unexpected(std::move(typed.error()));
-    return typed->get().diskStore();
+    return typed->get().disk_store();
   };
   switch (type) {
-    case EntityType::Player: {
-      auto player = convert_ref<Player>(*entity);
-      if (!player) return std::unexpected(std::move(player.error()));
-      return player->get().disk_store();
+    case EntityType::Player:
+      return store.template operator()<Player>();
+    case EntityType::Monster: {
+      auto monster = convert_ref<Monster>(*entity);
+      if (!monster) return std::unexpected(std::move(monster.error()));
+      return monster->get().diskStore();
     }
-    case EntityType::Monster:
-      return store.template operator()<Monster>();
-    case EntityType::Object: {
-      auto object = convert_ref<Object>(*entity);
-      if (!object) return std::unexpected(std::move(object.error()));
-      return object->get().disk_store();
-    }
-    case EntityType::Plant: {
-      auto plant = convert_ref<Plant>(*entity);
-      if (!plant) return std::unexpected(std::move(plant.error()));
-      return plant->get().disk_store();
-    }
-    case EntityType::ItemDrop: {
-      auto drop = convert_ref<ItemDrop>(*entity);
-      if (!drop) return std::unexpected(std::move(drop.error()));
-      return drop->get().disk_store();
-    }
-    case EntityType::Npc: {
-      auto npc = convert_ref<Npc>(*entity);
-      if (!npc) return std::unexpected(std::move(npc.error()));
-      return npc->get().disk_store();
-    }
+    case EntityType::Object:
+      return store.template operator()<Object>();
+    case EntityType::Plant:
+      return store.template operator()<Plant>();
+    case EntityType::ItemDrop:
+      return store.template operator()<ItemDrop>();
+    case EntityType::Npc:
+      return store.template operator()<Npc>();
     case EntityType::Stagehand:
       return store.template operator()<Stagehand>();
     case EntityType::Vehicle: {

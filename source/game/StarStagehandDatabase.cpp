@@ -1,52 +1,17 @@
 import star.json;
-import star.json_extra;
-import star.id_map;
-import star.casting;
-import star.data_stream;
-import star.game_types;
-import star.strong_typedef;
-import star.bi_map;
-import star.lua;
-import star.ordered_map;
-import star.thread;
-import star.io_device;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.string_view;
-import star.directives;
-import star.asset_path;
-import star.ref_ptr;
-import star.logging;
-import star.listener;
 import std;
 import star.string;
 import star.format;
 
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.light_source;
-import star.entity;
-import star.lua_components;
-import star.scripted_entity;
-import star.asset_source;
 import star.assets;
-import star.root_base;
-import star.configuration;
 import star.root;
 import star.stagehand;
-
 import star.stagehand_database;
 
 namespace Star {
 
 std::expected<std::shared_ptr<StagehandDatabase>, StarException> StagehandDatabase::create(Root& root) {
-  struct MakeShared final : StagehandDatabase {
-    explicit MakeShared(Root& root) : StagehandDatabase(root) {}
-  };
-  auto database = std::make_shared<MakeShared>(root);
+  auto database = std::make_shared<StagehandDatabase>(ConstructionKey{}, root);
   auto assets = root.assets();
   if (!assets)
     return std::unexpected(std::move(assets.error()));
@@ -55,18 +20,19 @@ std::expected<std::shared_ptr<StagehandDatabase>, StarException> StagehandDataba
     return std::unexpected(std::move(files.error()));
   if (auto queued = (*assets)->queue_jsons(files->get()); !queued)
     return std::unexpected(std::move(queued.error()));
-  for (auto const& scannedFile : files->get()) {
-    String file = scannedFile.string();
+  database->m_stagehand_types.reserve(files->get().size());
+  for (auto const& scanned_file : files->get()) {
+    auto const& file = scanned_file.string();
     auto load = [&]() -> std::expected<void, StarException> {
       auto config = (*assets)->json(file);
       if (!config)
         return std::unexpected(std::move(config.error()));
-      auto typeName = config->get_string("type");
-      if (!typeName)
-        return std::unexpected(std::move(typeName.error()));
-      if (database->m_stagehandTypes.contains(*typeName))
-        return std::unexpected(StagehandDatabaseException(Star::format("Repeat stagehand type name '{}'", *typeName)));
-      database->m_stagehandTypes[*typeName] = std::move(*config);
+      auto type = config->get_string("type");
+      if (!type)
+        return std::unexpected(std::move(type.error()));
+      auto [entry, inserted] = database->m_stagehand_types.try_emplace(std::move(*type), std::move(*config));
+      if (!inserted)
+        return std::unexpected(StagehandDatabaseException::format("Repeat stagehand type name '{}'", entry->first));
       return {};
     }();
     if (!load)
@@ -75,11 +41,13 @@ std::expected<std::shared_ptr<StagehandDatabase>, StarException> StagehandDataba
   return database;
 }
 
-std::expected<std::shared_ptr<Stagehand>, StarException> StagehandDatabase::createStagehand(String const& stagehandType, Json const& extraConfig) const {
-  auto config = m_stagehandTypes.get(stagehandType);
+std::expected<std::shared_ptr<Stagehand>, StarException> StagehandDatabase::create_stagehand(String const& stagehand_type, Json const& overrides) const {
+  auto config = m_stagehand_types.get(stagehand_type);
   if (!config)
     return std::unexpected(std::move(config.error()));
-  return Stagehand::create(m_root, json_merge(config->get(), extraConfig));
+  if (overrides.is_null() || (overrides.is_type(Json::Type::Object) && overrides.size() == 0u))
+    return Stagehand::create(m_root, config->get());
+  return Stagehand::create(m_root, json_merge(config->get(), overrides));
 }
 
 }

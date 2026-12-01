@@ -465,7 +465,7 @@ namespace Dungeon {
   std::expected<void, StarException> StagehandBrush::paint(Vec2I position, Phase phase, DungeonGeneratorWriter& writer) const {
     if (phase != Phase::NpcPhase)
       return {};
-    writer.spawnStagehand(Vec2F(position), m_definition);
+    writer.spawn_stagehand(Vec2F(position), m_definition);
     return {};
   }
 
@@ -1140,7 +1140,7 @@ namespace Dungeon {
     markPosition(position);
   }
 
-  void DungeonGeneratorWriter::spawnStagehand(Vec2F const& position, Json const& definition) {
+  void DungeonGeneratorWriter::spawn_stagehand(Vec2F const& position, Json const& definition) {
     m_stagehands[position] = definition;
     markPosition(position);
   }
@@ -1319,7 +1319,7 @@ namespace Dungeon {
     }
 
     for (auto& stagehand : m_stagehands) {
-      if (auto applied = m_facade.spawnStagehand(displaceF(stagehand.first), stagehand.second); !applied) return std::unexpected(std::move(applied.error()));
+      if (auto applied = m_facade.spawn_stagehand(displaceF(stagehand.first), stagehand.second); !applied) return std::unexpected(std::move(applied.error()));
     }
 
     for (auto&& wires : m_globalWires) {

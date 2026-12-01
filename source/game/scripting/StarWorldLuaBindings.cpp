@@ -225,7 +225,7 @@ namespace LuaBindings {
     [[nodiscard]] std::expected<List<EntityId>, StarException> spawnTreasure(World& world, Vec2F const& position, String const& pool, float level, std::optional<std::uint64_t> seed);
     [[nodiscard]] std::expected<std::optional<EntityId>, StarException> spawnMonster(World& world, String const& arg1, Vec2F const& arg2, std::optional<JsonObject> const& arg3);
     [[nodiscard]] std::expected<std::optional<EntityId>, StarException> spawnNpc(World& world, Vec2F const& arg1, String const& arg2, String const& arg3, float arg4, std::optional<std::uint64_t> arg5, Json const& arg6);
-    [[nodiscard]] std::expected<std::optional<EntityId>, StarException> spawnStagehand(World& world, Vec2F const& spawnPosition, String const& typeName, Json const& overrides);
+    [[nodiscard]] std::expected<std::optional<EntityId>, StarException> spawn_stagehand(World& world, Vec2F const& position, String const& type, Json const& overrides);
     [[nodiscard]] std::expected<std::optional<EntityId>, StarException> spawn_projectile(World& world, String const& arg1, Vec2F const& arg2, std::optional<EntityId> const& arg3, std::optional<Vec2F> const& arg4, bool arg5, Json const& arg6);
     [[nodiscard]] std::expected<std::optional<EntityId>, StarException> spawnVehicle(World& world, String const& vehicleName, Vec2F const& pos, Json const& extraConfig);
     [[nodiscard]] std::expected<Json, StarException> getProperty(World& world, String const& arg1, Json const& arg2);
@@ -350,7 +350,7 @@ namespace LuaBindings {
     [[nodiscard]] std::expected<bool, StarException> isMonster(World& world, EntityId entityId, std::optional<bool> const& aggressive);
     [[nodiscard]] std::expected<std::optional<String>, StarException> monsterType(World& world, EntityId entityId);
     [[nodiscard]] std::expected<std::optional<String>, StarException> npcType(World& world, EntityId entityId);
-    [[nodiscard]] std::expected<std::optional<String>, StarException> stagehandType(World& world, EntityId entityId);
+    [[nodiscard]] std::expected<std::optional<String>, StarException> stagehand_type(World& world, EntityId entity_id);
     [[nodiscard]] std::expected<bool, StarException> isNpc(World& world, EntityId entityId, std::optional<int> const& damageTeam);
   }
 
@@ -775,7 +775,7 @@ namespace LuaBindings {
     if (auto result = callbacks.register_callback_with_signature<std::optional<EntityId>, Vec2F, String, Json>(
           "spawnStagehand",
           [&world](Vec2F const& position, String const& type, Json const& parameters) {
-            return WorldCallbacks::spawnStagehand(world, position, type, parameters);
+            return WorldCallbacks::spawn_stagehand(world, position, type, parameters);
           });
         !result)
       return std::unexpected(std::move(result.error()));
@@ -1852,7 +1852,7 @@ namespace LuaBindings {
         !result)
       return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<std::optional<String>, EntityId>(
-          "stagehandType", [&world](EntityId entity) { return WorldEntityCallbacks::stagehandType(world, entity); });
+          "stagehandType", [&world](EntityId entity) { return WorldEntityCallbacks::stagehand_type(world, entity); });
         !result)
       return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<bool, EntityId, std::optional<int>>(
@@ -2687,26 +2687,24 @@ namespace LuaBindings {
     return std::move(*result);
   }
 
-  std::expected<std::optional<EntityId>, StarException> WorldCallbacks::spawnStagehand(
-      World& world, Vec2F const& spawnPosition, String const& typeName, Json const& overrides) {
-    auto stagehandDatabaseResult = world.root().stagehandDatabase();
-    if (!stagehandDatabaseResult)
-      return std::unexpected(std::move(stagehandDatabaseResult.error()));
-    auto stagehandDatabase = std::move(*stagehandDatabaseResult);
+  std::expected<std::optional<EntityId>, StarException> WorldCallbacks::spawn_stagehand(
+      World& world, Vec2F const& position, String const& type, Json const& overrides) {
+    auto database = world.root().stagehand_database();
+    if (!database)
+      return std::unexpected(std::move(database.error()));
     auto spawn = [&]() -> std::expected<std::optional<EntityId>, StarException> {
-      auto stagehandResult = stagehandDatabase->createStagehand(typeName, overrides);
-      if (!stagehandResult)
-        return std::unexpected(std::move(stagehandResult.error()));
-      auto stagehand = std::move(*stagehandResult);
-      stagehand->setPosition(spawnPosition);
-      if (auto operation = world.addEntity(stagehand); !operation)
-        return std::unexpected(std::move(operation.error()));
-      return stagehand->inWorld() ? std::optional<EntityId>(stagehand->entityId()) : std::nullopt;
+      auto stagehand = (*database)->create_stagehand(type, overrides);
+      if (!stagehand)
+        return std::unexpected(std::move(stagehand.error()));
+      (*stagehand)->set_position(position);
+      if (auto added = world.addEntity(*stagehand); !added)
+        return std::unexpected(std::move(added.error()));
+      return (*stagehand)->inWorld() ? std::optional<EntityId>((*stagehand)->entityId()) : std::nullopt;
     };
     auto result = spawn();
     if (!result) {
       if (auto logged = world.root().logger().warn_exception(
-            Star::format("Could not spawn Stagehand of type '{}'", typeName), ExceptionDiagnostic(result.error()));
+            Star::format("Could not spawn Stagehand of type '{}'", type), ExceptionDiagnostic(result.error()));
           !logged)
         return std::unexpected(std::move(logged.error()));
       return {};
@@ -3914,9 +3912,9 @@ auto slotsResult = json_from_list<std::size_t>(res.slots);
     return {};
   }
 
-  std::expected<std::optional<String>, StarException> WorldEntityCallbacks::stagehandType(World& world, EntityId entityId) {
-    if (auto stagehand = world.get<Stagehand>(entityId))
-      return stagehand->typeName();
+  std::expected<std::optional<String>, StarException> WorldEntityCallbacks::stagehand_type(World& world, EntityId entity_id) {
+    if (auto stagehand = world.get<Stagehand>(entity_id))
+      return stagehand->type_name();
 
     return {};
   }

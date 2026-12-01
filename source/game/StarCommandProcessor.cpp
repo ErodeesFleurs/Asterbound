@@ -863,15 +863,15 @@ std::expected<String, StarException> CommandProcessor::spawn_stagehand(Connectio
     auto required_argument = arguments.at(0);
     if (!required_argument) return std::unexpected(std::move(required_argument.error()));
 
-    auto stagehand_database_result = m_root.stagehandDatabase();
+    auto stagehand_database_result = m_root.stagehand_database();
     if (!stagehand_database_result) return std::unexpected(std::move(stagehand_database_result.error()));
     auto stagehand_database = std::move(*stagehand_database_result);
 
     auto parameters = object_argument(arguments, 1);
     if (!parameters) return std::unexpected(std::move(parameters.error()));
-    auto created = stagehand_database->createStagehand(arguments[0], *parameters);
+    auto created = stagehand_database->create_stagehand(arguments[0], *parameters);
     if (!created) return std::unexpected(std::move(created.error()));
-    return place_at_aim<&Stagehand::setPosition>(m_universe, connection_id, std::move(*created));
+    return place_at_aim<&Stagehand::set_position>(m_universe, connection_id, std::move(*created));
   }();
   if (result) return std::move(*result);
   auto const& exception = result.error();

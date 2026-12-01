@@ -272,7 +272,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
         else if (auto projectile = as_ref<Projectile>(*entity))
           val = projectile->get().config_value(parameterName);
         else if (auto stagehand = as_ref<Stagehand>(*entity))
-          val = stagehand->get().configValue(parameterName);
+          val = stagehand->get().config_value(parameterName);
         else
             handled = false;
         if (!val)

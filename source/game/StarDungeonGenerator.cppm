@@ -53,7 +53,7 @@ public:
   [[nodiscard]] virtual std::expected<void, StarException> placeBiomeTree(Vec2I const& pos) = 0;
   [[nodiscard]] virtual std::expected<void, StarException> addDrop(Vec2F const& position, ItemDescriptor const& item) = 0;
   [[nodiscard]] virtual std::expected<void, StarException> spawnNpc(Vec2F const& position, Json const& parameters) = 0;
-  [[nodiscard]] virtual std::expected<void, StarException> spawnStagehand(Vec2F const& position, Json const& definition) = 0;
+  [[nodiscard]] virtual std::expected<void, StarException> spawn_stagehand(Vec2F const& position, Json const& definition) = 0;
   [[nodiscard]] virtual std::expected<void, StarException> setLiquid(Vec2I const& pos, LiquidStore const& liquid) = 0;
   [[nodiscard]] virtual std::expected<void, StarException> connectWireGroup(List<Vec2I> const& wireGroup) = 0;
   [[nodiscard]] virtual std::expected<void, StarException> setTileProtection(DungeonId dungeonId, bool isProtected) = 0;
@@ -101,7 +101,7 @@ namespace Dungeon {
     void addDrop(Vec2F const& position, ItemDescriptor const& item);
     void requestWire(Vec2I const& position, String const& wireGroup, bool partLocal);
     void spawnNpc(Vec2F const& pos, Json const& definition);
-    void spawnStagehand(Vec2F const& pos, Json const& definition);
+    void spawn_stagehand(Vec2F const& pos, Json const& definition);
     [[nodiscard]] std::expected<void, StarException> setPlayerStart(Vec2F const& startPosition);
     [[nodiscard]] std::expected<bool, StarException> checkSolid(Vec2I position, TileLayer layer);
     [[nodiscard]] std::expected<bool, StarException> checkOpen(Vec2I position, TileLayer layer);

@@ -306,6 +306,7 @@ set (star_game_tests_SOURCES
       sky_render_data_test.cpp
       songbook_test.cpp
       species_test.cpp
+      stagehand_test.cpp
       stat_test.cpp
       tile_array_test.cpp
       team_client_test.cpp

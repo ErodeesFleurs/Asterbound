@@ -17,15 +17,16 @@ using StagehandDatabaseException = StarError<StagehandDatabaseExceptionTag, Star
 class Stagehand;
 
 class StagehandDatabase {
+  struct ConstructionKey { explicit ConstructionKey() = default; };
 public:
+  explicit StagehandDatabase(ConstructionKey, Root& root) : m_root(root) {}
   [[nodiscard]] static std::expected<std::shared_ptr<StagehandDatabase>, StarException> create(Root& root);
 
-  [[nodiscard]] std::expected<std::shared_ptr<Stagehand>, StarException> createStagehand(String const& stagehandType, Json const& extraConfig = Json()) const;
+  [[nodiscard]] std::expected<std::shared_ptr<Stagehand>, StarException> create_stagehand(String const& stagehand_type, Json const& overrides = {}) const;
 
 private:
-  explicit StagehandDatabase(Root& root) : m_root(root) {}
   Root& m_root;
-  StringMap<Json> m_stagehandTypes;
+  StringMap<Json> m_stagehand_types;
 };
 
 }

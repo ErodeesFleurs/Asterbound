@@ -198,7 +198,9 @@ std::expected<bool, StarException> LuaBaseComponent::init() {
       m_rootGeneration = m_luaRoot ? m_luaRoot->generation() : 0;
       if (auto stopped = shutdown_context({}); !stopped)
         return std::unexpected(std::move(stopped.error()));
-      if (!m_luaRoot)
+      // An old uninit hook can detach the world while an automatic reload is
+      // retiring its context. Do not start a replacement with that world.
+      if (m_pendingWorldUninit || !m_luaRoot)
         return std::optional<bool>(false);
       if (!m_luaRoot->available())
         return std::unexpected(LuaException("Cannot create a context from a shut down Lua root"));

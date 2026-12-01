@@ -566,7 +566,7 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
     ASSERT_NO_FATAL_FAILURE(expectCatalog("aiDatabase", root.ai_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("techDatabase", root.tech_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("codexDatabase", root.codex_database()));
-    ASSERT_NO_FATAL_FAILURE(expectCatalog("stagehandDatabase", root.stagehandDatabase()));
+    ASSERT_NO_FATAL_FAILURE(expectCatalog("stagehand_database", root.stagehand_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("behavior_database", root.behavior_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("tenantDatabase", root.tenantDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("dance_database", root.dance_database()));

@@ -397,7 +397,7 @@ std::expected<void, StarException> Root::fully_load() {
     add(&Root::statisticsDatabase),
     add(&Root::species_database),
     add(&Root::projectile_database),
-    add(&Root::stagehandDatabase),
+    add(&Root::stagehand_database),
     add(&Root::damageDatabase),
     add(&Root::effectSourceDatabase),
     add(&Root::statusEffectDatabase),
@@ -634,7 +634,7 @@ std::expected<std::shared_ptr<NpcDatabase const>, StarException> Root::npc_datab
   return load_resource(m_npc_database, "NpcDatabase");
 }
 
-std::expected<std::shared_ptr<StagehandDatabase const>, StarException> Root::stagehandDatabase() {
+std::expected<std::shared_ptr<StagehandDatabase const>, StarException> Root::stagehand_database() {
   return load_resource(m_stagehand_database, "StagehandDatabase");
 }
 

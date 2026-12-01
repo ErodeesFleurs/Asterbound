@@ -72,6 +72,16 @@ commits identify upstream sources; they are not cross-platform validation report
 
 ### Gameplay catalogs and physics
 
+Stagehand type names are case-sensitive. Omitting `scripts` creates a
+non-scripted entity; an explicit `scripts: []` still selects the scripted
+lifecycle. `scriptDelta` defaults to 5 and must fit an unsigned tick count.
+Zero disables periodic Lua `update`, not message handling.
+
+Stagehand saves capture the current position, unique ID and, for scripted
+entities, live `storage`. On the wire the creation configuration is separate
+from the first entity state: that state supplies the authoritative identity
+and position before the replica enters the world.
+
 Ambient monster spawning checks the padded footprint for dungeons and player
 construction in solid material and liquid as well as in air. A spawn type that
 allows both surface and ceiling tries the ceiling when no supporting surface

@@ -553,7 +553,7 @@ TestUniverse::waitForWorldReady(std::int64_t timeoutMilliseconds) {
             if (entity->entity_type() == EntityType::Npc) {
               ++ready.observedScriptedNpcs;
             } else {
-              auto type = as<Stagehand>(entity)->typeName();
+              auto type = as<Stagehand>(entity)->type_name();
               if (!type)
                 return std::unexpected(std::move(type.error()));
               if (*type == "coordinator")

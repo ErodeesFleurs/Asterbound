@@ -143,7 +143,7 @@ public:
   [[nodiscard]] std::expected<void, StarException> placeBiomeTree(Vec2I const& pos) override;
   [[nodiscard]] std::expected<void, StarException> addDrop(Vec2F const& position, ItemDescriptor const& item) override;
   [[nodiscard]] std::expected<void, StarException> spawnNpc(Vec2F const& position, Json const& parameters) override;
-  [[nodiscard]] std::expected<void, StarException> spawnStagehand(Vec2F const& position, Json const& definition) override;
+  [[nodiscard]] std::expected<void, StarException> spawn_stagehand(Vec2F const& position, Json const& definition) override;
   [[nodiscard]] std::expected<void, StarException> setLiquid(Vec2I const& pos, LiquidStore const& liquid) override;
   [[nodiscard]] std::expected<void, StarException> setPlayerStart(Vec2F const& startPosition) override;
   [[nodiscard]] std::expected<void, StarException> connectWireGroup(List<Vec2I> const& wireGroup) override;
