@@ -20,6 +20,7 @@ import star.lua;
 import star.lua_components;
 import star.lua_game_converters;
 import star.lua_root;
+import star.map;
 import star.message_types;
 import star.net_compatibility;
 import star.net_packets;
@@ -211,6 +212,54 @@ const GameTestRegistration stagehand_rollback("StagehandLifecycle", "FailedNativ
   GameTest::check(callbacks && *callbacks && **callbacks == LuaValue(true), "retry restores the native callback groups");
 });
 
+const GameTestRegistration stagehand_config("StagehandLifecycle", "ConfigurationDefaultsAndValidationOrder", [](GameTest& test) {
+  struct ModeCase {
+    Json config;
+    ClientEntityMode expected;
+  };
+  for (auto const& [config, expected] : std::array<ModeCase, 3>{{
+      {JsonObject{{"type", "ConfigProbe"}}, ClientEntityMode::ClientSlaveOnly},
+      {JsonObject{{"type", "ConfigProbe"}, {"clientEntityMode", Json()}}, ClientEntityMode::ClientSlaveOnly},
+      {JsonObject{{"type", "ConfigProbe"}, {"clientEntityMode", "ClientMasterAllowed"}}, ClientEntityMode::ClientMasterAllowed},
+  }}) {
+    auto stagehand = Stagehand::create(test.root(), config);
+    if (checked(stagehand, "construct a Stagehand with omitted, null, or explicit mode"))
+      GameTest::check((*stagehand)->client_entity_mode() == expected, "omitted or null client mode defaults, explicit mode is retained");
+  }
+
+  auto invalid_null_scripts = Stagehand::create(test.root(),
+      JsonObject{{"type", "ConfigProbe"}, {"scripts", Json()}, {"scriptDelta", -1}});
+  GameTest::check(!invalid_null_scripts && invalid_null_scripts.error().is<JsonException>()
+      && invalid_null_scripts.error().what().contains("scriptDelta"), "present null scripts still validate script-only fields");
+
+  struct InvalidField {
+    String key;
+    Json value;
+    std::string_view reason;
+  };
+  JsonObject invalid{{"type", "ConfigProbe"}, {"scripts", JsonArray{}}};
+  // Introduce each earlier failure while retaining all the later ones.
+  for (auto const& [key, value, reason] : std::array<InvalidField, 7>{{
+      {"keepAlive", "bad flag", "conversion to bool"},
+      {"scriptStorage", 1, "conversion to JsonObject"},
+      {"scriptDelta", -1, "scriptDelta"},
+      {"scripts", JsonArray{false}, "from bool to string"},
+      {"broadcastArea", JsonArray{1}, "array of proper size"},
+      {"position", JsonArray{1}, "array of size 2"},
+      {"clientEntityMode", 1, "from int to string"},
+  }}) {
+    invalid.insert_or_assign(key, value);
+    auto failed = Stagehand::create(test.root(), invalid);
+    GameTest::check(!failed && failed.error().is<JsonException>() && failed.error().what().contains(reason),
+        failed ? Star::format("Expected {} to fail before later fields", key)
+               : Star::format("Expected {} to fail first, got {}", key, failed.error().what()));
+  }
+  invalid.insert_or_assign("clientEntityMode", "UnknownClientMode");
+  auto bad_mode = Stagehand::create(test.root(), invalid);
+  GameTest::check(!bad_mode && bad_mode.error().is<MapException>() && bad_mode.error().what().contains("UnknownClientMode"),
+      "an unrecognized client mode fails before geometry and script validation");
+});
+
 const GameTestRegistration stagehand_delta("StagehandLifecycle", "ScriptPresenceAndDeltaPreserveMessageDispatch", [](GameTest& test) {
   auto world = make_server(test.root());
   if (!checked(world, "open the script cadence world")) return;
@@ -226,6 +275,18 @@ const GameTestRegistration stagehand_delta("StagehandLifecycle", "ScriptPresence
   auto ignored = (*scriptless)->receive_message(server_connection_id, "probe", {});
   GameTest::check(inactive && !*inactive && ignored && !*ignored && raw_disk && raw_disk->get("scriptStorage") == Json("raw value"),
       "absent scripts create no Lua context or handlers and preserve raw storage");
+
+  {
+    auto null_scripts = Stagehand::create(test.root(), JsonObject{{"type", "NullScriptsProbe"}, {"scripts", Json()},
+        {"scriptStorage", JsonObject{{"probe", true}}}});
+    if (!checked(null_scripts, "construct Stagehand with null scripts")
+        || !checked((*null_scripts)->init(**world, 16, EntityMode::Master), "initialize the context for null scripts"))
+      return;
+    auto stop = make_scope_exit([&] { checked((*null_scripts)->uninit(), "detach the null-script Stagehand"); });
+    auto initialized = (*null_scripts)->eval_script("return storage.probe");
+    GameTest::check(initialized && *initialized && **initialized == LuaValue(true),
+        "null scripts still start a Lua context with the configured storage");
+  }
 
   constexpr unsigned maximum = std::numeric_limits<unsigned>::max();
   for (Json const& value : std::array<Json, 2>{-1, std::uint64_t{maximum} + 1}) {
@@ -395,7 +456,8 @@ const GameTestRegistration stagehand_catalog("StagehandCatalog", "CaseSensitiveC
   if (!checked(File::create_directory(overlay), "create the isolated catalog overlay")
       || !checked(put("preload.config", "[]"), "give the isolated catalog no preloads")
       || !checked(put("a.stagehand", R"({"type":"CaseProbe","position":[12,34],"meta":{"old":7,"overridden":8}})"), "write the upper-case type")
-      || !checked(put("b.stagehand", R"({"type":"caseprobe","position":[21,43]})"), "write the lower-case type"))
+      || !checked(put("b.stagehand", R"({"type":"caseprobe","position":[21,43]})"), "write the lower-case type")
+      || !checked(put("repair.stagehand", R"({"type":"RepairProbe","position":false})"), "write a type with an invalid spawn field"))
     return;
   auto settings = isolated_settings(test, *directory);
   settings.assetDirectories.clear();
@@ -408,26 +470,48 @@ const GameTestRegistration stagehand_catalog("StagehandCatalog", "CaseSensitiveC
   auto empty = (*catalog)->create_stagehand("CaseProbe", JsonObject{});
   auto lower = (*catalog)->create_stagehand("caseprobe");
   auto merged = (*catalog)->create_stagehand("CaseProbe", JsonObject{{"position", JsonArray{56, 78}},
-      {"meta", JsonObject{{"overridden", 9}}}, {"extra", true}});
+      {"type", "caseprobe"}, {"meta", JsonObject{{"overridden", 9}}}, {"extra", true}});
   if (!checked(upper, "create with null overrides") || !checked(empty, "create with empty object overrides")
       || !checked(lower, "create the lower-case type") || !checked(merged, "create with actual overrides"))
     return;
   auto default_config = (*upper)->disk_store();
   GameTest::check(default_config && (*empty)->disk_store() == *default_config && (*upper)->position() == Vec2F(12, 34)
-      && (*lower)->type_name() == String("caseprobe") && (*lower)->position() == Vec2F(21, 43)
-      && !(*catalog)->create_stagehand("CASEPROBE"), "null and empty overrides are equivalent but type lookup is case-sensitive");
+      && (*upper)->type_name() == String("CaseProbe") && (*lower)->type_name() == String("caseprobe")
+      && (*lower)->position() == Vec2F(21, 43), "null and empty overrides agree, while the case-distinct types retain their configs");
   GameTest::check((*merged)->position() == Vec2F(56, 78) && (*merged)->config_value("meta") == Json(JsonObject{{"old", 7}, {"overridden", 9}})
       && (*merged)->config_value("extra") == Json(true) && (*upper)->config_value("meta.overridden") == Json(8),
       "overrides merge nested values without mutating the base catalog entries");
+  GameTest::check((*merged)->type_name() == String("caseprobe") && (*merged)->config_value("meta.old") == Json(7),
+      "a type override changes the entity's reported type without replacing its requested catalog definition");
+
+  auto unknown = (*catalog)->create_stagehand("CASEPROBE");
+  GameTest::check(!unknown && unknown.error().is<MapException>()
+      && unknown.error().what().contains("stagehand type 'CASEPROBE'") && unknown.error().what().contains("not found"),
+      "an unknown exact spelling reports the requested type and retains the map lookup cause");
+
+  auto unrepaired = (*catalog)->create_stagehand("RepairProbe");
+  auto repaired = (*catalog)->create_stagehand("RepairProbe", JsonObject{{"position", JsonArray{63, 74}}});
+  GameTest::check(!unrepaired && unrepaired.error().is<JsonException>(), "invalid catalog fields fail if not repaired");
+  if (checked(repaired, "spawn after repairing the invalid base field with an override"))
+    GameTest::check((*repaired)->position() == Vec2F(63, 74), "only the merged configuration is validated for spawning");
+
+  Json const invalid_overrides = JsonObject{{"type", "caseprobe"}, {"uniqueId", false}};
+  auto rejected = (*catalog)->create_stagehand("CaseProbe", invalid_overrides);
+  auto direct = Stagehand::create(**root, invalid_overrides);
+  GameTest::check(!rejected && !direct && rejected.error().is<JsonException>()
+      && rejected.error().what().contains("requested type 'CaseProbe'") && rejected.error().what().contains(direct.error().what())
+      && rejected.error().diagnostic_summary()->asset.empty() && !rejected.error().what().contains(".stagehand"),
+      "invalid caller overrides report the requested type and JSON cause, not asset provenance");
 
   auto assets = (*root)->assets();
   if (!checked(assets, "open catalog assets")) return;
   auto paths = (*assets)->scan_extension("stagehand");
-  if (!checked(paths, "find catalog scan order") || !GameTest::check(paths->get().size() == 2, "fixture has exactly two definitions")) return;
+  if (!checked(paths, "find catalog scan order") || !GameTest::check(paths->get().size() == 3, "fixture has exactly three definitions")) return;
   auto second_path = std::next(paths->get().begin())->string();
   String second_file(second_path.utf8().substr(1));
   if (!checked(put("a.stagehand", R"({"type":"RepeatedProbe"})"), "replace the first definition")
       || !checked(put("b.stagehand", R"({"type":"RepeatedProbe"})"), "replace the second definition")
+      || !checked(put("repair.stagehand", R"({"type":"RepeatedProbe"})"), "replace the repair definition")
       || !checked((*root)->reload(), "reload the duplicated definitions"))
     return;
   auto duplicate = (*root)->stagehand_database();

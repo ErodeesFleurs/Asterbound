@@ -318,6 +318,35 @@ TEST(JsonContractTest, WritableMergeMatchesImmutableMergeAndConversion) {
   }
 }
 
+TEST(JsonContractTest, EmptyObjectMergePreservesObjectsAndReplacesOtherValues) {
+  auto make_base = [] {
+    return Json(JsonObject{{"object", JsonObject{{"keep", 1}}}, {"array", JsonArray{1}}, {"scalar", 2},
+        {"null", Json()}, {"keepOnNull", 3}, {"recursive", JsonObject{{"keep", 4}, {"replace", 5}}}});
+  };
+  Json const base = make_base();
+  Json const snapshot = make_base();
+  Json const empty = JsonObject{};
+  auto expect_merge = [](Json const& left, Json const& overlay, Json const& expected) {
+    EXPECT_EQ(json_merge(left, overlay), expected);
+    auto object = json_merge_object(left, overlay);
+    ASSERT_TRUE(object);
+    EXPECT_EQ(Json(std::move(*object)), expected);
+  };
+
+  expect_merge(base, empty, snapshot);
+  for (Json const& non_object : {Json(), Json(2), Json(JsonArray{1})})
+    expect_merge(non_object, empty, empty);
+
+  Json const overlay = JsonObject{{"object", empty}, {"array", empty}, {"scalar", empty}, {"null", empty},
+      {"newEmpty", empty}, {"keepOnNull", Json()}, {"newNull", Json()},
+      {"recursive", JsonObject{{"replace", 6}, {"added", 7}}}};
+  Json const expected = JsonObject{{"object", JsonObject{{"keep", 1}}}, {"array", empty}, {"scalar", empty},
+      {"null", empty}, {"newEmpty", empty}, {"keepOnNull", 3}, {"newNull", Json()},
+      {"recursive", JsonObject{{"keep", 4}, {"replace", 6}, {"added", 7}}}};
+  expect_merge(base, overlay, expected);
+  EXPECT_EQ(base, snapshot);
+}
+
 TEST(JsonContractTest, PartialMatchPreservesSharedObjectsAndArrayPatternDirection) {
   Json shared = JsonObject{{"value", std::numeric_limits<double>::quiet_NaN()}};
   Json snapshot = shared;

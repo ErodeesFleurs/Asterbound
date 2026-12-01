@@ -77,6 +77,12 @@ non-scripted entity; an explicit `scripts: []` still selects the scripted
 lifecycle. `scriptDelta` defaults to 5 and must fit an unsigned tick count.
 Zero disables periodic Lua `update`, not message handling.
 
+The catalog uses the requested type to select a base configuration, then
+merges spawn overrides before validating the entity. Overriding `type`
+changes the instance's reported type; it does not select a second catalog
+entry. Creation errors identify the requested type, not an assumed asset
+source for the overrides.
+
 Stagehand saves capture the current position, unique ID and, for scripted
 entities, live `storage`. On the wire the creation configuration is separate
 from the first entity state: that state supplies the authoritative identity

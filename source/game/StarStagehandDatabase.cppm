@@ -25,6 +25,8 @@ public:
   [[nodiscard]] std::expected<std::shared_ptr<Stagehand>, StarException> create_stagehand(String const& stagehand_type, Json const& overrides = {}) const;
 
 private:
+  [[nodiscard]] std::expected<void, StarException> register_type(Json&& config);
+
   Root& m_root;
   StringMap<Json> m_stagehand_types;
 };

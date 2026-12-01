@@ -265,19 +265,26 @@ Stagehand::Stagehand(ConstructionKey, Root& root) : Entity(root) {
 }
 
 std::expected<void, StarException> Stagehand::read_config() {
-  auto scripted = m_config.contains("scripts");
-  if (!scripted)
-    return std::unexpected(std::move(scripted.error()));
-  m_scripted = *scripted;
-  auto client_mode_name = m_config.get_string("clientEntityMode", "ClientSlaveOnly");
-  if (!client_mode_name)
-    return std::unexpected(std::move(client_mode_name.error()));
-  if (!ClientEntityModeNames)
-    return std::unexpected(ClientEntityModeNames.error());
-  auto client_mode = ClientEntityModeNames->get_left(*client_mode_name);
-  if (!client_mode)
-    return std::unexpected(std::move(client_mode.error()));
-  m_client_entity_mode = client_mode->get();
+  auto scripts_json = m_config.find("scripts");
+  if (!scripts_json)
+    return std::unexpected(std::move(scripts_json.error()));
+  m_scripted = scripts_json->has_value();
+  auto mode = m_config.find("clientEntityMode");
+  if (!mode)
+    return std::unexpected(std::move(mode.error()));
+  if (*mode && !(**mode).get().is_null()) {
+    auto name = (**mode).get().string_ref();
+    if (!name)
+      return std::unexpected(std::move(name.error()));
+    if (!ClientEntityModeNames)
+      return std::unexpected(ClientEntityModeNames.error());
+    auto client_mode = ClientEntityModeNames->get_left(name->get());
+    if (!client_mode)
+      return std::unexpected(std::move(client_mode.error()));
+    m_client_entity_mode = client_mode->get();
+  } else {
+    m_client_entity_mode = ClientEntityMode::ClientSlaveOnly;
+  }
 
   auto position_json = m_config.find("position");
   if (!position_json)
@@ -303,10 +310,7 @@ std::expected<void, StarException> Stagehand::read_config() {
   }
 
   if (m_scripted) {
-    auto scripts_json = m_config.find("scripts");
-    if (!scripts_json)
-      return std::unexpected(std::move(scripts_json.error()));
-    if (*scripts_json && !(**scripts_json).get().is_null()) {
+    if (!(**scripts_json).get().is_null()) {
       auto scripts = json_to_string_list((**scripts_json).get());
       if (!scripts)
         return std::unexpected(std::move(scripts.error()));
