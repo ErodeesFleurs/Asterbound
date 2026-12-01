@@ -567,6 +567,12 @@ cap. Neither configured default is replaced by the current saved or network valu
 
 ### Statistics delivery
 
+Event and achievement registration freezes the winning asset's JSON and indexes
+its triggers. Resolving a name validates `scripts` on first use, against that
+same JSON. Hot reload does not mix new fields into an existing catalog. A full
+Root reload publishes a new catalog; old owners keep their definitions and
+diagnostics still identify the original asset provider.
+
 Player statistics are local counters, not status resources. Events are processed
 in FIFO order. A failure before entering an event's Lua session can be retried;
 once `init`, `event`, or `uninit` could have changed a counter, the event is not

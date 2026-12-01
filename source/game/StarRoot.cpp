@@ -394,7 +394,7 @@ std::expected<void, StarException> Root::fully_load() {
     add(&Root::spawn_type_database),
     add(&Root::radio_message_database),
     add(&Root::collection_database),
-    add(&Root::statisticsDatabase),
+    add(&Root::statistics_database),
     add(&Root::species_database),
     add(&Root::projectile_database),
     add(&Root::stagehand_database),
@@ -738,7 +738,7 @@ std::expected<std::shared_ptr<TilesetDatabase const>, StarException> Root::tiles
   return load_resource(m_tileset_database, "TilesetDatabase");
 }
 
-std::expected<std::shared_ptr<StatisticsDatabase const>, StarException> Root::statisticsDatabase() {
+std::expected<std::shared_ptr<StatisticsDatabase const>, StarException> Root::statistics_database() {
   return load_resource(m_statistics_database, "StatisticsDatabase");
 }
 

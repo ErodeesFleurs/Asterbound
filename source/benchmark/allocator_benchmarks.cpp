@@ -261,9 +261,8 @@ struct WorkloadInput<Shape::StatisticsPayload> {
   }
 };
 
-// The actual StatisticsDatabase ownership/payload shape without Root, assets,
-// script execution, or database loading. String/shared_ptr and these three
-// payload field types match StatEvent; this is not the production StatEvent type.
+// Keep the historical three-field payload fixed for allocator comparisons.
+// This fixture does not run StatisticsDatabase or load assets.
 struct RepresentativeStatEvent {
   Star::String eventName;
   Star::StringList scripts;

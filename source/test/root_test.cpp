@@ -1018,65 +1018,6 @@ const GameTestRegistration material_config_binding("MaterialDatabaseTest", "LuaL
   return json->get_string("rootIsolationOwner");
 }
 
-const GameTestRegistration statistics_achievement_index(
-  "StatisticsDatabaseTest", "AtomicIndexFirstDefinitionAndOptionalTriggers", [](GameTest& fixture) {
-    auto directory = File::temporary_directory(fixture.root().random());
-    ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-    auto settings = isolation_settings(fixture.rootSettings(), *directory, "statistics");
-    ASSERT_TRUE(settings) << settings.error().what();
-    auto overlay = File::relative_to(*directory, "assets");
-    settings->assetSources = {overlay};
-    auto write_asset = [&](String const& filename, String const& content) {
-      return File::write_file(content, File::relative_to(overlay, filename));
-    };
-    ASSERT_TRUE(write_asset("preload.config", "[]"));
-    ASSERT_TRUE(write_asset("alpha.achievement", R"({"name":"shared","triggers":["alpha","both"],"scripts":[]})"));
-    ASSERT_TRUE(write_asset("beta.achievement", R"({"name":"shared","triggers":["beta","both"],"scripts":[]})"));
-    ASSERT_TRUE(write_asset("invalid.achievement", R"({"name":"invalid","triggers":["leaked",3],"scripts":[]})"));
-    ASSERT_TRUE(write_asset("missing.achievement", R"({"name":"missing","scripts":[]})"));
-    ASSERT_TRUE(write_asset("null.achievement", R"({"name":"null","triggers":null,"scripts":[]})"));
-    auto root = Root::create(std::move(*settings));
-    ASSERT_TRUE(root) << root.error().what();
-    auto assets = (*root)->assets();
-    ASSERT_TRUE(assets) << assets.error().what();
-    auto paths = (*assets)->scan_extension("achievement");
-    ASSERT_TRUE(paths);
-    // Index iteration order, not lexical filename order, determines which definition wins.
-    auto first = std::find_if(paths->get().begin(), paths->get().end(), [](CaseInsensitiveString const& path) {
-      return path.string() == "/alpha.achievement" || path.string() == "/beta.achievement";
-    });
-    ASSERT_NE(first, paths->get().end());
-    bool alpha_first = first->string() == "/alpha.achievement";
-    String winner = alpha_first ? String("alpha") : String("beta");
-    String loser = alpha_first ? String("beta") : String("alpha");
-
-    auto loaded = (*root)->statisticsDatabase();
-    ASSERT_TRUE(loaded) << loaded.error().what();
-    auto const& database = **loaded;
-    EXPECT_EQ(database.all_achievements().size(), 3u);
-    auto invalid = database.achievement("invalid");
-    ASSERT_TRUE(invalid) << invalid.error().what();
-    EXPECT_FALSE(*invalid);
-    EXPECT_TRUE(database.achievements_for_stat("leaked").empty());
-    auto shared = database.achievement("shared");
-    ASSERT_TRUE(shared) << shared.error().what();
-    ASSERT_TRUE(*shared);
-    EXPECT_EQ((*shared)->triggers, (StringList{winner, "both"}));
-    auto names = database.achievements_for_stat(winner);
-    ASSERT_EQ(names.size(), 1u);
-    EXPECT_EQ(names.front(), "shared");
-    EXPECT_EQ(names.data(), database.achievements_for_stat(winner).data());
-    EXPECT_TRUE(database.achievements_for_stat(loser).empty());
-    EXPECT_EQ(database.achievements_for_stat("both").size(), 1u);
-    for (auto const& name : StringList{"missing", "null"}) {
-      auto achievement = database.achievement(name);
-      ASSERT_TRUE(achievement) << achievement.error().what();
-      ASSERT_TRUE(*achievement);
-      EXPECT_TRUE((*achievement)->triggers.empty());
-    }
-  });
-
 const GameTestRegistration timed_dance("DanceTest", "RefreshAndFailedReplacement", [](GameTest& fixture) {
   auto directory = File::temporary_directory(fixture.root().random());
   ASSERT_TRUE(directory) << directory.error().what();
@@ -2385,6 +2326,7 @@ std::expected<std::unique_ptr<Root>, StarException> make_statistics_test_root(
   if (!settings)
     return std::unexpected(std::move(settings.error()));
   auto overlay = File::relative_to(directory, "assets");
+  settings->assetDirectories.clear();
   settings->assetSources = {overlay};
   if (auto made = File::create_directory(File::relative_to(overlay, "versioning")); !made)
     return std::unexpected(std::move(made.error()));
@@ -2406,6 +2348,289 @@ std::expected<std::unique_ptr<Root>, StarException> make_statistics_test_root(
     return std::unexpected(std::move(written.error()));
   return Root::create(std::move(*settings));
 }
+
+template <typename Result>
+concept statistics_test_result = std::same_as<Result, std::expected<typename Result::value_type, StarException>>;
+
+bool check_statistics_result(statistics_test_result auto const& result, std::string_view operation,
+                             std::source_location at = std::source_location::current()) {
+  return result || GameTest::check(false, Star::format("{}: {}", operation, result.error().what()), at);
+}
+
+const GameTestRegistration statistics_achievement_index(
+    "StatisticsDatabaseTest", "AtomicIndexFirstDefinitionAndOptionalTriggers", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!check_statistics_result(directory, "create statistics index directory")) return;
+  auto cleanup = make_scope_exit([&] { check_statistics_result(File::remove_all(*directory), "remove statistics index directory"); });
+  auto root = make_statistics_test_root(fixture, *directory, {
+    {"alpha.achievement", R"({"name":"shared","triggers":["alpha","both"],"scripts":[]})"},
+    {"beta.achievement", R"({"name":"shared","triggers":["beta","both"],"scripts":[]})"},
+    {"invalid.achievement", R"({"name":"invalid","triggers":["leaked",3],"scripts":[]})"},
+    {"missing.achievement", R"({"name":"missing","scripts":["/optional.lua"]})"},
+    {"null.achievement", R"({"name":"null","triggers":null,"scripts":["/optional.lua"]})"},
+    {"alpha.event", R"({"eventName":"shared","owner":"alpha","scripts":["/probe.lua"]})"},
+    {"beta.event", R"({"eventName":"shared","owner":"beta","scripts":["/probe.lua"]})"},
+    {"probe.lua", R"LUA(
+      function event()
+        assert(statistics.checkAchievement("missing"))
+        assert(statistics.checkAchievement("null"))
+        statistics.setStat("event-owner", "string", config.getParameter("owner"))
+      end
+    )LUA"},
+    {"optional.lua", R"LUA(
+      function check(name)
+        assert(config.getParameter("name") == name)
+        local triggers = config.getParameter("triggers", "absent")
+        return (name == "missing" and triggers == "absent") or (name == "null" and triggers == nil)
+      end
+    )LUA"},
+  });
+  if (!check_statistics_result(root, "create statistics index root")) return;
+  auto assets = (*root)->assets();
+  if (!check_statistics_result(assets, "load statistics index assets")) return;
+  auto winner_for = [&](String const& extension) -> std::expected<String, StarException> {
+    auto paths = (*assets)->scan_extension(extension);
+    if (!paths) return std::unexpected(std::move(paths.error()));
+    String alpha = "/alpha." + extension;
+    String beta = "/beta." + extension;
+    // Scan order, not lexical filename order, determines which definition wins.
+    auto first = std::find_if(paths->get().begin(), paths->get().end(), [&](CaseInsensitiveString const& path) {
+      return path.string() == alpha || path.string() == beta;
+    });
+    if (first == paths->get().end())
+      return std::unexpected(StarException("Duplicate fixture did not supply a definition"));
+    return first->string() == alpha ? String("alpha") : String("beta");
+  };
+  auto winner = winner_for("achievement");
+  auto event_winner = winner_for("event");
+  if (!check_statistics_result(winner, "find first achievement definition")
+      || !check_statistics_result(event_winner, "find first event definition")) return;
+  String loser = *winner == "alpha" ? String("beta") : String("alpha");
+
+  auto loaded = (*root)->statistics_database();
+  if (!check_statistics_result(loaded, "register statistics index")) return;
+  auto const& database = **loaded;
+  fixture.check(database.achievement_count() == 3u, "register the duplicate winner and the two optional-trigger achievements only");
+  auto invalid = database.achievement("invalid");
+  if (!check_statistics_result(invalid, "look up rejected achievement")) return;
+  fixture.check(!*invalid, "invalid trigger element rejects the entire achievement");
+  auto unknown_event = database.event("unknown");
+  if (!check_statistics_result(unknown_event, "look up unknown event")) return;
+  fixture.check(!*unknown_event, "unknown event is an empty successful lookup");
+  fixture.check(database.achievements_for_stat("leaked").empty(), "rejected triggers did not partially enter the index");
+  auto shared = database.achievement("shared");
+  if (!check_statistics_result(shared, "look up duplicate achievement")
+      || !fixture.check(bool(*shared), "duplicate achievement remains registered")) return;
+  fixture.check((*shared)->config.get("triggers") == Json(JsonArray{*winner, "both"}),
+                "duplicate achievement keeps the first definition's JSON");
+  auto names = database.achievements_for_stat(*winner);
+  fixture.check(names.size() == 1u && names.front() == "shared", "winner trigger indexes the shared achievement exactly once");
+  fixture.check(names.data() == database.achievements_for_stat(*winner).data(), "immutable trigger lookups share their backing view");
+  fixture.check(database.achievements_for_stat(loser).empty(), "loser trigger did not enter the index");
+  fixture.check(database.achievements_for_stat("both").size() == 1u, "shared trigger is not indexed twice");
+  for (auto const& name : StringList{"missing", "null"}) {
+    auto achievement = database.achievement(name);
+    if (!check_statistics_result(achievement, "look up optional-trigger achievement")
+        || !fixture.check(bool(*achievement), name.utf8())) return;
+    fixture.check((*achievement)->config.contains("triggers") == (name == "null"),
+                  "missing trigger key remains absent and explicit null remains present");
+    if (name == "null")
+      fixture.check((*achievement)->config.get("triggers") == Json(), "explicit trigger null is not normalized");
+  }
+
+  auto statistics = Statistics::create(**root, *directory);
+  if (!check_statistics_result(statistics, "create Lua statistics consumer")) return;
+  (*statistics)->record_event("shared", JsonObject{});
+  auto updated = (*statistics)->update();
+  if (!check_statistics_result(updated, "run duplicate event and optional achievements")) return;
+  fixture.check((*statistics)->stat("event-owner") == Json(*event_winner),
+                "Lua saw the first event's config and distinguished missing triggers from null");
+});
+
+const GameTestRegistration statistics_catalog_snapshot(
+    "StatisticsDatabaseTest", "HotAndColdDefinitionsSurviveBothReloads", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!check_statistics_result(directory, "create statistics snapshot directory")) return;
+  auto cleanup = make_scope_exit([&] { check_statistics_result(File::remove_all(*directory), "remove statistics snapshot directory"); });
+  auto root = make_statistics_test_root(fixture, *directory);
+  if (!check_statistics_result(root, "create statistics snapshot root")) return;
+  auto overlay = File::relative_to(*directory, "assets");
+  auto trigger = [](String const& name, int revision) { return String(Star::format("snapshot-{}-{}", revision, name)); };
+  auto script = [](int revision) { return revision == 1 ? String("snapshot-old.lua") : String("snapshot-new.lua"); };
+  auto config = [&](String const& name, bool achievement, int revision) -> Json {
+    JsonObject value{
+      {achievement ? String("name") : String("eventName"), name}, {"scripts", JsonArray{"/" + script(revision)}},
+      {"payload", JsonObject{{"revision", revision}}},
+    };
+    if (achievement)
+      value.set("triggers", JsonArray{trigger(name, revision)});
+    return Json(std::move(value));
+  };
+  auto write_generation = [&](int revision) -> std::expected<void, StarException> {
+    for (String const& name : StringList{"warm", "cold-hot", "cold-full"}) {
+      for (bool achievement : {false, true}) {
+        auto text = config(name, achievement, revision).repr();
+        if (!text) return std::unexpected(std::move(text.error()));
+        auto path = File::relative_to(overlay, achievement ? name + ".achievement" : name + ".event");
+        if (auto saved = File::write_file(*text, path); !saved) return saved;
+      }
+    }
+    String body(Star::format("local script_revision = {}\n", revision));
+    body += R"LUA(
+      local function revision()
+        local configured = config.getParameter("payload.revision")
+        assert(configured == script_revision)
+        return configured
+      end
+      function event(name, triggers)
+        assert(config.getParameter("eventName") == name)
+        statistics.setStat("event-revision", "int", revision())
+        for _, stat in ipairs(triggers) do statistics.setStat(stat, "int", 1) end
+      end
+      function check(name)
+        assert(config.getParameter("name") == name)
+        statistics.setStat("achievement-revision", "int", revision())
+        statistics.setStat("achievement-trigger", "string", config.getParameter("triggers")[1])
+        statistics.setStat("achievement-checks", "int", statistics.stat("achievement-checks", 0) + 1)
+        return false
+      end
+    )LUA";
+    return File::write_file(body, File::relative_to(overlay, script(revision)));
+  };
+  auto expect_entry = [&](StatisticsDatabase const& database, String const& name, int revision) {
+    auto event = database.event(name);
+    auto achievement = database.achievement(name);
+    if (!check_statistics_result(event, "look up snapshot event")
+        || !check_statistics_result(achievement, "look up snapshot achievement")) return;
+    if (!*event || !*achievement) {
+      fixture.check(false, Star::format("missing event or achievement '{}' at revision {}", name, revision));
+      return;
+    }
+    StringList scripts{"/" + script(revision)};
+    if ((*event)->scripts != scripts || (*event)->config != config(name, false, revision))
+      fixture.check(false, Star::format("event '{}' has mixed scripts or JSON at revision {}", name, revision));
+    if ((*achievement)->scripts != scripts || (*achievement)->config != config(name, true, revision))
+      fixture.check(false, Star::format("achievement '{}' has mixed scripts or JSON at revision {}", name, revision));
+    auto names = database.achievements_for_stat(trigger(name, revision));
+    if (names.size() != 1u || names.front() != name || !database.achievements_for_stat(trigger(name, 3 - revision)).empty())
+      fixture.check(false, Star::format("trigger index for '{}' does not match revision {}", name, revision));
+  };
+
+  if (!check_statistics_result(write_generation(1), "write original statistics generation")) return;
+  auto original = (*root)->statistics_database();
+  if (!check_statistics_result(original, "register original statistics generation")) return;
+  expect_entry(**original, "warm", 1);
+  auto statistics = Statistics::create(**root, *directory);
+  if (!check_statistics_result(statistics, "create Lua snapshot consumer")) return;
+  auto expect_lua = [&](int revision, int checks) {
+    // Submit both generations' triggers: only the currently indexed one may run.
+    (*statistics)->record_event("warm", JsonArray{trigger("warm", 1), trigger("warm", 2)});
+    auto updated = (*statistics)->update();
+    if (!check_statistics_result(updated, "run Lua snapshot event and achievement")) return;
+    fixture.check((*statistics)->stat("event-revision") == Json(revision), "event Lua saw the current catalog revision");
+    fixture.check((*statistics)->stat("achievement-revision") == Json(revision), "achievement Lua saw the current catalog revision");
+    fixture.check((*statistics)->stat("achievement-trigger") == Json(trigger("warm", revision)),
+                  "achievement Lua saw the trigger used by the index");
+    fixture.check((*statistics)->stat("achievement-checks") == Json(checks), "only one achievement check ran per event");
+  };
+  expect_lua(1, 1);
+
+  if (!check_statistics_result(write_generation(2), "write replacement statistics generation")
+      || !check_statistics_result((*root)->hotReload(), "hot reload statistics assets")) return;
+  auto hot_catalog = (*root)->statistics_database();
+  if (!check_statistics_result(hot_catalog, "retrieve catalog after hot reload")) return;
+  fixture.check(*hot_catalog == *original, "hot reload retains the published catalog");
+  auto assets = (*root)->assets();
+  if (!check_statistics_result(assets, "retrieve assets after hot reload")) return;
+  fixture.check((*assets)->json("/cold-hot.event") == config("cold-hot", false, 2), "live event asset has replacement JSON");
+  fixture.check((*assets)->json("/cold-hot.achievement") == config("cold-hot", true, 2),
+                "live achievement asset has replacement JSON");
+  expect_entry(**original, "warm", 1);
+  expect_entry(**original, "cold-hot", 1);
+  expect_lua(1, 2);
+
+  if (!check_statistics_result((*root)->reload(), "fully reload statistics resources")) return;
+  auto replacement = (*root)->statistics_database();
+  if (!check_statistics_result(replacement, "register replacement statistics generation")) return;
+  fixture.check(*replacement != *original, "full reload publishes a different catalog");
+  for (String const& name : StringList{"warm", "cold-hot", "cold-full"}) {
+    expect_entry(**original, name, 1);
+    expect_entry(**replacement, name, 2);
+  }
+  expect_lua(2, 3);
+});
+
+const GameTestRegistration statistics_catalog_lazy_errors(
+    "StatisticsDatabaseTest", "LazyScriptErrorsKeepRegistrationProviderAfterReload", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!check_statistics_result(directory, "create statistics provider directory")) return;
+  auto cleanup = make_scope_exit([&] { check_statistics_result(File::remove_all(*directory), "remove statistics provider directory"); });
+  auto root = make_statistics_test_root(fixture, *directory);
+  if (!check_statistics_result(root, "create statistics provider root")) return;
+  auto old_mods = File::relative_to(*directory, "old-mods");
+  auto new_mods = File::relative_to(*directory, "new-mods");
+  auto old_source = File::relative_to(old_mods, "provider");
+  auto new_source = File::relative_to(new_mods, "provider");
+  for (auto const& path : {old_mods, new_mods, old_source, new_source})
+    if (!check_statistics_result(File::create_directory(path), "create source directory")) return;
+  if (!check_statistics_result(writeIsolationModules(old_source, {
+        {"_metadata", R"({"name":"CatalogOriginalProvider"})"},
+        {"repair.event", R"({"eventName":"repair","scripts":false})"},
+        {"repair.achievement", R"({"name":"repair","triggers":["original-trigger"],"scripts":[42]})"},
+      }), "write original definitions with invalid scripts")) return;
+  if (!check_statistics_result(writeIsolationModules(new_source, {
+        {"_metadata", R"({"name":"CatalogReplacementProvider"})"},
+        {"repair.event", R"({"eventName":"repair","scripts":["/counter.lua"]})"},
+        {"repair.achievement", R"({"name":"repair","triggers":["replacement-trigger"],"scripts":[]})"},
+      }), "write repaired definitions in replacement provider")) return;
+
+  if (!check_statistics_result((*root)->load_mods({old_mods}), "load original provider")) return;
+  auto original = (*root)->statistics_database();
+  if (!check_statistics_result(original, "register catalog lazily despite invalid scripts")) return;
+  fixture.check((*original)->achievement_count() == 1u, "bad scripts do not prevent achievement registration");
+  auto old_names = (*original)->achievements_for_stat("original-trigger");
+  if (!fixture.check(old_names.size() == 1u && old_names.front() == "repair",
+                     "valid achievement triggers are indexed before decoding invalid scripts")) return;
+  auto expect_original_error = [&](std::expected<std::shared_ptr<StatisticsScriptDefinition const>, StarException> const& result,
+                                   std::string_view path) {
+    if (result) {
+      fixture.check(false, Star::format("'{}' should fail lazy script decoding", path));
+      return;
+    }
+    auto summary = result.error().diagnostic_summary();
+    if (summary->asset != path || !summary->asset_provider.contains(old_source.utf8())
+        || !summary->asset_provider.contains("CatalogOriginalProvider")
+        || summary->asset_provider.contains("CatalogReplacementProvider"))
+      fixture.check(false, Star::format("'{}' should report the original asset and provider: {}", path, result.error().what()));
+  };
+  auto first_error = (*original)->event("repair");
+  expect_original_error(first_error, "/repair.event");
+
+  if (!check_statistics_result((*root)->load_mods({new_mods}), "replace the asset provider through full reload")) return;
+  auto replacement = (*root)->statistics_database();
+  if (!check_statistics_result(replacement, "register replacement provider catalog")) return;
+  fixture.check(*original != *replacement, "provider reload publishes a different catalog");
+  auto event = (*replacement)->event("repair");
+  auto achievement = (*replacement)->achievement("repair");
+  if (!check_statistics_result(event, "look up repaired event")
+      || !check_statistics_result(achievement, "look up repaired achievement")
+      || !fixture.check(*event && *achievement, "both repaired definitions resolve in the replacement catalog")) return;
+  fixture.check((*event)->scripts == StringList{"/counter.lua"}, "repaired event decodes new scripts");
+  fixture.check((*achievement)->config.get("triggers") == Json(JsonArray{"replacement-trigger"}),
+                "repaired achievement resolves new JSON");
+  fixture.check((*replacement)->achievements_for_stat("original-trigger").empty(), "new catalog drops the original trigger");
+  auto new_names = (*replacement)->achievements_for_stat("replacement-trigger");
+  fixture.check(new_names.size() == 1u && new_names.front() == "repair", "new catalog indexes only the repaired achievement");
+  fixture.check(old_names.front() == "repair", "retained index view still points into its original catalog");
+  fixture.check((*original)->achievements_for_stat("replacement-trigger").empty(), "replacement trigger cannot leak to the old index");
+
+  auto repeated_error = (*original)->event("repair");
+  expect_original_error(repeated_error, "/repair.event");
+  if (!first_error && !repeated_error)
+    fixture.check(repeated_error.error().what() == first_error.error().what(), "repeat event lookup keeps the original error");
+  // This definition was never looked up before the provider changed.
+  expect_original_error((*original)->achievement("repair"), "/repair.achievement");
+});
 
 std::expected<std::unique_ptr<Root>, StarException> make_statistics_wave_root(GameTest& fixture, String const& directory) {
   return make_statistics_test_root(fixture, directory, {

@@ -203,7 +203,7 @@ public:
   [[nodiscard]] std::expected<std::shared_ptr<TreasureDatabase const>, StarException> treasureDatabase();
   [[nodiscard]] std::expected<std::shared_ptr<DungeonDefinitions const>, StarException> dungeonDefinitions();
   [[nodiscard]] std::expected<std::shared_ptr<TilesetDatabase const>, StarException> tilesetDatabase();
-  [[nodiscard]] std::expected<std::shared_ptr<StatisticsDatabase const>, StarException> statisticsDatabase();
+  [[nodiscard]] std::expected<std::shared_ptr<StatisticsDatabase const>, StarException> statistics_database();
   [[nodiscard]] std::expected<std::shared_ptr<EmoteProcessor const>, StarException> emoteProcessor();
   [[nodiscard]] std::expected<std::shared_ptr<SpeciesDatabase const>, StarException> species_database();
   [[nodiscard]] std::expected<std::shared_ptr<ImageMetadataDatabase const>, StarException> image_metadata_database();

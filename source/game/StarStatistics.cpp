@@ -193,7 +193,7 @@ std::expected<void, StarException> Statistics::process_event(Event const& event,
     if (auto logged = m_root.logger().debug("Event {} {}", event.name, *text); !logged)
       return std::unexpected(std::move(logged.error()));
   }
-  auto database = m_root.statisticsDatabase();
+  auto database = m_root.statistics_database();
   if (!database) return std::unexpected(std::move(database.error()));
   auto definition = (*database)->event(event.name);
   if (!definition) return std::unexpected(std::move(definition.error()));
@@ -214,7 +214,7 @@ std::expected<void, StarException> Statistics::set_stat(String const& name, Stri
     if (auto logged = m_root.logger().debug("Stat {} ({}) : {}", name, type, *text); !logged)
       return std::unexpected(std::move(logged.error()));
   }
-  auto database = m_root.statisticsDatabase();
+  auto database = m_root.statistics_database();
   if (!database) return std::unexpected(std::move(database.error()));
   m_stats[name] = Stat{std::move(type), std::move(value)};
   m_pending_checks.insert_range((*database)->achievements_for_stat(name));
@@ -235,7 +235,7 @@ std::expected<void, StarException> Statistics::unlock_achievement(String const& 
 std::expected<bool, StarException> Statistics::check_achievement(String const& name, bool& entered_script) {
   for (String const& active : m_active_checks)
     if (active == name) return false;
-  auto database = m_root.statisticsDatabase();
+  auto database = m_root.statistics_database();
   if (!database) return std::unexpected(std::move(database.error()));
   auto achievement = (*database)->achievement(name);
   if (!achievement) return std::unexpected(std::move(achievement.error()));
