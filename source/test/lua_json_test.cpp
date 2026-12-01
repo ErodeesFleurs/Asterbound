@@ -169,6 +169,8 @@ TEST(LuaJsonTest, TypeConversion) {
   EXPECT_EQ(context.get_path<JsonObject>("var2"), JsonObject());
   EXPECT_EQ(context.eval<JsonObject>("jarray()"), JsonObject());
   EXPECT_EQ(context.eval<JsonArray>("jobject()"), JsonArray());
+  EXPECT_FALSE(context.eval<JsonObject>("{1}"));
+  EXPECT_FALSE(context.eval<JsonArray>("{key = 1}"));
 }
 
 TEST(LuaJsonTest, ChunkBoundaries) {

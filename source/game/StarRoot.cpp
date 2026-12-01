@@ -227,7 +227,7 @@ std::expected<void, StarException> Root::initialize() {
       return std::unexpected(std::move(sink.error()));
     m_logger.add_sink(std::move(*sink));
   }
-  m_logger.stdout_sink()->set_level(m_settings.logLevel);
+  m_logger.set_stdout_level(m_settings.logLevel);
 
   if (m_settings.quiet)
     m_logger.remove_stdout_sink();

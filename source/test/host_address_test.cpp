@@ -27,6 +27,11 @@ namespace {
 constexpr std::array<std::uint8_t, 4> bytes4{128, 255, 1, 254};
 constexpr std::array<std::uint8_t, 16> bytes6{0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 128, 255, 1, 254};
 
+static_assert(!std::is_copy_constructible_v<UdpServer>);
+static_assert(!std::is_copy_assignable_v<UdpServer>);
+static_assert(!std::is_move_constructible_v<UdpServer>);
+static_assert(!std::is_move_assignable_v<UdpServer>);
+
 template <typename T>
 concept borrows_bytes = requires(T&& address) { std::forward<T>(address).bytes(); };
 
@@ -243,44 +248,90 @@ TEST(HostAddressWithPort, TcpIPv6Loopback) {
   check_tcp_loopback(NetworkMode::IPv6);
 }
 
+class NativeUdpLoopbackPeer {
+public:
+  void bind() {
+    m_socket.socket_desc = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    ASSERT_FALSE(invalid_socket_descriptor(m_socket.socket_desc));
+    sockaddr_storage bound{};
+    auto length = native_from_address({HostAddress::localhost(), 0}, bound);
+    ASSERT_EQ(::bind(m_socket.socket_desc, reinterpret_cast<sockaddr const*>(&bound), length), 0);
+    ASSERT_EQ(::getsockname(m_socket.socket_desc, reinterpret_cast<sockaddr*>(&bound), &length), 0);
+    auto endpoint = address_from_native(bound, length, AF_INET);
+    ASSERT_TRUE(endpoint);
+    address = *endpoint;
+    ASSERT_NE(address.port(), 0);
+
+#ifdef STAR_SYSTEM_FAMILY_WINDOWS
+    DWORD timeout = 2000;
+#else
+    timeval timeout{2, 0};
+#endif
+    ASSERT_TRUE(m_socket.set_option(SOL_SOCKET, SO_RCVTIMEO, timeout));
+  }
+
+  void echo(std::array<char, 3> const& payload) {
+    sockaddr_storage sender{};
+    socklen_t sender_length = sizeof(sender);
+    std::array<char, 3> buffer{};
+    ASSERT_EQ(::recvfrom(m_socket.socket_desc, buffer.data(), buffer.size(), 0,
+        reinterpret_cast<sockaddr*>(&sender), &sender_length), 3);
+    ASSERT_EQ(buffer, payload);
+    ASSERT_EQ(::sendto(m_socket.socket_desc, buffer.data(), buffer.size(), 0,
+        reinterpret_cast<sockaddr const*>(&sender), sender_length), 3);
+  }
+
+  HostAddressWithPort address;
+
+private:
+  SocketImpl m_socket;
+};
+
 TEST(HostAddressWithPort, UdpLoopbackReturnsReplyAddress) {
-  SocketImpl server;
-  server.socket_desc = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  ASSERT_FALSE(invalid_socket_descriptor(server.socket_desc));
-  auto local = HostAddress::localhost();
-  sockaddr_storage bound{};
-  auto length = native_from_address(HostAddressWithPort(local, 0), bound);
-  ASSERT_EQ(::bind(server.socket_desc, reinterpret_cast<sockaddr const*>(&bound), length), 0);
-  ASSERT_EQ(::getsockname(server.socket_desc, reinterpret_cast<sockaddr*>(&bound), &length), 0);
-  auto destination = address_from_native(bound, length, AF_INET);
-  ASSERT_TRUE(destination);
+  NativeUdpLoopbackPeer server;
+  ASSERT_NO_FATAL_FAILURE(server.bind());
 
   Logger logger;
   auto client = UdpSocket::create(NetworkMode::IPv4);
   ASSERT_TRUE(client);
-  ASSERT_TRUE((*client)->bind(logger, HostAddressWithPort(local, 0)));
+  ASSERT_TRUE((*client)->bind(logger, {HostAddress::localhost(), 0}));
   std::array<char, 3> payload{'a', '\0', 'z'};
-  ASSERT_EQ((*client)->send(*destination, payload), payload.size());
-#ifdef STAR_SYSTEM_FAMILY_WINDOWS
-  DWORD timeout = 2000;
-#else
-  timeval timeout{2, 0};
-#endif
-  ASSERT_TRUE(server.set_option(SOL_SOCKET, SO_RCVTIMEO, timeout));
-  sockaddr_storage sender{};
-  socklen_t sender_length = sizeof(sender);
-  std::array<char, 3> buffer{};
-  ASSERT_EQ(::recvfrom(server.socket_desc, buffer.data(), buffer.size(), 0,
-      reinterpret_cast<sockaddr*>(&sender), &sender_length), 3);
-  ASSERT_EQ(buffer, payload);
-  ASSERT_EQ(::sendto(server.socket_desc, buffer.data(), buffer.size(), 0,
-      reinterpret_cast<sockaddr const*>(&sender), sender_length), 3);
+  ASSERT_EQ((*client)->send(server.address, payload), payload.size());
+  ASSERT_NO_FATAL_FAILURE(server.echo(payload));
   ASSERT_TRUE((*client)->set_timeout(2000));
   HostAddressWithPort peer;
-  buffer.fill(0);
+  std::array<char, 3> buffer{};
   ASSERT_EQ((*client)->receive(std::ref(peer), buffer), payload.size());
-  EXPECT_EQ(peer, *destination);
+  EXPECT_EQ(peer, server.address);
   EXPECT_EQ(buffer, payload);
+}
+
+TEST(HostAddressWithPort, UdpServerLoopback) {
+  Logger logger;
+  auto server = UdpServer::create(logger, {HostAddress::localhost(), 0});
+  ASSERT_TRUE(server) << server.error().what();
+  EXPECT_TRUE((*server)->is_listening());
+  NativeUdpLoopbackPeer client;
+  ASSERT_NO_FATAL_FAILURE(client.bind());
+
+  std::array<char, 3> payload{'a', '\0', 'z'};
+  std::array<char, 3> buffer{};
+  EXPECT_EQ((*server)->receive(std::nullopt, buffer, 0), 0u);
+  ASSERT_EQ((*server)->send(client.address, payload), payload.size());
+  ASSERT_NO_FATAL_FAILURE(client.echo(payload));
+  HostAddressWithPort client_address;
+  ASSERT_EQ((*server)->receive(std::ref(client_address), buffer, 1000), payload.size());
+  EXPECT_EQ(buffer, payload);
+  EXPECT_EQ(client_address, client.address);
+
+  (*server)->close();
+  EXPECT_FALSE((*server)->is_listening());
+  auto received = (*server)->receive(std::nullopt, buffer, 0);
+  ASSERT_FALSE(received);
+  EXPECT_TRUE(received.error().is<SocketClosedException>());
+  auto sent = (*server)->send(client_address, payload);
+  ASSERT_FALSE(sent);
+  EXPECT_TRUE(sent.error().is<SocketClosedException>());
 }
 
 TEST(SocketPoll, ReportsClosedAndReadyDescriptors) {

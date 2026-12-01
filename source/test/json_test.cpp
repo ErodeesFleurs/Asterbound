@@ -60,6 +60,23 @@ concept array_borrowable_from = requires(Owner&& owner) {
 static_assert(array_borrowable_from<Json&> && array_borrowable_from<Json const&>);
 static_assert(!array_borrowable_from<Json> && !array_borrowable_from<Json const>);
 
+template <typename Owner>
+concept string_borrowable_from = requires(Owner&& owner) {
+  { std::forward<Owner>(owner).string_ref() }
+    -> std::same_as<std::expected<std::reference_wrapper<String const>, StarException>>;
+};
+
+template <typename Owner>
+concept object_borrowable_from = requires(Owner&& owner) {
+  { std::forward<Owner>(owner).object_ref() }
+    -> std::same_as<std::expected<std::reference_wrapper<JsonObject const>, StarException>>;
+};
+
+static_assert(string_borrowable_from<Json&> && string_borrowable_from<Json const&>);
+static_assert(!string_borrowable_from<Json> && !string_borrowable_from<Json const>);
+static_assert(object_borrowable_from<Json&> && object_borrowable_from<Json const&>);
+static_assert(!object_borrowable_from<Json> && !object_borrowable_from<Json const>);
+
 template <typename Value>
 void expect_json_error(std::expected<Value, StarException> const& result, std::string_view reason) {
   ASSERT_FALSE(result);
@@ -76,6 +93,40 @@ TEST(JsonTest, ArrayRefBorrowsWithoutSharingOwnership) {
   EXPECT_EQ(borrowed->get(), (JsonArray{1, Json()}));
   Json const wrong_type = JsonObject{};
   expect_json_error(wrong_type.array_ref(), "Improper conversion to JsonArray from object");
+}
+
+TEST(JsonTest, StringAndObjectRefsBorrowWithoutSharingOwnership) {
+  Json const text = "café";
+  Json const record = JsonObject{{"key", Json()}};
+  auto text_ref = text.string_ref();
+  auto record_ref = record.object_ref();
+  ASSERT_TRUE(text_ref);
+  ASSERT_TRUE(record_ref);
+  EXPECT_TRUE(text.unique());
+  EXPECT_TRUE(record.unique());
+  EXPECT_EQ(text_ref->get(), "café");
+  EXPECT_EQ(record_ref->get(), (JsonObject{{"key", Json()}}));
+  expect_json_error(record.string_ref(), "Cannot convert from object to string");
+  expect_json_error(text.object_ref(), "Improper conversion to JsonObject from string");
+}
+
+TEST(JsonTest, ObjectBuilderClosePreservesKeyErrorsAndRecovery) {
+  JsonBuilderStream stream;
+  ASSERT_TRUE(stream.begin_object());
+  ASSERT_TRUE(stream.put_integer("1"));
+  ASSERT_TRUE(stream.put_null());
+  expect_json_error(stream.end_object(), "Cannot convert from int to string");
+  ASSERT_TRUE(stream.object_key_utf8("café"));
+  ASSERT_TRUE(stream.put_null());
+  ASSERT_TRUE(stream.end_object());
+  auto closed = stream.take_top();
+  ASSERT_TRUE(closed);
+  EXPECT_EQ(*closed, (JsonObject{{"café", Json()}}));
+
+  auto duplicate = Json::parse_json(R"({"café":1,"café":2})");
+  ASSERT_FALSE(duplicate);
+  EXPECT_TRUE(duplicate.error().is<JsonParsingException>());
+  EXPECT_EQ(duplicate.error().diagnostic_summary()->reason, "Json object contains a duplicate entry for key 'café'");
 }
 
 TEST(JsonTest, VectorAndPolygonBorrowsPreserveConversionOrder) {
@@ -726,6 +777,45 @@ TEST(JsonTest, NumericStreamPreservesKindsAndSignedZero) {
       ASSERT_TRUE(actual);
       EXPECT_EQ(std::bit_cast<std::uint64_t>(*actual), std::bit_cast<std::uint64_t>(*original));
     }
+  }
+}
+
+TEST(JsonTest, StreamCallbacksCanReplaceSourceWithoutInvalidatingPayload) {
+  struct ResettingBuilder : JsonBuilderStream {
+    explicit ResettingBuilder(Json& source) : m_source(source) {}
+
+    std::expected<void, StarException> begin_array() override {
+      m_source = Json();
+      return JsonBuilderStream::begin_array();
+    }
+
+    std::expected<void, StarException> begin_object() override {
+      m_source = Json();
+      return JsonBuilderStream::begin_object();
+    }
+
+    std::expected<void, StarException> put_string_utf8(std::string_view text) override {
+      m_source = Json();
+      return JsonBuilderStream::put_string_utf8(text);
+    }
+
+  private:
+    Json& m_source;
+  };
+
+  for (std::string_view input : {R"({"nested":[7,"café"]})", R"([{"nested":"café"}])",
+      R"("a string longer than the small-string optimization")"}) {
+    auto source = Json::parse(String(input));
+    ASSERT_TRUE(source);
+    ASSERT_TRUE(source->unique());
+    ResettingBuilder stream(*source);
+    ASSERT_TRUE(JsonStreamer<Json>::to_json_stream(*source, stream, true));
+    EXPECT_TRUE(source->is_null());
+    auto rebuilt = stream.take_top();
+    ASSERT_TRUE(rebuilt);
+    auto output = rebuilt->repr(0, true);
+    ASSERT_TRUE(output);
+    EXPECT_EQ(*output, input);
   }
 }
 

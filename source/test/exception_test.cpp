@@ -625,7 +625,13 @@ TEST(LoggingTest, FailedOuterDeliveryPreservesReentrantReplacement) {
 
 TEST(LoggingTest, DynamicLevelsFilterBeforeFormattingAndFirstFailureStopsDispatch) {
   Logger logger;
+  logger.set_stdout_level(LogLevel::Error);
+  EXPECT_FALSE(logger.loggable(LogLevel::Info));
+  logger.set_stdout_level(LogLevel::Info);
+  EXPECT_TRUE(logger.loggable(LogLevel::Info));
   logger.remove_stdout_sink();
+  logger.set_stdout_level(LogLevel::Debug);
+  EXPECT_FALSE(logger.loggable(LogLevel::Debug));
   auto a = std::make_shared<CallbackLogSink>();
   auto b = std::make_shared<CallbackLogSink>();
   std::vector<unsigned> order;

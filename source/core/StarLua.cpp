@@ -504,10 +504,10 @@ std::expected<std::optional<JsonObject>, StarException> LuaConverter<JsonObject>
   if ((**j).type() == Json::Type::Object)
     return (**j).to_object();
   if ((**j).type() == Json::Type::Array) {
-    auto values = (**j).array_ptr();
-    if (!values)
-      return std::unexpected(std::move(values.error()));
-    if ((*values)->empty())
+    auto size = (**j).size();
+    if (!size)
+      return std::unexpected(std::move(size.error()));
+    if (*size == 0)
       return JsonObject();
   }
   return std::nullopt;
@@ -526,10 +526,10 @@ std::expected<std::optional<JsonArray>, StarException> LuaConverter<JsonArray>::
   if ((**j).type() == Json::Type::Array)
     return (**j).to_array();
   if ((**j).type() == Json::Type::Object) {
-    auto values = (**j).object_ptr();
-    if (!values)
-      return std::unexpected(std::move(values.error()));
-    if ((*values)->empty())
+    auto size = (**j).size();
+    if (!size)
+      return std::unexpected(std::move(size.error()));
+    if (*size == 0)
       return JsonArray();
   }
   return std::nullopt;

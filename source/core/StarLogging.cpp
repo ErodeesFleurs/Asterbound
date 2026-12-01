@@ -130,7 +130,7 @@ void Logger::remove_sink(std::shared_ptr<LogSink> sink) {
   }
 }
 
-std::shared_ptr<LogSink> Logger::stdout_sink() { return m_stdout_sink; }
+void Logger::set_stdout_level(LogLevel level) { m_stdout_sink->set_level(level); }
 
 void Logger::remove_stdout_sink() { remove_sink(m_stdout_sink); }
 

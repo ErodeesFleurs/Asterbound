@@ -23,7 +23,11 @@ export namespace Star {
 // Conservative default payload size for an unfragmented UDP datagram.
 inline constexpr unsigned max_udp_data = 1460;
 
+class UdpServer;
+
 class UdpSocket : public Socket {
+  friend class UdpServer;
+
   struct ConstructionKey { explicit ConstructionKey() = default; };
 
 public:
@@ -38,9 +42,11 @@ class UdpServer {
   struct ConstructionKey { explicit ConstructionKey() = default; };
 
 public:
-  UdpServer(ConstructionKey, std::shared_ptr<UdpSocket> socket);
+  UdpServer(ConstructionKey, NetworkMode network_mode);
   [[nodiscard]] static std::expected<std::unique_ptr<UdpServer>, StarException> create(Logger& logger, HostAddressWithPort const& address);
-  ~UdpServer();
+
+  UdpServer(UdpServer const&) = delete;
+  UdpServer& operator=(UdpServer const&) = delete;
 
   void close();
   bool is_listening() const;
@@ -49,7 +55,7 @@ public:
   [[nodiscard]] std::expected<std::size_t, StarException> send(HostAddressWithPort const& address, std::span<char const> data);
 
 private:
-  std::shared_ptr<UdpSocket> const m_listen_socket;
+  UdpSocket m_listen_socket;
 };
 
 }
@@ -115,42 +121,40 @@ UdpSocket::UdpSocket(ConstructionKey, NetworkMode network_mode) : Socket(network
   return sent;
 }
 
-UdpServer::UdpServer(ConstructionKey, std::shared_ptr<UdpSocket> socket) : m_listen_socket(std::move(socket)) {}
+UdpServer::UdpServer(ConstructionKey, NetworkMode network_mode)
+    : m_listen_socket(UdpSocket::ConstructionKey{}, network_mode) {}
 
 [[nodiscard]] std::expected<std::unique_ptr<UdpServer>, StarException> UdpServer::create(Logger& logger, HostAddressWithPort const& address) {
-  auto socket = UdpSocket::create(address.address().mode());
-  if (!socket)
-    return std::unexpected(std::move(socket.error()));
-  if (auto status = (*socket)->set_non_blocking(true); !status)
+  auto server = std::make_unique<UdpServer>(ConstructionKey{}, address.address().mode());
+  auto& socket = server->m_listen_socket;
+  if (auto status = socket.initialize(UdpSocket::SocketType::Udp); !status)
     return std::unexpected(std::move(status.error()));
-  if (auto status = (*socket)->bind(logger, address); !status)
+  if (auto status = socket.set_non_blocking(true); !status)
+    return std::unexpected(std::move(status.error()));
+  if (auto status = socket.bind(logger, address); !status)
     return std::unexpected(std::move(status.error()));
   if (auto status = logger.debug("UdpServer listening on: {}", address); !status)
     return std::unexpected(std::move(status.error()));
-  return std::make_unique<UdpServer>(ConstructionKey{}, std::move(*socket));
-}
-
-UdpServer::~UdpServer() {
-  close();
+  return server;
 }
 
 [[nodiscard]] std::expected<std::size_t, StarException> UdpServer::receive(std::optional<std::reference_wrapper<HostAddressWithPort>> address, std::span<char> data, unsigned timeout) {
   auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout);
-  if (auto status = m_listen_socket->wait_for_data(false, deadline); !status)
+  if (auto status = m_listen_socket.wait_for_data(false, deadline); !status)
     return std::unexpected(std::move(status.error()));
-  return m_listen_socket->receive(address, data);
+  return m_listen_socket.receive(address, data);
 }
 
 [[nodiscard]] std::expected<std::size_t, StarException> UdpServer::send(HostAddressWithPort const& address, std::span<char const> data) {
-  return m_listen_socket->send(address, data);
+  return m_listen_socket.send(address, data);
 }
 
 void UdpServer::close() {
-  m_listen_socket->close();
+  m_listen_socket.close();
 }
 
 bool UdpServer::is_listening() const {
-  return m_listen_socket->is_active();
+  return m_listen_socket.is_active();
 }
 
 }

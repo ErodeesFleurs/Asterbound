@@ -938,6 +938,11 @@ TEST(FormattedJsonTest, CreateRetainsExactNestedValuesAndFloatingTags) {
   EXPECT_EQ(input, expectedInput);
   EXPECT_EQ(oldSnapshot, expectedInput);
   EXPECT_EQ(created->to_json(), expectedInput);
+  input = Json();
+  oldSnapshot = Json();
+  auto after_source_release = created->repr();
+  ASSERT_TRUE(after_source_release);
+  EXPECT_EQ(*after_source_release, *output);
 }
 
 TEST(FormattedJsonTest, Utf8WriterPreservesKeyQuirksAndValueNuls) {
@@ -967,6 +972,14 @@ TEST(FormattedJsonTest, UnicodeFailuresKeepTheirFirstError) {
   ASSERT_FALSE(invalidObject);
   EXPECT_TRUE(invalidObject.error().is<UnicodeException>());
 
+  String invalid_value(std::string_view("text\0\xff", 6));
+  auto invalid_utf8 = utf8_length(invalid_value.utf8());
+  ASSERT_FALSE(invalid_utf8);
+  auto invalid_nested = FormattedJson::create(JsonArray{1, JsonObject{{"value", invalid_value}}});
+  ASSERT_FALSE(invalid_nested);
+  EXPECT_TRUE(invalid_nested.error().is<UnicodeException>());
+  EXPECT_EQ(std::string_view(invalid_nested.error().what()), std::string_view(invalid_utf8.error().what()));
+
   std::string malformed = "{\"a\":,\"b\":\"";
   malformed.push_back(static_cast<char>(0xff));
   malformed += "\"}";
@@ -975,7 +988,7 @@ TEST(FormattedJsonTest, UnicodeFailuresKeepTheirFirstError) {
   EXPECT_TRUE(parsed.error().is<JsonParsingException>());
   EXPECT_FALSE(parsed.error().is<UnicodeException>());
 
-  auto invalidScalar = FormattedJson::create(Json(String(std::string(1, static_cast<char>(0xff)))));
+  auto invalidScalar = FormattedJson::create(Json(invalid_value));
   ASSERT_TRUE(invalidScalar);
   TextBuffer output;
   output.append("unchanged");

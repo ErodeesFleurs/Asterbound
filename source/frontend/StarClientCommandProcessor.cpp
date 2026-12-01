@@ -992,10 +992,11 @@ std::expected<String, StarException> ClientCommandProcessor::render(String const
   Buffer buffer;
   if (auto written = image->write_png(m_context.root().logger(), buffer); !written)
     return std::unexpected(std::move(written.error()));
-  auto file = File::open(outputPath, IOMode::Write | IOMode::Truncate);
-  if (!file) return std::unexpected(std::move(file.error()));
-  auto written = (*file)->write_full(buffer.span());
-  auto closed = (*file)->close();
+  File file(outputPath);
+  if (auto opened = file.open(IOMode::Write | IOMode::Truncate); !opened)
+    return std::unexpected(std::move(opened.error()));
+  auto written = file.write_full(buffer.span());
+  auto closed = file.close();
   if (!written) {
     if (!closed)
       return std::unexpected(written.error().with_context(Star::format("Closing output file also failed: {}", closed.error().what())));

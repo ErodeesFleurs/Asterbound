@@ -351,10 +351,17 @@ std::expected<std::uint64_t, StarException> Json::to_uint() const {
   return std::unexpected(JsonException::format("Improper conversion to unsigned int from {}", type_name()));
 }
 
-std::expected<String, StarException> Json::to_string() const {
+std::expected<std::reference_wrapper<String const>, StarException> Json::string_ref() const& {
   if (type() != Type::String)
     return std::unexpected(JsonException::format("Cannot convert from {} to string", type_name()));
-  return *std::get<std::shared_ptr<String const>>(m_data);
+  return std::cref(*std::get<std::shared_ptr<String const>>(m_data));
+}
+
+std::expected<String, StarException> Json::to_string() const {
+  auto string = string_ref();
+  if (!string)
+    return std::unexpected(std::move(string.error()));
+  return string->get();
 }
 
 std::expected<std::shared_ptr<String const>, StarException> Json::string_ptr() const {
@@ -389,10 +396,17 @@ std::expected<Json::IteratorWrapper<JsonArray>, StarException> Json::iterate_arr
   return IteratorWrapper<JsonArray>{std::move(*pointer)};
 }
 
-std::expected<JsonObject, StarException> Json::to_object() const {
+std::expected<std::reference_wrapper<JsonObject const>, StarException> Json::object_ref() const& {
   if (type() != Type::Object)
     return std::unexpected(JsonException::format("Improper conversion to JsonObject from {}", type_name()));
-  return *std::get<std::shared_ptr<JsonObject const>>(m_data);
+  return std::cref(*std::get<std::shared_ptr<JsonObject const>>(m_data));
+}
+
+std::expected<JsonObject, StarException> Json::to_object() const {
+  auto object = object_ref();
+  if (!object)
+    return std::unexpected(std::move(object.error()));
+  return object->get();
 }
 
 std::expected<std::shared_ptr<JsonObject const>, StarException> Json::object_ptr() const {

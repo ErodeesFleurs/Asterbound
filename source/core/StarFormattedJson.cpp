@@ -209,10 +209,10 @@ std::expected<FormattedJson, StarException> FormattedJson::create(Json const& js
     bool array = value.is_type(Json::Type::Array);
     if (!object && !array) {
       if (nested && value.is_type(Json::Type::String)) {
-        auto text = value.string_ptr();
+        auto text = value.string_ref();
         if (!text)
           return std::unexpected(std::move(text.error()));
-        auto valid = utf8_length((*text)->utf8());
+        auto valid = utf8_length(text->get().utf8());
         if (!valid)
           return std::unexpected(std::move(valid.error()));
       }
@@ -233,11 +233,7 @@ std::expected<FormattedJson, StarException> FormattedJson::create(Json const& js
       result.m_value = value;
       return result;
     }
-    auto size = value.size();
-    if (!size)
-      return std::unexpected(std::move(size.error()));
-    Builder builder(object, *size, *size * (object ? 4 : 2), std::cref(value));
-    auto append_value = [&](Json const& child, bool first) -> std::expected<void, StarException> {
+    auto append_value = [&](Builder& builder, Json const& child, bool first) -> std::expected<void, StarException> {
       if (!first) {
         auto comma = builder.append(CommaElement{});
         if (!comma)
@@ -250,10 +246,13 @@ std::expected<FormattedJson, StarException> FormattedJson::create(Json const& js
     };
     bool first = true;
     if (object) {
-      auto entries = value.iterate_object();
+      auto entries = value.object_ref();
       if (!entries)
         return std::unexpected(std::move(entries.error()));
-      for (auto const& [key, child] : *entries) {
+      auto const& members = entries->get();
+      auto size = members.size();
+      Builder builder(true, size, size * 4, std::cref(value));
+      for (auto const& [key, child] : members) {
         if (!first) {
           auto comma = builder.append(CommaElement{});
           if (!comma)
@@ -268,23 +267,27 @@ std::expected<FormattedJson, StarException> FormattedJson::create(Json const& js
         added = builder.append(ColonElement{});
         if (!added)
           return std::unexpected(std::move(added.error()));
-        added = append_value(child, true);
+        added = append_value(builder, child, true);
         if (!added)
           return std::unexpected(std::move(added.error()));
         first = false;
       }
+      return builder.finish();
     } else {
-      auto children = value.iterate_array();
+      auto children = value.array_ref();
       if (!children)
         return std::unexpected(std::move(children.error()));
-      for (auto const& child : *children) {
-        auto added = append_value(child, first);
+      auto const& elements = children->get();
+      auto size = elements.size();
+      Builder builder(false, size, size * 2, std::cref(value));
+      for (auto const& child : elements) {
+        auto added = append_value(builder, child, first);
         if (!added)
           return std::unexpected(std::move(added.error()));
         first = false;
       }
+      return builder.finish();
     }
-    return builder.finish();
   };
   return create_value(create_value, json, false);
 }

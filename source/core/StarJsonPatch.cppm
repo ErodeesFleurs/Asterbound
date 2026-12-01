@@ -69,11 +69,12 @@ std::expected<std::optional<std::size_t>, StarException> find_match(Json const& 
   if (!searchable.is_type(Json::Type::Array))
     return std::unexpected(
       JsonPatchException(Star::format("Search operation failure, value at '{}' is not an array.", path), false));
-  auto array = searchable.array_ptr();
+  auto array = searchable.array_ref();
   if (!array)
     return std::unexpected(std::move(array.error()));
-  for (std::size_t index = 0; index < (*array)->size(); ++index)
-    if (json_partial_match((**array)[index], value))
+  auto const& entries = array->get();
+  for (std::size_t index = 0; index < entries.size(); ++index)
+    if (json_partial_match(entries[index], value))
       return index;
   return std::nullopt;
 }

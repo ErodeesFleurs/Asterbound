@@ -35,10 +35,11 @@ std::expected<void, StarException> JsonBuilderStream::end_object() {
     auto key_json = pop();
     if (!key_json)
       return std::unexpected(std::move(key_json.error()));
-    auto key = key_json->string_ptr();
-    if (!key) return std::unexpected(std::move(key.error()));
-    if (!object.insert(**key, std::move(*value)).second)
-      return std::unexpected(JsonParsingException(Star::format("Json object contains a duplicate entry for key '{}'", **key)));
+    auto key_ref = key_json->string_ref();
+    if (!key_ref) return std::unexpected(std::move(key_ref.error()));
+    auto const& key = key_ref->get();
+    if (!object.insert(key, std::move(*value)).second)
+      return std::unexpected(JsonParsingException(Star::format("Json object contains a duplicate entry for key '{}'", key)));
   }
   return set(Json(std::move(object)));
 }
@@ -129,6 +130,7 @@ void JsonBuilderStream::push_sentry() {
 bool JsonBuilderStream::is_sentry() { return !m_stack.empty() && std::holds_alternative<std::size_t>(m_stack.back()); }
 
 std::expected<void, StarException> JsonStreamer<Json>::to_json_stream(Json const& val, JsonStream& stream, bool sort) {
+  // Stream callbacks can replace the source Json. Keep its shared payload alive across callbacks.
   switch (val.type()) {
   case Json::Type::Null: return stream.put_null();
   case Json::Type::Bool: {

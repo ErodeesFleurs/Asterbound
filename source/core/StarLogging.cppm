@@ -91,7 +91,7 @@ public:
   Logger();
   void add_sink(std::shared_ptr<LogSink> s);
   void remove_sink(std::shared_ptr<LogSink> s);
-  std::shared_ptr<LogSink> stdout_sink();
+  void set_stdout_level(LogLevel level);
   void remove_stdout_sink();
   [[nodiscard]] std::expected<void, StarException> log(LogLevel level, std::string_view msg);
 
