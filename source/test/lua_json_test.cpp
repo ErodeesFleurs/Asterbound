@@ -161,12 +161,18 @@ TEST(LuaJsonTest, TypeConversion) {
       R"SCRIPT(
         var1 = "1"
         var2 = {}
+        array = {{name = "nested"}, 7}
+        object = {values = {3, 4}, flag = false}
       )SCRIPT")));
 
   EXPECT_EQ(context.get_path<String>("var1"), "1");
   EXPECT_EQ(context.get_path<double>("var1"), 1.0);
-  EXPECT_EQ(context.get_path<JsonArray>("var2"), JsonArray());
-  EXPECT_EQ(context.get_path<JsonObject>("var2"), JsonObject());
+  for (auto const& [path, expected] : {std::pair{"var2", JsonArray{}},
+                                      std::pair{"array", JsonArray{JsonObject{{"name", "nested"}}, 7}}})
+    EXPECT_EQ(context.get_path<JsonArray>(path), expected);
+  for (auto const& [path, expected] : {std::pair{"var2", JsonObject{}},
+                                      std::pair{"object", JsonObject{{"values", JsonArray{3, 4}}, {"flag", false}}}})
+    EXPECT_EQ(context.get_path<JsonObject>(path), expected);
   EXPECT_EQ(context.eval<JsonObject>("jarray()"), JsonObject());
   EXPECT_EQ(context.eval<JsonArray>("jobject()"), JsonArray());
   EXPECT_FALSE(context.eval<JsonObject>("{1}"));

@@ -31,19 +31,19 @@ std::expected<void, StarException> TextStyle::load_json(Json const& config) {
   if (!config) return {};
   auto spacing = config.get_float("lineSpacing", line_spacing);
   if (!spacing) return std::unexpected(std::move(spacing.error()));
-  auto color_json = config.opt("color");
+  auto color_json = config.find("color");
   if (!color_json) return std::unexpected(std::move(color_json.error()));
   auto next_color = color;
-  if (*color_json) {
-    auto converted = json_to_color(**color_json);
+  if (*color_json && !(*color_json)->get().is_null()) {
+    auto converted = json_to_color((*color_json)->get());
     if (!converted) return std::unexpected(std::move(converted.error()));
     next_color = converted->to_rgba();
   }
-  auto shadow_json = config.opt("shadow");
+  auto shadow_json = config.find("shadow");
   if (!shadow_json) return std::unexpected(std::move(shadow_json.error()));
   auto next_shadow = shadow;
-  if (*shadow_json) {
-    auto converted = json_to_color(**shadow_json);
+  if (*shadow_json && !(*shadow_json)->get().is_null()) {
+    auto converted = json_to_color((*shadow_json)->get());
     if (!converted) return std::unexpected(std::move(converted.error()));
     next_shadow = converted->to_rgba();
   }
@@ -61,8 +61,8 @@ std::expected<void, StarException> TextStyle::load_json(Json const& config) {
   color = next_color;
   shadow = next_shadow;
   if (*font_json) font = std::move(**font_json);
-  if (*directives_json) directives = **directives_json;
-  if (*back_directives_json) back_directives = **back_directives_json;
+  if (*directives_json) directives = std::move(**directives_json);
+  if (*back_directives_json) back_directives = std::move(**back_directives_json);
   return {};
 }
 

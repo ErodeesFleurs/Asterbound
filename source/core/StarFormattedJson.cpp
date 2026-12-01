@@ -138,7 +138,7 @@ private:
   void push(bool object);
   std::expected<FormattedJson, StarException> pop();
   std::expected<std::reference_wrapper<FormattedJson::Builder>, StarException> current();
-  std::expected<void, StarException> put_value(Json const& value, std::optional<String> formatting = {});
+  std::expected<void, StarException> put_value(Json value, std::optional<String> formatting = {});
   std::optional<FormattedJson> m_root;
   List<FormattedJson::Builder> m_stack;
 };
@@ -440,7 +440,7 @@ std::expected<WhitespaceStyle, StarException> detect_whitespace(FormattedJson::E
   return style;
 }
 
-String const& whitespace_before(WhitespaceStyle const& style, JsonElement const& element) {
+String& whitespace_before(WhitespaceStyle& style, JsonElement const& element) {
   if (std::holds_alternative<ValueElement>(element))
     return style.before_value;
   if (std::holds_alternative<ObjectKeyElement>(element))
@@ -450,17 +450,18 @@ String const& whitespace_before(WhitespaceStyle const& style, JsonElement const&
   return style.before_comma;
 }
 
-void append_with_whitespace(FormattedJson::ElementList& result, WhitespaceStyle const& style,
-                            JsonElement const& element) {
-  auto const& whitespace = whitespace_before(style, element);
+void append_with_whitespace(FormattedJson::ElementList& result, WhitespaceStyle& style,
+                            JsonElement&& element) {
+  auto& whitespace = whitespace_before(style, element);
   if (!whitespace.empty())
-    result.push_back(WhitespaceElement{whitespace});
-  result.push_back(element);
+    result.push_back(WhitespaceElement{std::move(whitespace)});
+  result.push_back(std::move(element));
 }
 
+template <std::size_t Count>
 std::expected<FormattedJson::ElementList, StarException>
 insert_with_comma_and_formatting(FormattedJson::ElementList const& source, FormattedJson::ElementLocation at,
-                                 bool array, std::initializer_list<JsonElement> elements) {
+                                 bool array, std::array<JsonElement, Count> elements) {
   // Resolve the original token boundary before constructing the replacement.
   at = last_index_of<ValueElement>(source, at);
   if (at == npos)
@@ -484,10 +485,11 @@ insert_with_comma_and_formatting(FormattedJson::ElementList const& source, Forma
   result.reserve(source.size() + inserted_count);
   std::span<JsonElement const> original(source);
   result.append_range(original.first(at));
+  // Each inserted token kind occurs once, so its inferred whitespace can be moved.
   if (prepend_comma)
     append_with_whitespace(result, *style, CommaElement{});
-  for (auto const& element : elements)
-    append_with_whitespace(result, *style, element);
+  for (auto& element : elements)
+    append_with_whitespace(result, *style, std::move(element));
   if (append_comma)
     append_with_whitespace(result, *style, CommaElement{});
   result.append_range(original.subspan(at));
@@ -562,7 +564,8 @@ std::expected<FormattedJson, StarException> FormattedJson::insert(std::size_t in
     return std::unexpected(JsonException::format("FormattedJson::insert({}) out of range", index));
   ElementLocation insert_position =
     index < m_array_element_locations.size() ? m_array_element_locations[index] : m_elements.size();
-  auto inserted = insert_with_comma_and_formatting(m_elements, insert_position, true, {ValueElement{value}});
+  auto inserted = insert_with_comma_and_formatting(m_elements, insert_position, true,
+                                                   std::array<JsonElement, 1>{ValueElement{value}});
   if (!inserted)
     return std::unexpected(std::move(inserted.error()));
   return array(std::move(*inserted), m_array_element_locations.size() + 1);
@@ -571,7 +574,8 @@ std::expected<FormattedJson, StarException> FormattedJson::insert(std::size_t in
 std::expected<FormattedJson, StarException> FormattedJson::append(FormattedJson const& value) const {
   if (type() != Json::Type::Array)
     return std::unexpected(JsonException::format("Cannot call append on FormattedJson type {}, must be Array type", type_name()));
-  auto inserted = insert_with_comma_and_formatting(m_elements, m_elements.size(), true, {ValueElement{value}});
+  auto inserted = insert_with_comma_and_formatting(m_elements, m_elements.size(), true,
+                                                   std::array<JsonElement, 1>{ValueElement{value}});
   if (!inserted)
     return std::unexpected(std::move(inserted.error()));
   return array(std::move(*inserted), m_array_element_locations.size() + 1);
@@ -666,8 +670,8 @@ std::expected<FormattedJson, StarException> FormattedJson::insert_object(String 
     elements[entry->second] = ValueElement{value};
     return object(std::move(elements));
   }
-  auto inserted = insert_with_comma_and_formatting(m_elements, loc, false,
-                                                   {ObjectKeyElement{key}, ColonElement{}, ValueElement{value}});
+  auto inserted = insert_with_comma_and_formatting(
+    m_elements, loc, false, std::array<JsonElement, 3>{ObjectKeyElement{key}, ColonElement{}, ValueElement{value}});
   if (!inserted)
     return std::unexpected(std::move(inserted.error()));
   return object(std::move(*inserted));
@@ -815,23 +819,22 @@ std::expected<std::reference_wrapper<FormattedJson::Builder>, StarException> For
   return std::ref(m_stack.back());
 }
 
-std::expected<void, StarException> FormattedJsonBuilderStream::put_value(Json const& value,
+std::expected<void, StarException> FormattedJsonBuilderStream::put_value(Json value,
                                                                          std::optional<String> formatting) {
-  auto formatted = FormattedJson::create(value);
-  if (!formatted)
-    return std::unexpected(std::move(formatted.error()));
+  FormattedJson formatted;
+  formatted.m_value = std::move(value);
   if (formatting) {
     if constexpr (debug_enabled) {
       auto parsed = Json::parse(*formatting);
       if (!parsed)
         return std::unexpected(std::move(parsed.error()));
-      Star::star_assert_failed(*parsed == formatted->to_json());
+      Star::star_assert_failed(*parsed == formatted.to_json());
     }
-    formatted->m_formatting = std::move(*formatting);
+    formatted.m_formatting = std::move(*formatting);
   }
   if (!m_stack.empty())
-    return m_stack.back().append(ValueElement{std::move(*formatted)});
-  m_root = std::move(*formatted);
+    return m_stack.back().append(ValueElement{std::move(formatted)});
+  m_root = std::move(formatted);
   return {};
 }
 

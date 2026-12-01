@@ -851,7 +851,10 @@ private:
 
   [[nodiscard]] std::expected<void, StarException> push_lua_value(lua_State& state, LuaValue const& lua_value);
   [[nodiscard]] std::expected<LuaValue, StarException> pop_lua_value(lua_State& state);
-  [[nodiscard]] std::expected<std::optional<Json>, StarException> stack_to_json(lua_State& state, int index);
+  using JsonTable = std::variant<std::monostate, JsonArray, JsonObject>;
+  [[nodiscard]] std::expected<JsonTable, StarException> read_json_table(lua_State& state, int index);
+  template <typename T>
+  [[nodiscard]] std::expected<std::optional<T>, StarException> stack_to_json(LuaStackValue value);
   // Allocates under a protected Lua call, leaving uninitialized storage on top.
   [[nodiscard]] std::expected<std::span<std::byte>, StarException> allocate_userdata(lua_State& state, std::size_t size);
 

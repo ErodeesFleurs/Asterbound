@@ -487,8 +487,50 @@ std::expected<void, StarException> LuaConverter<Json>::from(LuaStack stack, Json
   std::unreachable();
 }
 
+template <typename T>
+std::expected<std::optional<T>, StarException> LuaEngine::stack_to_json(LuaStackValue value) {
+  auto& state = value.stack().state();
+  auto index = value.index();
+  if constexpr (std::same_as<T, Json>) {
+    switch (lua_type(&state, index)) {
+    case LUA_TNONE:
+    case LUA_TNIL: return Json();
+    case LUA_TBOOLEAN: return Json(lua_toboolean(&state, index) != 0);
+    case LUA_TNUMBER:
+      if (lua_isinteger(&state, index))
+        return Json(lua_tointeger(&state, index));
+      return Json(lua_tonumber(&state, index));
+    case LUA_TSTRING: return Json(value.to_string());
+    case LUA_TTABLE: break;
+    default: return std::nullopt;
+    }
+  } else {
+    if (auto valid = value.validate(); !valid)
+      return std::unexpected(std::move(valid.error()));
+    if (!value.is<LuaTable>())
+      return std::nullopt;
+  }
+
+  auto table = read_json_table(state, index);
+  if (!table)
+    return std::unexpected(std::move(table.error()));
+  // Nested values still become Json; only the requested top-level container
+  // can be delivered without wrapping it in a shared Json value.
+  using Result = std::expected<std::optional<T>, StarException>;
+  return std::visit([]<typename Container>(Container&& container) -> Result {
+    if constexpr (std::same_as<Container, std::monostate>)
+      return std::nullopt;
+    else if constexpr (std::same_as<T, Json> || std::same_as<T, Container>)
+      return Result(std::in_place, std::in_place, std::move(container));
+    else if (container.empty())
+      return Result(std::in_place, std::in_place);
+    else
+      return std::nullopt;
+  }, std::move(*table));
+}
+
 std::expected<std::optional<Json>, StarException> LuaConverter<Json>::to(LuaStackValue v) {
-  return v.stack().engine().stack_to_json(v.stack().state(), v.index());
+  return v.stack().engine().stack_to_json<Json>(v);
 }
 
 std::expected<void, StarException> LuaConverter<JsonObject>::from(LuaStack stack, JsonObject const& v) {
@@ -496,21 +538,7 @@ std::expected<void, StarException> LuaConverter<JsonObject>::from(LuaStack stack
 }
 
 std::expected<std::optional<JsonObject>, StarException> LuaConverter<JsonObject>::to(LuaStackValue v) {
-  auto j = v.maybe_to<Json>();
-  if (!j)
-    return std::unexpected(std::move(j.error()));
-  if (!*j)
-    return std::nullopt;
-  if ((**j).type() == Json::Type::Object)
-    return (**j).to_object();
-  if ((**j).type() == Json::Type::Array) {
-    auto size = (**j).size();
-    if (!size)
-      return std::unexpected(std::move(size.error()));
-    if (*size == 0)
-      return JsonObject();
-  }
-  return std::nullopt;
+  return v.stack().engine().stack_to_json<JsonObject>(v);
 }
 
 std::expected<void, StarException> LuaConverter<JsonArray>::from(LuaStack stack, JsonArray const& v) {
@@ -518,21 +546,7 @@ std::expected<void, StarException> LuaConverter<JsonArray>::from(LuaStack stack,
 }
 
 std::expected<std::optional<JsonArray>, StarException> LuaConverter<JsonArray>::to(LuaStackValue v) {
-  auto j = v.maybe_to<Json>();
-  if (!j)
-    return std::unexpected(std::move(j.error()));
-  if (!*j)
-    return std::nullopt;
-  if ((**j).type() == Json::Type::Array)
-    return (**j).to_array();
-  if ((**j).type() == Json::Type::Object) {
-    auto size = (**j).size();
-    if (!size)
-      return std::unexpected(std::move(size.error()));
-    if (*size == 0)
-      return JsonArray();
-  }
-  return std::nullopt;
+  return v.stack().engine().stack_to_json<JsonArray>(v);
 }
 
 std::expected<LuaEnginePtr, StarException> LuaEngine::create(bool safe) {
@@ -2066,25 +2080,8 @@ std::expected<LuaTable, StarException> LuaDetail::json_container_to_table(LuaEng
   return std::move(std::get<LuaTable>(*result));
 }
 
-std::expected<std::optional<Json>, StarException> LuaEngine::stack_to_json(lua_State& state, int index) {
+std::expected<LuaEngine::JsonTable, StarException> LuaEngine::read_json_table(lua_State& state, int index) {
   LuaStackRestore restore(state);
-  index = lua_absindex(&state, index);
-  switch (lua_type(&state, index)) {
-  case LUA_TNONE:
-  case LUA_TNIL: return Json();
-  case LUA_TBOOLEAN: return Json(lua_toboolean(&state, index) != 0);
-  case LUA_TNUMBER:
-    if (lua_isinteger(&state, index))
-      return Json(lua_tointeger(&state, index));
-    return Json(lua_tonumber(&state, index));
-  case LUA_TSTRING: {
-    std::size_t size;
-    char const* data = lua_tolstring(&state, index, &size);
-    return Json(String(std::string_view(data, size)));
-  }
-  case LUA_TTABLE: break;
-  default: return std::optional<Json>();
-  }
   if (!lua_checkstack(&state, 8))
     return std::unexpected(LuaException("Exhausted the Lua stack while reading JSON"));
 
@@ -2144,7 +2141,7 @@ std::expected<std::optional<Json>, StarException> LuaEngine::stack_to_json(lua_S
       }
       Json value;
       if (!nulls) {
-        auto converted = stack_to_json(state, cursor + 1);
+        auto converted = stack_to_json<Json>(LuaStack(*this, state).value(cursor + 1));
         if (!converted)
           return std::unexpected(std::move(converted.error()));
         if (!*converted)
@@ -2178,13 +2175,13 @@ std::expected<std::optional<Json>, StarException> LuaEngine::stack_to_json(lua_S
     if (!visited)
       return std::unexpected(std::move(visited.error()));
     if (!*visited)
-      return std::optional<Json>();
+      return std::monostate();
   }
   auto visited = visit(index, false);
   if (!visited)
     return std::unexpected(std::move(visited.error()));
   if (!*visited)
-    return std::optional<Json>();
+    return std::monostate();
   if (!ordered) {
     std::sort(int_entries.begin(), int_entries.end(), [](Entry const& a, Entry const& b) {
       return a.index < b.index || (a.index == b.index && a.order < b.order);
@@ -2209,11 +2206,11 @@ std::expected<std::optional<Json>, StarException> LuaEngine::stack_to_json(lua_S
     JsonArray list(int_entries.empty() ? 0 : int_entries.back().index);
     for (auto& entry : int_entries)
       list[entry.index - 1] = std::move(entry.value);
-    return Json(std::move(list));
+    return std::expected<JsonTable, StarException>(std::in_place, std::move(list));
   }
   for (auto& entry : int_entries)
     string_entries[Star::to_string(entry.index)] = std::move(entry.value);
-  return Json(std::move(string_entries));
+  return std::expected<JsonTable, StarException>(std::in_place, std::move(string_entries));
 }
 
 Json LuaDetail::jarray_create() {

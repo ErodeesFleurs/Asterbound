@@ -880,8 +880,12 @@ namespace Star {
   }
 
   void BTreeDatabase::BTreeImpl::delete_index(Index index) {
-    parent.m_index_cache.erase(index->self);
-    parent.free_block(index->self);
+    free_index_block(index->self);
+  }
+
+  void BTreeDatabase::BTreeImpl::free_index_block(BlockIndex block) {
+    parent.m_index_cache.erase(block);
+    parent.free_block(block);
   }
 
   auto BTreeDatabase::BTreeImpl::create_leaf() -> Leaf {
@@ -1630,7 +1634,7 @@ namespace Star {
     if (!relocated) return std::unexpected(std::move(relocated.error()));
     if ((*relocated)) {
 
-      storage.delete_index(index);
+      storage.free_index_block(index->self);
       index->self = invalid_block_index;
       auto stored_root = storage.store_index(std::move(index));
       if (!stored_root) return std::unexpected(std::move(stored_root.error()));
@@ -1721,7 +1725,7 @@ namespace Star {
           if (!relocated) return std::unexpected(std::move(relocated.error()));
           if ((*relocated)) {
 
-            storage.delete_index(child_index);
+            storage.free_index_block(child_index->self);
             child_index->self = invalid_block_index;
             auto stored_child = storage.store_index(std::move(child_index));
             if (!stored_child) return std::unexpected(std::move(stored_child.error()));

@@ -220,6 +220,7 @@ private:
     std::optional<std::pair<Key, Index>> index_split(Index const& index);
     [[nodiscard]] std::expected<Pointer, StarException> store_index(Index index);
     void delete_index(Index index);
+    void free_index_block(BlockIndex block);
 
     Leaf create_leaf();
     [[nodiscard]] std::expected<Leaf, StarException> load_leaf(Pointer pointer);
