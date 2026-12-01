@@ -578,29 +578,141 @@ TEST(JsonContractTest, DirectObjectTextValidatesEachKeyAndValueBeforeItsOwnOutpu
   }
 }
 
+TEST(JsonContractTest, BuilderOwnedKeysValidateUnicodeBeforeChangingState) {
+  using namespace std::string_view_literals;
+  auto parsed = Json::parse_json(R"({"long UTF-8 key 水😀":{"水\u0000\ud83d\ude00":1}})");
+  ASSERT_TRUE(parsed);
+  EXPECT_EQ(*parsed, (Json(JsonObject{{"long UTF-8 key 水😀", JsonObject{{String("水\0😀"sv), 1}}}})));
+
+  JsonBuilderStream builder;
+  ASSERT_TRUE(builder.begin_object());
+  std::array invalid_utf32{U'水', char32_t{0x110000}};
+  auto utf32_error = builder.object_key(invalid_utf32);
+  ASSERT_FALSE(utf32_error);
+  EXPECT_TRUE(utf32_error.error().is<UnicodeException>());
+  auto utf8_error = builder.object_key_utf8("水\0\xff"sv);
+  ASSERT_FALSE(utf8_error);
+  EXPECT_TRUE(utf8_error.error().is<UnicodeException>());
+  EXPECT_EQ(builder.stack_size(), 1u);
+  ASSERT_TRUE(builder.object_key_utf8("水\0😀"sv));
+  ASSERT_TRUE(builder.put_integer("2"));
+  ASSERT_TRUE(builder.end_object());
+  auto result = builder.take_top();
+  ASSERT_TRUE(result);
+  EXPECT_EQ(*result, (Json(JsonObject{{String("水\0😀"sv), 2}})));
+}
+
+TEST(JsonContractTest, BuilderKeysKeepBothVirtualStringCallbacks) {
+  struct Builder : JsonBuilderStream {
+    std::expected<void, StarException> put_string(std::span<char32_t const> text) override {
+      EXPECT_TRUE(std::ranges::equal(text, std::u32string_view(U"utf32")));
+      return JsonBuilderStream::put_string(std::u32string_view(U"replacement32"));
+    }
+    std::expected<void, StarException> put_string_utf8(std::string_view text) override {
+      if (text == "reject")
+        return std::unexpected(JsonParsingException("callback rejected key"));
+      EXPECT_EQ(text, "utf8");
+      return JsonBuilderStream::put_string_utf8("replacement8");
+    }
+  } builder;
+
+  ASSERT_TRUE(builder.begin_object());
+  auto rejected = builder.object_key_utf8("reject");
+  ASSERT_FALSE(rejected);
+  EXPECT_EQ(rejected.error().diagnostic_summary()->reason, "callback rejected key");
+  EXPECT_EQ(builder.stack_size(), 1u);
+  ASSERT_TRUE(builder.object_key_utf8("utf8"));
+  ASSERT_TRUE(builder.put_integer("8"));
+  ASSERT_TRUE(builder.object_key(std::u32string_view(U"utf32")));
+  ASSERT_TRUE(builder.put_integer("32"));
+  ASSERT_TRUE(builder.end_object());
+  auto result = builder.take_top();
+  ASSERT_TRUE(result);
+  EXPECT_EQ(*result, (Json(JsonObject{{"replacement8", 8}, {"replacement32", 32}})));
+}
+
+TEST(JsonContractTest, BuilderDuplicateKeysReportInReverseAndConsumeOnlyVisitedEntries) {
+  JsonBuilderStream builder;
+  ASSERT_TRUE(builder.begin_object());
+  ASSERT_TRUE(builder.object_key_utf8("retained key"));
+  ASSERT_TRUE(builder.put_integer("1"));
+  ASSERT_TRUE(builder.object_key_utf8("first duplicate with a long key"));
+  ASSERT_TRUE(builder.put_integer("2"));
+  ASSERT_TRUE(builder.object_key(std::u32string_view(U"second duplicate with a long key")));
+  ASSERT_TRUE(builder.put_integer("3"));
+  ASSERT_TRUE(builder.object_key_utf8("first duplicate with a long key"));
+  ASSERT_TRUE(builder.put_integer("4"));
+  ASSERT_TRUE(builder.object_key_utf8("second duplicate with a long key"));
+  ASSERT_TRUE(builder.put_integer("5"));
+  auto duplicate = builder.end_object();
+  ASSERT_FALSE(duplicate);
+  EXPECT_TRUE(duplicate.error().is<JsonParsingException>());
+  EXPECT_EQ(duplicate.error().diagnostic_summary()->reason,
+      "Json object contains a duplicate entry for key 'second duplicate with a long key'");
+  EXPECT_EQ(builder.stack_size(), 5u);
+  ASSERT_TRUE(builder.end_object());
+  auto recovered = builder.take_top();
+  ASSERT_TRUE(recovered);
+  EXPECT_EQ(*recovered, (Json(JsonObject{{"retained key", 1}, {"first duplicate with a long key", 2}})));
+}
+
+TEST(JsonContractTest, BuilderMalformedClosesKeepStringRolesAndConsumeIncompletePairs) {
+  JsonBuilderStream builder;
+  ASSERT_TRUE(builder.begin_object());
+  ASSERT_TRUE(builder.object_key_utf8("orphan"));
+  auto incomplete = builder.end_object();
+  ASSERT_FALSE(incomplete);
+  EXPECT_EQ(incomplete.error().diagnostic_summary()->reason, "Incomplete JSON builder stream");
+  EXPECT_EQ(builder.stack_size(), 1u);
+
+  ASSERT_TRUE(builder.object_key_utf8("child"));
+  ASSERT_TRUE(builder.begin_object());
+  ASSERT_TRUE(builder.object_key_utf8("first"));
+  ASSERT_TRUE(builder.put_string_utf8("value"));
+  ASSERT_TRUE(builder.object_key_utf8("last"));
+  ASSERT_TRUE(builder.end_array());
+  ASSERT_TRUE(builder.end_object());
+  auto recovered = builder.take_top();
+  ASSERT_TRUE(recovered);
+  EXPECT_EQ(*recovered, (Json(JsonObject{{"child", JsonArray{"first", "value", "last"}}})));
+
+  ASSERT_TRUE(builder.begin_array());
+  ASSERT_TRUE(builder.object_key_utf8("ordinary JSON string key"));
+  ASSERT_TRUE(builder.put_integer("7"));
+  ASSERT_TRUE(builder.end_object());
+  auto reversed_close = builder.take_top();
+  ASSERT_TRUE(reversed_close);
+  EXPECT_EQ(*reversed_close, (Json(JsonObject{{"ordinary JSON string key", 7}})));
+}
+
 TEST(JsonContractTest, BuilderCopyAndMoveKeepIndependentActiveNestedContainers) {
   JsonBuilderStream original;
   ASSERT_TRUE(original.begin_array());
   ASSERT_TRUE(original.put_integer("1"));
   ASSERT_TRUE(original.begin_object());
-  ASSERT_TRUE(original.object_key_utf8("items"));
+  ASSERT_TRUE(original.object_key_utf8("items in a long-lived nested container"));
   ASSERT_TRUE(original.begin_array());
   ASSERT_TRUE(original.put_integer("2"));
 
   JsonBuilderStream copied(original);
+  JsonBuilderStream copy_assigned;
+  ASSERT_TRUE(copy_assigned.begin_object());
+  ASSERT_TRUE(copy_assigned.object_key_utf8("discarded copy destination key"));
+  copy_assigned = original;
   JsonBuilderStream moved(std::move(original));
   JsonBuilderStream assigned;
   ASSERT_TRUE(assigned.begin_object());
+  ASSERT_TRUE(assigned.object_key_utf8("discarded move destination key"));
   assigned = std::move(moved);
 
-  for (auto builder : std::array{std::ref(copied), std::ref(assigned)}) {
+  for (auto builder : std::array{std::ref(copied), std::ref(copy_assigned), std::ref(assigned)}) {
     ASSERT_TRUE(builder.get().put_integer("3"));
     ASSERT_TRUE(builder.get().end_array());
     ASSERT_TRUE(builder.get().end_object());
     ASSERT_TRUE(builder.get().end_array());
     auto result = builder.get().take_top();
     ASSERT_TRUE(result);
-    EXPECT_EQ(*result, (Json(JsonArray{1, JsonObject{{"items", JsonArray{2, 3}}}})));
+    EXPECT_EQ(*result, (Json(JsonArray{1, JsonObject{{"items in a long-lived nested container", JsonArray{2, 3}}}})));
   }
 
   for (auto builder : std::array{std::ref(original), std::ref(moved)}) {

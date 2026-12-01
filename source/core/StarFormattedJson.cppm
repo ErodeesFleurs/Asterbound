@@ -79,6 +79,16 @@ public:
   std::expected<FormattedJson, StarException> get(String const& key) const;
   std::expected<FormattedJson, StarException> get(std::size_t index) const;
 
+  // Borrows from a retained document; a present null is not a miss.
+  std::expected<std::optional<std::reference_wrapper<FormattedJson const>>, StarException>
+  find(String const& key) const&;
+  std::expected<std::optional<std::reference_wrapper<FormattedJson const>>, StarException>
+  find(std::size_t index) const&;
+  std::expected<std::optional<std::reference_wrapper<FormattedJson const>>, StarException>
+  find(String const& key) const&& = delete;
+  std::expected<std::optional<std::reference_wrapper<FormattedJson const>>, StarException>
+  find(std::size_t index) const&& = delete;
+
   // Returns a new FormattedJson with the given values added or erased.
   // Prepend, insert and append update the value in-place if the key already
   // exists.

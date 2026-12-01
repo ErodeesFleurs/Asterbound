@@ -53,6 +53,25 @@ std::expected<void, StarException> validate_native_lua_value(lua_State& state, i
   }
   return {};
 }
+
+std::optional<LuaInt> exact_float_as_integer(LuaFloat value) {
+  if (!std::isfinite(value) || value < LuaFloat(std::numeric_limits<LuaInt>::min())
+      || value >= -LuaFloat(std::numeric_limits<LuaInt>::min()))
+    return {};
+  auto integer = static_cast<LuaInt>(value);
+  if (static_cast<LuaFloat>(integer) == value)
+    return integer;
+  return {};
+}
+
+std::optional<LuaInt> stack_as_integer(LuaStackValue const& value) {
+  if (value.is<LuaInt>())
+    return value.as<LuaInt>();
+  if (value.is<LuaFloat>())
+    return exact_float_as_integer(value.as<LuaFloat>());
+  return {};
+}
+
 int json_new_index(lua_State* state) {
   if (!lua_getmetatable(state, 1))
     return luaL_error(state, "JSON table missing metatable");
@@ -2262,14 +2281,15 @@ std::expected<std::size_t, StarException> LuaDetail::jcont_size(LuaTable const& 
   std::size_t elem_count = 0;
   std::size_t highest_index = 0;
   bool hint_list = false;
-  auto count = [&](LuaValue const& key, LuaValue const&) -> std::expected<void, StarException> {
-    auto i = as_integer(key);
+  auto count = [&](LuaStackValue const& key, LuaStackValue const&) {
+    ++elem_count;
+    if (!hint_list)
+      return;
+    auto i = stack_as_integer(key);
     if (i && *i >= 0)
       highest_index = std::max<std::size_t>(*i, highest_index);
     else
       hint_list = false;
-    ++elem_count;
-    return {};
   };
   auto mt = table.get_metatable();
   if (!mt)
@@ -2295,6 +2315,14 @@ std::expected<std::size_t, StarException> LuaDetail::jcont_size(LuaTable const& 
 }
 
 std::expected<void, StarException> LuaDetail::jcont_resize(LuaTable const& table, std::size_t target_size) {
+  auto trim = [target_size](LuaTable const& entries) {
+    return entries.iterate([&](LuaStackValue const& key, LuaStackValue const&) -> std::expected<void, StarException> {
+      auto i = stack_as_integer(key);
+      if (i && *i > 0 && static_cast<std::size_t>(*i) > target_size)
+        return entries.raw_set(key, lua_nil);
+      return {};
+    });
+  };
   auto mt = table.get_metatable();
   if (!mt)
     return std::unexpected(std::move(mt.error()));
@@ -2303,22 +2331,12 @@ std::expected<void, StarException> LuaDetail::jcont_resize(LuaTable const& table
     if (!nils)
       return std::unexpected(std::move(nils.error()));
     if (*nils) {
-      auto resized = (**nils).iterate([&](LuaValue const& key, LuaValue const&) -> std::expected<void, StarException> {
-        auto i = as_integer(key);
-        if (i && *i > 0 && (std::size_t)*i > target_size)
-          return (**nils).raw_set(key, lua_nil);
-        return {};
-      });
+      auto resized = trim(**nils);
       if (!resized)
         return std::unexpected(std::move(resized.error()));
     }
   }
-  auto resized = table.iterate([&](LuaValue const& key, LuaValue const&) -> std::expected<void, StarException> {
-    auto i = as_integer(key);
-    if (i && *i > 0 && (std::size_t)*i > target_size)
-      return table.raw_set(key, lua_nil);
-    return {};
-  });
+  auto resized = trim(table);
   if (!resized)
     return std::unexpected(std::move(resized.error()));
   auto last = table.get(target_size);
@@ -2330,15 +2348,8 @@ std::expected<void, StarException> LuaDetail::jcont_resize(LuaTable const& table
 std::optional<LuaInt> LuaDetail::as_integer(LuaValue const& v) {
   if (std::holds_alternative<LuaInt>(v))
     return std::get<LuaInt>(v);
-  if (std::holds_alternative<LuaFloat>(v)) {
-    auto f = std::get<LuaFloat>(v);
-    if (!std::isfinite(f) || f < LuaFloat(std::numeric_limits<LuaInt>::min())
-        || f >= -LuaFloat(std::numeric_limits<LuaInt>::min()))
-      return {};
-    if ((LuaFloat)(LuaInt)f == f)
-      return (LuaInt)f;
-    return {};
-  }
+  if (std::holds_alternative<LuaFloat>(v))
+    return exact_float_as_integer(std::get<LuaFloat>(v));
   return {};
 }
 

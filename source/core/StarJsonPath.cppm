@@ -5,6 +5,7 @@ import star.unicode;
 import star.format;
 import star.json;
 import star.json_extra;
+import star.formatted_json;
 
 import star.lexical_cast;
 
@@ -119,60 +120,135 @@ namespace JsonPath {
       return true;
   }
 
-  template <bool optional_misses, json_path_parser Parser>
-  std::expected<std::optional<std::reference_wrapper<Json const>>, StarException>
-  find_path(Json const& base, Parser& parser, String const& path) {
+  struct PointerParser {
+    std::expected<TypeHint, StarException> operator()(String& buffer, String const& path, Utf8Cursor& cursor) const {
+      return parse_pointer(buffer, path, cursor);
+    }
+  };
+
+  struct QueryParser {
+    std::expected<TypeHint, StarException> operator()(String& buffer, String const& path, Utf8Cursor& cursor) const {
+      return parse_query_path(buffer, path, cursor);
+    }
+  };
+
+  template <typename JsonLike, typename Key>
+  std::expected<bool, StarException> advance_path(std::reference_wrapper<JsonLike const>& current, Key const& key) {
+    auto child = current.get().find(key);
+    if (!child)
+      return std::unexpected(std::move(child.error()));
+    if (!*child)
+      return false;
+    current = **child;
+    return true;
+  }
+
+  template <json_path_readable JsonLike, typename Key>
+  std::expected<bool, StarException> advance_path(JsonLike& current, Key& key) {
+    if constexpr (std::same_as<Key, std::size_t>) {
+      auto size = current.size();
+      if (!size)
+        return std::unexpected(std::move(size.error()));
+      if (key >= *size)
+        return false;
+    } else {
+      auto contains = current.contains(key);
+      if (!contains)
+        return std::unexpected(std::move(contains.error()));
+      if (!*contains)
+        return false;
+    }
+    auto child = current.get(key);
+    if (!child)
+      return std::unexpected(std::move(child.error()));
+    current = std::move(*child);
+    return true;
+  }
+
+  template <bool optional_misses, typename Value>
+  using path_result = std::expected<std::conditional_t<optional_misses, std::optional<Value>, Value>, StarException>;
+
+  template <bool optional_misses, typename JsonLike, typename Current, json_path_parser Parser>
+  path_result<optional_misses, Current> read_path(Current current, Parser& parser, String const& path) {
     if (!callable_available<String&, String const&, Utf8Cursor&>(parser))
       return std::unexpected(ParsingException("Cannot invoke an empty Json path parser"));
     String buffer;
     buffer.reserve(path.utf8_size());
     Utf8Cursor cursor(path.utf8());
-    auto value = std::cref(base);
+    auto miss = []<typename... Args>(std::format_string<Args...> format, Args const&... args)
+        -> path_result<optional_misses, Current> {
+      if constexpr (optional_misses)
+        return std::nullopt;
+      else
+        return std::unexpected(TraversalException::format(format, args...));
+    };
     while (!cursor.at_end()) {
       auto parsed = std::invoke(parser, buffer, path, cursor);
       if (!parsed)
         return std::unexpected(std::move(parsed.error()));
-      if (value.get().type() == Json::Type::Array) {
-        if (buffer == "-") {
-          if constexpr (optional_misses)
-            return std::nullopt;
-          return std::unexpected(
-            TraversalException::format("Tried to get key '{}' in non-object type in pathGet(\"{}\")", buffer, path));
-        }
+      auto& value = [&]() -> auto& {
+        if constexpr (std::same_as<Current, JsonLike>)
+          return current;
+        else
+          return current.get();
+      }();
+      if (value.type() == Json::Type::Array) {
+        if (buffer == "-")
+          return miss("Tried to get key '{}' in non-object type in pathGet(\"{}\")", buffer, path);
         auto index = maybe_lexical_cast<std::size_t>(buffer);
-        if (!index) {
-          if constexpr (optional_misses)
-            return std::nullopt;
-          return std::unexpected(
-            TraversalException::format("Cannot parse '{}' as index in pathGet(\"{}\")", buffer, path));
-        }
-        auto child = value.get().find(*index);
-        if (!child)
-          return std::unexpected(std::move(child.error()));
-        if (!*child) {
-          if constexpr (optional_misses)
-            return std::nullopt;
-          return std::unexpected(TraversalException::format("Index {} out of range in pathGet(\"{}\")", buffer, path));
-        }
-        value = **child;
-      } else if (value.get().type() == Json::Type::Object) {
-        auto child = value.get().find(buffer);
-        if (!child)
-          return std::unexpected(std::move(child.error()));
-        if (!*child) {
-          if constexpr (optional_misses)
-            return std::nullopt;
-          return std::unexpected(TraversalException::format("No such key '{}' in pathGet(\"{}\")", buffer, path));
-        }
-        value = **child;
+        if (!index)
+          return miss("Cannot parse '{}' as index in pathGet(\"{}\")", buffer, path);
+        auto advanced = advance_path(current, *index);
+        if (!advanced)
+          return std::unexpected(std::move(advanced.error()));
+        if (!*advanced)
+          return miss("Index {} out of range in pathGet(\"{}\")", buffer, path);
+      } else if (value.type() == Json::Type::Object) {
+        auto advanced = advance_path(current, buffer);
+        if (!advanced)
+          return std::unexpected(std::move(advanced.error()));
+        if (!*advanced)
+          return miss("No such key '{}' in pathGet(\"{}\")", buffer, path);
       } else {
-        if constexpr (optional_misses)
-          return std::nullopt;
-        return std::unexpected(
-          TraversalException::format("Tried to get key '{}' in non-object type in pathGet(\"{}\")", buffer, path));
+        return miss("Tried to get key '{}' in non-object type in pathGet(\"{}\")", buffer, path);
       }
     }
-    return value;
+    if constexpr (optional_misses)
+      return std::optional<Current>(std::move(current));
+    else
+      return current;
+  }
+
+  template <bool optional_misses, json_path_readable JsonLike, json_path_parser Parser>
+  path_result<optional_misses, JsonLike> copy_path_value(JsonLike const& base, Parser& parser, String const& path) {
+    auto value = read_path<optional_misses, JsonLike>(std::cref(base), parser, path);
+    if (!value)
+      return std::unexpected(std::move(value.error()));
+    if constexpr (!optional_misses) {
+      return value->get();
+    } else {
+      if (!*value)
+        return std::nullopt;
+      return std::optional<JsonLike>(std::in_place, (*value)->get());
+    }
+  }
+
+  template <bool optional_misses, json_path_readable JsonLike, json_path_parser Parser>
+  path_result<optional_misses, JsonLike> read_path_value(JsonLike const& base, Parser& parser, String const& path) {
+    using ParserType = std::remove_cvref_t<Parser>;
+    constexpr bool builtin_tag = std::same_as<ParserType, PointerParser> || std::same_as<ParserType, QueryParser>;
+    if constexpr (std::same_as<JsonLike, Json> || (std::same_as<JsonLike, FormattedJson> && builtin_tag)) {
+      return copy_path_value<optional_misses>(base, parser, path);
+    } else {
+      if constexpr (std::same_as<JsonLike, FormattedJson>
+                    && std::same_as<std::decay_t<Parser>, decltype(&parse_pointer)>) {
+        if (parser == &parse_pointer || parser == &parse_query_path)
+          return copy_path_value<optional_misses>(base, parser, path);
+      }
+      // Retain an owned snapshot for external adapters and for FormattedJson
+      // with custom parsers, which may replace the source during a callback.
+      return read_path<optional_misses, JsonLike>(base, parser, path);
+    }
   }
   }// namespace Detail
 
@@ -180,10 +256,7 @@ namespace JsonPath {
   template <json_path_parser Parser>
   std::expected<std::reference_wrapper<Json const>, StarException> path_get_ref(Json const& base, Parser&& parser,
                                                                                 String const& path) {
-    auto value = Detail::find_path<false>(base, parser, path);
-    if (!value)
-      return std::unexpected(std::move(value.error()));
-    return **value;
+    return Detail::read_path<false, Json>(std::cref(base), parser, path);
   }
 
   template <json_path_parser Parser>
@@ -193,7 +266,7 @@ namespace JsonPath {
   template <json_path_parser Parser>
   std::expected<std::optional<std::reference_wrapper<Json const>>, StarException>
   path_find_ref(Json const& base, Parser&& parser, String const& path) {
-    return Detail::find_path<true>(base, parser, path);
+    return Detail::read_path<true, Json>(std::cref(base), parser, path);
   }
 
   template <json_path_parser Parser>
@@ -203,106 +276,14 @@ namespace JsonPath {
   // Retrieves the portion of the Json document referred to by the given path.
   template <json_path_readable JsonLike, json_path_parser Parser>
   std::expected<JsonLike, StarException> path_get(JsonLike const& base, Parser&& parser, String const& path) {
-    if constexpr (std::same_as<JsonLike, Json>) {
-      auto value = path_get_ref(base, parser, path);
-      if (!value)
-        return std::unexpected(std::move(value.error()));
-      return value->get();
-    }
-    JsonLike value = base;
-    if (!Detail::callable_available<String&, String const&, Utf8Cursor&>(parser))
-      return std::unexpected(ParsingException("Cannot invoke an empty Json path parser"));
-    String buffer;
-    buffer.reserve(path.utf8_size());
-    Utf8Cursor cursor(path.utf8());
-    while (!cursor.at_end()) {
-      auto parsed = std::invoke(parser, buffer, path, cursor);
-      if (!parsed)
-        return std::unexpected(std::move(parsed.error()));
-      if (value.type() == Json::Type::Array) {
-        if (buffer == "-")
-          return std::unexpected(TraversalException::format("Tried to get key '{}' in non-object type in pathGet(\"{}\")", buffer, path));
-        auto index = maybe_lexical_cast<std::size_t>(buffer);
-        if (!index)
-          return std::unexpected(TraversalException::format("Cannot parse '{}' as index in pathGet(\"{}\")", buffer, path));
-        auto size = value.size();
-        if (!size)
-          return std::unexpected(std::move(size.error()));
-        if (*index >= *size)
-          return std::unexpected(TraversalException::format("Index {} out of range in pathGet(\"{}\")", buffer, path));
-        auto child = value.get(*index);
-        if (!child)
-          return std::unexpected(std::move(child.error()));
-        value = std::move(*child);
-      } else if (value.type() == Json::Type::Object) {
-        auto contains = value.contains(buffer);
-        if (!contains)
-          return std::unexpected(std::move(contains.error()));
-        if (!*contains)
-          return std::unexpected(TraversalException::format("No such key '{}' in pathGet(\"{}\")", buffer, path));
-        auto child = value.get(buffer);
-        if (!child)
-          return std::unexpected(std::move(child.error()));
-        value = std::move(*child);
-      } else {
-        return std::unexpected(TraversalException::format("Tried to get key '{}' in non-object type in pathGet(\"{}\")", buffer, path));
-      }
-    }
-    return value;
+    return Detail::read_path_value<false>(base, parser, path);
   }
 
   // Optional misses are normal results, not diagnostics to construct and discard.
   template <json_path_readable JsonLike, json_path_parser Parser>
   std::expected<std::optional<JsonLike>, StarException> path_find(JsonLike const& base, Parser&& parser,
                                                                   String const& path) {
-    if constexpr (std::same_as<JsonLike, Json>) {
-      auto value = path_find_ref(base, parser, path);
-      if (!value)
-        return std::unexpected(std::move(value.error()));
-      if (*value)
-        return std::optional<JsonLike>((*value)->get());
-      return std::optional<JsonLike>{};
-    }
-    JsonLike value = base;
-    if (!Detail::callable_available<String&, String const&, Utf8Cursor&>(parser))
-      return std::unexpected(ParsingException("Cannot invoke an empty Json path parser"));
-    String buffer;
-    buffer.reserve(path.utf8_size());
-    Utf8Cursor cursor(path.utf8());
-    while (!cursor.at_end()) {
-      auto parsed = std::invoke(parser, buffer, path, cursor);
-      if (!parsed)
-        return std::unexpected(std::move(parsed.error()));
-      if (value.type() == Json::Type::Array) {
-        if (buffer == "-")
-          return std::optional<JsonLike>{};
-        auto index = maybe_lexical_cast<std::size_t>(buffer);
-        if (!index)
-          return std::optional<JsonLike>{};
-        auto size = value.size();
-        if (!size)
-          return std::unexpected(std::move(size.error()));
-        if (*index >= *size)
-          return std::optional<JsonLike>{};
-        auto child = value.get(*index);
-        if (!child)
-          return std::unexpected(std::move(child.error()));
-        value = std::move(*child);
-      } else if (value.type() == Json::Type::Object) {
-        auto contains = value.contains(buffer);
-        if (!contains)
-          return std::unexpected(std::move(contains.error()));
-        if (!*contains)
-          return std::optional<JsonLike>{};
-        auto child = value.get(buffer);
-        if (!child)
-          return std::unexpected(std::move(child.error()));
-        value = std::move(*child);
-      } else {
-        return std::optional<JsonLike>{};
-      }
-    }
-    return std::optional<JsonLike>(std::move(value));
+    return Detail::read_path_value<true>(base, parser, path);
   }
 
   namespace Detail {
@@ -545,18 +526,6 @@ namespace JsonPath {
     return std::unexpected(
       TraversalException::format("Tried to get key '{}' in non-object type in pathGet(\"{}\")", buffer, path));
   }
-
-  struct PointerParser {
-    std::expected<TypeHint, StarException> operator()(String& buffer, String const& path, Utf8Cursor& cursor) const {
-      return parse_pointer(buffer, path, cursor);
-    }
-  };
-
-  struct QueryParser {
-    std::expected<TypeHint, StarException> operator()(String& buffer, String const& path, Utf8Cursor& cursor) const {
-      return parse_query_path(buffer, path, cursor);
-    }
-  };
 
   template <typename Visitor>
   concept parser_visitor = std::invocable<Visitor, PointerParser const&> && std::invocable<Visitor, QueryParser const&>

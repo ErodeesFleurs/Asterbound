@@ -856,6 +856,23 @@ TEST(JsonTest, StreamCallbacksCanReplaceSourceWithoutInvalidatingPayload) {
   }
 }
 
+TEST(JsonTest, StandaloneObjectMemberSurvivesReplacementDuringTextOutput) {
+  JsonObject object{{"items", JsonArray{1, JsonObject{{"label", "original"}}}}};
+  struct ReplaceMember : JsonBuilderStream {
+    explicit ReplaceMember(Json& member) : member(member) {}
+    std::expected<void, StarException> begin_array() override {
+      member = Json("replacement");
+      return JsonBuilderStream::begin_array();
+    }
+    Json& member;
+  } stream(object["items"]);
+  ASSERT_TRUE(JsonStreamer<Json>::stream_object(object, stream, false));
+  EXPECT_EQ(object["items"], Json("replacement"));
+  auto rebuilt = stream.take_top();
+  ASSERT_TRUE(rebuilt);
+  EXPECT_EQ(*rebuilt, (JsonObject{{"items", JsonArray{1, JsonObject{{"label", "original"}}}}}));
+}
+
 TEST(JsonTest, NumericOutputStopsAtFirstSinkError) {
   struct Sink {
     std::u32string& prefix;

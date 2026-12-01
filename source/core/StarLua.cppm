@@ -1575,6 +1575,14 @@ namespace LuaDetail {
       };
     }
   };
+  // The stack iterator already validates both slots; an explicit borrowed
+  // visitor need not convert them to registry-backed values.
+  template <typename Ret>
+  struct TableIteratorWrapper<Ret, LuaStackValue, LuaStackValue> {
+    template <typename Function> static auto wrap(LuaEngine&, Function&& function) {
+      return std::forward<Function>(function);
+    }
+  };
   template <typename Ret, typename Key, typename Value>
   struct TableIteratorWrapper<Ret, LuaEngine, Key, Value> {
     template <typename Function> static auto wrap(LuaEngine& engine, Function&& function) {
@@ -1651,9 +1659,8 @@ namespace LuaDetail {
   // to the end of the new size with nil entries.
   [[nodiscard]] std::expected<void, StarException> jcont_resize(LuaTable const& t, std::size_t size);
 
-  // Coerces a values (strings, floats, ints) into an integer, but fails if the
-  // number looks fractional (does not parse as int, float is not an exact
-  // integer)
+  // Accepts integer values and exactly representable integral float values,
+  // but does not coerce strings.
   std::optional<LuaInt> as_integer(LuaValue const& v);
 }
 

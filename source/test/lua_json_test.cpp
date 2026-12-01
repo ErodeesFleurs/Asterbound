@@ -407,6 +407,126 @@ TEST(LuaJsonTest, CustomArrayType) {
   EXPECT_EQ(context.invoke_path<Json>("listSize2"), Json(5));
 }
 
+TEST(LuaJsonTest, ContainerScansUseStrictNumericIndices) {
+  auto engine = LuaEngine::create();
+  ASSERT_TRUE(engine);
+  auto context = (*engine)->create_context();
+  ASSERT_TRUE(context);
+  auto checked = context->eval<bool>(R"LUA(
+    local sparse = jarray{[0] = "zero", [8.0] = {}}
+    assert(jsize(sparse) == 8)
+    sparse[13] = nil
+    sparse[17] = nil
+    assert(jsize(sparse) == 17)
+    jresize(sparse, 10)
+    assert(jsize(sparse) == 10)
+    local nils = getmetatable(sparse).__nils
+    assert(rawget(nils, 10) ~= nil and rawget(nils, 13) == nil and rawget(nils, 17) == nil)
+    assert(jsize(jarray{[math.maxinteger] = {}}) == math.maxinteger)
+
+    local marker = function() end
+    local mixed = jarray{[8.0] = {}, [math.maxinteger] = marker}
+    local mixedNils = getmetatable(mixed).__nils
+    mixed[15] = nil
+    mixed[19] = nil
+    local nonIndices = {"20", -1, math.mininteger, 1.25, 0x1p63, math.huge, -math.huge, marker}
+    for _, key in ipairs(nonIndices) do
+      local actual = jarray{[11] = true, [key] = marker}
+      assert(jsize(actual) == 2)
+      local tracked = jarray{[11] = true}
+      tracked[key] = nil
+      assert(jsize(tracked) == 2)
+      rawset(mixed, key, marker)
+      rawset(mixedNils, key, 0)
+    end
+    assert(jsize(mixed) == 2 * #nonIndices + 4)
+    jresize(mixed, 3)
+    assert(rawget(mixed, 8) == nil and rawget(mixed, math.maxinteger) == nil)
+    assert(rawget(mixedNils, 15) == nil and rawget(mixedNils, 19) == nil and rawget(mixedNils, 3) ~= nil)
+    for _, key in ipairs(nonIndices) do
+      assert(rawget(mixed, key) == marker and rawget(mixedNils, key) == 0)
+    end
+    return true
+  )LUA");
+  ASSERT_TRUE(checked) << checked.error().what();
+  EXPECT_TRUE(*checked);
+}
+
+TEST(LuaJsonTest, ContainerResizeKeepsFinalMetamethods) {
+  auto engine = LuaEngine::create();
+  ASSERT_TRUE(engine);
+  auto context = (*engine)->create_context();
+  ASSERT_TRUE(context);
+  auto checked = context->eval<bool>(R"LUA(
+    local value = {}
+    for _, failure in ipairs{"none", "get", "set"} do
+      local events = ""
+      local values = setmetatable({[17] = true}, {
+        __pairs = function() error("scan must not use pairs") end,
+        __index = function(t, key)
+          assert(key == 3 and rawget(t, 17) == nil)
+          events = events .. "get"
+          if failure == "get" then error("get failed") end
+          return value
+        end,
+        __newindex = function(t, key, last)
+          assert(key == 3 and last == value)
+          events = events .. "set"
+          if failure == "set" then error("set failed") end
+          rawset(t, key, last)
+        end
+      })
+      assert(jsize(values) == 1)
+      local ok, err = pcall(jresize, values, 3)
+      assert(events == (failure == "get" and "get" or "getset"))
+      if failure == "none" then
+        assert(ok and rawget(values, 3) == value)
+      else
+        assert(not ok and tostring(err):find(failure .. " failed", 1, true))
+      end
+    end
+    return true
+  )LUA");
+  ASSERT_TRUE(checked) << checked.error().what();
+  EXPECT_TRUE(*checked);
+}
+
+TEST(LuaJsonTest, ContainerScansValidateIgnoredKeysAndValues) {
+  auto engine = LuaEngine::create(false);
+  ASSERT_TRUE(engine);
+  auto context = (*engine)->create_context();
+  ASSERT_TRUE(context);
+  auto checked = context->eval<bool>(R"LUA(
+    local captured = {}
+    local function holder() return captured end
+    local token = debug.upvalueid(holder, 1)
+    local function unsupported(call, ...)
+      local ok, err = pcall(call, ...)
+      assert(not ok and tostring(err):find("Unsupported type in popLuaValue", 1, true))
+    end
+    for _, entries in ipairs{{[token] = {}}, {[30] = token}} do
+      unsupported(jsize, entries)
+      unsupported(jresize, entries, 3)
+      local tracked = setmetatable({}, {__nils = entries, __typehint = 1})
+      unsupported(jsize, tracked)
+      unsupported(jresize, tracked, 3)
+    end
+
+    local malformed = setmetatable({}, {__nils = false})
+    assert(not pcall(jsize, malformed))
+    assert(not pcall(jresize, malformed, 3))
+    local final = setmetatable({}, {
+      __index = function() return token end,
+      __newindex = function() error("invalid final value reached set") end
+    })
+    unsupported(jresize, final, 3)
+    assert(jsize(jarray{[5] = {}}) == 5)
+    return true
+  )LUA");
+  ASSERT_TRUE(checked) << checked.error().what();
+  EXPECT_TRUE(*checked);
+}
+
 TEST(LuaJsonTest, CustomArrayType2) {
   auto engineResult = LuaEngine::create();
   ASSERT_TRUE(engineResult);

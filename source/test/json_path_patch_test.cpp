@@ -1,8 +1,11 @@
 import std;
+import star.format;
+import star.formatted_json;
 import star.json;
 import star.json_path;
 import star.json_patch;
 import star.string;
+import star.unicode;
 
 #include "gtest/gtest.h"
 
@@ -16,6 +19,41 @@ static_assert(can_borrow_json_path<Json&>);
 static_assert(can_borrow_json_path<Json const&>);
 static_assert(!can_borrow_json_path<Json>);
 static_assert(!can_borrow_json_path<Json const>);
+
+template <typename T>
+concept can_find_formatted_child = requires(T&& value) {
+  std::forward<T>(value).find(String("v"));
+  std::forward<T>(value).find(std::size_t{0});
+};
+static_assert(can_find_formatted_child<FormattedJson&>);
+static_assert(can_find_formatted_child<FormattedJson const&>);
+static_assert(!can_find_formatted_child<FormattedJson>);
+static_assert(!can_find_formatted_child<FormattedJson const>);
+
+struct ReadOnlyPathValue {
+  Json value;
+  std::reference_wrapper<std::vector<std::string_view>> calls;
+
+  Json::Type type() const { return value.type(); }
+  std::expected<std::size_t, StarException> size() const {
+    calls.get().push_back("size");
+    return value.size();
+  }
+  std::expected<bool, StarException> contains(String const& key) const {
+    calls.get().push_back("contains");
+    if (key == "error")
+      return std::unexpected(JsonException("adapter contains error"));
+    return value.contains(key);
+  }
+  std::expected<ReadOnlyPathValue, StarException> get(String const& key) const {
+    calls.get().push_back("get key");
+    return value.get(key).transform([&](Json child) { return ReadOnlyPathValue{std::move(child), calls}; });
+  }
+  std::expected<ReadOnlyPathValue, StarException> get(std::size_t index) const {
+    calls.get().push_back("get index");
+    return value.get(index).transform([&](Json child) { return ReadOnlyPathValue{std::move(child), calls}; });
+  }
+};
 }// namespace
 
 TEST(JsonPathPatchTest, SearchMutationsKeepFirstMatchAndSnapshots) {
@@ -140,6 +178,131 @@ TEST(JsonPathPatchTest, BorrowedLookupKeepsNullAndLazyErrorPrecedence) {
   ASSERT_TRUE(changed);
   EXPECT_EQ(changed->get(), Json(3));
   EXPECT_EQ(escaped->get(), Json(2));
+}
+
+TEST(JsonPathPatchTest, FormattedBuiltinPathsPreserveTokensAndOwnTheResult) {
+  auto base = FormattedJson::parse(R"({"items":[{"v":[1],"v":[ 2.00 /* keep */, -0 ]}],"null":null})");
+  ASSERT_TRUE(base);
+  auto items = base->find("items");
+  ASSERT_TRUE(items && *items);
+  auto item = (*items)->get().find(std::size_t{0});
+  ASSERT_TRUE(item && *item);
+  auto borrowed = (*item)->get().find("v");
+  ASSERT_TRUE(borrowed && *borrowed);
+  auto null = base->find("null");
+  ASSERT_TRUE(null && *null);
+  EXPECT_TRUE((*null)->get().to_json().is_null());
+  auto absent = base->find("missing");
+  ASSERT_TRUE(absent);
+  EXPECT_FALSE(*absent);
+
+  auto direct = (*item)->get().get("v");
+  auto pointer = JsonPath::Pointer("/items/0/v").get(*base);
+  auto query = JsonPath::QueryPath("items[0].v").get(*base);
+  auto optional = JsonPath::path_find(*base, JsonPath::parse_query_path, "items[0].v");
+  ASSERT_TRUE(direct && pointer && query && optional && *optional);
+  for (auto owned : {std::cref(*direct), std::cref(*pointer), std::cref(*query), std::cref(**optional)})
+    EXPECT_NE(owned.get().elements().data(), (*borrowed)->get().elements().data());
+
+  *base = FormattedJson{};
+  for (auto owned : {std::cref(*direct), std::cref(*pointer), std::cref(*query), std::cref(**optional)}) {
+    auto output = owned.get().repr();
+    ASSERT_TRUE(output);
+    EXPECT_EQ(*output, String("[ 2.00 /* keep */, -0 ]"));
+  }
+}
+
+TEST(JsonPathPatchTest, FormattedBuiltinPathsKeepDiagnosticsAndLazyMisses) {
+  auto base = FormattedJson::parse(R"({"items":[null],"scalar":1})");
+  ASSERT_TRUE(base);
+  auto null = JsonPath::path_find(*base, JsonPath::parse_pointer, "/items/0");
+  ASSERT_TRUE(null && *null);
+  EXPECT_TRUE((**null).to_json().is_null());
+
+  constexpr std::pair<std::string_view, std::string_view> misses[] = {
+    {"/missing/~2", "No such key 'missing' in pathGet(\"/missing/~2\")"},
+    {"/items/1/~2", "Index 1 out of range in pathGet(\"/items/1/~2\")"},
+    {"/items/name/~2", "Cannot parse 'name' as index in pathGet(\"/items/name/~2\")"},
+    {"/items/-/~2", "Tried to get key '-' in non-object type in pathGet(\"/items/-/~2\")"},
+    {"/scalar/child/~2", "Tried to get key 'child' in non-object type in pathGet(\"/scalar/child/~2\")"},
+  };
+  for (auto const& [path, message] : misses) {
+    auto strict = JsonPath::Pointer(String(path)).get(*base);
+    ASSERT_FALSE(strict);
+    EXPECT_TRUE(strict.error().is<JsonPath::TraversalException>());
+    EXPECT_EQ(strict.error().what(), JsonPath::TraversalException(std::string(message)).what());
+    auto optional = JsonPath::path_find(*base, JsonPath::parse_pointer, String(path));
+    ASSERT_TRUE(optional);
+    EXPECT_FALSE(*optional);
+  }
+  auto malformed = JsonPath::Pointer("/~2/missing").get(*base);
+  ASSERT_FALSE(malformed);
+  EXPECT_TRUE(malformed.error().is<JsonPath::ParsingException>());
+  auto query_missing = JsonPath::QueryPath("items[1].[x]").get(*base);
+  ASSERT_FALSE(query_missing);
+  EXPECT_TRUE(query_missing.error().is<JsonPath::TraversalException>());
+  auto query_malformed = JsonPath::QueryPath("items[x]").get(*base);
+  ASSERT_FALSE(query_malformed);
+  EXPECT_TRUE(query_malformed.error().is<JsonPath::ParsingException>());
+  auto empty_parser = JsonPath::Path(JsonPath::PathParser{}, "").get(*base);
+  ASSERT_FALSE(empty_parser);
+  EXPECT_EQ(empty_parser.error().what(), JsonPath::ParsingException("Cannot invoke an empty Json path parser").what());
+
+  auto missing = base->get("missing");
+  ASSERT_FALSE(missing);
+  EXPECT_EQ(missing.error().what(), JsonException("No such key in FormattedJson::get(\"missing\")").what());
+  auto items = base->get("items");
+  ASSERT_TRUE(items);
+  auto out_of_range = items->get(std::size_t{1});
+  ASSERT_FALSE(out_of_range);
+  EXPECT_EQ(out_of_range.error().what(), JsonException("FormattedJson::get(1) out of range").what());
+}
+
+TEST(JsonPathPatchTest, FormattedCustomParserRetainsSnapshotAcrossReentry) {
+  auto base = FormattedJson::parse(R"({"outer":{"v":1.00}})");
+  auto replacement = FormattedJson::parse(R"({"outer":{"v":2.00}})");
+  ASSERT_TRUE(base && replacement);
+  int segments = 0;
+  JsonPath::Path path(
+    [&](String& buffer, String const& path, Utf8Cursor& cursor) {
+      if (++segments == 2) {
+        // Replacing the root releases its former children while the outer lookup is active.
+        *base = std::move(*replacement);
+        auto nested = JsonPath::Pointer("/outer/v").get(*base);
+        EXPECT_TRUE(nested);
+        if (nested)
+          EXPECT_EQ(nested->to_json(), Json(2.0));
+      }
+      return JsonPath::parse_pointer(buffer, path, cursor);
+    }, "/outer/v");
+  auto previous = path.get(*base);
+  ASSERT_TRUE(previous);
+  EXPECT_EQ(segments, 2);
+  auto text = previous->repr();
+  ASSERT_TRUE(text);
+  EXPECT_EQ(*text, String("1.00"));
+}
+
+TEST(JsonPathPatchTest, ReadOnlyPathAdapterKeepsOwningAccessOrder) {
+  std::vector<std::string_view> calls;
+  ReadOnlyPathValue base{JsonObject{{"items", JsonArray{Json()}}}, std::ref(calls)};
+  auto present = JsonPath::QueryPath("items[0]").get(base);
+  ASSERT_TRUE(present);
+  EXPECT_TRUE(present->value.is_null());
+  EXPECT_EQ(calls, (std::vector<std::string_view>{"contains", "get key", "size", "get index"}));
+
+  calls.clear();
+  auto missing = JsonPath::path_find(base, JsonPath::parse_pointer, "/items/1/~2");
+  ASSERT_TRUE(missing);
+  EXPECT_FALSE(*missing);
+  EXPECT_EQ(calls, (std::vector<std::string_view>{"contains", "get key", "size"}));
+
+  calls.clear();
+  auto error = JsonPath::path_find(base, JsonPath::parse_pointer, "/error/~2");
+  ASSERT_FALSE(error);
+  EXPECT_TRUE(error.error().is<JsonException>());
+  EXPECT_EQ(error.error().what(), JsonException("adapter contains error").what());
+  EXPECT_EQ(calls, (std::vector<std::string_view>{"contains"}));
 }
 
 TEST(JsonPathPatchTest, ApplyKeepsLazyErrorsAndBorrowedSnapshots) {

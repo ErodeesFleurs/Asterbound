@@ -40,15 +40,28 @@ protected:
   void push_integer(std::int64_t value);
 
 private:
+  struct Sentry {
+    std::size_t m_previous;
+    std::size_t m_first_key; // No index for arrays.
+  };
+  struct OwnedKey {};
+  using StackEntry = std::variant<Json, Sentry, OwnedKey>;
+  static_assert(sizeof(StackEntry) == sizeof(std::variant<Json, std::size_t>));
+  static constexpr std::size_t m_no_index = std::numeric_limits<std::size_t>::max();
+
   void push(Json v);
+  void push_string(String&& value);
   std::expected<Json, StarException> pop();
+  void discard_owned_key();
   std::expected<void, StarException> set(Json v);
-  void push_sentry();
-  bool is_sentry();
-  static constexpr std::size_t m_no_sentry = std::numeric_limits<std::size_t>::max();
-  // Sentries link to their enclosing active index without a separate frame stack.
-  List<std::variant<Json, std::size_t>> m_stack;
-  std::size_t m_active_sentry = m_no_sentry;
+  void push_sentry(std::size_t first_key);
+  bool is_sentry() const;
+
+  // Sentries link to the enclosing index; each OwnedKey marks a String in
+  // stack order without growing every value slot to fit a String.
+  List<StackEntry> m_stack;
+  List<String> m_keys;
+  std::size_t m_active_sentry = m_no_index;
 };
 
 template <typename JsonLike> class JsonStreamer {
