@@ -9,6 +9,7 @@
 #endif
 
 import std;
+import star.format;
 import star.string;
 import star.host_address;
 import star.hash;
@@ -246,6 +247,75 @@ TEST(HostAddressWithPort, TcpIPv6Loopback) {
     FAIL() << "Native IPv6 loopback probe failed: " << error;
   }
   check_tcp_loopback(NetworkMode::IPv6);
+}
+
+TEST(HostAddressWithPort, TcpServerReleasesListenerOnStartupFailureAndDestruction) {
+  auto bind_exclusive = [](SocketImpl& socket, HostAddressWithPort const& address) {
+    socket.socket_desc = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    ASSERT_FALSE(invalid_socket_descriptor(socket.socket_desc));
+#ifdef STAR_SYSTEM_FAMILY_WINDOWS
+    // SO_REUSEADDR on the server must not allow it to steal the probe's port.
+    ASSERT_TRUE(socket.set_option(SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1));
+#endif
+    sockaddr_storage storage{};
+    auto length = native_from_address(address, storage);
+    ASSERT_EQ(::bind(socket.socket_desc, reinterpret_cast<sockaddr const*>(&storage), length), 0)
+        << last_socket_error();
+    ASSERT_EQ(::listen(socket.socket_desc, 1), 0) << last_socket_error();
+  };
+
+  Logger logger;
+  HostAddressWithPort endpoint;
+  {
+    SocketImpl occupied;
+    ASSERT_NO_FATAL_FAILURE(bind_exclusive(occupied, {HostAddress::localhost(), 0}));
+    sockaddr_storage storage{};
+    socklen_t length = sizeof(storage);
+    ASSERT_EQ(::getsockname(occupied.socket_desc, reinterpret_cast<sockaddr*>(&storage), &length), 0);
+    auto bound = address_from_native(storage, length, AF_INET);
+    ASSERT_TRUE(bound);
+    ASSERT_NE(bound->port(), 0);
+    endpoint = *bound;
+
+    auto failed = TcpServer::create(logger, endpoint);
+    ASSERT_FALSE(failed);
+    EXPECT_TRUE(failed.error().is<NetworkException>());
+    EXPECT_TRUE(std::string_view(failed.error().what()).contains("Cannot bind socket"));
+  }
+
+  class StartupLogFailure final : public LogSink {
+  public:
+    std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+      if (message.starts_with(prefix))
+        return std::unexpected(StarException("TCP startup log failed", false));
+      return {};
+    }
+
+    std::string_view prefix;
+  };
+  auto sink = std::make_shared<StartupLogFailure>();
+  sink->set_level(LogLevel::Debug);
+  logger.add_sink(sink);
+  for (auto prefix : {"bind ", "TcpServer listening on:"}) {
+    SCOPED_TRACE(prefix);
+    sink->prefix = prefix;
+    auto failed = TcpServer::create(logger, endpoint);
+    ASSERT_FALSE(failed);
+    EXPECT_TRUE(std::string_view(failed.error().what()).contains("TCP startup log failed"));
+    SocketImpl released;
+    ASSERT_NO_FATAL_FAILURE(bind_exclusive(released, endpoint));
+  }
+  logger.remove_sink(sink);
+
+  {
+    auto server = TcpServer::create(logger, endpoint);
+    ASSERT_TRUE(server) << server.error().what();
+    ASSERT_TRUE((*server)->set_accept_callback([](std::shared_ptr<TcpSocket>) -> std::expected<void, StarException> {
+      return {};
+    }));
+  }
+  SocketImpl released;
+  ASSERT_NO_FATAL_FAILURE(bind_exclusive(released, endpoint));
 }
 
 class NativeUdpLoopbackPeer {

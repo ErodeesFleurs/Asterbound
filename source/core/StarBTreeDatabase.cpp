@@ -871,10 +871,12 @@ namespace Star {
     if (auto staged = parent.update_block(index->self, buffer.take_data()); !staged)
       return std::unexpected(std::move(staged.error()));
 
-    auto cached = parent.m_index_cache.get(index->self, [&index](BlockIndex const&) { return index; });
+    auto const block = index->self;
+    auto cached = parent.m_index_cache.get(block, [&index](BlockIndex const&) { return std::move(index); });
     if (!cached) return std::unexpected(std::move(cached.error()));
-    cached->get() = std::move(index);
-    return cached->get()->self;
+    if (index) // On a hit the cache did not invoke the producer.
+      cached->get() = std::move(index);
+    return block;
   }
 
   void BTreeDatabase::BTreeImpl::delete_index(Index index) {

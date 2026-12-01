@@ -12,6 +12,8 @@ namespace Star {
 class Logger;
 
 class TcpSocket : public Socket {
+  friend class TcpServer;
+
   struct ConstructionKey { explicit ConstructionKey() = default; };
 
 public:
@@ -33,6 +35,7 @@ public:
   HostAddressWithPort remote_address() const;
 
 private:
+  [[nodiscard]] std::expected<void, StarException> initialize_listener(Logger& logger, HostAddressWithPort const& address);
   [[nodiscard]] std::expected<void, StarException> connect(HostAddressWithPort const& address);
 
   HostAddressWithPort m_remote_address;
@@ -45,7 +48,7 @@ class TcpServer {
 public:
   using AcceptCallback = std::function<std::expected<void, StarException>(std::shared_ptr<TcpSocket> socket)>;
 
-  TcpServer(ConstructionKey, Logger& logger, std::shared_ptr<TcpSocket> socket);
+  TcpServer(ConstructionKey, Logger& logger, NetworkMode network_mode);
   [[nodiscard]] static std::expected<std::unique_ptr<TcpServer>, StarException> create(Logger& logger, HostAddressWithPort const& address);
   [[nodiscard]] static std::expected<std::unique_ptr<TcpServer>, StarException> create(Logger& logger, std::uint16_t port);
   ~TcpServer();
@@ -66,10 +69,10 @@ public:
 private:
   Logger& m_logger;
   mutable std::mutex m_mutex;
+  TcpSocket m_listen_socket;
 
   AcceptCallback m_callback;
   ThreadFunction<void> m_callback_thread;
-  std::shared_ptr<TcpSocket> m_listen_socket;
 };
 
 }

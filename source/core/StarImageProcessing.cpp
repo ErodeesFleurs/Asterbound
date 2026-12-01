@@ -34,17 +34,17 @@ std::expected<StringList, StarException> color_directives_from_config(JsonArray 
 
 std::expected<String, StarException> palette_swap_directives_from_config(Json const& swaps) {
   ColorReplaceMap palette_swaps;
-  auto object = swaps.iterate_object();
+  auto object = swaps.object_ref();
   if (!object)
     return std::unexpected(std::move(object.error()));
-  for (auto const& swap : *object) {
+  for (auto const& swap : object->get()) {
     auto from = Color::from_hex(swap.first);
     if (!from)
       return std::unexpected(std::move(from.error()));
-    auto text = swap.second.to_string();
+    auto text = swap.second.string_ref();
     if (!text)
       return std::unexpected(std::move(text.error()));
-    auto to = Color::from_hex(*text);
+    auto to = Color::from_hex(text->get());
     if (!to)
       return std::unexpected(std::move(to.error()));
     palette_swaps[from->to_rgba()] = to->to_rgba();
