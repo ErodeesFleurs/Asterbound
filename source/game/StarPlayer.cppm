@@ -417,7 +417,7 @@ public:
 
   ShipUpgrades const& ship_upgrades() const &;
   void set_ship_upgrades(ShipUpgrades const& ship_upgrades);
-  [[nodiscard]] std::expected<void, StarException> apply_ship_upgrades(Json const& upgrades);
+  [[nodiscard]] std::expected<void, StarException> apply_ship_upgrades(Json upgrades);
   void set_ship_species(String species);
   String ship_species() const;
 

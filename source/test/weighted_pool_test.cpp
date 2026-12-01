@@ -280,14 +280,59 @@ TEST(WeightedPoolTest, JsonRoundTripPreservesWeightsOrderAndFirstConversionError
   ASSERT_TRUE(pool);
   auto encoded = json_from_weighted_pool(*pool);
   ASSERT_TRUE(encoded);
-  EXPECT_EQ(*encoded, (Json(JsonArray{JsonObject{{"weight", 2.0}, {"item", 17}},
-                                    JsonObject{{"weight", 3.0}, {"item", 23}}})));
-  unsigned converted = 0;
-  Json invalid(JsonArray{JsonArray{1.0, 17}, JsonArray{-1.0, "not an integer"}, JsonArray{1.0, 23}});
-  auto rejected = json_to_weighted_pool<int>(invalid, [&converted](Json const& value) {
-    ++converted;
-    return value.to_int();
+  Json expected(JsonArray{JsonObject{{"weight", 2.0}, {"item", 17}},
+                          JsonObject{{"weight", 3.0}, {"item", 23}}});
+  EXPECT_EQ(*encoded, expected);
+  auto encoded_text = encoded->repr();
+  auto expected_text = expected.repr();
+  ASSERT_TRUE(encoded_text);
+  ASSERT_TRUE(expected_text);
+  EXPECT_EQ(*encoded_text, *expected_text);
+
+  for (double weight : {0.0, -1.0}) {
+    unsigned converted = 0;
+    Json invalid(JsonArray{JsonArray{1.0, 17}, JsonArray{weight, "not an integer"}, JsonArray{1.0, 23}});
+    auto rejected = json_to_weighted_pool<int>(invalid, [&converted](Json const& value) {
+      ++converted;
+      return value.to_int();
+    });
+    ASSERT_FALSE(rejected);
+    EXPECT_TRUE(rejected.error().is<JsonException>());
+    EXPECT_EQ(converted, 2u);
+  }
+}
+
+TEST(WeightedPoolTest, JsonItemBorrowsSurviveSourceReplacement) {
+  Json input(JsonArray{JsonArray{2.0, "array item"}, JsonObject{{"weight", 3.0}, {"item", "object item"}}});
+  auto pool = json_to_weighted_pool<Json>(input, [&input](Json const& value) {
+    input = Json();
+    EXPECT_TRUE(value.unique());
+    return value;
   });
-  EXPECT_FALSE(rejected);
-  EXPECT_EQ(converted, 2u);
+  ASSERT_TRUE(pool);
+  ASSERT_EQ(pool->size(), 2u);
+  EXPECT_EQ(pool->items()[0].second, Json("array item"));
+  EXPECT_EQ(pool->items()[1].second, Json("object item"));
+}
+
+TEST(WeightedPoolTest, JsonValidatesWeightBeforeItemAndRequiresItemAtZeroWeight) {
+  Json bad_weight(JsonArray{"invalid weight"});
+  Json short_pair(JsonArray{0.0});
+  Json missing_item(JsonObject{{"weight", 0.0}});
+  auto weight_error = bad_weight.get_double(0);
+  auto index_error = short_pair.get(1);
+  auto field_error = missing_item.get("item");
+  ASSERT_FALSE(weight_error);
+  ASSERT_FALSE(index_error);
+  ASSERT_FALSE(field_error);
+
+  auto bad_weight_pool = json_to_weighted_pool<int>(JsonArray{bad_weight});
+  auto short_pair_pool = json_to_weighted_pool<int>(JsonArray{short_pair});
+  auto missing_item_pool = json_to_weighted_pool<int>(JsonArray{missing_item});
+  ASSERT_FALSE(bad_weight_pool);
+  ASSERT_FALSE(short_pair_pool);
+  ASSERT_FALSE(missing_item_pool);
+  EXPECT_EQ(bad_weight_pool.error().diagnostic_summary()->reason, weight_error.error().diagnostic_summary()->reason);
+  EXPECT_EQ(short_pair_pool.error().diagnostic_summary()->reason, index_error.error().diagnostic_summary()->reason);
+  EXPECT_EQ(missing_item_pool.error().diagnostic_summary()->reason, field_error.error().diagnostic_summary()->reason);
 }

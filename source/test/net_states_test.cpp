@@ -1486,6 +1486,18 @@ TEST(NetElements, DynamicGroupBorrowedQueriesFollowIdOrder) {
   auto owner = group.last_net_element_owner();
   ASSERT_TRUE(owner);
   EXPECT_EQ((*owner)->get(), 41u);
+
+  auto selected = group.get_net_element_ref(23);
+  ASSERT_TRUE(selected);
+  selected->get().set(7);
+  visited.clear();
+  group.for_each_net_element(record);
+  EXPECT_EQ(visited, (List<std::uint64_t>{11, 7, 41}));
+  auto missing = group.get_net_element_ref(7);
+  ASSERT_FALSE(missing);
+  auto missing_owner = group.get_net_element(7);
+  ASSERT_FALSE(missing_owner);
+  EXPECT_EQ(missing.error().diagnostic_summary()->reason, missing_owner.error().diagnostic_summary()->reason);
 }
 
 TEST(NetElements, DynamicGroupReplacementPreservesHistoryUntilPrepared) {

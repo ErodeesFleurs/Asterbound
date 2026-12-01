@@ -24,7 +24,7 @@ using JsonRpcHandlers = StringMap<JsonRpcRemoteFunction>;
 class JsonRpcInterface {
 public:
   virtual ~JsonRpcInterface();
-  [[nodiscard]] virtual std::expected<RpcPromise<Json>, StarException> invoke_remote(String const& handler, Json const& arguments) = 0;
+  [[nodiscard]] virtual std::expected<RpcPromise<Json>, StarException> invoke_remote(String const& handler, Json arguments) = 0;
 };
 
 // Simple class to handle remote methods based on Json types.  Does not
@@ -40,7 +40,7 @@ public:
   [[nodiscard]] std::expected<void, StarException> remove_handler(String const& handler);
   void clear_handlers();
 
-  [[nodiscard]] std::expected<RpcPromise<Json>, StarException> invoke_remote(String const& handler, Json const& arguments) override;
+  [[nodiscard]] std::expected<RpcPromise<Json>, StarException> invoke_remote(String const& handler, Json arguments) override;
 
   bool has_pending() const;
   [[nodiscard]] std::expected<ByteArray, StarException> send();

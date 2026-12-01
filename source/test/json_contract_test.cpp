@@ -9,6 +9,8 @@ import star.list;
 import star.vector;
 import star.string;
 import star.data_stream_devices;
+import star.bytes;
+import star.io_device;
 import star.text_formatter;
 import star.unicode;
 
@@ -382,6 +384,71 @@ TEST(JsonContractTest, BinaryStringPreservesLongEmbeddedNullAndCommitsOnlyComple
   auto failed = DataStreamBuffer::deserialize(retained, encoded->span());
   ASSERT_FALSE(failed);
   EXPECT_EQ(retained, Json(JsonObject{{"keep", 17}}));
+}
+
+TEST(JsonContractTest, BinaryNestedValuesPreserveWireBytesAndStreamOptions) {
+  using namespace std::string_view_literals;
+  Json value = JsonArray{JsonObject{{"a", JsonArray{"b", -65, 1.25, true, Json()}}}};
+  for (bool legacy : {false, true}) {
+    DataStreamBuffer stream;
+    stream.set_byte_order(legacy ? ByteOrder::LittleEndian : ByteOrder::BigEndian);
+    stream.set_null_terminated_strings(legacy);
+    auto expected = legacy
+        ? "\x06\x01\x07\x01" "a\0" "\x06\x05\x05" "b\0" "\x04\x81\x01\x02\0\0\0\0\0\0\xf4\x3f\x03\x01\x01"sv
+        : "\x06\x01\x07\x01\x01" "a" "\x06\x05\x05\x01" "b" "\x04\x81\x01\x02\x3f\xf4\0\0\0\0\0\0\x03\x01\x01"sv;
+    ASSERT_TRUE(stream << value);
+    EXPECT_EQ(std::string_view(stream.span().data(), stream.size()), expected);
+    ASSERT_TRUE(stream.seek(0));
+    Json decoded;
+    ASSERT_TRUE(stream >> decoded);
+    EXPECT_EQ(decoded, value);
+  }
+}
+
+TEST(JsonContractTest, BinaryWriterPinsTheRootAfterTheReentrantHeader) {
+  using namespace std::string_view_literals;
+  Json value = true;
+  std::weak_ptr<JsonArray const> payload_root;
+  std::string bytes;
+  auto before_string_length = "\x03\x02\x07\x01\x01" "k" "\x06\x02\x05"sv;
+  DataStreamFunctions stream({}, [&](std::span<char const> chunk) -> std::expected<std::size_t, StarException> {
+    if (bytes.empty()) {
+      // The bool tag is already chosen; the payload must use the replacement.
+      value = JsonArray{JsonObject{{"k", JsonArray{"text", 9}}}, false};
+      payload_root = value.array_ptr().value();
+    } else if (bytes == before_string_length) {
+      // Replace the last external owner before the string body is written.
+      value = Json();
+      EXPECT_FALSE(payload_root.expired());
+    }
+    bytes.append(chunk.data(), chunk.size());
+    return chunk.size();
+  });
+  ASSERT_TRUE(stream << value);
+  EXPECT_TRUE(value.is_null());
+  EXPECT_TRUE(payload_root.expired());
+  EXPECT_EQ(bytes, "\x03\x02\x07\x01\x01" "k" "\x06\x02\x05\x04" "text" "\x04\x12\x03\0"sv);
+}
+
+TEST(JsonContractTest, BinaryWriterStopsAtShortHeaderOrNestedPayloadWrite) {
+  using namespace std::string_view_literals;
+  Json value = JsonArray{JsonObject{{"k", "text"}}, false};
+  auto expected = "\x06\x02\x07\x01\x01" "k" "\x05\x04" "text" "\x03\0"sv;
+  for (std::size_t limit : {0u, 10u}) {
+    std::string bytes;
+    bool short_write = false;
+    DataStreamFunctions stream({}, [&](std::span<char const> chunk) -> std::expected<std::size_t, StarException> {
+      EXPECT_FALSE(short_write);
+      auto accepted = std::min(limit - bytes.size(), chunk.size());
+      bytes.append(chunk.data(), accepted);
+      short_write = accepted != chunk.size();
+      return accepted;
+    });
+    auto result = stream << value;
+    ASSERT_FALSE(result);
+    EXPECT_TRUE(result.error().is<EofException>());
+    EXPECT_EQ(bytes, expected.substr(0, limit));
+  }
 }
 
 TEST(JsonContractTest, ArrayMutationBoundsPreserveOriginalValues) {

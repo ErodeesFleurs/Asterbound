@@ -384,13 +384,14 @@ std::expected<WeightedPool<T>, StarException> json_to_weighted_pool(Json const& 
   if (!entries)
     return std::unexpected(std::move(entries.error()));
   for (auto const& entry : *entries) {
-    auto weight = entry.is_type(Json::Type::Array) ? entry.get_double(0) : entry.get_double("weight");
+    auto is_array = entry.is_type(Json::Type::Array);
+    auto weight = is_array ? entry.get_double(0) : entry.get_double("weight");
     if (!weight)
       return std::unexpected(std::move(weight.error()));
-    auto item = entry.is_type(Json::Type::Array) ? entry.get(1) : entry.get("item");
+    auto item = is_array ? json_detail::require_index(entry, 1) : json_detail::require_field(entry, "item");
     if (!item)
       return std::unexpected(std::move(item.error()));
-    auto converted = json_extra_detail::convert<T>(converter, *item);
+    auto converted = json_extra_detail::convert<T>(converter, item->get());
     if (!converted)
       return std::unexpected(std::move(converted.error()));
     auto inserted = result.insert(*weight, std::move(*converted));
@@ -419,11 +420,16 @@ template <typename T, typename Converter>
   requires(json_converter<Json, Converter&, T>)
 std::expected<Json, StarException> json_from_weighted_pool(WeightedPool<T> const& pool, Converter&& converter) {
   JsonArray result;
+  result.reserve(pool.size());
   for (auto const& pair : pool.items()) {
     auto converted = json_extra_detail::convert<Json>(converter, pair.second);
     if (!converted)
       return std::unexpected(std::move(converted.error()));
-    result.push_back(JsonObject{{"weight", pair.first}, {"item", std::move(*converted)}});
+    JsonObject entry;
+    entry.reserve(2);
+    entry.try_emplace("weight", pair.first);
+    entry.try_emplace("item", std::move(*converted));
+    result.emplace_back(std::move(entry));
   }
   return Json(std::move(result));
 }

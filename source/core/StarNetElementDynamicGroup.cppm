@@ -55,6 +55,8 @@ public:
 
   List<ElementId> net_element_ids() const;
   [[nodiscard]] std::expected<std::shared_ptr<Element>, StarException> get_net_element(ElementId id) const;
+  // For synchronous mutation only; do not retain across changes to group membership.
+  [[nodiscard]] std::expected<std::reference_wrapper<Element>, StarException> get_net_element_ref(ElementId id) &;
   // Borrows the element with the largest ID, matching net_elements().last().
   [[nodiscard]] std::expected<std::reference_wrapper<Element>, StarException> last_net_element() const&;
   std::expected<std::reference_wrapper<Element>, StarException> last_net_element() const&& = delete;
@@ -221,6 +223,14 @@ template <dynamic_net_element Element>
   auto element = m_id_map.get(id);
   if (!element) return std::unexpected(std::move(element.error()));
   return element->get();
+}
+
+template <dynamic_net_element Element>
+auto NetElementDynamicGroup<Element>::get_net_element_ref(ElementId id) &
+    -> std::expected<std::reference_wrapper<Element>, StarException> {
+  auto element = m_id_map.get(id);
+  if (!element) return std::unexpected(std::move(element.error()));
+  return std::ref(*element->get());
 }
 
 template <dynamic_net_element Element>

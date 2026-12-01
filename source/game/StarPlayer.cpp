@@ -4092,12 +4092,12 @@ void Player::set_ship_upgrades(ShipUpgrades const& ship_upgrades) {
     m_ship_upgrades = ship_upgrades;
 }
 
-std::expected<void, StarException> Player::apply_ship_upgrades(Json const& upgrades) {
+std::expected<void, StarException> Player::apply_ship_upgrades(Json upgrades) {
   auto player_uuid = uuid();
   if (!player_uuid)
     return std::unexpected(std::move(player_uuid.error()));
   if (m_client_context->player_uuid() == *player_uuid) {
-    if (auto result = m_client_context->rpc_interface()->invoke_remote("ship.applyShipUpgrades", upgrades); !result)
+    if (auto result = m_client_context->rpc_interface()->invoke_remote("ship.applyShipUpgrades", std::move(upgrades)); !result)
       return std::unexpected(std::move(result.error()));
   } else {
     if (auto result = m_ship_upgrades.apply(upgrades); !result)

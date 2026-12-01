@@ -223,6 +223,7 @@ values in named locals and preserve first-error, ownership and transaction order
 ## JSON values and formatting
 
 - `Json` is immutable. Use `string_ref()`, `array_ref()` and `object_ref()` for synchronous reads from a live, unchanged lvalue; use `find` for borrowed children. Across callbacks that can replace the source, retain the storage with `string_ptr()`, `array_ptr()`, `object_ptr()` or an owning iterator range. `to_array`/`to_object` copy mutable containers. Borrowing generation data must preserve random draws/object traversal order; not every snapshot can become a view.
+- A binary write emits the root type byte before pinning its payload: `DataStream::write_data` can reenter and replace the input. Once pinned, recursive writes borrow the immutable descendants. Weighted-pool decoding likewise retains the outer array across converter callbacks rather than taking ownership of each item.
 - Lua table decoding builds the top-level `JsonArray` or `JsonObject` once. Typed callers take that container directly; a `Json` caller receives an immutable wrapper. Either typed container still accepts an empty table of the other kind.
 - JSON generation choices return owning values. Binned selection checks all thresholds before reading only the selected payload; equal thresholds have no index tie-break. Weighted selection validates the entire sequence before drawing once from a nonempty input, including a singleton.
 - Array `append`, `insert` and `erase` build the final container directly; validate indices before copying and preserve self-aliasing/snapshots. Direct `JsonObject` text output must not construct a temporary owning `Json` or change traversal, UTF-8 checks or partial-output boundaries.
@@ -232,7 +233,7 @@ values in named locals and preserve first-error, ownership and transaction order
 - JsonPath free APIs use snake_case (`path_get_ref`, `path_apply`, `path_update`, `parse_pointer`). Readable and editable value protocols are separate; concrete parser/operation callables stay typed through traversal, including move-only mutable callbacks. Runtime `Path` keeps custom parser support and dispatches built-in parser variants once per call. Borrowed paths/callbacks never outlive their synchronous call.
 - `json_patch` search mutations resolve, match and modify in one traversal. `path_update` returns `expected<optional<Json>, StarException>`: an empty optional means no change and must not rebuild ancestors; a contained null Json is a replacement. Keep the first match, per-operation field/error order, lazy unreachable path suffixes and immutable snapshots. Search `move` deliberately adds before rewriting the original source array, unlike ordinary move. Nested Assets patch groups commit only after complete success; preserve test-failure versus patch-error categories.
 
-JSON RPC decodes the complete batch before dispatch. Handler arguments may borrow from that batch during the call, but dispatch must retain the callable itself: a handler may unregister itself before returning.
+JSON RPC decodes the complete batch before dispatch. Handler arguments may borrow from that batch during the call, but dispatch must retain the callable itself: a handler may unregister itself before returning. Outbound messages own their payload until `send()` successfully writes the queue.
 
 ## UI and rendering preparation
 

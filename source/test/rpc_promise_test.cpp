@@ -431,23 +431,44 @@ TEST(RpcPromiseTest, EmptyHandlesReportDomainErrors) {
 }
 
 TEST(JsonRpcTest, RemoteFailureStillFulfillsNull) {
+  class FailingSink final : public LogSink {
+  public:
+    explicit FailingSink(JsonRpc const& receiver) : receiver(receiver) {}
+
+    std::expected<void, StarException> log(std::string_view, LogLevel level) override {
+      EXPECT_EQ(level, LogLevel::Error);
+      EXPECT_FALSE(receiver.has_pending());
+      ++calls;
+      return std::unexpected(StarException("RPC log sink failed"));
+    }
+
+    JsonRpc const& receiver;
+    int calls = 0;
+  };
+
   Logger logger;
   JsonRpc sender(logger);
+  JsonRpc receiver(logger);
+  logger.remove_stdout_sink();
+  auto sink = std::make_shared<FailingSink>(receiver);
+  logger.add_sink(sink);
   auto response = sender.invoke_remote("remote", JsonArray{1, 2});
   ASSERT_TRUE(response);
   EXPECT_EQ(response->finished(), false);
   auto request = sender.send();
   ASSERT_TRUE(request);
-  DataStreamBuffer requestBuffer(std::move(*request));
-  List<Json> requests;
-  ASSERT_TRUE(requestBuffer.read_container(requests));
-  ASSERT_EQ(requests.size(), 1u);
-  EXPECT_EQ(requests[0].get_string("handler"), "remote");
-  auto id = requests[0].get("id");
-  ASSERT_TRUE(id);
-  DataStreamBuffer fail_buffer;
-  ASSERT_TRUE(fail_buffer.write_container(List<Json>{JsonObject{{"command", "fail"}, {"id", *id}}}));
-  ASSERT_TRUE(sender.receive(fail_buffer.span()));
+  auto received = receiver.receive(request->span());
+  ASSERT_FALSE(received);
+  EXPECT_NE(std::string_view(received.error().what()).find("RPC log sink failed"), std::string_view::npos);
+  EXPECT_EQ(sink->calls, 1);
+  EXPECT_TRUE(receiver.has_pending());
+
+  auto reply = receiver.send();
+  ASSERT_TRUE(reply);
+  DataStreamBuffer legacy;
+  ASSERT_TRUE(legacy.write_container(List<Json>{JsonObject{{"command", "fail"}, {"id", std::uint64_t{0}}}}));
+  EXPECT_EQ(*reply, legacy.data());
+  ASSERT_TRUE(sender.receive(reply->span()));
   EXPECT_EQ(response->finished(), true);
   EXPECT_EQ(response->succeeded(), true);
   EXPECT_EQ(response->failed(), false);
@@ -464,22 +485,57 @@ TEST(JsonRpcTest, SuccessfulTransportPreservesStructuredResult) {
   Logger logger;
   JsonRpc sender(logger);
   JsonRpc receiver(logger);
-  ASSERT_TRUE(receiver.register_handler("echo", [](Json const& arguments) -> std::expected<Json, StarException> { return arguments; }));
-  Json arguments = JsonObject{{"message", "round trip"}, {"values", JsonArray{1, false, Json()}}};
-  auto response = sender.invoke_remote("echo", arguments);
-  ASSERT_TRUE(response);
-  auto request = sender.send();
-  ASSERT_TRUE(request);
-  ASSERT_TRUE(receiver.receive(request->span()));
-  EXPECT_EQ(response->finished(), false);
-  auto reply = receiver.send();
-  ASSERT_TRUE(reply);
-  ASSERT_TRUE(sender.receive(reply->span()));
-  EXPECT_EQ(response->succeeded(), true);
-  auto result = response->result();
-  ASSERT_TRUE(result);
-  EXPECT_EQ(*result, std::optional<Json>{arguments});
-  auto error = response->error();
+  auto payload = [](std::string_view text) -> Json {
+    return JsonObject{{"values", JsonArray{text, 1, false, Json()}}};
+  };
+  ASSERT_TRUE(receiver.register_handler("echo payload ownership", [](Json const& arguments) -> std::expected<Json, StarException> {
+    return arguments;
+  }));
+  JsonRpcInterface& interface = sender;
+  auto lvalue_response = [&] {
+    String method = "echo payload ownership";
+    Json arguments = payload("lvalue");
+    auto response = interface.invoke_remote(method, arguments);
+    EXPECT_EQ(arguments, payload("lvalue"));
+    return response;
+  }();
+  ASSERT_TRUE(lvalue_response);
+  auto temporary_response = interface.invoke_remote("echo payload ownership", payload("temporary"));
+  ASSERT_TRUE(temporary_response);
+
+  {
+    DataStreamBuffer legacy;
+    ASSERT_TRUE(legacy.write_container(List<Json>{
+      JsonObject{{"command", "request"}, {"id", std::uint64_t{0}}, {"handler", "echo payload ownership"}, {"arguments", payload("lvalue")}},
+      JsonObject{{"command", "request"}, {"id", std::uint64_t{1}}, {"handler", "echo payload ownership"}, {"arguments", payload("temporary")}},
+    }));
+    auto request = sender.send();
+    ASSERT_TRUE(request);
+    EXPECT_EQ(*request, legacy.data());
+    ASSERT_TRUE(receiver.receive(request->span()));
+  }
+  EXPECT_EQ(lvalue_response->finished(), false);
+  EXPECT_EQ(temporary_response->finished(), false);
+  {
+    DataStreamBuffer legacy;
+    ASSERT_TRUE(legacy.write_container(List<Json>{
+      JsonObject{{"command", "response"}, {"id", std::uint64_t{0}}, {"result", payload("lvalue")}},
+      JsonObject{{"command", "response"}, {"id", std::uint64_t{1}}, {"result", payload("temporary")}},
+    }));
+    auto reply = receiver.send();
+    ASSERT_TRUE(reply);
+    EXPECT_EQ(*reply, legacy.data());
+    ASSERT_TRUE(sender.receive(reply->span()));
+  }
+  EXPECT_EQ(lvalue_response->succeeded(), true);
+  EXPECT_EQ(temporary_response->succeeded(), true);
+  auto lvalue_result = lvalue_response->result();
+  ASSERT_TRUE(lvalue_result);
+  EXPECT_EQ(*lvalue_result, std::optional<Json>{payload("lvalue")});
+  auto temporary_result = temporary_response->result();
+  ASSERT_TRUE(temporary_result);
+  EXPECT_EQ(*temporary_result, std::optional<Json>{payload("temporary")});
+  auto error = lvalue_response->error();
   ASSERT_TRUE(error);
   EXPECT_EQ(*error, std::optional<String>{});
 }

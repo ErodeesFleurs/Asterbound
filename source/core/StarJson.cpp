@@ -146,6 +146,10 @@ std::optional<std::int64_t> exact_json_integer(double value) {
 }
 }// namespace
 
+JsonReference json_detail::require_index(Json const& owner, std::size_t index) {
+  return require_json(owner, index);
+}
+
 JsonReference json_detail::require_field(Json const& owner, String const& key) {
   return require_json(owner, key);
 }
@@ -907,81 +911,84 @@ std::expected<void, StarException> write_text(TextBuffer& output, JsonObject con
   return JsonStreamer<Json>::stream_object(value, writer, false);
 }
 
-std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, Json const& value) {
-  auto header = ds.write<std::uint8_t>(static_cast<std::uint8_t>(value.type()) + 1);
+namespace {
+std::expected<void, StarException> write_binary_json_header(DataStream& ds, Json::Type type) {
+  return ds.write<std::uint8_t>(static_cast<std::uint8_t>(type) + 1);
+}
+
+std::expected<void, StarException> write_binary_json_payload(DataStream& ds, Json const& value, Json::Type type);
+
+std::expected<void, StarException> write_binary_json_child(DataStream& ds, Json const& value) {
+  auto type = value.type();
+  auto header = write_binary_json_header(ds, type);
   if (!header)
-    return std::unexpected(std::move(header.error()));
-  switch (value.type()) {
+    return header;
+  return write_binary_json_payload(ds, value, type);
+}
+
+std::expected<void, StarException> write_binary_json_payload(DataStream& ds, Json const& value, Json::Type type) {
+  switch (type) {
     case Json::Type::Float: {
       auto converted = value.to_double();
       if (!converted)
         return std::unexpected(std::move(converted.error()));
-      auto written = ds.write<double>(*converted);
-      if (!written)
-        return std::unexpected(std::move(written.error()));
-      break;
+      return ds.write<double>(*converted);
     }
     case Json::Type::Bool: {
       auto converted = value.to_bool();
       if (!converted)
         return std::unexpected(std::move(converted.error()));
-      auto written = ds.write<bool>(*converted);
-      if (!written)
-        return std::unexpected(std::move(written.error()));
-      break;
+      return ds.write<bool>(*converted);
     }
     case Json::Type::Int: {
       auto converted = value.to_int();
       if (!converted)
         return std::unexpected(std::move(converted.error()));
-      auto written = ds.write_vlq_i(*converted);
-      if (!written)
-        return std::unexpected(std::move(written.error()));
-      break;
+      return ds.write_vlq_i(*converted).transform([](auto) {});
     }
     case Json::Type::String: {
-      auto converted = value.string_ptr();
+      auto converted = value.string_ref();
       if (!converted)
         return std::unexpected(std::move(converted.error()));
-      auto written = ds.write<String>(**converted);
-      if (!written)
-        return std::unexpected(std::move(written.error()));
-      break;
+      return ds.write<String>(converted->get());
     }
     case Json::Type::Array: {
-      auto converted = value.array_ptr();
+      auto converted = value.array_ref();
       if (!converted)
         return std::unexpected(std::move(converted.error()));
-      auto count = ds.write_vlq_u((*converted)->size());
-      if (!count)
-        return std::unexpected(std::move(count.error()));
-      for (auto const& entry : **converted) {
-        auto item = ds.write<Json>(entry);
-        if (!item)
-          return std::unexpected(std::move(item.error()));
-      }
-      break;
+      return ds.write_container(converted->get(),
+          [](DataStream& stream, Json const& item) { return write_binary_json_child(stream, item); });
     }
     case Json::Type::Object: {
-      auto converted = value.object_ptr();
+      auto converted = value.object_ref();
       if (!converted)
         return std::unexpected(std::move(converted.error()));
-      auto count = ds.write_vlq_u((*converted)->size());
-      if (!count)
-        return std::unexpected(std::move(count.error()));
-      for (auto const& entry : **converted) {
-        auto key = ds.write<String>(entry.first);
-        if (!key)
-          return std::unexpected(std::move(key.error()));
-        auto item = ds.write<Json>(entry.second);
-        if (!item)
-          return std::unexpected(std::move(item.error()));
-      }
-      break;
+      return ds.write_map_container(converted->get(), [](DataStream& stream, String const& key, Json const& item) {
+        auto written = stream.write<String>(key);
+        if (!written)
+          return written;
+        return write_binary_json_child(stream, item);
+      });
     }
     default:
-      break;
+      return {};
   }
+}
+}// namespace
+
+std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, Json const& value) {
+  auto header = write_binary_json_header(ds, value.type());
+  if (!header)
+    return std::unexpected(std::move(header.error()));
+
+  // The header write can replace the caller's value. Retain the current shared
+  // root only now, so later writes can borrow the entire immutable subtree.
+  auto type = value.type();
+  auto payload = (type == Json::Type::String || type == Json::Type::Array || type == Json::Type::Object)
+      ? write_binary_json_payload(ds, Json(value), type)
+      : write_binary_json_payload(ds, value, type);
+  if (!payload)
+    return std::unexpected(std::move(payload.error()));
   return std::ref(ds);
 }
 

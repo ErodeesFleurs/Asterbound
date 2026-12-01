@@ -1886,6 +1886,8 @@ TEST(JsonTest, MergeQuery) {
   testIdentical("baz.blip");
   testIdentical("boo.blip");
   testIdentical("fob");
-  testIdentical("fiz");
+  testIdentical("fizz");
   testIdentical("nothing");
+  // With an explicit null override, the lower object's members still apply.
+  EXPECT_EQ(json_merge_query("baz", json1, json2), (Json(JsonObject{{"1", "1"}})));
 }

@@ -1059,13 +1059,13 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
     return player.ship_upgrades().to_json();
   }); !registered)
     return std::unexpected(std::move(registered.error()));
-  if (auto registered = callbacks.register_callback("upgradeShip", [&player](Json const& upgrades) -> std::expected<void, StarException> {
-    return player.apply_ship_upgrades(upgrades);
+  if (auto registered = callbacks.register_callback("upgradeShip", [&player](Json upgrades) -> std::expected<void, StarException> {
+    return player.apply_ship_upgrades(std::move(upgrades));
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
-  if (auto registered = callbacks.register_callback("setUniverseFlag", [&player](String const& flag_name) -> std::expected<void, StarException> {
-    auto invoked = player.client_context()->rpc_interface()->invoke_remote("universe.setFlag", flag_name);
+  if (auto registered = callbacks.register_callback("setUniverseFlag", [&player](String flag_name) -> std::expected<void, StarException> {
+    auto invoked = player.client_context()->rpc_interface()->invoke_remote("universe.setFlag", std::move(flag_name));
     if (!invoked) return std::unexpected(std::move(invoked.error()));
     return {};
   }); !registered)

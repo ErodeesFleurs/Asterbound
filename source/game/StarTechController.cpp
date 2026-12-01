@@ -783,10 +783,10 @@ void TechController::resetMoves() {
 
 std::expected<void, StarException> TechController::updateAnimators(float dt) {
   for (auto const& module : m_tech_modules) {
-    auto animator = m_tech_animators.get_net_element(module.animator_id);
+    auto animator = m_tech_animators.get_net_element_ref(module.animator_id);
     if (!animator)
       return std::unexpected(std::move(animator.error()));
-    (*animator)->setVisible(module.visible);
+    animator->get().setVisible(module.visible);
   }
   auto world = m_parent_entity->get().world();
   if (!world)

@@ -325,7 +325,9 @@ private:
 };
 
 namespace json_detail {
-// Strict keyed borrows for synchronous JSON consumers; report get/get_string errors.
+// Strict borrows for synchronous JSON consumers; report get/get_string errors.
+std::expected<std::reference_wrapper<Json const>, StarException> require_index(Json const& owner, std::size_t index);
+std::expected<std::reference_wrapper<Json const>, StarException> require_index(Json const&&, std::size_t) = delete;
 std::expected<std::reference_wrapper<Json const>, StarException> require_field(Json const& owner, String const& key);
 std::expected<std::reference_wrapper<Json const>, StarException> require_field(Json const&&, String const&) = delete;
 std::expected<std::reference_wrapper<String const>, StarException> string_field(Json const& owner, String const& key);
@@ -404,7 +406,9 @@ std::expected<Json, StarException> json_merge_query_impl(String const& key, Json
   auto value = json_merge_query_impl(key, first, rest...);
   if (!value)
     return std::unexpected(std::move(value.error()));
-  if (*value && !value->is_type(Json::Type::Object))
+  if (value->is_null())
+    return base.query(key, {});
+  if (!value->is_type(Json::Type::Object))
     return std::move(*value);
   auto base_value = base.query(key, {});
   if (!base_value)
@@ -469,6 +473,7 @@ using ::Star::operator>>;
 }
 
 export namespace Star::json_detail {
+using ::Star::json_detail::require_index;
 using ::Star::json_detail::require_field;
 using ::Star::json_detail::string_field;
 }

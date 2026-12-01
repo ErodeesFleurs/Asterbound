@@ -42,14 +42,21 @@ void JsonRpc::clear_handlers() {
   m_handlers.clear();
 }
 
-std::expected<RpcPromise<Json>, StarException> JsonRpc::invoke_remote(String const& handler, Json const& arguments) {
+std::expected<RpcPromise<Json>, StarException> JsonRpc::invoke_remote(String const& handler, Json arguments) {
   auto id = m_request_id;
   auto pair = RpcPromise<Json>::make_pair();
   auto added = m_pending_response.add(id, std::move(pair.second));
   if (!added)
     return std::unexpected(std::move(added.error()));
   ++m_request_id;
-  m_pending.push_back(JsonObject{{"command", "request"}, {"id", id}, {"handler", handler}, {"arguments", arguments}});
+  JsonObject envelope;
+  // Match the legacy initializer list's reservation and insertion order on the wire.
+  envelope.reserve(4);
+  envelope.emplace("command", "request");
+  envelope.emplace("id", id);
+  envelope.emplace("handler", handler);
+  envelope.emplace("arguments", std::move(arguments));
+  m_pending.emplace_back(std::move(envelope));
   return std::move(pair.first);
 }
 
@@ -108,11 +115,20 @@ std::expected<void, StarException> JsonRpc::receive(std::span<char const> bytes)
       auto result = invoke();
       if (!result) {
         auto logged = m_logger.error("Error while handling variant rpc request handler call. {}", Star::output_exception(ExceptionDiagnostic(result.error()), false));
-        m_pending.push_back(JsonObject{{"command", "fail"}, {"id", id->get()}});
+        JsonObject envelope;
+        envelope.reserve(2);
+        envelope.emplace("command", "fail");
+        envelope.emplace("id", id->get());
+        m_pending.emplace_back(std::move(envelope));
         if (!logged)
           return std::unexpected(std::move(logged.error()));
       } else {
-        m_pending.push_back(JsonObject{{"command", "response"}, {"id", id->get()}, {"result", std::move(*result)}});
+        JsonObject envelope;
+        envelope.reserve(3);
+        envelope.emplace("command", "response");
+        envelope.emplace("id", id->get());
+        envelope.emplace("result", std::move(*result));
+        m_pending.emplace_back(std::move(envelope));
       }
     } else if (command_name == "response" || command_name == "fail") {
       auto complete = [&]() -> std::expected<void, StarException> {
