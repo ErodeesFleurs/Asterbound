@@ -399,7 +399,7 @@ std::expected<void, StarException> Root::fully_load() {
     add(&Root::projectile_database),
     add(&Root::stagehand_database),
     add(&Root::damage_database),
-    add(&Root::effectSourceDatabase),
+    add(&Root::effect_source_database),
     add(&Root::status_effect_database),
     add(&Root::treasureDatabase),
     add(&Root::material_database),
@@ -714,7 +714,7 @@ std::expected<std::shared_ptr<ParticleDatabase const>, StarException> Root::part
   return load_resource(m_particle_database, "ParticleDatabase");
 }
 
-std::expected<std::shared_ptr<EffectSourceDatabase const>, StarException> Root::effectSourceDatabase() {
+std::expected<std::shared_ptr<EffectSourceDatabase const>, StarException> Root::effect_source_database() {
   return load_resource(m_effect_source_database, "EffectSourceDatabase");
 }
 

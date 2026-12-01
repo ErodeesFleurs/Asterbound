@@ -2791,12 +2791,12 @@ const GameTestRegistration effectSourceParticleCache(
     auto repeated = (*source)->particles();
     ASSERT_TRUE(repeated);
     EXPECT_EQ(*repeated, (List<String>{"start-a", "start-b"}));
-    (*source)->finishEventCollection();
+    (*source)->finish_event_collection();
     (*source)->tick(2);
     auto loop = (*source)->particles();
     ASSERT_TRUE(loop);
     EXPECT_EQ(*loop, (List<String>{"loop"}));
-    (*source)->finishEventCollection();
+    (*source)->finish_event_collection();
     auto afterCollection = (*source)->particles();
     ASSERT_TRUE(afterCollection);
     EXPECT_EQ(*afterCollection, List<String>{});
@@ -2809,7 +2809,7 @@ const GameTestRegistration effectSourceParticleCache(
     ASSERT_TRUE(repaired);
     auto replacement = EffectSource::create(fixture.root(), "normal", *repaired);
     ASSERT_TRUE(replacement);
-    (*replacement)->finishEventCollection();
+    (*replacement)->finish_event_collection();
     (*replacement)->stop();
     (*replacement)->tick(0);
     auto freshFinal = (*replacement)->particles();
@@ -2820,18 +2820,200 @@ const GameTestRegistration effectSourceParticleCache(
 const GameTestRegistration effect_duplicate_kinds("EffectSourceTest", "RejectsCaseAliasesInEitherFileOrder", [](GameTest& fixture) {
   for (bool reversed : {false, true}) {
     auto directory = File::temporary_directory(fixture.root().random());
-    ASSERT_TRUE(directory);
-    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    if (!GameTest::check(bool(directory), "create duplicate effect-source fixture")) return;
+    auto cleanup = make_scope_exit([&] { GameTest::check(bool(File::remove_all(*directory)), "remove duplicate fixture"); });
     String mixed = R"({"kind":"Spark"})";
     String lower = R"({"kind":"spark"})";
     auto root = effect_test_root(fixture, *directory, {
       {"first.effectsource", reversed ? mixed : lower}, {"second.effectsource", reversed ? lower : mixed}});
-    ASSERT_TRUE(root) << root.error().what();
-    auto database = (*root)->effectSourceDatabase();
-    ASSERT_FALSE(database);
-    EXPECT_NE(std::string_view(database.error().what()).find("Duplicate effect source"), std::string_view::npos);
+    if (!GameTest::check(bool(root), root ? "open duplicate fixture" : root.error().what())) return;
+    auto assets = (*root)->assets();
+    if (!GameTest::check(bool(assets), "open duplicate fixture assets")) return;
+    auto paths = (*assets)->scan_extension("effectsource");
+    if (!GameTest::check(paths && paths->get().size() == 2, "find both effect sources in scan order")) return;
+    auto const& duplicate_path = std::next(paths->get().begin())->string();
+    auto duplicate = (*assets)->json(duplicate_path);
+    auto kind = duplicate ? duplicate->get_string("kind") : std::unexpected(duplicate.error());
+    if (!GameTest::check(bool(kind), "read the second asset's exact kind spelling")) return;
+
+    auto database = (*root)->effect_source_database();
+    if (!GameTest::check(!database, "reject case-insensitive duplicates even without definitions")) return;
+    auto const& summary = database.error().diagnostic_summary();
+    GameTest::check(summary && summary->asset == duplicate_path.utf8() && summary->operation == "Loading effect source"
+        && summary->asset_provider.contains(File::relative_to(*directory, "assets").utf8())
+        && summary->reason.contains(Star::format("Duplicate effect source asset kind Name {}.", *kind)),
+        "diagnose the second source's actual path, provider, and original kind spelling");
   }
 });
+
+const GameTestRegistration effect_definition_snapshots(
+  "EffectSourceTest", "ValidatesDefinitionOnUseAndKeepsRetiredSnapshots", [](GameTest& fixture) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    if (!GameTest::check(bool(directory), "create effect-source snapshot fixture")) return;
+    auto cleanup = make_scope_exit([&] { GameTest::check(bool(File::remove_all(*directory)), "remove snapshot fixture"); });
+    auto root = effect_test_root(fixture, *directory, {
+      {"missing.effectsource", R"({"kind":"Missing"})"},
+      {"wrong.effectsource", R"({"kind":"Wrong","definition":[]})"},
+      {"null.effectsource", R"({"kind":"Null","definition":null})"},
+      {"retained.effectsource", R"({"kind":"Retained","definition":{"start":{"particles":[["old"]]}}})"}});
+    if (!GameTest::check(bool(root), root ? "open snapshot fixture" : root.error().what())) return;
+    auto& random = (*root)->random();
+    constexpr std::uint64_t seed = 0x535041524bull;
+    random.seed(seed);
+    auto old_database = (*root)->effect_source_database();
+    if (!GameTest::check(bool(old_database), "register kinds without validating their definitions")) return;
+    for (String const& kind : StringList{"mISSING", "wRONG", "nULL"}) {
+      auto rejected = (*old_database)->create_source(kind, "hand");
+      GameTest::check(!rejected && rejected.error().is<JsonException>(),
+          Star::format("instantiating kind '{}' validates its missing or non-object definition", kind));
+    }
+    auto unknown = (*old_database)->create_source("NotRegistered", "hand");
+    GameTest::check(!unknown && unknown.error().what().contains("NotRegistered"),
+        "unknown-kind lookup preserves the caller's spelling");
+    GameTest::check(random.next_u64() == RandomSource(seed).next_u64(),
+        "registration and rejected definitions do not consume RNG");
+
+    auto retained = (*old_database)->create_source("rETAINED", "hand");
+    if (!GameTest::check(retained && (*retained)->effect_spawn_location() == String("hand"),
+        "instantiate the original definition with the suggested location")) return;
+    auto path = File::relative_to(File::relative_to(*directory, "assets"), "retained.effectsource");
+    auto rewritten = File::write_file(
+        String(R"({"kind":"Retained","definition":{"location":"back","start":{"particles":[["new"]]}}})"), path);
+    if (!GameTest::check(rewritten && (*root)->reload(), "replace the asset and reload Root")) return;
+    auto new_database = (*root)->effect_source_database();
+    if (!GameTest::check(new_database && *new_database != *old_database, "open the replacement catalog")) return;
+    auto from_old = (*old_database)->create_source("Retained", "hand");
+    auto from_new = (*new_database)->create_source("Retained", "hand");
+    if (!GameTest::check(from_old && from_new && (*from_old)->effect_spawn_location() == String("hand")
+        && (*from_new)->effect_spawn_location() == String("back"), "old and new catalogs keep their own locations")) return;
+
+    std::weak_ptr old_lifetime(*old_database);
+    old_database->reset();
+    if (!GameTest::check(old_lifetime.expired(), "retire the old catalog before reading its instances' stages")) return;
+    auto initial = (*retained)->particles();
+    auto retired = (*from_old)->particles();
+    auto replacement = (*from_new)->particles();
+    GameTest::check(initial && retired && replacement && *initial == List<String>{"old"}
+        && *retired == *initial && *replacement == List<String>{"new"},
+        "lazy stage reads retain the original definition after catalog retirement");
+  });
+
+const GameTestRegistration effect_particle_payload(
+  "EffectSourceTest", "ParticleHelperPreservesChoiceOrderPositionsAndRandomDraws", [](GameTest& fixture) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    if (!GameTest::check(bool(directory), "create effect particle fixture")) return;
+    auto cleanup = make_scope_exit([&] { GameTest::check(bool(File::remove_all(*directory)), "remove effect particle fixture"); });
+    auto root = effect_test_root(fixture, *directory, {
+      {"spark.particle", R"({"kind":"Spark","definition":{"type":"ember","size":4,"position":[4,5],"variance":{"size":0.5}}})"}});
+    if (!GameTest::check(bool(root), root ? "open effect particle fixture" : root.error().what())) return;
+    if (!GameTest::check(bool((*root)->particle_database()), "warm the named particle catalog")) return;
+    Json const named("sPaRk");
+    Json const inline_definition = JsonObject{
+      {"type", "streak"}, {"size", 2}, {"position", JsonArray{1, 2}}, {"variance", Json()}};
+    Vec2F const offset(10, 20);
+    constexpr std::uint64_t seed = 0x535041524bull;
+    auto& random = (*root)->random();
+    random.seed(seed);
+    RandomSource oracle(seed);
+    auto check_particles = [&](Json const& config, std::initializer_list<Particle::Type> types) {
+      auto particles = particles_from_definition(**root, config, offset);
+      if (!GameTest::check(particles && particles->size() == types.size(),
+          particles ? "selected particle count matches" : particles.error().what())) return false;
+      std::size_t index = 0;
+      for (auto type : types) {
+        bool const is_named = type == Particle::Type::Ember;
+        auto size_draw = oracle.uniform_float() * 2.0f - 1.0f;
+        for (unsigned draw = 1; draw < 11; ++draw)
+          oracle.uniform_float();
+        auto const& particle = (*particles)[index++];
+        if (!GameTest::check(particle.type == type && std::abs(particle.size - (is_named ? 4 + 0.5f * size_draw : 2)) < 0.0001f
+            && particle.position == (is_named ? Vec2F(4, 5) : offset + Vec2F(1, 2)),
+            "selection preserves particle order and variance; only inline particles receive the offset")) return false;
+      }
+      return GameTest::check(random.next_u64() == oracle.next_u64(), "particle helper preserves the next RNG value");
+    };
+    if (!check_particles(named, {Particle::Type::Ember}) || !check_particles(inline_definition, {Particle::Type::Streak})
+        || !check_particles(Json(), {}) || !check_particles(JsonArray{}, {})) return;
+
+    auto first = oracle.uniform_uint(1) == 0 ? Particle::Type::Ember : Particle::Type::Streak;
+    auto second = first == Particle::Type::Ember ? Particle::Type::Streak : Particle::Type::Ember;
+    if (!check_particles(JsonArray{JsonArray{named, inline_definition}, JsonArray{inline_definition, named}},
+        {first, second})) return;
+    oracle.uniform_uint(0);
+    if (!check_particles(JsonArray{Json()}, {})) return;
+    oracle.uniform_uint(0);
+    if (!check_particles(JsonArray{JsonArray{}}, {})) return;
+
+    oracle.uniform_uint(0);
+    auto invalid = particles_from_definition(**root, JsonArray{JsonArray{Json()}}, offset);
+    GameTest::check(!invalid && invalid.error().is<JsonException>() && random.next_u64() == oracle.next_u64(),
+        "null inside a selected particle list is invalid; a null selection is empty");
+  });
+
+const GameTestRegistration effect_sound_payload(
+  "EffectSourceTest", "SoundHelperPreservesChoiceOrderPositionsAndRandomDraws", [](GameTest& fixture) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    if (!GameTest::check(bool(directory), "create effect sound fixture")) return;
+    auto cleanup = make_scope_exit([&] { GameTest::check(bool(File::remove_all(*directory)), "remove effect sound fixture"); });
+    auto root = effect_test_root(fixture, *directory, {});
+    if (!GameTest::check(bool(root), root ? "open effect sound fixture" : root.error().what())) return;
+    auto assets = (*root)->assets();
+    if (!GameTest::check(bool(assets), "open effect sound assets")) return;
+    auto clip = (*assets)->audio("/loop.wav");
+    if (!GameTest::check(bool(clip), "load the reference PCM clip")) return;
+    Json const resource("/loop.wav");
+    Json const configured = JsonObject{{"resource", resource}, {"volume", 0.5}, {"pitch", 0.5},
+        {"pitchVariability", 0.25}, {"loops", 2}, {"audioRangeMultiplier", 3}};
+    Vec2F const position(9, 12);
+    constexpr std::uint64_t seed = 0x535041524bull;
+    auto& random = (*root)->random();
+    random.seed(seed);
+    RandomSource oracle(seed);
+    auto check_sounds = [&](Json const& config, std::initializer_list<bool> configured_entries) {
+      auto sounds = sounds_from_definition(**root, config, position);
+      if (!GameTest::check(sounds && sounds->size() == configured_entries.size(),
+          sounds ? "selected sound count matches" : sounds.error().what())) return false;
+      std::size_t index = 0;
+      for (bool is_configured : configured_entries) {
+        auto pitch_draw = oracle.uniform_float() * 2.0f - 1.0f;
+        auto const& sound = (*sounds)[index++];
+        int const loops = is_configured ? 2 : 0;
+        if (!GameTest::check(sound->position() == position && sound->loops() == loops
+            && sound->range_multiplier() == (is_configured ? 3.0f : 1.0f),
+            "sound order, position, loop count, and range match the selected entries")) return false;
+        auto reference = AudioInstance::create(**clip);
+        if (!GameTest::check(bool(reference), "create the independent sound reference")) return false;
+        (*reference)->set_position(position);
+        (*reference)->set_loops(loops);
+        (*reference)->set_volume(is_configured ? 0.5f : 1.0f);
+        (*reference)->set_pitch_multiplier(is_configured ? 0.5f + 0.25f * pitch_draw : 1.0f);
+        Mixer actual_mixer((*root)->logger(), 8000, 1), reference_mixer((*root)->logger(), 8000, 1);
+        std::array<std::int16_t, 8> actual_pcm, reference_pcm;
+        if (!GameTest::check(actual_mixer.play(sound) && reference_mixer.play(*reference)
+            && actual_mixer.read(actual_pcm, actual_pcm.size()) && reference_mixer.read(reference_pcm, reference_pcm.size()),
+            "mix a short PCM sample from each sound")) return false;
+        if (!GameTest::check(actual_pcm == reference_pcm
+            && std::ranges::any_of(reference_pcm, [](std::int16_t value) { return value != 0; }),
+            "the public helper preserves sound volume and sampled pitch")) return false;
+      }
+      return GameTest::check(random.next_u64() == oracle.next_u64(), "sound helper preserves the next RNG value");
+    };
+    if (!check_sounds(resource, {false}) || !check_sounds(configured, {true})
+        || !check_sounds(Json(), {}) || !check_sounds(JsonArray{}, {})) return;
+
+    auto configured_first = oracle.uniform_uint(1) == 0;
+    if (!check_sounds(JsonArray{JsonArray{configured, resource}, JsonArray{resource, configured}},
+        {configured_first, !configured_first})) return;
+    oracle.uniform_uint(0);
+    if (!check_sounds(JsonArray{Json()}, {})) return;
+    oracle.uniform_uint(0);
+    if (!check_sounds(JsonArray{JsonArray{}}, {})) return;
+
+    oracle.uniform_uint(0);
+    auto invalid = sounds_from_definition(**root, JsonArray{JsonArray{Json()}}, position);
+    GameTest::check(!invalid && invalid.error().is<JsonException>() && random.next_u64() == oracle.next_u64(),
+        "null inside a selected sound list is invalid; a null selection is empty");
+  });
 
 const GameTestRegistration particle_catalog_duplicate_kinds(
   "ParticleDatabase", "CaseAliasesAttributeDuplicatesToTheSecondDefinition", [](GameTest& fixture) {
@@ -3022,7 +3204,7 @@ const GameTestRegistration effect_emission_retry("EffectSourceTest", "RetriesOnl
                  {"resource":"/loop.wav","loops":-1,"pitchVariability":0.2}]]}})"}});
   ASSERT_TRUE(root) << root.error().what();
   // Database construction is outside the compared RNG sequences.
-  ASSERT_TRUE((*root)->effectSourceDatabase());
+  ASSERT_TRUE((*root)->effect_source_database());
   ASSERT_TRUE((*root)->particle_database());
   List<Vec2F> baseline_particles;
   std::uint64_t baseline_rng = 0;

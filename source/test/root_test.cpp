@@ -563,7 +563,7 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
     ASSERT_NO_FATAL_FAILURE(expectCatalog("statusEffectDatabase", root.status_effect_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("damageDatabase", root.damage_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("particle_database", root.particle_database()));
-    ASSERT_NO_FATAL_FAILURE(expectCatalog("effectSourceDatabase", root.effectSourceDatabase()));
+    ASSERT_NO_FATAL_FAILURE(expectCatalog("effect_source_database", root.effect_source_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("functionDatabase", root.function_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("treasureDatabase", root.treasureDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("dungeonDefinitions", root.dungeonDefinitions()));

@@ -198,7 +198,7 @@ public:
   [[nodiscard]] std::expected<std::shared_ptr<StatusEffectDatabase const>, StarException> status_effect_database();
   [[nodiscard]] std::expected<std::shared_ptr<DamageDatabase const>, StarException> damage_database();
   [[nodiscard]] std::expected<std::shared_ptr<ParticleDatabase const>, StarException> particle_database();
-  [[nodiscard]] std::expected<std::shared_ptr<EffectSourceDatabase const>, StarException> effectSourceDatabase();
+  [[nodiscard]] std::expected<std::shared_ptr<EffectSourceDatabase const>, StarException> effect_source_database();
   [[nodiscard]] std::expected<std::shared_ptr<FunctionDatabase const>, StarException> function_database();
   [[nodiscard]] std::expected<std::shared_ptr<TreasureDatabase const>, StarException> treasureDatabase();
   [[nodiscard]] std::expected<std::shared_ptr<DungeonDefinitions const>, StarException> dungeonDefinitions();

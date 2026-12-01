@@ -263,7 +263,8 @@ these rules concern preparation within those boundaries.
 
 ### Tick-owned effects
 
-- `WorldClient` drains live events before entity destruction; `destroy()` adds only new death effects. `EffectSource::finishEventCollection()` acknowledges tick stages independently of rendering, without a second event bus.
+- `WorldClient` drains live events before entity destruction; `destroy()` adds only new death effects. `EffectSource::finish_event_collection()` acknowledges tick stages independently of rendering, without a second event bus.
+- Effect-source registration validates the kind, not the definition. Each running source retains its immutable definition across catalog reloads. Keep the original source spelling in packets and saves; only runtime matching folds the kind, never the attachment position.
 
 ## Lua embedding
 

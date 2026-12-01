@@ -1,50 +1,26 @@
-import star.json_extra;
-import star.json;
-import star.game_types;
-import star.ordered_map;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
-import star.thread;
-import star.listener;
 import std;
-import star.format;
-import star.audio;
-import star.list;
-import star.map;
-import star.set;
-import star.vector;
-import star.bi_map;
-import star.color;
-import star.string;
-import star.data_stream;
-import star.image_processing;
-import star.hash;
-import star.string_view;
-import star.directives;
-import star.asset_path;
 import star.data_stream_extra;
-
-import star.asset_source;
-import star.assets;
-import star.root_base;
-import star.configuration;
-import star.root;
-import star.mixer;
-import star.drawable;
-import star.entity_rendering_types;
-import star.animation;
-import star.particle;
-
-import star.light_source;
-import star.entity_rendering;
-
 import star.effect_emitter;
 import star.effect_source_database;
+import star.entity_rendering;
+import star.format;
+import star.game_types;
+import star.json;
+import star.json_extra;
+import star.particle;
 import star.particle_database;
+import star.root;
+import star.set;
+import star.string;
+import star.vector;
 
-import star.algorithm;
 namespace Star {
+
+struct EffectEmitter::RunningSource {
+  using Key = std::pair<String, EffectSourceDatabase::CanonicalKind>;
+  Key key;
+  std::unique_ptr<EffectSource> source;
+};
 
 // Keep this on the stack on the normal path. Only a failed batch needs to
 // outlive collection. Its source cannot expire until its final stage is acknowledged.
@@ -125,11 +101,11 @@ struct EffectEmitter::PendingEvents {
   }
 };
 
-EffectEmitter::EffectEmitter(Root& root) : m_root(root) {}
+EffectEmitter::EffectEmitter(ConstructionKey, Root& root) : m_root(root) {}
 EffectEmitter::~EffectEmitter() = default;
 
 std::expected<std::shared_ptr<EffectEmitter>, StarException> EffectEmitter::create(Root& root) {
-  auto emitter = std::shared_ptr<EffectEmitter>(new EffectEmitter(root));
+  auto emitter = std::make_shared<EffectEmitter>(ConstructionKey{}, root);
   auto registered = emitter->add_net_element(emitter->m_active_sources);
   if (!registered)
     return std::unexpected(std::move(registered.error()));
@@ -188,20 +164,20 @@ std::expected<void, StarException> EffectEmitter::tick(float dt, EntityMode mode
 }
 
 std::expected<void, StarException> EffectEmitter::reconcile_sources() {
-  Map<SourceKey, bool> requested;
+  std::map<RunningSource::Key, bool> requested;
   struct Request {
-    Map<SourceKey, bool>::value_type& entry;
+    decltype(requested)::iterator entry;
     String const& spelling;
   };
-  List<Request> ordered;
+  std::vector<Request> ordered;
   ordered.reserve(m_active_sources.get().size());
   for (auto const& [position, name] : m_active_sources.get()) {
-    auto kind = name.to_lower();
+    auto kind = EffectSourceDatabase::canonical_kind(name);
     if (!kind)
       return std::unexpected(std::move(kind.error()));
-    auto [entry, inserted] = requested.try_emplace(SourceKey{position, std::move(*kind)}, false);
+    auto [entry, inserted] = requested.try_emplace(RunningSource::Key{position, std::move(*kind)}, false);
     if (inserted)
-      ordered.push_back({*entry, name});
+      ordered.push_back({entry, name});
   }
   for (auto const& running : m_sources) {
     auto wanted = requested.find(running.key);
@@ -213,22 +189,20 @@ std::expected<void, StarException> EffectEmitter::reconcile_sources() {
   std::shared_ptr<EffectSourceDatabase const> database;
   // Visit raw keys in wire order, but match only (exact position, canonical kind).
   for (auto const& request : ordered) {
-    auto const& [key, running] = request.entry;
+    auto const& [key, running] = *request.entry;
     if (running)
       continue;
     if (!database) {
-      auto loaded = m_root.effectSourceDatabase();
+      auto loaded = m_root.effect_source_database();
       if (!loaded)
         return std::unexpected(std::move(loaded.error()));
       database = std::move(*loaded);
     }
-    auto config = database->effectSourceConfig(request.spelling);
-    if (!config)
-      return std::unexpected(std::move(config.error()));
-    auto source = (*config)->instance(key.first);
+    auto source = database->create_source(key.second, request.spelling, key.first);
     if (!source)
       return std::unexpected(std::move(source.error()));
-    m_sources.push_back({key, std::move(*source)});
+    auto entry = requested.extract(request.entry);
+    m_sources.push_back({std::move(entry.key()), std::move(*source)});
   }
   return {};
 }
@@ -250,7 +224,8 @@ std::expected<void, StarException> EffectEmitter::collect_render_events(RenderCa
       return submitted;
     m_pending_events.reset();
   }
-  for (auto const& [key, source] : m_sources) {
+  for (auto const& running : m_sources) {
+    auto const& source = running.source;
     auto position = m_positions.get(source->effect_spawn_location());
     if (!position)
       return std::unexpected(std::move(position.error()));
@@ -267,8 +242,8 @@ std::expected<void, StarException> EffectEmitter::collect_render_events(RenderCa
 }
 
 std::expected<Json, StarException> EffectEmitter::to_json() const {
-  auto sources = json_from_set<Set<std::pair<String, String>>>(m_active_sources.get(),
-      [](std::pair<String, String> const& entry) {
+  auto sources = json_from_set<Set<RequestedSource>>(m_active_sources.get(),
+      [](RequestedSource const& entry) {
         return JsonObject{{"position", entry.first}, {"source", entry.second}};
       });
   if (!sources)
@@ -280,8 +255,8 @@ std::expected<void, StarException> EffectEmitter::from_json(Json const& disk_sto
   auto config = disk_store.get("activeSources");
   if (!config)
     return std::unexpected(std::move(config.error()));
-  auto sources = json_to_set<Set<std::pair<String, String>>>(*config,
-      [](Json const& value) -> std::expected<std::pair<String, String>, StarException> {
+  auto sources = json_to_set<Set<RequestedSource>>(*config,
+      [](Json const& value) -> std::expected<RequestedSource, StarException> {
         auto position = value.get_string("position");
         if (!position)
           return std::unexpected(std::move(position.error()));

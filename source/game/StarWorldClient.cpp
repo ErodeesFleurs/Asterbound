@@ -3232,12 +3232,12 @@ std::expected<void, StarException> WorldClient::handle_damage_notifications() {
     if (!effect)
       return std::unexpected(std::move(effect.error()));
 
-    auto sounds = soundsFromDefinition(root(), effect->get().sounds, notification.position);
+    auto sounds = sounds_from_definition(root(), effect->get().sounds, notification.position);
     if (!sounds)
       return std::unexpected(std::move(sounds.error()));
     m_samples.append_range(std::move(*sounds));
 
-    auto particles = particlesFromDefinition(root(), effect->get().particles, notification.position);
+    auto particles = particles_from_definition(root(), effect->get().particles, notification.position);
     if (!particles)
       return std::unexpected(std::move(particles.error()));
     if (auto directive = select_directive(directive_parameters(), notification.target_entity_id))
