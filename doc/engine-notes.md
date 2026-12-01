@@ -128,6 +128,11 @@ entities, live `storage`. On the wire the creation configuration is separate
 from the first entity state: that state supplies the authoritative identity
 and position before the replica enters the world.
 
+The server records a replica as known to a client only after its creation
+packet is ready. Failed serialization leaves creation eligible for retry,
+not for a delta. If a client receives a duplicate entity ID, it decodes the
+replacement's creation data and initial state before removing the old replica.
+
 Ambient monster spawning checks the padded footprint for dungeons and player
 construction in solid material and liquid as well as in air. A spawn type that
 allows both surface and ceiling tries the ceiling when no supporting surface

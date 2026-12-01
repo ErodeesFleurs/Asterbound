@@ -97,11 +97,13 @@ public:
 
   [[nodiscard]] std::expected<String, StarException> name() const override;
 
-  Json baseConfig() const;
-  Json dynamicConfig() const;
+  Json const& base_config() const &;
+  Json const& base_config() const && = delete;
+  Json const& dynamic_config() const &;
+  Json const& dynamic_config() const && = delete;
 
-  [[nodiscard]] std::expected<Json, StarException> diskStore() const;
-  [[nodiscard]] std::expected<void, StarException> diskLoad(Json diskStore);
+  [[nodiscard]] std::expected<Json, StarException> disk_store() const;
+  [[nodiscard]] std::expected<void, StarException> disk_load(Json const& disk_store);
 
   EntityType entity_type() const override;
   ClientEntityMode client_entity_mode() const override;

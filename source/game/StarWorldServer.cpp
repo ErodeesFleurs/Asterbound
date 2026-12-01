@@ -881,10 +881,16 @@ std::expected<void, StarException> WorldServer::handleIncomingPackets(Connection
     return std::unexpected(std::move(result66.error()));
   std::shared_ptr<ClientInfo> clientInfo = result66->get();
   auto& root = this->root();
-  auto result67 = root.entityFactory();
-  if (!result67)
-    return std::unexpected(std::move(result67.error()));
-  auto entityFactory = std::move(*result67);
+  std::shared_ptr<EntityFactory const> entity_factory;
+  auto acquire_entity_factory = [&]() -> std::expected<void, StarException> {
+    if (!entity_factory) {
+      auto loaded = root.entity_factory();
+      if (!loaded)
+        return std::unexpected(std::move(loaded.error()));
+      entity_factory = std::move(*loaded);
+    }
+    return {};
+  };
   auto result68 = root.itemDatabase();
   if (!result68)
     return std::unexpected(std::move(result68.error()));
@@ -995,23 +1001,20 @@ std::expected<void, StarException> WorldServer::handleIncomingPackets(Connection
         return std::unexpected(std::move(result81.error()));
       if (auto item = std::move(*result81))
         clientInfo->outgoingPackets.push_back(std::make_shared<GiveItemPacket>(item));
-    } else if (auto sepacket = as<SpawnEntityPacket>(packet)) {
-      auto acceptEntity = [&, &world = *this]() -> std::expected<void, StarException> {
-      auto netRules = clientInfo->clientState->netCompatibilityRules();
-      auto result82 = entityFactory->net_load_entity(sepacket->entity_type, sepacket->store_data, netRules);
-      if (!result82)
-      return std::unexpected(std::move(result82.error()));
-      auto entity = std::move(*result82);
-      auto result83 = entity->read_net_state(sepacket->first_net_state, 0.0f, netRules);
-      if (!result83)
-      return std::unexpected(std::move(result83.error()));
-      auto result84 = world.addEntity(std::move(entity));
-      if (!result84)
-      return std::unexpected(std::move(result84.error()));
-      return {};
+    } else if (auto spawn = as<SpawnEntityPacket>(packet)) {
+      if (auto acquired = acquire_entity_factory(); !acquired)
+        return std::unexpected(std::move(acquired.error()));
+      auto accept_entity = [&, &world = *this]() -> std::expected<void, StarException> {
+        auto const rules = clientInfo->clientState->netCompatibilityRules();
+        auto loaded = entity_factory->net_load_entity(spawn->entity_type, spawn->store_data, rules);
+        if (!loaded)
+          return std::unexpected(std::move(loaded.error()));
+        if (auto state = (*loaded)->read_net_state(spawn->first_net_state, 0.0f, rules); !state)
+          return std::unexpected(std::move(state.error()));
+        return world.addEntity(*loaded);
       };
-      if (auto accepted = acceptEntity(); !accepted) {
-        auto logged = this->root().logger().warn_exception(
+      if (auto accepted = accept_entity(); !accepted) {
+        auto logged = root.logger().warn_exception(
           Star::format("WorldServer: rejected SpawnEntity from client {}", clientId),
           ExceptionDiagnostic(accepted.error()));
         if (!logged)
@@ -1103,6 +1106,8 @@ std::expected<void, StarException> WorldServer::handleIncomingPackets(Connection
       if (!*legalEntityId) {
         return std::unexpected(WorldServerException::format("WorldServer received entity create packet with illegal entity id {}.", entityCreate->entity_id));
       } else {
+        if (auto acquired = acquire_entity_factory(); !acquired)
+          return std::unexpected(std::move(acquired.error()));
         auto acceptEntity = [&, &world = *this]() -> std::expected<void, StarException> {
           if (world.m_entityMap->entity(entityCreate->entity_id)) {
             auto logged = world.root().logger().error("WorldServer received duplicate entity create packet from client, deleting old entity {}", entityCreate->entity_id);
@@ -1112,7 +1117,7 @@ std::expected<void, StarException> WorldServer::handleIncomingPackets(Connection
               return std::unexpected(std::move(result.error()));
           }
           auto netRules = clientInfo->clientState->netCompatibilityRules();
-          auto loaded = entityFactory->net_load_entity(entityCreate->entity_type, entityCreate->store_data, netRules);
+          auto loaded = entity_factory->net_load_entity(entityCreate->entity_type, entityCreate->store_data, netRules);
           if (!loaded)
             return std::unexpected(std::move(loaded.error()));
           auto entity = std::move(*loaded);
@@ -1712,6 +1717,7 @@ std::expected<void, StarException> WorldServer::update(float dt) {
   // These protocol-neutral packets are read-only after construction. Retain
   // them only through this final snapshot phase, never across simulation ticks.
   SectorSnapshotCache sectorSnapshots;
+  std::shared_ptr<EntityFactory const> entity_factory;
   for (auto const& pair : m_clientInfo) {
     auto result190 = pair.second->monitoringRegions(m_entityMap);
     if (!result190)
@@ -1736,7 +1742,7 @@ std::expected<void, StarException> WorldServer::update(float dt) {
     // only queues future generation and refreshes sector TTLs.
     if (m_generatingDungeon)
       sectorSnapshots.clear();
-    auto result194 = queueUpdatePackets(pair.first, send_remote_updates, *result190, sectorSnapshots);
+    auto result194 = queue_update_packets(pair.first, send_remote_updates, *result190, sectorSnapshots, entity_factory);
     if (!result194)
       return std::unexpected(std::move(result194.error()));
   }
@@ -3600,9 +3606,10 @@ std::expected<List<ItemDescriptor>, StarException> WorldServer::destroyBlock(Til
   return drops;
 }
 
-std::expected<void, StarException> WorldServer::queueUpdatePackets(ConnectionId clientId, bool sendRemoteUpdates,
-    List<RectI> const& monitoringRegions, SectorSnapshotCache& sectorSnapshots) {
-  auto result394 = m_clientInfo.get(clientId);
+std::expected<void, StarException> WorldServer::queue_update_packets(ConnectionId client_id, bool send_remote_updates,
+    List<RectI> const& monitoring_regions, SectorSnapshotCache& sector_snapshots,
+    std::shared_ptr<EntityFactory const>& entity_factory) {
+  auto result394 = m_clientInfo.get(client_id);
   if (!result394)
     return std::unexpected(std::move(result394.error()));
   auto const& clientInfo = result394->get();
@@ -3651,8 +3658,8 @@ std::expected<void, StarException> WorldServer::queueUpdatePackets(ConnectionId 
     if (!m_worldStorage->sectorActive(sector))
       continue;
 
-    auto snapshot = sectorSnapshots.find(sector);
-    if (snapshot == sectorSnapshots.end()) {
+    auto snapshot = sector_snapshots.find(sector);
+    if (snapshot == sector_snapshots.end()) {
       auto tileArrayUpdate = std::make_shared<TileArrayUpdatePacket>();
       auto sectorTiles = m_tileArray->sector_region(sector);
       tileArrayUpdate->min = sectorTiles.min();
@@ -3666,7 +3673,7 @@ std::expected<void, StarException> WorldServer::queueUpdatePackets(ConnectionId 
             return std::unexpected(std::move(result400.error()));
         }
       }
-      snapshot = sectorSnapshots.insert(sector, std::move(tileArrayUpdate)).first;
+      snapshot = sector_snapshots.insert(sector, std::move(tileArrayUpdate)).first;
     }
 
     clientInfo->outgoingPackets.push_back(snapshot->second);
@@ -3703,7 +3710,7 @@ std::expected<void, StarException> WorldServer::queueUpdatePackets(ConnectionId 
   clientInfo->pendingLiquidUpdates.clear();
 
   HashSet<std::shared_ptr<Entity>> monitoredEntities;
-  for (auto const& monitoredRegion : monitoringRegions) {
+  for (auto const& monitoredRegion : monitoring_regions) {
     auto collected = m_entityMap->for_each_entity(RectF(monitoredRegion),
         [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
           monitoredEntities.add(entity);
@@ -3713,10 +3720,6 @@ std::expected<void, StarException> WorldServer::queueUpdatePackets(ConnectionId 
       return std::unexpected(std::move(collected.error()));
   }
 
-  auto result404 = this->root().entityFactory();
-  if (!result404)
-    return std::unexpected(std::move(result404.error()));
-  auto entityFactory = std::move(*result404);
   auto outOfMonitoredRegionsEntities = HashSet<EntityId>::from(clientInfo->clientSlavesNetVersion.keys());
   for (auto const& monitoredEntity : monitoredEntities)
     outOfMonitoredRegionsEntities.remove(monitoredEntity->entityId());
@@ -3726,13 +3729,13 @@ std::expected<void, StarException> WorldServer::queueUpdatePackets(ConnectionId 
   }
 
   HashMap<ConnectionId, std::shared_ptr<EntityUpdateSetPacket>> updateSetPackets;
-  if (sendRemoteUpdates || clientInfo->local) {
+  if (send_remote_updates || clientInfo->local) {
     auto result405 = updateSetPackets.add(server_connection_id, std::make_shared<EntityUpdateSetPacket>(server_connection_id));
     if (!result405)
       return std::unexpected(std::move(result405.error()));
   }
   for (auto const& p : m_clientInfo) {
-    if (p.first != clientId && p.second->pendingForward) {
+    if (p.first != client_id && p.second->pendingForward) {
       auto result406 = updateSetPackets.add(p.first, std::make_shared<EntityUpdateSetPacket>(p.first));
       if (!result406)
         return std::unexpected(std::move(result406.error()));
@@ -3743,7 +3746,7 @@ std::expected<void, StarException> WorldServer::queueUpdatePackets(ConnectionId 
   for (auto const& monitoredEntity : monitoredEntities) {
     EntityId entityId = monitoredEntity->entityId();
     auto owner = connection_for_entity(entityId);
-    if (owner && *owner != clientId) {
+    if (owner && *owner != client_id) {
       if (auto version = clientInfo->clientSlavesNetVersion.find_ref(entityId)) {
         if (auto updateSetPacket = updateSetPackets.value(*owner)) {
           auto pair = std::make_pair(entityId, version->get());
@@ -3761,19 +3764,29 @@ std::expected<void, StarException> WorldServer::queueUpdatePackets(ConnectionId 
           version->get() = netState.second;
         }
       } else if (!monitoredEntity->master_only()) {
-        // Client was unaware of this entity until now
-        auto result408 = monitoredEntity->write_net_state(0, netRules);
-        if (!result408)
-          return std::unexpected(std::move(result408.error()));
-        auto firstUpdate = std::move(*result408);
-        auto result409 = clientInfo->clientSlavesNetVersion.add(entityId, firstUpdate.second);
-        if (!result409)
-          return std::unexpected(std::move(result409.error()));
-        auto result410 = entityFactory->net_store_entity(monitoredEntity, netRules);
-        if (!result410)
-          return std::unexpected(std::move(result410.error()));
-        clientInfo->outgoingPackets.push_back(std::make_shared<EntityCreatePacket>(
-          monitoredEntity->entity_type(), std::move(*result410), std::move(firstUpdate.first), entityId));
+        if (!entity_factory) {
+          auto loaded = root().entity_factory();
+          if (!loaded)
+            return std::unexpected(std::move(loaded.error()));
+          entity_factory = std::move(*loaded);
+        }
+
+        // Keep the historical full-state write before the create-store write.
+        // Neither may mark the entity known until its create packet is ready.
+        auto first_state = monitoredEntity->write_net_state(0, netRules);
+        if (!first_state)
+          return std::unexpected(std::move(first_state.error()));
+        auto store = entity_factory->net_store_entity(monitoredEntity, netRules);
+        if (!store)
+          return std::unexpected(std::move(store.error()));
+        auto create = std::make_shared<EntityCreatePacket>(
+          monitoredEntity->entity_type(), std::move(*store), std::move(first_state->first), entityId);
+        auto registered = clientInfo->clientSlavesNetVersion.add(entityId, first_state->second);
+        if (!registered)
+          return std::unexpected(std::move(registered.error()));
+        auto rollback = make_scope_exit([&] { clientInfo->clientSlavesNetVersion.remove(entityId); });
+        clientInfo->outgoingPackets.push_back(std::move(create));
+        rollback.release();
       }
     }
   }

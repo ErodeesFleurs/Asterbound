@@ -506,9 +506,9 @@ std::expected<void, StarException> WorldStorage::tick(float dt, std::optional<st
     // Loop over every loaded sector, figure out whether the sector needs to be
     // unloaded, kept alive by a keep-alive entity, or has any entities that need
     // to be stored because they moved into an entity-unloaded sector (zombies).
-    auto autoentityFactoryResult1 = this->root().entityFactory();
-    if (!autoentityFactoryResult1) return std::unexpected(std::move(autoentityFactoryResult1.error()));
-    auto entityFactory = std::move((*autoentityFactoryResult1));
+    auto factory = root().entity_factory();
+    if (!factory)
+      return std::unexpected(std::move(factory.error()));
     unsigned unloaded = 0, skipped = 0;
     for (auto const& p : m_sectorMetadata.pairs()) {
       auto const& sector = p.first;
@@ -596,10 +596,10 @@ std::expected<void, StarException> WorldStorage::tick(float dt, std::optional<st
               auto added = storedUniques.add(*uniqueId, {sector, entity->position()});
               if (!added) return std::unexpected(std::move(added.error()));
             }
-            auto autostoredResult1 = entityFactory->store_versioned_entity(entity);
-            if (!autostoredResult1) return std::unexpected(std::move(autostoredResult1.error()));
-            auto stored = std::move((*autostoredResult1));
-            sectorStore.push_back(std::move(stored));
+            auto stored = (*factory)->store_versioned_entity(entity);
+            if (!stored)
+              return std::unexpected(std::move(stored.error()));
+            sectorStore.push_back(std::move(*stored));
           }
           {
             auto operationResult1 = entitySectorKey(sector);
@@ -1147,9 +1147,9 @@ std::expected<std::pair<bool, std::size_t>, StarException> WorldStorage::generat
 
 std::expected<void, StarException> WorldStorage::loadSectorToLevel(Sector const& sector, SectorLoadLevel targetLoadLevel) {
   if (!m_tileArray->sector_valid(sector)) return {};
-  auto autoentityFactoryResult1 = this->root().entityFactory();
-  if (!autoentityFactoryResult1) return std::unexpected(std::move(autoentityFactoryResult1.error()));
-  auto entityFactory = std::move((*autoentityFactoryResult1));
+  auto factory = root().entity_factory();
+  if (!factory)
+    return std::unexpected(std::move(factory.error()));
   auto& metadata = m_sectorMetadata[sector];
   if (metadata.loadLevel >= targetLoadLevel) return {};
   auto metadatatimeToLiveResult1 = randomizedSectorTTL();
@@ -1204,7 +1204,7 @@ std::expected<void, StarException> WorldStorage::loadSectorToLevel(Sector const&
         if (!autosectorStoreResult1) return std::unexpected(std::move(autosectorStoreResult1.error()));
         auto sectorStore = std::move((*autosectorStoreResult1));
         for (auto const& entityStore : sectorStore) {
-          auto entity = entityFactory->load_versioned_entity(entityStore);
+          auto entity = (*factory)->load_versioned_entity(entityStore);
           if (entity) {
             addedEntities.push_back(std::move(*entity));
           } else {
@@ -1268,9 +1268,9 @@ std::expected<bool, StarException> WorldStorage::unloadSectorToLevel(Sector cons
   auto& metadata = m_sectorMetadata[sector];
   bool entitiesOverlap = false;
   if (m_entityMap) {
-    auto autoentityFactoryResult1 = this->root().entityFactory();
-    if (!autoentityFactoryResult1) return std::unexpected(std::move(autoentityFactoryResult1.error()));
-    auto entityFactory = std::move((*autoentityFactoryResult1));
+    auto factory = root().entity_factory();
+    if (!factory)
+      return std::unexpected(std::move(factory.error()));
     List<std::shared_ptr<Entity>> entitiesToStore;
     List<std::shared_ptr<Entity>> entitiesToRemove;
     auto autosectorEntitiesResult1 = m_entityMap->entity_query(RectF(m_tileArray->sector_region(sector)));
@@ -1343,10 +1343,10 @@ std::expected<bool, StarException> WorldStorage::unloadSectorToLevel(Sector cons
           auto added = storedUniques.add(*uniqueId, {sector, position});
           if (!added) return std::unexpected(std::move(added.error()));
         }
-        auto autostoredEntityResult1 = entityFactory->store_versioned_entity(entity);
-        if (!autostoredEntityResult1) return std::unexpected(std::move(autostoredEntityResult1.error()));
-        auto storedEntity = std::move((*autostoredEntityResult1));
-        sectorStore.push_back(std::move(storedEntity));
+        auto stored = (*factory)->store_versioned_entity(entity);
+        if (!stored)
+          return std::unexpected(std::move(stored.error()));
+        sectorStore.push_back(std::move(*stored));
       }
       {
         auto operationResult1 = entitySectorKey(sector);
@@ -1406,9 +1406,9 @@ std::expected<bool, StarException> WorldStorage::unloadSectorToLevel(Sector cons
 std::expected<void, StarException> WorldStorage::syncSector(Sector const& sector) {
   if (!m_tileArray->sector_valid(sector))
     return {};
-  auto autoentityFactoryResult1 = this->root().entityFactory();
-  if (!autoentityFactoryResult1) return std::unexpected(std::move(autoentityFactoryResult1.error()));
-  auto entityFactory = std::move((*autoentityFactoryResult1));
+  auto factory = root().entity_factory();
+  if (!factory)
+    return std::unexpected(std::move(factory.error()));
   auto& metadata = m_sectorMetadata[sector];
 
   // Only sync the levels that we know are loaded.  It is possible that this
@@ -1434,10 +1434,10 @@ std::expected<void, StarException> WorldStorage::syncSector(Sector const& sector
           auto added = storedUniques.add(*uniqueId, {sector, entity->position()});
           if (!added) return std::unexpected(std::move(added.error()));
         }
-        auto autostoredEntityResult1 = entityFactory->store_versioned_entity(entity);
-        if (!autostoredEntityResult1) return std::unexpected(std::move(autostoredEntityResult1.error()));
-        auto storedEntity = std::move((*autostoredEntityResult1));
-        sectorStore.push_back(std::move(storedEntity));
+        auto stored = (*factory)->store_versioned_entity(entity);
+        if (!stored)
+          return std::unexpected(std::move(stored.error()));
+        sectorStore.push_back(std::move(*stored));
       }
     }
     {

@@ -295,36 +295,36 @@ set_unique_id(std::move(*result31));
   return {};
 }
 
-std::expected<Json, StarException> Monster::diskStore() const {
-  auto result35 = m_movement_controller->store_state();
-if (!result35) return std::unexpected(std::move(result35.error()));
-auto result36 = m_status_controller->disk_store();
-if (!result36) return std::unexpected(std::move(result36.error()));
-auto result37 = m_effect_emitter->to_json();
-if (!result37) return std::unexpected(std::move(result37.error()));
-auto result38 = this->root().monster_database();
-if (!result38) return std::unexpected(std::move(result38.error()));
-auto result39 = (*result38)->write_monster_variant_to_json(m_monster_variant);
-if (!result39) return std::unexpected(std::move(result39.error()));
-auto result40 = m_script_component.get_script_storage();
-if (!result40) return std::unexpected(std::move(result40.error()));
-auto result41 = getTeam().to_json();
-if (!result41) return std::unexpected(std::move(result41.error()));
-return JsonObject{
+std::expected<Json, StarException> Monster::disk_store() const {
+  auto movement_state = m_movement_controller->store_state();
+  if (!movement_state) return std::unexpected(std::move(movement_state.error()));
+  auto status = m_status_controller->disk_store();
+  if (!status) return std::unexpected(std::move(status.error()));
+  auto effects = m_effect_emitter->to_json();
+  if (!effects) return std::unexpected(std::move(effects.error()));
+  auto monsters = root().monster_database();
+  if (!monsters) return std::unexpected(std::move(monsters.error()));
+  auto variant = (*monsters)->write_monster_variant_to_json(m_monster_variant);
+  if (!variant) return std::unexpected(std::move(variant.error()));
+  auto script_storage = m_script_component.get_script_storage();
+  if (!script_storage) return std::unexpected(std::move(script_storage.error()));
+  auto team = getTeam().to_json();
+  if (!team) return std::unexpected(std::move(team.error()));
+  return JsonObject{
     {"monsterLevel", json_from_optional(m_monster_level)},
-    {"movementState", std::move(*result35)},
-    {"statusController", std::move(*result36)},
+    {"movementState", std::move(*movement_state)},
+    {"statusController", std::move(*status)},
     {"damageOnTouch", m_damage_on_touch},
     {"aggressive", aggressive()},
     {"deathParticleBurst", m_death_particle_burst},
     {"deathSound", m_death_sound},
     {"activeSkillName", m_active_skill_name},
     {"dropPool", m_drop_pool},
-    {"effectEmitter", std::move(*result37)},
-    {"monsterVariant", std::move(*result39)},
-    {"scriptStorage", std::move(*result40)},
+    {"effectEmitter", std::move(*effects)},
+    {"monsterVariant", std::move(*variant)},
+    {"scriptStorage", std::move(*script_storage)},
     {"uniqueId", json_from_optional(uniqueId())},
-    {"team", std::move(*result41)}
+    {"team", std::move(*team)}
   };
 }
 

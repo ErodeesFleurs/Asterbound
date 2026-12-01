@@ -733,7 +733,8 @@ std::expected<void, StarException> WorldClient::resendEntity(EntityId entityId) 
     return std::unexpected(std::move(state.error()));
   m_outgoingPackets.push_back(
     std::make_shared<EntityDestroyPacket>(entity->entityId(), std::move(state->first), false));
-  return notifyEntityCreate(entity);
+  std::shared_ptr<EntityFactory const> entity_factory;
+  return notify_entity_create(entity, entity_factory);
 }
 
 std::expected<void, StarException> WorldClient::removeEntity(EntityId entityId, bool andDie) {
@@ -1848,10 +1849,7 @@ std::expected<void, StarException> WorldClient::handleIncomingPackets(List<std::
   if (!result91)
     return std::unexpected(std::move(result91.error()));
   auto itemDatabase = (std::move(*result91));
-  auto result92 = root.entityFactory();
-  if (!result92)
-    return std::unexpected(std::move(result92.error()));
-  auto entityFactory = (std::move(*result92));
+  std::shared_ptr<EntityFactory const> entity_factory;
   
   for (auto const& packet : packets) {
     if (!inWorld() && !is<WorldStartPacket>(packet)) {
@@ -1874,33 +1872,40 @@ std::expected<void, StarException> WorldClient::handleIncomingPackets(List<std::
       auto result97 = clearWorld();
       if (!result97)
         return std::unexpected(std::move(result97.error()));
-    } else if (auto entityCreate = as<EntityCreatePacket>(packet)) {
-      if (m_entityMap->entity(entityCreate->entity_id)) {
-        auto result98 = this->root().logger().error("WorldClient received entity create packet with duplicate entity id {}, deleting old entity.", entityCreate->entity_id);
-        if (!result98)
-          return std::unexpected(std::move(result98.error()));
-        auto result99 = removeEntity(entityCreate->entity_id, false);
-        if (!result99)
-          return std::unexpected(std::move(result99.error()));
+    } else if (auto entity_create = as<EntityCreatePacket>(packet)) {
+      if (!entity_factory) {
+        auto loaded = root.entity_factory();
+        if (!loaded)
+          return std::unexpected(std::move(loaded.error()));
+        entity_factory = std::move(*loaded);
       }
-      
-      auto netRules = m_clientState->netCompatibilityRules();
-      auto result100 = entityFactory->net_load_entity(entityCreate->entity_type, entityCreate->store_data, netRules);
-      if (!result100)
-        return std::unexpected(std::move(result100.error()));
-      auto entity = (std::move(*result100));
-      auto result101 = entity->read_net_state(entityCreate->first_net_state, 0.0f, netRules);
-      if (!result101)
-        return std::unexpected(std::move(result101.error()));
-      auto result102 = entity->init(*this, entityCreate->entity_id, EntityMode::Slave);
-      if (!result102)
-        return std::unexpected(std::move(result102.error()));
-      auto result103 = m_entityMap->add_entity(entity);
-      if (!result103) {
+
+      auto const rules = m_clientState->netCompatibilityRules();
+      auto loaded = entity_factory->net_load_entity(entity_create->entity_type, entity_create->store_data, rules);
+      if (!loaded)
+        return std::unexpected(std::move(loaded.error()));
+      auto entity = std::move(*loaded);
+      if (auto state = entity->read_net_state(entity_create->first_net_state, 0.0f, rules); !state)
+        return std::unexpected(std::move(state.error()));
+
+      // The previous replica survives malformed create data. Free its identity
+      // before initializing or registering the successfully decoded replacement.
+      auto const entity_id = entity_create->entity_id;
+      if (m_entityMap->entity(entity_id)) {
+        auto logged = root.logger().error("WorldClient received entity create packet with duplicate entity id {}, deleting old entity.", entity_id);
+        if (!logged)
+          return std::unexpected(std::move(logged.error()));
+        if (auto removed = removeEntity(entity_id, false); !removed)
+          return std::unexpected(std::move(removed.error()));
+      }
+
+      if (auto initialized = entity->init(*this, entity_id, EntityMode::Slave); !initialized)
+        return std::unexpected(std::move(initialized.error()));
+      if (auto added = m_entityMap->add_entity(entity); !added) {
         auto cleared = entity->uninit();
         if (!cleared)
-          return std::unexpected(result103.error().with_context(Star::format("Error uninitializing rejected entity: {}", cleared.error().what())));
-        return std::unexpected(std::move(result103.error()));
+          return std::unexpected(added.error().with_context(Star::format("Error uninitializing rejected entity: {}", cleared.error().what())));
+        return std::unexpected(std::move(added.error()));
       }
       
       if (m_interpolation_tracker.interpolation_enabled()) {
@@ -1909,10 +1914,10 @@ std::expected<void, StarException> WorldClient::handleIncomingPackets(List<std::
           return std::unexpected(std::move(result104.error()));
         
         // Reveal the same replica whose interpolation delay started here.
-        m_startupHiddenEntities.add(entityCreate->entity_id);
+        m_startupHiddenEntities.add(entity_id);
         if (auto projectile = as<Projectile>(entity))
           projectile->set_startup_hidden(true);
-        timer(m_interpolation_tracker.interpolation_lead_time(), [&self = *this, id = entityCreate->entity_id, weak = std::weak_ptr(entity)](World&) -> std::expected<void, StarException> {
+        timer(m_interpolation_tracker.interpolation_lead_time(), [&self = *this, id = entity_id, weak = std::weak_ptr(entity)](World&) -> std::expected<void, StarException> {
           auto spawning = weak.lock();
           if (!spawning || self.entity(id) != spawning)
             return {};
@@ -2743,7 +2748,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
       return {};
   }
   
-  auto result194 = queueUpdatePackets(m_entity_update_timer.wrap_tick(dt));
+  auto result194 = queue_update_packets(m_entity_update_timer.wrap_tick(dt));
   if (!result194)
     return std::unexpected(std::move(result194.error()));
   
@@ -2883,13 +2888,14 @@ std::expected<void, StarException> WorldClient::addEntity(std::shared_ptr<Entity
       return reject(std::move(initialized.error()));
     if (auto added = m_entityMap->add_entity(entity); !added)
       return reject(std::move(added.error()));
-    if (auto notified = notifyEntityCreate(entity); !notified) {
+    std::shared_ptr<EntityFactory const> entity_factory;
+    if (auto notified = notify_entity_create(entity, entity_factory); !notified) {
       m_entityMap->remove_entity(*reserved);
       return reject(std::move(notified.error()));
     }
     return {};
   }
-  auto factory = this->root().entityFactory();
+  auto factory = root().entity_factory();
   if (!factory)
     return std::unexpected(std::move(factory.error()));
   auto rules = m_clientState->netCompatibilityRules();
@@ -3052,17 +3058,7 @@ void WorldClient::setTileProtection(DungeonId dungeonId, bool isProtected) {
   }
 }
 
-std::expected<void, StarException> WorldClient::queueUpdatePackets(bool sendEntityUpdates) {
-  auto& root = this->root();
-  auto result203 = root.assets();
-  if (!result203)
-    return std::unexpected(std::move(result203.error()));
-  auto assets = (std::move(*result203));
-  auto result204 = root.entityFactory();
-  if (!result204)
-    return std::unexpected(std::move(result204.error()));
-  auto entityFactory = (std::move(*result204));
-
+std::expected<void, StarException> WorldClient::queue_update_packets(bool send_entity_updates) {
   m_outgoingPackets.push_back(std::make_shared<StepUpdatePacket>(m_current_time));
 
   {
@@ -3078,16 +3074,14 @@ std::expected<void, StarException> WorldClient::queueUpdatePackets(bool sendEnti
     }
   }
   
-  auto result208 = m_entityMap->for_all_entities([&self = *this](std::shared_ptr<Entity> const& entity)  -> std::expected<void, StarException> {
-      auto result207 = self.notifyEntityCreate(entity);
-      if (!result207)
-        return std::unexpected(std::move(result207.error()));
-      return {};
-    });
-  if (!result208)
-    return std::unexpected(std::move(result208.error()));
+  std::shared_ptr<EntityFactory const> entity_factory;
+  auto births = m_entityMap->for_all_entities([&self = *this, &entity_factory](std::shared_ptr<Entity> const& entity) {
+    return self.notify_entity_create(entity, entity_factory);
+  });
+  if (!births)
+    return std::unexpected(std::move(births.error()));
   
-  if (sendEntityUpdates) {
+  if (send_entity_updates) {
     auto entityUpdateSet = std::make_shared<EntityUpdateSetPacket>();
     entityUpdateSet->for_connection = *m_clientId;
     auto netRules = m_clientState->netCompatibilityRules();
@@ -3920,24 +3914,30 @@ std::expected<void, StarException> WorldClient::give_player_item(Player& player,
   return addEntity(*drop, null_entity_id);
 }
 
-std::expected<void, StarException> WorldClient::notifyEntityCreate(std::shared_ptr<Entity> const& entity) {
-  if (entity->isMaster() && !m_masterEntitiesNetVersion.contains(entity->entityId())) {
-    // Server was unaware of this entity until now
-    auto netRules = m_clientState->netCompatibilityRules();
-    auto result293 = entity->write_net_state(0, netRules);
-    if (!result293)
-      return std::unexpected(std::move(result293.error()));
-    auto firstNetState = (std::move(*result293));
-    auto result294 = this->root().entityFactory();
-    if (!result294)
-      return std::unexpected(std::move(result294.error()));
-    auto result295 = (std::move(*result294))->net_store_entity(entity, netRules);
-    if (!result295)
-      return std::unexpected(std::move(result295.error()));
-    m_outgoingPackets.push_back(std::make_shared<EntityCreatePacket>(
-      entity->entity_type(), (std::move(*result295)), std::move(firstNetState.first), entity->entityId()));
-    m_masterEntitiesNetVersion[entity->entityId()] = firstNetState.second;
+std::expected<void, StarException> WorldClient::notify_entity_create(
+    std::shared_ptr<Entity> const& entity, std::shared_ptr<EntityFactory const>& entity_factory) {
+  if (!entity->isMaster())
+    return {};
+  auto const entity_id = entity->entityId();
+  if (m_masterEntitiesNetVersion.contains(entity_id))
+    return {};
+
+  auto const rules = m_clientState->netCompatibilityRules();
+  auto first_state = entity->write_net_state(0, rules);
+  if (!first_state)
+    return std::unexpected(std::move(first_state.error()));
+  if (!entity_factory) {
+    auto loaded = root().entity_factory();
+    if (!loaded)
+      return std::unexpected(std::move(loaded.error()));
+    entity_factory = std::move(*loaded);
   }
+  auto store = entity_factory->net_store_entity(entity, rules);
+  if (!store)
+    return std::unexpected(std::move(store.error()));
+  m_outgoingPackets.push_back(std::make_shared<EntityCreatePacket>(
+    entity->entity_type(), std::move(*store), std::move(first_state->first), entity_id));
+  m_masterEntitiesNetVersion[entity_id] = first_state->second;
   return {};
 }
 

@@ -146,7 +146,7 @@ const GameTestRegistration persistent_snapshot("EntitySnapshot", "VersionedPersi
   ASSERT_TRUE(versioned) << versioned.error().what();
   EXPECT_EQ(versioned->identifier, String("ItemDropEntity"));
   EXPECT_EQ(versioned->content, *original);
-  auto factory = fixture.root().entityFactory();
+  auto factory = fixture.root().entity_factory();
   ASSERT_TRUE(factory) << factory.error().what();
   auto restored = (*factory)->load_versioned_entity(*versioned);
   ASSERT_TRUE(restored) << restored.error().what();
@@ -291,7 +291,7 @@ const GameTestRegistration transient_snapshots("EntitySnapshot", "TransientState
   auto plantDrop = PlantDrop::create(fixture.root(), {piece}, Vec2F(1028, 1024), Vec2F(1, 0), "Snapshot plant piece", false,
       JsonObject{}, JsonObject{}, JsonObject{}, true, 0.25f);
   ASSERT_TRUE(plantDrop) << plantDrop.error().what();
-  auto factory = fixture.root().entityFactory();
+  auto factory = fixture.root().entity_factory();
   ASSERT_TRUE(factory) << factory.error().what();
   EXPECT_FALSE((*factory)->disk_store_entity({}));
   EXPECT_FALSE((*factory)->net_store_entity({}));

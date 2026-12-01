@@ -230,7 +230,7 @@ std::expected<void, StarException> consumeSnapshot(Root& root, SnapshotFixture& 
   }
   if (delivered.size() != outgoing->size())
     return std::unexpected(StarException("Snapshot transport changed packet count"));
-  auto factory = root.entityFactory();
+  auto factory = root.entity_factory();
   if (!factory)
     return std::unexpected(std::move(factory.error()));
   bool updateSetSeen = false;

@@ -188,7 +188,7 @@ public:
   [[nodiscard]] std::expected<std::shared_ptr<StagehandDatabase const>, StarException> stagehand_database();
   [[nodiscard]] std::expected<std::shared_ptr<VehicleDatabase const>, StarException> vehicleDatabase();
   [[nodiscard]] std::expected<std::shared_ptr<PlayerFactory const>, StarException> player_factory();
-  [[nodiscard]] std::expected<std::shared_ptr<EntityFactory const>, StarException> entityFactory();
+  [[nodiscard]] std::expected<std::shared_ptr<EntityFactory const>, StarException> entity_factory();
   [[nodiscard]] std::expected<std::shared_ptr<PatternedNameGenerator const>, StarException> name_generator();
   [[nodiscard]] std::expected<std::shared_ptr<ItemDatabase const>, StarException> itemDatabase();
   [[nodiscard]] std::expected<std::shared_ptr<MaterialDatabase const>, StarException> material_database();

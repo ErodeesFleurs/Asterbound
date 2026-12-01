@@ -5,7 +5,6 @@ import std;
 import star.string;
 import star.format;
 import star.json;
-import star.thread;
 import star.net_compatibility;
 
 namespace Star {
@@ -23,13 +22,13 @@ class VehicleDatabase {
 public:
   [[nodiscard]] static std::expected<std::shared_ptr<VehicleDatabase>, StarException> create(Root& root);
 
-  [[nodiscard]] std::expected<std::shared_ptr<Vehicle>, StarException> create(String const& vehicleName, Json const& extraConfig = Json()) const;
+  [[nodiscard]] std::expected<std::shared_ptr<Vehicle>, StarException> create(String const& vehicle_name, Json const& extra_config = Json()) const;
 
-  [[nodiscard]] std::expected<ByteArray, StarException> net_store(std::shared_ptr<Vehicle> const& vehicle, NetCompatibilityRules rules) const;
+  [[nodiscard]] std::expected<ByteArray, StarException> net_store(Vehicle const& vehicle, NetCompatibilityRules rules) const;
   [[nodiscard]] std::expected<std::shared_ptr<Vehicle>, StarException> net_load(ByteArray const& net_store, NetCompatibilityRules rules) const;
 
-  [[nodiscard]] std::expected<Json, StarException> diskStore(std::shared_ptr<Vehicle> const& vehicle) const;
-  [[nodiscard]] std::expected<std::shared_ptr<Vehicle>, StarException> diskLoad(Json const& diskStore) const;
+  [[nodiscard]] std::expected<Json, StarException> disk_store(Vehicle const& vehicle) const;
+  [[nodiscard]] std::expected<std::shared_ptr<Vehicle>, StarException> disk_load(Json const& disk_store) const;
 
 private:
   explicit VehicleDatabase(Root& root) : m_root(root) {}
@@ -37,7 +36,6 @@ private:
 
   StringMap<std::pair<String, Json>> m_vehicles;
 
-  mutable std::recursive_mutex m_luaMutex;
   std::shared_ptr<Rebuilder> m_rebuilder;
 };
 

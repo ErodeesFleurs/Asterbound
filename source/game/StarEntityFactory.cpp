@@ -1,127 +1,34 @@
-import star.format;
-import star.json_extra;
-import star.json;
-import star.id_map;
-import star.casting;
-import star.data_stream;
-import star.game_types;
-import star.strong_typedef;
-import star.bi_map;
-import star.list;
-import star.rpc_promise;
-import star.image_processing;
-import star.hash;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.asset_path;
-import star.set;
-import star.a_star;
-import star.ordered_set;
-import star.audio;
-import star.map;
-import star.color;
-import star.string;
-import star.random;
-import star.periodic_function;
-import star.ordered_map;
-import star.lru_cache;
-import star.time;
-import star.ttl_cache;
-import star.lua;
-import star.periodic;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
-import star.listener;
 import std;
+import star.bi_map;
+import star.byte_array;
+import star.casting;
+import star.format;
+import star.json;
+import star.net_compatibility;
+import star.string;
+import star.thread;
 
-import star.lua_root;
-import star.lua_components;
-import star.lua_actor_movement_component;
-import star.lua_animation_component;
-import star.inspectable_entity;
+import star.entity;
+import star.entity_factory;
+import star.item_drop;
+import star.monster;
+import star.monster_database;
+import star.npc;
+import star.npc_database;
+import star.object;
+import star.object_database;
 import star.plant;
 import star.plant_drop;
-import star.uuid;
-import star.drawable;
-import star.animation;
-import star.particle;
-import star.animated_part_set;
-import star.mixer;
-import star.networked_animator;
-import star.humanoid;
-import star.anchorable_entity;
-import star.actor_entity;
-import star.tool_user_entity;
-import star.lounging_entities;
-import star.chat_action;
-import star.chatty_entity;
-import star.emote_entity;
-import star.portrait_entity;
-import star.damage_bar_entity;
-import star.nametag_entity;
-import star.inventory_types;
-import star.platformer_astar_types;
-import star.game_timers;
-import star.actor_movement_controller;
-import star.ai_types;
-import star.entity_rendering_types;
-import star.entity_rendering;
-import star.player_types;
-import star.radio_message_database;
 import star.player;
-import star.aggressive_entity;
-import star.scripted_entity;
-import star.effect_emitter;
-import star.monster;
-import star.status_effect_entity;
-import star.wiring;
-import star.wire_entity;
-import star.object;
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.light_source;
-import star.entity;
-import star.tile_damage;
-import star.interaction_types;
-import star.item_descriptor;
-import star.celestial_coordinate;
-import star.quest_descriptor;
-import star.interactive_entity;
-import star.collision_block;
-import star.tile_entity;
-import star.tile_modification;
-import star.force_regions;
-import star.world;
-import star.physics_entity;
-import star.movement_controller;
-import star.mobile_entity;
+import star.player_factory;
 import star.projectile;
-import star.item_drop;
-import star.npc;
-import star.asset_source;
-import star.assets;
-import star.configuration;
+import star.projectile_database;
 import star.root;
 import star.stagehand;
 import star.vehicle;
-
-import star.projectile_database;
 import star.vehicle_database;
 import star.versioning_database;
-import star.object_database;
 
-import star.player_factory;
-import star.entity_factory;
-import star.monster_database;
-import star.npc_database;
-
-
-import star.net_compatibility;
-import star.byte_array;
 namespace Star {
 namespace {
 template <typename T>
@@ -133,6 +40,15 @@ template <typename T>
 concept disk_storable_entity = std::derived_from<T, Entity> && requires(T& entity) {
   { entity.disk_store() } -> std::same_as<std::expected<Json, StarException>>;
 };
+
+std::unexpected<StarException> unsupported_entity_type(EntityType type, std::format_string<String> message) {
+  if (!EntityTypeNames)
+    return std::unexpected(EntityTypeNames.error());
+  auto name = EntityTypeNames->get_right(type);
+  if (!name)
+    return std::unexpected(std::move(name.error()));
+  return std::unexpected<StarException>(EntityFactoryException::format(message, name->get()));
+}
 }
 
 std::expected<EnumMap<EntityType>, StarException> const EntityFactory::entity_storage_identifiers = EnumMap<EntityType>::create({
@@ -147,8 +63,6 @@ std::expected<EnumMap<EntityType>, StarException> const EntityFactory::entity_st
   {EntityType::Stagehand, "StagehandEntity"},
   {EntityType::Vehicle, "VehicleEntity"}
 });
-
-EntityFactory::EntityFactory(Root& root) : m_root(root) {}
 
 std::expected<std::shared_ptr<EntityFactory>, StarException> EntityFactory::create(Root& root) {
   struct MakeShared final : EntityFactory {
@@ -211,17 +125,13 @@ std::expected<ByteArray, StarException> EntityFactory::net_store_entity(std::sha
     case EntityType::Stagehand:
       return store.template operator()<Stagehand>();
     case EntityType::Vehicle: {
-      auto vehicle = convert<Vehicle>(entity);
+      auto vehicle = convert_ref<Vehicle>(*entity);
       if (!vehicle) return std::unexpected(std::move(vehicle.error()));
-      return m_vehicle_database->net_store(*vehicle, rules);
+      return m_vehicle_database->net_store(vehicle->get(), rules);
     }
     default:
-      break;
+      return unsupported_entity_type(type, "Don't know how to make net store for entity type '{}'");
   }
-  if (!EntityTypeNames) return std::unexpected(EntityTypeNames.error());
-  auto name = EntityTypeNames->get_right(type);
-  if (!name) return std::unexpected(std::move(name.error()));
-  return std::unexpected(EntityFactoryException::format("Don't know how to make net store for entity type '{}'", name->get()));
 }
 
 std::expected<std::shared_ptr<Entity>, StarException> EntityFactory::net_load_entity(EntityType type, ByteArray const& net_store, NetCompatibilityRules rules) const {
@@ -250,12 +160,8 @@ std::expected<std::shared_ptr<Entity>, StarException> EntityFactory::net_load_en
     case EntityType::Vehicle:
       return m_vehicle_database->net_load(net_store, rules);
     default:
-      break;
+      return unsupported_entity_type(type, "Don't know how to create entity type '{}' from net store");
   }
-  if (!EntityTypeNames) return std::unexpected(EntityTypeNames.error());
-  auto name = EntityTypeNames->get_right(type);
-  if (!name) return std::unexpected(std::move(name.error()));
-  return std::unexpected(EntityFactoryException::format("Don't know how to create entity type '{}' from net store", name->get()));
 }
 
 std::expected<Json, StarException> EntityFactory::disk_store_entity(std::shared_ptr<Entity> const& entity) const {
@@ -265,7 +171,6 @@ std::expected<Json, StarException> EntityFactory::disk_store_entity(std::shared_
 }
 
 std::expected<Json, StarException> EntityFactory::disk_store_entity_locked(std::shared_ptr<Entity> const& entity) const {
-
   if (!entity)
     return std::unexpected(EntityFactoryException::format("Cannot make disk store for a null entity"));
   auto type = entity->entity_type();
@@ -277,11 +182,8 @@ std::expected<Json, StarException> EntityFactory::disk_store_entity_locked(std::
   switch (type) {
     case EntityType::Player:
       return store.template operator()<Player>();
-    case EntityType::Monster: {
-      auto monster = convert_ref<Monster>(*entity);
-      if (!monster) return std::unexpected(std::move(monster.error()));
-      return monster->get().diskStore();
-    }
+    case EntityType::Monster:
+      return store.template operator()<Monster>();
     case EntityType::Object:
       return store.template operator()<Object>();
     case EntityType::Plant:
@@ -293,17 +195,13 @@ std::expected<Json, StarException> EntityFactory::disk_store_entity_locked(std::
     case EntityType::Stagehand:
       return store.template operator()<Stagehand>();
     case EntityType::Vehicle: {
-      auto vehicle = convert<Vehicle>(entity);
+      auto vehicle = convert_ref<Vehicle>(*entity);
       if (!vehicle) return std::unexpected(std::move(vehicle.error()));
-      return m_vehicle_database->diskStore(*vehicle);
+      return m_vehicle_database->disk_store(vehicle->get());
     }
     default:
-      break;
+      return unsupported_entity_type(type, "Don't know how to make disk store for entity type '{}'");
   }
-  if (!EntityTypeNames) return std::unexpected(EntityTypeNames.error());
-  auto name = EntityTypeNames->get_right(type);
-  if (!name) return std::unexpected(std::move(name.error()));
-  return std::unexpected(EntityFactoryException::format("Don't know how to make disk store for entity type '{}'", name->get()));
 }
 
 std::expected<std::shared_ptr<Entity>, StarException> EntityFactory::disk_load_entity(EntityType type, Json const& disk_store) const {
@@ -313,7 +211,6 @@ std::expected<std::shared_ptr<Entity>, StarException> EntityFactory::disk_load_e
 }
 
 std::expected<std::shared_ptr<Entity>, StarException> EntityFactory::disk_load_entity_locked(EntityType type, Json const& disk_store) const {
-
   switch (type) {
     case EntityType::Player:
       return m_player_factory->disk_load_player(disk_store);
@@ -330,14 +227,10 @@ std::expected<std::shared_ptr<Entity>, StarException> EntityFactory::disk_load_e
     case EntityType::Stagehand:
       return Stagehand::create(m_root, disk_store);
     case EntityType::Vehicle:
-      return m_vehicle_database->diskLoad(disk_store);
+      return m_vehicle_database->disk_load(disk_store);
     default:
-      break;
+      return unsupported_entity_type(type, "Don't know how to create entity type '{}' from disk store");
   }
-  if (!EntityTypeNames) return std::unexpected(EntityTypeNames.error());
-  auto name = EntityTypeNames->get_right(type);
-  if (!name) return std::unexpected(std::move(name.error()));
-  return std::unexpected(EntityFactoryException::format("Don't know how to create entity type '{}' from disk store", name->get()));
 }
 
 std::expected<Json, StarException> EntityFactory::load_versioned_json(VersionedJson const& versioned_json, EntityType expected_type) const {
@@ -350,12 +243,7 @@ std::expected<Json, StarException> EntityFactory::load_versioned_json(VersionedJ
 }
 
 std::expected<VersionedJson, StarException> EntityFactory::store_versioned_json(EntityType type, Json const& store) const {
-  std::unique_lock locker(m_mutex, std::defer_lock);
-  lock_with_diagnostics(locker);
-  return store_versioned_json_locked(type, store);
-}
-
-std::expected<VersionedJson, StarException> EntityFactory::store_versioned_json_locked(EntityType type, Json const& store) const {
+  // This only wraps caller-owned JSON; the versioning database locks its own lookup.
   if (!entity_storage_identifiers) return std::unexpected(entity_storage_identifiers.error());
   auto identifier = entity_storage_identifiers->get_right(type);
   if (!identifier) return std::unexpected(std::move(identifier.error()));
@@ -378,7 +266,7 @@ std::expected<VersionedJson, StarException> EntityFactory::store_versioned_entit
   lock_with_diagnostics(locker);
   auto store = disk_store_entity_locked(entity);
   if (!store) return std::unexpected(std::move(store.error()));
-  return store_versioned_json_locked(entity->entity_type(), *store);
+  return store_versioned_json(entity->entity_type(), *store);
 }
 
 }

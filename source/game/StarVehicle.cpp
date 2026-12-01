@@ -449,44 +449,44 @@ std::expected<String, StarException> Vehicle::name() const {
   return m_typeName;
 }
 
-Json Vehicle::baseConfig() const {
+Json const& Vehicle::base_config() const & {
   return m_baseConfig;
 }
 
-Json Vehicle::dynamicConfig() const {
+Json const& Vehicle::dynamic_config() const & {
   return m_dynamicConfig;
 }
 
-std::expected<Json, StarException> Vehicle::diskStore() const {
-  auto result1273 = m_damageTeam.get().to_json();
-if (!result1273) return std::unexpected(std::move(result1273.error()));
-auto result1274 = m_scriptComponent.get_script_storage();
-if (!result1274) return std::unexpected(std::move(result1274.error()));
-return JsonObject{
+std::expected<Json, StarException> Vehicle::disk_store() const {
+  auto damage_team = m_damageTeam.get().to_json();
+  if (!damage_team) return std::unexpected(std::move(damage_team.error()));
+  auto script_storage = m_scriptComponent.get_script_storage();
+  if (!script_storage) return std::unexpected(std::move(script_storage.error()));
+  return JsonObject{
     {"movement", m_movement_controller->store_state()},
-    {"damageTeam", std::move(*result1273)},
+    {"damageTeam", std::move(*damage_team)},
     {"persistent", persistent()},
-    {"scriptStorage", std::move(*result1274)}
+    {"scriptStorage", std::move(*script_storage)}
   };
 }
 
-std::expected<void, StarException> Vehicle::diskLoad(Json diskStore) {
-  auto result1266 = diskStore.get("movement");
-if (!result1266) return std::unexpected(std::move(result1266.error()));
-auto result1267 = m_movement_controller->load_state(std::move(*result1266));
-if (!result1267) return std::unexpected(std::move(result1267.error()));
-  auto result1268 = diskStore.get("damageTeam");
-if (!result1268) return std::unexpected(std::move(result1268.error()));
-auto result1269 = EntityDamageTeam::create(std::move(*result1268));
-if (!result1269) return std::unexpected(std::move(result1269.error()));
-m_damageTeam.set(std::move(*result1269));
-  auto result1270 = diskStore.get_bool("persistent");
-if (!result1270) return std::unexpected(std::move(result1270.error()));
-setPersistent(std::move(*result1270));
-  auto result1271 = diskStore.get_object("scriptStorage");
-if (!result1271) return std::unexpected(std::move(result1271.error()));
-auto result1272 = m_scriptComponent.set_script_storage(std::move(*result1271));
-if (!result1272) return std::unexpected(std::move(result1272.error()));
+std::expected<void, StarException> Vehicle::disk_load(Json const& disk_store) {
+  auto movement = json_detail::require_field(disk_store, "movement");
+  if (!movement) return std::unexpected(std::move(movement.error()));
+  if (auto loaded = m_movement_controller->load_state(movement->get()); !loaded)
+    return std::unexpected(std::move(loaded.error()));
+  auto encoded_team = json_detail::require_field(disk_store, "damageTeam");
+  if (!encoded_team) return std::unexpected(std::move(encoded_team.error()));
+  auto damage_team = EntityDamageTeam::create(encoded_team->get());
+  if (!damage_team) return std::unexpected(std::move(damage_team.error()));
+  m_damageTeam.set(std::move(*damage_team));
+  auto persistent = disk_store.get_bool("persistent");
+  if (!persistent) return std::unexpected(std::move(persistent.error()));
+  setPersistent(*persistent);
+  auto script_storage = disk_store.get_object("scriptStorage");
+  if (!script_storage) return std::unexpected(std::move(script_storage.error()));
+  if (auto stored = m_scriptComponent.set_script_storage(std::move(*script_storage)); !stored)
+    return std::unexpected(std::move(stored.error()));
   return {};
 }
 

@@ -93,6 +93,9 @@ import star.chat_types;
 import star.warping;
 import star.wiring;
 import star.player_types;
+import star.player;
+import star.player_factory;
+import star.entity_factory;
 import star.sky_parameters;
 import star.system_world;
 import star.damage_manager;
@@ -159,6 +162,13 @@ struct WorldServerTestAccess {
   using Timing = WorldServer::UpdateTiming;
   using Limit = WorldServer::ProcessingLimit;
 
+  static std::expected<void, StarException> snapshot_region(WorldServer& world, ConnectionId observer, Vec2F position) {
+    WorldServer::SectorSnapshotCache sectors;
+    std::shared_ptr<EntityFactory const> factory;
+    return world.queue_update_packets(observer, true,
+        {RectI::with_center(Vec2I::floor(position), {16, 16})}, sectors, factory);
+  }
+
   static auto limit_entity_ids(WorldServer& world, EntityId first, EntityId last) {
     auto original = std::exchange(world.m_entityMap, std::make_shared<EntityMap>(world.geometry().size(), first, last));
     return make_scope_exit([&world, original = std::move(original)]() mutable {
@@ -209,6 +219,14 @@ std::expected<std::shared_ptr<WorldServer>, StarException> createSchedulingWorld
   return WorldServer::create(root, Vec2U(2048, 2048), *storage);
 }
 
+// Exercise Player's actual net_store failure (no identity) on the same live
+// instance. There is intentionally no public API to clear a player's UUID.
+struct EntityIdentityFixture : Entity {
+  static void assign(Entity& entity, std::optional<String> id) {
+    std::invoke(&EntityIdentityFixture::set_unique_id, entity, std::move(id));
+  }
+};
+
 class BreakCountingChair : public Object {
 public:
   explicit BreakCountingChair(Root& root) : Entity(root), Object(root) {}
@@ -222,6 +240,60 @@ public:
   unsigned checks = 0;
 };
 }// namespace
+
+const GameTestRegistration first_replica_retry("WorldSnapshot", "FirstVisibilityRetriesUnpublishedPlayer", [](GameTest& fixture) {
+  auto& root = fixture.root();
+  auto world = createSchedulingWorld(root);
+  if (!fixture.check(world.has_value(), "open the server world")) return;
+  auto close = make_scope_exit([&] { fixture.check((*world)->close().has_value(), "close the server world"); });
+  constexpr ConnectionId owner = min_client_connection_id, observer = owner + 1;
+  for (auto connection : {owner, observer}) {
+    auto joined = (*world)->addClient(connection, SpawnTargetPosition(Vec2F(1024, 1024)), true);
+    if (!fixture.check(joined && *joined, "join the local world")
+        || !fixture.check((*world)->handleIncomingPackets(connection, {std::make_shared<WorldStartAcknowledgePacket>()}).has_value(),
+            "acknowledge world start")) return;
+  }
+  auto players = root.player_factory();
+  if (!fixture.check(players.has_value(), "acquire the player factory")) return;
+  auto donor = (*players)->create();
+  if (!fixture.check(donor && (*donor)->finalize_creation(), "create a player with a real identity")) return;
+  auto id_range = connection_entity_space(owner);
+  auto store = (*donor)->net_store({});
+  auto initial = (*donor)->write_net_state(0, {});
+  if (!fixture.check(id_range && store && initial, "encode the player's creation data")) return;
+  auto id = id_range->first;
+  if (!fixture.check((*world)->handleIncomingPackets(owner, {std::make_shared<EntityCreatePacket>(
+      EntityType::Player, *store, initial->first, id)}).has_value(), "accept the owner's player")) return;
+  auto replica = as<Player>((*world)->entity(id));
+  if (!fixture.check(replica && replica->uniqueId(), "publish the server-side player")) return;
+  auto identity = replica->uniqueId();
+  auto send = [&] { return WorldServerTestAccess::snapshot_region(**world, observer, replica->position()); };
+  unsigned creates = 0;
+  auto collect = [&] {
+    auto packets = (*world)->getOutgoingPackets(observer);
+    if (!fixture.check(packets.has_value(), "collect visibility packets")) return;
+    for (auto const& packet : *packets) {
+      if (auto create = as<EntityCreatePacket>(packet); create && create->entity_id == id) {
+        ++creates;
+        fixture.check(create->store_data == *store && !create->first_net_state.empty(),
+            "retry publishes the original player identity and a full initial state");
+      } else if (auto update = as<EntityUpdateSetPacket>(packet); update && update->deltas.contains(id)) {
+        fixture.check(creates == 1, "no delta precedes the player's creation");
+      }
+    }
+  };
+  EntityIdentityFixture::assign(*replica, std::nullopt);
+  auto failed = send();
+  EntityIdentityFixture::assign(*replica, std::move(identity));
+  if (!fixture.check(!failed && failed.error().is<PlayerException>(), "player store rejects the missing identity")) return;
+  collect();
+  fixture.check(creates == 0, "a failed store publishes no player");
+  if (!fixture.check(send().has_value(), "retry the repaired player without resetting visibility")) return;
+  collect();
+  if (!fixture.check(send().has_value(), "send the stable snapshot")) return;
+  collect();
+  fixture.check(creates == 1, "observer receives exactly one creation after repair");
+});
 
 const GameTestRegistration server_break_clock("GameTimers", "GlobalBreakRequestsFollowElapsedSteps", [](GameTest& fixture) {
   auto& root = fixture.root();

@@ -128,7 +128,7 @@ public:
   [[nodiscard]] static std::expected<std::shared_ptr<Monster>, StarException> create(Root& root_context, MonsterVariant&& variant, std::optional<float> level = {});
   [[nodiscard]] static std::expected<std::shared_ptr<Monster>, StarException> create(Root& root_context, Json const& disk_store);
 
-  [[nodiscard]] std::expected<Json, StarException> diskStore() const;
+  [[nodiscard]] std::expected<Json, StarException> disk_store() const;
   [[nodiscard]] std::expected<ByteArray, StarException> net_store(NetCompatibilityRules rules = {});
 
   EntityType entity_type() const override;

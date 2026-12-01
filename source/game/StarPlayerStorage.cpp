@@ -154,7 +154,7 @@ std::expected<void, StarException> PlayerStorage::initialize(String const& stora
       }
     }
   } else {
-    auto entity_factory = m_root.entityFactory();
+    auto entity_factory = m_root.entity_factory();
     if (!entity_factory)
       return std::unexpected(std::move(entity_factory.error()));
     constexpr std::string_view extension = ".player";
@@ -351,7 +351,7 @@ std::expected<Json, StarException> PlayerStorage::save_player(Player& player) {
   if (player.is_temporary())
     return Json();
 
-  auto entity_factory = m_root.entityFactory();
+  auto entity_factory = m_root.entity_factory();
   if (!entity_factory)
     return std::unexpected(std::move(entity_factory.error()));
   std::unique_lock locker(m_mutex, std::defer_lock);
@@ -468,7 +468,7 @@ std::expected<std::shared_ptr<Player>, StarException> PlayerStorage::load_player
       return std::shared_ptr<Player>{};
   }
 
-  auto entity_factory = m_root.entityFactory();
+  auto entity_factory = m_root.entity_factory();
   if (!entity_factory)
     return std::unexpected(std::move(entity_factory.error()));
   auto loaded = load_validated_player(**entity_factory, uuid, entry->data);

@@ -200,13 +200,13 @@ const GameTestRegistration entity_disk_repair("InteractionEntities", "DiskRepair
   ASSERT_TRUE(monster) << monster.error().what();
   Vec2F monster_position(17.5f, 27.25f);
   (*monster)->setPosition(monster_position);
-  auto monster_store = (*monster)->diskStore().and_then(remove_script_storage);
+  auto monster_store = (*monster)->disk_store().and_then(remove_script_storage);
   ASSERT_TRUE(monster_store) << monster_store.error().what();
   auto restored_monster = (*monsters)->disk_load_monster(*monster_store);
   ASSERT_TRUE(restored_monster) << restored_monster.error().what();
   EXPECT_EQ((*restored_monster)->type_name(), String("poptop"));
   EXPECT_EQ((*restored_monster)->position(), monster_position);
-  EXPECT_EQ((*restored_monster)->diskStore().and_then(script_storage), restored_storage);
+  EXPECT_EQ((*restored_monster)->disk_store().and_then(script_storage), restored_storage);
 
   auto npcs = (*root)->npc_database();
   ASSERT_TRUE(npcs) << npcs.error().what();
@@ -230,17 +230,17 @@ const GameTestRegistration entity_disk_repair("InteractionEntities", "DiskRepair
   ASSERT_TRUE(vehicle) << vehicle.error().what();
   Vec2F vehicle_position(57.5f, 67.25f);
   (*vehicle)->setPosition(vehicle_position);
-  auto vehicle_store = (*vehicles)->diskStore(*vehicle);
+  auto vehicle_store = (*vehicles)->disk_store(**vehicle);
   ASSERT_TRUE(vehicle_store) << vehicle_store.error().what();
   auto broken_state = vehicle_store->get("state").and_then(remove_script_storage);
   ASSERT_TRUE(broken_state) << broken_state.error().what();
   auto broken_vehicle = vehicle_store->set("state", std::move(*broken_state));
   ASSERT_TRUE(broken_vehicle) << broken_vehicle.error().what();
-  auto restored_vehicle = (*vehicles)->diskLoad(*broken_vehicle);
+  auto restored_vehicle = (*vehicles)->disk_load(*broken_vehicle);
   ASSERT_TRUE(restored_vehicle) << restored_vehicle.error().what();
   EXPECT_EQ((*restored_vehicle)->name(), String("entity-disk-repair-vehicle"));
   EXPECT_EQ((*restored_vehicle)->position(), vehicle_position);
-  EXPECT_EQ((*restored_vehicle)->diskStore().and_then(script_storage), restored_storage);
+  EXPECT_EQ((*restored_vehicle)->disk_store().and_then(script_storage), restored_storage);
 });
 
 }

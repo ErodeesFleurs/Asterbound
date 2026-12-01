@@ -3128,7 +3128,7 @@ namespace LuaBindings {
     auto type = EntityTypeNames->get_right(entity->entity_type());
     if (!type)
       return std::unexpected(std::move(type.error()));
-    auto factory = world.root().entityFactory();
+    auto factory = world.root().entity_factory();
     if (!factory)
       return std::unexpected(std::move(factory.error()));
 

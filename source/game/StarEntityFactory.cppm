@@ -2,19 +2,8 @@ module;
 import std;
 import star.format;
 import star.json;
-import star.id_map;
-import star.thread;
-import star.casting;
-import star.data_stream;
-import star.game_types;
-import star.strong_typedef;
 import star.bi_map;
 
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.light_source;
 import star.entity;
 
 import star.net_compatibility;
@@ -54,10 +43,9 @@ public:
   [[nodiscard]] std::expected<VersionedJson, StarException> store_versioned_entity(std::shared_ptr<Entity> const& entity) const;
 
 private:
-  explicit EntityFactory(Root& root);
+  explicit EntityFactory(Root& root) : m_root(root) {}
   std::expected<Json, StarException> disk_store_entity_locked(std::shared_ptr<Entity> const& entity) const;
   std::expected<std::shared_ptr<Entity>, StarException> disk_load_entity_locked(EntityType type, Json const& disk_store) const;
-  std::expected<VersionedJson, StarException> store_versioned_json_locked(EntityType type, Json const& store) const;
   Root& m_root;
   static std::expected<EnumMap<EntityType>, StarException> const entity_storage_identifiers;
 

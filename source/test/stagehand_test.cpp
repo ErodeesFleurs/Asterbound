@@ -343,10 +343,25 @@ const GameTestRegistration stagehand_delta("StagehandLifecycle", "ScriptPresence
 });
 
 const GameTestRegistration stagehand_stores("StagehandPersistence", "DiskUsesLiveStateAndClientPacketPublishesFirstNetState", [](GameTest& test) {
-  auto& root = test.root();
-  auto directory = File::temporary_directory(root.random());
+  auto directory = File::temporary_directory(test.root().random());
   if (!checked(directory, "create a private client storage directory")) return;
   auto cleanup = make_scope_exit([&] { checked(File::remove_all(*directory), "remove client storage"); });
+  auto isolated_root = Root::create(isolated_settings(test, *directory));
+  if (!checked(isolated_root, "create isolated replication test root")) return;
+  auto& root = **isolated_root;
+  struct ReplacementDiagnostics final : LogSink {
+    ReplacementDiagnostics() { set_level(LogLevel::Error); }
+    std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+      if (message.contains("duplicate entity id 16319"))
+        ++replacements;
+      else
+        GameTest::check(false, message);
+      return {};
+    }
+    std::atomic<unsigned> replacements = 0;
+  };
+  auto diagnostics = std::make_shared<ReplacementDiagnostics>();
+  root.logger().add_sink(diagnostics);
   auto server = make_server(root);
   if (!checked(server, "open the authoritative world")) return;
   auto close_server = make_scope_exit([&] { checked((*server)->close(), "close the authoritative world"); });
@@ -367,7 +382,7 @@ const GameTestRegistration stagehand_stores("StagehandPersistence", "DiskUsesLiv
       {"broadcastArea", JsonArray{-2, -1, 3, 4}}, {"scripts", JsonArray{}}, {"scriptStorage", JsonObject{{"counter", 3}}},
       {"futureProperty", unknown}};
   auto master = Stagehand::create(root, config);
-  auto factory = root.entityFactory();
+  auto factory = root.entity_factory();
   constexpr EntityId id = 16319;
   if (!checked(factory, "load the entity factory") || !checked(master, "create Stagehand from construction config")
       || !checked((*server)->addEntity(*master, id), "publish the Stagehand master"))
@@ -445,6 +460,31 @@ const GameTestRegistration stagehand_stores("StagehandPersistence", "DiskUsesLiv
       return line.color == Vec4B(0, 255, 255, 255) && ((line.begin == a && line.end == b) || (line.begin == b && line.end == a));
     });
   }), "observed client produces exactly four translated cyan edges and both diagonals");
+
+  (*master)->set_position({52, 54});
+  auto replacement_store = (*master)->net_store({});
+  auto replacement_state = (*master)->write_net_state(0, {});
+  auto unknown_mode = DataStreamBuffer::serialize(Json(JsonObject{{"clientEntityMode", "unavailable-mode"}}));
+  if (!checked(replacement_store, "serialize replacement config") || !checked(replacement_state, "serialize replacement state")
+      || !checked(unknown_mode, "encode config with an unavailable entity mode")) return;
+  auto replace = [&](ByteArray const& creation, ByteArray const& state) {
+    return (*client)->handleIncomingPackets({std::make_shared<EntityCreatePacket>(EntityType::Stagehand, creation, state, id)});
+  };
+  auto unchanged = [&] {
+    return (*client)->entity(id) == replica && replica->inWorld() && replica->position() == Vec2F(40.5f, 48.25f);
+  };
+  if (!GameTest::check(!replace(*unknown_mode, replacement_state->first) && unchanged(),
+          "an unavailable creation config leaves the existing replica attached")) return;
+  auto partial_state = replacement_state->first;
+  if (!GameTest::check(partial_state.size() > 1, "first state contains a payload")) return;
+  partial_state.resize(partial_state.size() - 1);
+  if (!GameTest::check(!replace(*replacement_store, partial_state) && unchanged(),
+          "an incomplete first state leaves the existing replica attached")) return;
+  if (!checked(replace(*replacement_store, replacement_state->first), "apply the complete replacement")) return;
+  auto successor = (*client)->entity(id);
+  GameTest::check(successor && successor != replica && !replica->inWorld() && successor->position() == (*master)->position()
+      && successor->uniqueId() == (*master)->uniqueId(), "a complete replacement takes over the ID and first state");
+  GameTest::check(diagnostics->replacements.load() == 1, "only the decoded replacement reaches duplicate-ID removal");
 });
 
 const GameTestRegistration stagehand_catalog("StagehandCatalog", "CaseSensitiveCatalogMergesOverridesAndReportsAssetContext", [](GameTest& test) {

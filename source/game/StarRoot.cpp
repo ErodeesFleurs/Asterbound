@@ -410,7 +410,7 @@ std::expected<void, StarException> Root::fully_load() {
     add(&Root::monster_database),
     add(&Root::vehicleDatabase),
     add(&Root::player_factory),
-    add(&Root::entityFactory),
+    add(&Root::entity_factory),
     add(&Root::biome_database),
     add(&Root::liquids_database),
     add(&Root::dungeonDefinitions),
@@ -646,7 +646,7 @@ std::expected<std::shared_ptr<PlayerFactory const>, StarException> Root::player_
   return load_resource(m_player_factory, "PlayerFactory");
 }
 
-std::expected<std::shared_ptr<EntityFactory const>, StarException> Root::entityFactory() {
+std::expected<std::shared_ptr<EntityFactory const>, StarException> Root::entity_factory() {
   return load_resource(m_entity_factory, "EntityFactory");
 }
 

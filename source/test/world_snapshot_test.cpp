@@ -1684,7 +1684,7 @@ const GameTestRegistration clientSnapshotsRetainPresenceAcrossCameraTransitions(
     (*target)->set_initial_position(Vec2F(1100, 1000));
     (*target)->set_initial_velocity(Vec2F());
     ASSERT_TRUE(world->addEntity(*target));
-    auto factory = root.entityFactory();
+    auto factory = root.entity_factory();
     ASSERT_TRUE(factory) << factory.error().what();
     std::array<std::shared_ptr<WorldClientState>, 2> states;
     for (unsigned i = 0; i < states.size(); ++i) {

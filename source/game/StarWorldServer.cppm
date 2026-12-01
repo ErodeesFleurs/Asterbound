@@ -118,6 +118,7 @@ struct SkyParameters;
 class DamageManager;
 class WireProcessor;
 class EntityMap;
+class EntityFactory;
 class WorldStorage;
 class FallingBlocksAgent;
 class DungeonDefinition;
@@ -460,9 +461,9 @@ private:
   using SectorSnapshotCache = HashMap<ServerTileSectorArray::Sector, std::shared_ptr<TileArrayUpdatePacket>>;
 
   // Queues pending (step based) updates to the given player
-  [[nodiscard]] std::expected<void, StarException> queueUpdatePackets(ConnectionId clientId, bool sendRemoteUpdates,
-                                                                      List<RectI> const& monitoringRegions,
-                                                                      SectorSnapshotCache& sectorSnapshots);
+  [[nodiscard]] std::expected<void, StarException> queue_update_packets(ConnectionId client_id, bool send_remote_updates,
+      List<RectI> const& monitoring_regions, SectorSnapshotCache& sector_snapshots,
+      std::shared_ptr<EntityFactory const>& entity_factory);
   [[nodiscard]] std::expected<void, StarException> updateDamage(float dt);
 
   [[nodiscard]] std::expected<void, StarException> updateDamagedBlocks(float dt);

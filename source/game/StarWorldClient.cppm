@@ -120,6 +120,7 @@ class Parallax;
 class LuaRoot;
 class DamageManager;
 class EntityMap;
+class EntityFactory;
 class ParticleManager;
 class UniverseClient;
 class Player;
@@ -509,10 +510,11 @@ private:
   void queue_ping(bool measure_latency);
   void receive_pong(std::int64_t timestamp);
 
-  [[nodiscard]] std::expected<void, StarException> notifyEntityCreate(std::shared_ptr<Entity> const& entity);
+  [[nodiscard]] std::expected<void, StarException> notify_entity_create(
+      std::shared_ptr<Entity> const& entity, std::shared_ptr<EntityFactory const>& entity_factory);
 
   // Queues pending (step based) updates to server,
-  [[nodiscard]] std::expected<void, StarException> queueUpdatePackets(bool sendEntityUpdates);
+  [[nodiscard]] std::expected<void, StarException> queue_update_packets(bool send_entity_updates);
   [[nodiscard]] std::expected<void, StarException> handle_damage_notifications();
 
   [[nodiscard]] std::expected<void, StarException> sparkDamagedBlocks();
