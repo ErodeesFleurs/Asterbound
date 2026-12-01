@@ -357,20 +357,13 @@ packed vertices into the existing six-vertex triangle order. Rounding flags stil
 use each original outside neighbor; polygons retain their triangle-fan rules.
 This changes neither upload layout nor draw ordering.
 
-OpenGL effect-image streaming retains `glTexImage2D`: replacing it unconditionally with
-subimage updates can add overwrite waits instead of improving throughput.
-BGR/BGRA describe source channel order; their storage uses RGB/RGBA internal
-formats. Float images retain RGB32F/RGBA32F storage.
-
 Detached views borrow spans and a required typed reference to main's texture table, not an opaque context or lookup callback; the backend consumes them synchronously without retaining those references. Command builders return checked references. Synchronous main-thread requests remain stack-owned, linked through optional references and executed through a typed interface without queue heap allocations. GPU staging exposes data pointers only at native graphics C ABI boundaries.
 
 ### Native backend lifetimes
 
-GUI clients include both OpenGL and Vulkan; there is no separate Vulkan build
-switch. Vulkan is the startup default. `NativeRenderer` supplies the main-owned
-frame, resize and detached-geometry interface consumed by `ThreadedRenderer`.
-The runtime selection and explicit shader-variant contract are documented in
-[renderer selection](building.md#renderer-selection).
+GUI clients use Vulkan. `NativeRenderer` supplies the main-owned frame, resize
+and detached-geometry interface consumed by `ThreadedRenderer`. See
+[graphics requirements](building.md#graphics-requirements) for the driver and shader contract.
 
 The single sealed CPU command frame is independent of Vulkan's two fenced GPU
 frames. Resetting a transport slot or acknowledging presentation never permits
@@ -612,7 +605,7 @@ and saves the progress already made rather than looping forever.
 
 ### Shutdown order
 
-Shutdown stops audio callbacks and client services first, releases SDK/GL owners
+Shutdown stops audio callbacks and client services first, releases SDK and Vulkan resources
 while the Root logger is alive, destroys the application on its worker, then joins
 and tears down ImGui/SDL on main. For worker cancellation and borrowed-state
 lifetime rules, see [threading and cancellation](development.md#threading-and-cancellation).

@@ -150,8 +150,7 @@ if(STAR_BUILD_GUI)
     ${STAR_RENDERING_INCLUDES} ${STAR_WINDOWING_INCLUDES} ${STAR_FRONTEND_INCLUDES})
   target_link_libraries(tile_performance_benchmarks PRIVATE
     star_performance_benchmark_support star_rendering_modules star_application_modules star_build_config
-    ${STAR_SDL_TARGET} OpenGL::GL
-    $<IF:$<TARGET_EXISTS:GLEW::glew_s>,GLEW::glew_s,GLEW::GLEW>
+    ${STAR_SDL_TARGET} imgui::imgui
     $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>
     $<LINK_ONLY:star_application_dependencies> $<LINK_ONLY:star_voice_dependencies>)
   set_target_properties(tile_performance_benchmarks PROPERTIES CXX_SCAN_FOR_MODULES ON)

@@ -713,19 +713,26 @@ using SurfaceScenario = void(GameTest&, Application const&);
 
 class SurfaceTestApplication final : public Application {
 public:
-  SurfaceTestApplication(GameTest& fixture, SurfaceScenario& scenario, bool& ran)
-    : m_fixture(fixture), m_scenario(scenario), m_ran(ran) {}
+  SurfaceTestApplication(GameTest& fixture, SurfaceScenario& scenario, bool& presented)
+    : m_fixture(fixture), m_scenario(scenario), m_presented(presented) {}
   Logger& logger() const override { return m_fixture.root().logger(); }
-  std::expected<void, StarException> update() override {
-    m_scenario(m_fixture, *this);
-    m_ran = true;
+  std::expected<void, StarException> render() override {
+    if (!m_ran) {
+      m_scenario(m_fixture, *this);
+      m_ran = true;
+    }
+    return {};
+  }
+  std::expected<void, StarException> framePresented() override {
+    m_presented = true;
     appController()->quit();
     return {};
   }
 private:
   GameTest& m_fixture;
   std::reference_wrapper<SurfaceScenario> m_scenario;
-  bool& m_ran;
+  bool& m_presented;
+  bool m_ran = false;
 };
 
 void run_surface_scenario(GameTest& fixture, SurfaceScenario& scenario, char const* audioDriver = "dummy") {
@@ -737,7 +744,7 @@ void run_surface_scenario(GameTest& fixture, SurfaceScenario& scenario, char con
   // lifetime. Re-exec this selected case rather than starting SDL twice.
   testing::GTEST_FLAG(death_test_style) = "threadsafe";
   EXPECT_EXIT({
-    bool ran = false;
+    bool presented = false;
     EXPECT_TRUE(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "x11", SDL_HINT_OVERRIDE));
     EXPECT_TRUE(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, audioDriver, SDL_HINT_OVERRIDE));
     if (std::string_view(audioDriver) == "disk") {
@@ -745,9 +752,9 @@ void run_surface_scenario(GameTest& fixture, SurfaceScenario& scenario, char con
       EXPECT_TRUE(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DISK_INPUT_FILE, "/dev/null/microphone", SDL_HINT_OVERRIDE));
     }
     if (!testing::Test::HasFailure()) {
-      EXPECT_EQ(runMainApplication(std::make_unique<SurfaceTestApplication>(fixture, scenario, ran),
-          {"frontend_tests", "-renderer", "opengl"}), 0);
-      EXPECT_TRUE(ran) << "Application exited before the surface scenario ran";
+      EXPECT_EQ(runMainApplication(std::make_unique<SurfaceTestApplication>(fixture, scenario, presented),
+          {"frontend_tests"}), 0);
+      EXPECT_TRUE(presented) << "Application exited before presenting the surface scenario";
     }
     auto const& result = *testing::UnitTest::GetInstance()->current_test_info()->result();
     for (int i = 0; i < result.total_part_count(); ++i) {

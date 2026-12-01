@@ -1,9 +1,13 @@
 cmake_minimum_required(VERSION 3.28)
 option(STAR_BUILD_GUI "Build GUI utilities and Client" ON)
 # vcpkg resolves the manifest during project(), before dependency discovery.
-# Keep Vulkan out of headless dependency installations.
+# Keep the client's windowing and graphics dependencies out of headless builds.
 if(STAR_BUILD_GUI)
-  list(APPEND VCPKG_MANIFEST_FEATURES vulkan)
+  option(STAR_BUILD_QT_TOOLS "Build GUI utilities that require Qt" OFF)
+  list(APPEND VCPKG_MANIFEST_FEATURES client)
+  if(STAR_BUILD_QT_TOOLS)
+    list(APPEND VCPKG_MANIFEST_FEATURES qt-tools)
+  endif()
   list(REMOVE_DUPLICATES VCPKG_MANIFEST_FEATURES)
 endif()
 
@@ -141,7 +145,6 @@ set(STAR_COMPILER "clang")
 # Enable OPTIONs based on the discovered system / environment...
 
 if(STAR_BUILD_GUI)
-  option(STAR_BUILD_QT_TOOLS "Build GUI utilities that require Qt" OFF)
   option(STAR_ENABLE_STEAM_INTEGRATION "Use Steam platform services" OFF)
   option(STAR_ENABLE_DISCORD_INTEGRATION "Use Discord platform services" OFF)
 endif()
@@ -390,8 +393,6 @@ if(STAR_BUILD_GUI)
     set(STAR_WEBP_DECODER_TARGET PkgConfig::STAR_WEBP_DECODER)
   endif()
   set(STAR_SDL_TARGET $<IF:$<TARGET_EXISTS:SDL3::SDL3>,SDL3::SDL3,SDL3::SDL3-static>)
-  find_package(OpenGL REQUIRED)
-  find_package(GLEW REQUIRED)
   if(NOT STAR_SYSTEM_HAIKU)
     find_package(Opus CONFIG REQUIRED)
   endif()
@@ -414,12 +415,7 @@ if(STAR_BUILD_GUI)
       "${STAR_SHADERC_COMBINED_LIBRARY}" glslang::SPIRV SPIRV-Tools-opt)
   endif()
   target_link_libraries(star_application_dependencies INTERFACE
-    Vulkan::Vulkan star_shaderc_dependencies)
-
-  target_link_libraries(star_application_dependencies INTERFACE
-    ${STAR_SDL_TARGET}
-    OpenGL::GL
-    $<IF:$<TARGET_EXISTS:GLEW::glew_s>,GLEW::glew_s,GLEW::GLEW>
+    ${STAR_SDL_TARGET} Vulkan::Vulkan star_shaderc_dependencies
     $<IF:$<TARGET_EXISTS:imgui::imgui_backends>,imgui::imgui_backends,imgui::imgui>)
   target_link_libraries(star_voice_dependencies INTERFACE
     ${STAR_SDL_TARGET}

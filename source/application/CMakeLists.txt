@@ -6,19 +6,15 @@ target_sources (star_application_module_interfaces PUBLIC FILE_SET CXX_MODULES F
     StarMainApplication.cppm
     StarMainThreadDispatcher.cppm
     StarMainThreadServices.cppm
-    StarNativeUiContext.cppm
     StarStandaloneUpdate.cppm
     StarRenderer.cppm
     StarThreadedRenderer.cppm
     StarTextureAtlas.cppm
-    StarRenderer_opengl.cppm
+    StarRenderer_vulkan.cppm
+    StarVulkanOutputShader.cppm
     StarP2PNetworkingService_pc.cppm
     StarPlatformServices_pc.cppm
   )
-
-target_sources(star_application_module_interfaces PUBLIC FILE_SET CXX_MODULES FILES
-  StarRenderer_vulkan.cppm
-  StarVulkanOutputShader.cppm)
 
 add_library (star_application_modules STATIC
     StarApplication.cpp
@@ -28,11 +24,10 @@ add_library (star_application_modules STATIC
     StarStandaloneUpdate.cpp
     StarP2PNetworkingService_pc.cpp
     StarPlatformServices_pc.cpp
-    StarRenderer_opengl.cpp
+    StarRenderer_vulkan.cpp
   )
 
-target_sources(star_application_modules PRIVATE StarRenderer_vulkan.cpp)
-star_image_math(StarRenderer.cpp StarRenderer_opengl.cpp StarRenderer_vulkan.cpp StarTextureAtlas.cppm)
+star_image_math(StarRenderer.cpp StarRenderer_vulkan.cpp StarTextureAtlas.cppm)
 
 if (STAR_ENABLE_STEAM_INTEGRATION)
   add_library (star_steam_dispatch_modules STATIC)

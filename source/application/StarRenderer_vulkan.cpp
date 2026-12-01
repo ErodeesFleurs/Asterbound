@@ -498,6 +498,7 @@ struct Frame {
   std::vector<TexturePtr> texturePins;
   std::vector<std::shared_ptr<Geometry>> geometryPins;
   std::vector<std::shared_ptr<Effect>> effectPins;
+  std::shared_ptr<Buffer> capturePin;
   ~Frame() {
     if (submitted) vkWaitForFences(device->logical, 1, &fence, VK_TRUE, UINT64_MAX);
     for (auto descriptor : descriptors) vkDestroyDescriptorPool(device->logical, descriptor, nullptr);
@@ -513,6 +514,7 @@ struct Frame {
     descriptorPool = 0;
     for (auto& chunk : ring) chunk.used = 0;
     imagePins.clear(); geometryPins.clear(); effectPins.clear(); texturePins.clear();
+    capturePin.reset();
     return {};
   }
   Result<RingSlice> allocate(VkDeviceSize bytes, VkDeviceSize alignment) {
@@ -687,6 +689,11 @@ struct VulkanRenderer::State {
   Result<std::reference_wrapper<Target>> target();
   Result<void> flush(Mat3F const& = Mat3F::identity());
   Result<void> chooseEffect(String const&);
+};
+
+struct VulkanRenderer::FrameCapture {
+  Vec2U size;
+  std::shared_ptr<Buffer> buffer;
 };
 
 VulkanRenderer::State::~State() {
@@ -1091,7 +1098,7 @@ Result<VkShaderModule> compileShader(std::shared_ptr<Device> const& device, Stri
   std::string_view text = source.utf8();
   auto lineEnd = text.find('\n');
   if (!text.starts_with("#version 450") || lineEnd == std::string_view::npos)
-    return std::unexpected(RendererException::format("Vulkan shader '{}' must be an explicit #version 450 variant; legacy OpenGL GLSL is not supported", name));
+    return std::unexpected(RendererException::format("Vulkan shader '{}' must start with #version 450", name));
   auto insertion = lineEnd + 1;
   unsigned originalLine = 2;
   bool inComment = false;
@@ -1757,7 +1764,6 @@ Result<std::shared_ptr<VulkanRenderer>> VulkanRenderer::create(Logger& logger, S
   if (!initialized) return std::unexpected(std::move(initialized.error()));
   return std::shared_ptr<VulkanRenderer>(new VulkanRenderer(std::move(state)));
 }
-String VulkanRenderer::rendererId() const { return "Vulkan"; }
 Vec2U VulkanRenderer::screenSize() const { return m_state->size; }
 Result<void> VulkanRenderer::initializeGui() { return m_state->initializeGui(); }
 void VulkanRenderer::newGuiFrame() { if (m_state->gui) ImGui_ImplVulkan_NewFrame(); }
@@ -2013,6 +2019,45 @@ Result<void> VulkanRenderer::finishFrame() {
   return {};
 }
 Result<bool> VulkanRenderer::present(ImDrawData& drawData) {
+  return present(drawData, std::nullopt);
+}
+
+Result<Image> VulkanRenderer::captureFrame(ImDrawData& drawData, Vec2U size) {
+  auto& state = *m_state;
+  if (!state.frameOpen)
+    return std::unexpected(RendererException("Vulkan capture without a started frame"));
+  if (!state.active) {
+    state.frameOpen = false;
+    return std::unexpected(RendererException("Vulkan capture skipped presentation"));
+  }
+
+  auto const& source = state.screen.resolve;
+  if (state.outputSettings.mode == RenderOutputMode::Hdr10 || source->format != VK_FORMAT_R8G8B8A8_UNORM)
+    return std::unexpected(RendererException("Vulkan capture requires an RGBA8 presentation source"));
+  if (!size[0] || !size[1] || size[0] > source->size[0] || size[1] > source->size[1])
+    return std::unexpected(RendererException("Vulkan capture extent is empty or exceeds the presentation source"));
+  auto bytes = Image::size_bytes(size, PixelFormat::RGBA32);
+  if (!bytes)
+    return std::unexpected(std::move(bytes.error()));
+  auto buffer = makeBuffer(state.device, *bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+  if (!buffer)
+    return std::unexpected(std::move(buffer.error()));
+
+  auto& frame = state.active->get();
+  FrameCapture capture{size, std::move(*buffer)};
+  auto presented = present(drawData, std::cref(capture));
+  if (!presented)
+    return std::unexpected(std::move(presented.error()));
+  if (!*presented)
+    return std::unexpected(RendererException("Vulkan capture skipped presentation"));
+  VK_REQUIRE(vkWaitForFences(state.device->logical, 1, &frame.fence, VK_TRUE, UINT64_MAX));
+  frame.capturePin.reset();
+  auto image = Image::for_overwrite(size);
+  std::memcpy(image.span().data(), capture.buffer->mapped, *bytes);
+  return image;
+}
+
+Result<bool> VulkanRenderer::present(ImDrawData& drawData, std::optional<std::reference_wrapper<FrameCapture const>> capture) {
   auto& state = *m_state;
   if (!state.frameOpen) return std::unexpected(RendererException("Vulkan present without a started frame"));
   state.frameOpen = false;
@@ -2035,6 +2080,22 @@ Result<bool> VulkanRenderer::present(ImDrawData& drawData) {
   }
   auto const& presentationImage = hdrOutput ? state.encodedOutput.resolve : state.screen.resolve;
   state.barrier(*presentationImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  if (capture) {
+    auto const& readback = capture->get();
+    frame.capturePin = readback.buffer;
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {readback.size[0], readback.size[1], 1};
+    vkCmdCopyImageToBuffer(frame.command, presentationImage->handle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        readback.buffer->handle, 1, &region);
+    VkBufferMemoryBarrier toHost{};
+    toHost.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+    toHost.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; toHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    toHost.srcQueueFamilyIndex = toHost.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toHost.buffer = readback.buffer->handle; toHost.size = VK_WHOLE_SIZE;
+    vkCmdPipelineBarrier(frame.command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+        0, 0, nullptr, 1, &toHost, 0, nullptr);
+  }
   auto swapBarrier = [&](VkImageLayout layout, VkAccessFlags access) {
     VkImageMemoryBarrier barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -2048,8 +2109,8 @@ Result<bool> VulkanRenderer::present(ImDrawData& drawData) {
   swapBarrier(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT);
   VkImageBlit copy{};
   copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-  // Internal image row zero is the game's bottom row, exactly like uploaded
-  // pixels and OpenGL framebuffer texture coordinates. Flip once for display.
+  // Internal image row zero is the game's bottom row. Flip once for display;
+  // the HDR composition above already did so before drawing ImGui.
   copy.srcOffsets[0] = {0, hdrOutput ? 0 : static_cast<int>(presentationImage->size[1]), 0};
   copy.srcOffsets[1] = {static_cast<int>(presentationImage->size[0]), hdrOutput ? static_cast<int>(presentationImage->size[1]) : 0, 1};
   copy.dstOffsets[1] = {static_cast<int>(state.extent.width), static_cast<int>(state.extent.height), 1};

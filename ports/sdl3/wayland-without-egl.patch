@@ -1,0 +1,16 @@
+--- a/cmake/sdlchecks.cmake
++++ b/cmake/sdlchecks.cmake
+@@ -643,7 +643,12 @@
+ macro(CheckWayland)
+   if(SDL_WAYLAND)
+-    set(WAYLAND_PKG_CONFIG_SPEC "wayland-client>=1.18" wayland-egl wayland-cursor egl "xkbcommon>=0.5.0")
++    # wayland-egl is supplied by Wayland itself and still used by the window
++    # driver. The EGL graphics implementation is only needed for GL contexts.
++    set(WAYLAND_PKG_CONFIG_SPEC "wayland-client>=1.18" wayland-egl wayland-cursor "xkbcommon>=0.5.0")
++    if(SDL_OPENGL OR SDL_OPENGLES)
++      list(APPEND WAYLAND_PKG_CONFIG_SPEC egl)
++    endif()
+     set(PC_WAYLAND_FOUND FALSE)
+     if(PKG_CONFIG_FOUND)
+       pkg_check_modules(PC_WAYLAND IMPORTED_TARGET ${WAYLAND_PKG_CONFIG_SPEC})
+     endif()

@@ -23,10 +23,12 @@ public:
   std::expected<void, StarException> initializeGui();
   void newGuiFrame();
   std::expected<bool, StarException> present(ImDrawData&);
+  // Presents a finished frame and reads the lower-left RGBA8 region of the
+  // game's presentation source, before compositing the ImGui overlay.
+  [[nodiscard]] std::expected<Image, StarException> captureFrame(ImDrawData&, Vec2U);
   std::expected<void, StarException> setVSyncEnabled(bool);
   void shutdownGui();
 
-  String rendererId() const override;
   Vec2U screenSize() const override;
   std::expected<void, StarException> loadConfig(Json const&) override;
   std::expected<void, StarException> loadEffectConfig(String const&, Json const&, StringMap<String> const&) override;
@@ -56,6 +58,8 @@ public:
   std::expected<void, StarException> finishFrame() override;
 private:
   struct State;
+  struct FrameCapture;
+  std::expected<bool, StarException> present(ImDrawData&, std::optional<std::reference_wrapper<FrameCapture const>>);
   explicit VulkanRenderer(std::unique_ptr<State>);
   std::unique_ptr<State> m_state;
 };

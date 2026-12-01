@@ -29,7 +29,7 @@ def run(command, root):
     authority.write_bytes(b"\xff\xff" + b"".join(len(f).to_bytes(2, "big") + f for f in fields))
     env["XAUTHORITY"] = str(authority)
     server = subprocess.Popen(["Xvfb", "-displayfd", "1", "-screen", "0", "1400x1000x24",
-                               "-noreset", "-nolisten", "tcp", "-auth", authority],
+                               "-extension", "GLX", "-noreset", "-nolisten", "tcp", "-auth", authority],
                               env=env, stdout=subprocess.PIPE)
     try:
         if not select.select([server.stdout], [], [], 30)[0]:

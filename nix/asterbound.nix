@@ -23,8 +23,6 @@
   libopus,
   libsodium,
   sdl3,
-  glew,
-  libGL,
   vulkan-headers,
   vulkan-loader,
   # This repository's source tree; the CMake layout expects the repository root
@@ -108,8 +106,22 @@ let
   # SDL 3.4.14's ALSA backend omits two matching frees on audio shutdown.
   # Keep the normal ALSA driver; patch its ownership rather than hiding leaks
   # by selecting the dummy audio driver.
-  patchedSdl3 = sdl3.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [ ./patches/sdl3-alsa-cleanup.patch ];
+  # Nixpkgs' SDL recipe requires its GL option to select Wayland. The SDL
+  # source patch lets Wayland build without an EGL implementation.
+  patchedSdl3 = (sdl3.override {
+    openglSupport = true;
+    libGL = null;
+    drmSupport = false;
+  }).overrideAttrs (old: {
+    buildInputs = lib.remove null old.buildInputs;
+    patches = (old.patches or [ ]) ++ [
+      ./patches/sdl3-alsa-cleanup.patch
+      ../ports/sdl3/wayland-without-egl.patch
+    ];
+    cmakeFlags = lib.remove (lib.cmakeBool "SDL_OPENGL" true) old.cmakeFlags ++ [
+      (lib.cmakeBool "SDL_OPENGL" false)
+      (lib.cmakeBool "SDL_OPENGLES" false)
+    ];
     preConfigure = (import ./filter-cmake-variables.nix) [
       "CMAKE_CXX_COMPILER"
       "CMAKE_EXPORT_NO_PACKAGE_REGISTRY"
@@ -240,8 +252,6 @@ let
         libjpeg_turbo
         libwebp
         patchedSdl3
-        glew
-        libGL
         libopus
       ]
       ++ lib.optional guiSupport vulkan-loader
@@ -298,8 +308,6 @@ stdenv.mkDerivation {
     libjpeg_turbo
     libwebp
     patchedSdl3
-    glew
-    libGL
     libopus
     opusCmake
   ]

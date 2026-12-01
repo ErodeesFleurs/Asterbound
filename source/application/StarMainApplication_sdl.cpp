@@ -1,4 +1,3 @@
-#include "GL/glew.h"
 #include "SDL3/SDL.h"
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
 #include "steam/steam_api.h"
@@ -7,13 +6,13 @@
 #include "discord/discord.h"
 #endif
 #ifdef STAR_SYSTEM_WINDOWS
+#include <windows.h>
 #include <dwmapi.h>
 #include <objidl.h>
 #include <shlobj.h>
 #endif
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
-#include "imgui_impl_opengl3.h"
 #include "imgui_lua_bindings.hpp"
 import std;
 import star.optional;
@@ -39,12 +38,10 @@ import star.bi_map;
 import star.ref_ptr;
 import star.renderer;
 import star.main_application;
-import star.native_ui_context;
 import star.logging;
 import star.casting;
 import star.texture_atlas;
 
-import star.renderer_opengl;
 import star.renderer_vulkan;
 import star.ordered_map;
 import star.lru_cache;
@@ -507,6 +504,26 @@ ControllerButton controllerButtonFromSdlControllerButton(std::uint8_t button) {
 }
 
 class SdlPlatform {
+  class ImguiContextScope {
+  public:
+    explicit ImguiContextScope(ImGuiContext* target = nullptr) noexcept
+      : m_previous(ImGui::GetCurrentContext()) {
+      if (target && target != m_previous)
+        ImGui::SetCurrentContext(target);
+    }
+
+    ImguiContextScope(ImguiContextScope const&) = delete;
+    ImguiContextScope& operator=(ImguiContextScope const&) = delete;
+
+    ~ImguiContextScope() {
+      if (ImGui::GetCurrentContext() != m_previous)
+        ImGui::SetCurrentContext(m_previous);
+    }
+
+  private:
+    ImGuiContext* m_previous;
+  };
+
 public:
   explicit SdlPlatform(std::unique_ptr<Application> application)
     : m_cursorCache(m_cursorRandom), m_application(std::move(application)) {}
@@ -521,18 +538,7 @@ public:
     m_standaloneUpdate.captureLaunch(cmdLineArgs);
 
     StringList platformArguments;
-    String selectedRenderer = "vulkan";
-    if (auto configured = std::getenv("ASTERBOUND_RENDERER"))
-      selectedRenderer = String(std::string_view(configured));
     for (auto it = cmdLineArgs.begin(); it != cmdLineArgs.end();) {
-      if (*it == "-renderer") {
-        it = cmdLineArgs.erase(it);
-        if (it == cmdLineArgs.end())
-          return std::unexpected(ApplicationException("The -renderer option requires opengl or vulkan"));
-        selectedRenderer = std::move(*it);
-        it = cmdLineArgs.erase(it);
-        continue;
-      }
       auto platformArgument = it->starts_with("+platform");
       if (!platformArgument)
         return std::unexpected(std::move(platformArgument.error()));
@@ -543,9 +549,6 @@ public:
         ++it;
       }
     }
-    if (selectedRenderer != "opengl" && selectedRenderer != "vulkan")
-      return std::unexpected(ApplicationException::format("Unknown renderer '{}'; expected opengl or vulkan", selectedRenderer));
-    m_useVulkan = selectedRenderer == "vulkan";
     if (auto result = m_cursorRandom.seed(); !result)
       return std::unexpected(std::move(result.error()));
 
@@ -559,9 +562,6 @@ public:
       if (!SDL_Init(0))
         return std::unexpected(ApplicationException(Star::format("Couldn't initialize SDL: {}", SDL_GetError())));
       m_sdlInitialized = true;
-      auto contextScope = NativeUiContextScope::create(nullptr, nullptr, nullptr);
-      if (!contextScope)
-        return std::unexpected(std::move(contextScope.error()));
 
       if (auto basePath = SDL_GetBasePath()) {
         auto result = File::change_directory(String(std::string_view(basePath)));
@@ -569,7 +569,7 @@ public:
           return std::unexpected(std::move(result.error()));
       }
 
-      return contextScope->restore();
+      return {};
     });
     if (!nativeBase)
       return std::unexpected(std::move(nativeBase.error()));
@@ -655,11 +655,6 @@ public:
 #endif
 
   [[nodiscard]] std::expected<void, StarException> initializeNative(String const& applicationPath, StringList const& platformArguments) {
-    auto contextScope = NativeUiContextScope::create(nullptr, nullptr, nullptr);
-    if (!contextScope)
-      return std::unexpected(std::move(contextScope.error()));
-    m_nativeContextScope.emplace(std::move(*contextScope));
-
 #ifdef STAR_SYSTEM_LINUX
     SDL_SetHint(SDL_HINT_VIDEO_WAYLAND_SCALE_TO_DISPLAY, "1");
 #endif
@@ -707,7 +702,7 @@ public:
 
     if (auto result = m_logger->get().info("Application: Creating SDL window"); !result)
       return std::unexpected(std::move(result.error()));
-    SDL_WindowFlags windowFlags = SDL_WINDOW_RESIZABLE | (m_useVulkan ? SDL_WINDOW_VULKAN : SDL_WINDOW_OPENGL);
+    SDL_WindowFlags windowFlags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN;
 #ifndef STAR_SYSTEM_MACOS
     windowFlags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #endif
@@ -726,22 +721,6 @@ public:
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_APP_ICON_NAME, "asterbound");
 #endif
 
-    if (!m_useVulkan) {
-      if (auto result = m_logger->get().info("Application: Creating SDL OpenGL context"); !result)
-        return std::unexpected(std::move(result.error()));
-      static const std::pair<int,int> versions[] = {{4,6},{4,5},{4,4},{4,3},{4,2},{4,1},{4,0},{3,3},{3,2},{3,1}};
-      for (auto& [majorVersion, minorVersion] : versions) {
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, majorVersion);
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, minorVersion);
-        m_sdlGlContext.reset(SDL_GL_CreateContext(m_sdlWindow.get()));
-        if (m_sdlGlContext) break;
-      }
-      if (!m_sdlGlContext)
-        return std::unexpected(ApplicationException::format("Application: Could not create OpenGL context: {}", SDL_GetError()));
-    }
-
     SDL_ShowWindow(m_sdlWindow.get());
     SDL_RaiseWindow(m_sdlWindow.get());
 
@@ -749,12 +728,6 @@ public:
     int height;
     SDL_GetWindowSize(m_sdlWindow.get(), &width, &height);
     m_windowSize = Vec2U(width, height);
-
-    if (!m_useVulkan) {
-      SDL_GL_SwapWindow(m_sdlWindow.get());
-      if (auto result = setVSyncEnabled(m_windowVSync); !result)
-        return std::unexpected(std::move(result.error()));
-    }
 
     SDL_StopTextInput(m_sdlWindow.get());
 
@@ -786,25 +759,18 @@ public:
       }
     }
 
-    if (m_useVulkan) {
-      auto renderer = VulkanRenderer::create(m_logger->get(), *m_sdlWindow, m_windowVSync);
-      if (!renderer)
-        return std::unexpected(std::move(renderer.error()));
-      m_vulkanRenderer = std::move(*renderer);
-      m_nativeRenderer = m_vulkanRenderer;
-    } else {
-      auto renderer = OpenGlRenderer::create(m_logger->get());
-      if (!renderer)
-        return std::unexpected(std::move(renderer.error()));
-      m_nativeRenderer = std::move(*renderer);
-    }
-    if (auto result = m_nativeRenderer->setScreenSize(m_windowSize); !result)
+    auto renderer = VulkanRenderer::create(m_logger->get(), *m_sdlWindow, true);
+    if (!renderer)
+      return std::unexpected(std::move(renderer.error()));
+    m_vulkanRenderer = std::move(*renderer);
+    if (auto result = m_vulkanRenderer->setScreenSize(m_windowSize); !result)
       return std::unexpected(std::move(result.error()));
-    m_renderer = std::make_shared<ThreadedRenderer>(m_nativeRenderer, m_dispatcher);
+    m_renderer = std::make_shared<ThreadedRenderer>(m_vulkanRenderer, m_dispatcher);
 
     m_cursorCache.set_time_to_live(std::chrono::milliseconds(30000));
 
     IMGUI_CHECKVERSION();
+    m_savedImguiContext.emplace();
     m_imguiContext.reset(ImGui::CreateContext());
     if (!m_imguiContext)
       return std::unexpected(ApplicationException("Application: Could not create ImGui context"));
@@ -817,22 +783,14 @@ public:
     float main_scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
     style.ScaleAllSizes(main_scale);
 
-    m_imguiSdlInitialized = m_useVulkan
-      ? ImGui_ImplSDL3_InitForVulkan(m_sdlWindow.get())
-      : ImGui_ImplSDL3_InitForOpenGL(m_sdlWindow.get(), m_sdlGlContext.get());
+    m_imguiSdlInitialized = ImGui_ImplSDL3_InitForVulkan(m_sdlWindow.get());
     if (!m_imguiSdlInitialized)
       return std::unexpected(ApplicationException::format("Application: Could not initialize ImGui SDL backend: {}", SDL_GetError()));
     if (!m_gamepadsAvailable)
       ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
     installImguiPlatformCallbacks();
-    if (m_vulkanRenderer) {
-      if (auto initialized = m_vulkanRenderer->initializeGui(); !initialized)
-        return std::unexpected(std::move(initialized.error()));
-    } else {
-      m_imguiOpenGlInitialized = ImGui_ImplOpenGL3_Init(nullptr);
-      if (!m_imguiOpenGlInitialized)
-        return std::unexpected(ApplicationException("Application: Could not initialize ImGui OpenGL backend"));
-    }
+    if (auto initialized = m_vulkanRenderer->initializeGui(); !initialized)
+      return std::unexpected(std::move(initialized.error()));
 
     m_renderTicker.reset();
     m_focused.store((SDL_GetWindowFlags(m_sdlWindow.get()) & SDL_WINDOW_INPUT_FOCUS) != 0, std::memory_order_relaxed);
@@ -841,8 +799,7 @@ public:
   }
 
   ~SdlPlatform() {
-    if (auto result = releaseResources(); !result)
-      EmergencyLog::error("Application: cleanup failed: {}", Star::output_exception(ExceptionDiagnostic(result.error()), true));
+    releaseResources();
   }
 
   using AudioCallback = ApplicationController::AudioCallback;
@@ -995,12 +952,7 @@ public:
     m_dispatcher.drain();
     auto result = worker->finish();
     m_renderer.reset();
-    if (auto released = releaseResources(); !released) {
-      if (result)
-        result = std::unexpected(std::move(released.error()));
-      else
-        EmergencyLog::error("Application: native cleanup failed: {}", Star::exception_report(released.error()));
-    }
+    releaseResources();
     return result;
   }
 
@@ -1028,18 +980,7 @@ private:
     return m_dispatcher.invoke([&]() -> std::invoke_result_t<Function&> {
       // The core caller is synchronously paused. SDL's callbacks use the current
       // context's backend data rather than their ctx argument, so preserve both.
-      // This scope deliberately does not inspect or bind an OpenGL context.
-      struct ContextScope {
-        ImGuiContext* previous;
-        explicit ContextScope(ImGuiContext* target) : previous(ImGui::GetCurrentContext()) {
-          if (previous != target)
-            ImGui::SetCurrentContext(target);
-        }
-        ~ContextScope() {
-          if (ImGui::GetCurrentContext() != previous)
-            ImGui::SetCurrentContext(previous);
-        }
-      } scope(context);
+      ImguiContextScope scope(context);
       return std::invoke(function);
     });
   }
@@ -1121,24 +1062,14 @@ private:
     }
     auto finishStart = std::chrono::time_point_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
     auto result = m_renderer->consumeFrame(frame->ticket);
-    auto guiStart = std::chrono::time_point_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-    if (result && !m_useVulkan)
-      ImGui_ImplOpenGL3_RenderDrawData(frame->drawData);
     auto presentStart = std::chrono::time_point_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
     bool presented = false;
     if (result) {
-      if (m_vulkanRenderer) {
-        auto nativePresent = m_vulkanRenderer->present(*frame->drawData);
-        if (!nativePresent)
-          result = std::unexpected(std::move(nativePresent.error()));
-        else
-          presented = *nativePresent;
-      } else {
-        if (!SDL_GL_SwapWindow(m_sdlWindow.get()))
-          result = std::unexpected(ApplicationException::format("Application: Could not present OpenGL frame: {}", SDL_GetError()));
-        else
-          presented = true;
-      }
+      auto nativePresent = m_vulkanRenderer->present(*frame->drawData);
+      if (!nativePresent)
+        result = std::unexpected(std::move(nativePresent.error()));
+      else
+        presented = *nativePresent;
     }
     auto presentEnd = std::chrono::time_point_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
     if (presented) {
@@ -1146,8 +1077,7 @@ private:
       m_captureText = frame->captureText;
       m_captureMouse = frame->captureMouse;
     }
-    frame->timings.finish += (guiStart - finishStart).count();
-    frame->timings.gui += (presentStart - guiStart).count();
+    frame->timings.finish += (presentStart - finishStart).count();
     frame->timings.present = (presentEnd - presentStart).count();
     frame->timings.total = (presentEnd - frame->started).count();
     float rate = presented ? m_renderTicker.tick() : m_completedRenderRate;
@@ -1242,10 +1172,7 @@ private:
           // returns; afterward it does not touch ImGui until consuming us.
           m_dispatcher.invoke([&] {
             processImguiEvents();
-            if (m_vulkanRenderer)
-              m_vulkanRenderer->newGuiFrame();
-            else
-              ImGui_ImplOpenGL3_NewFrame();
+            m_vulkanRenderer->newGuiFrame();
             ImGui_ImplSDL3_NewFrame();
           });
           ImGui::NewFrame();
@@ -1336,19 +1263,19 @@ private:
   }
 
   void releaseNativeRenderer() {
-    if (m_vulkanRenderer)
+    if (m_vulkanRenderer) {
+      ImguiContextScope scope(m_imguiContext.get());
       m_vulkanRenderer->shutdownGui();
+    }
     m_vulkanRenderer.reset();
-    m_nativeRenderer.reset();
   }
 
-  [[nodiscard]] std::expected<void, StarException> releaseResources() {
+  void releaseResources() {
     if (!m_sdlInitialized) {
       m_application.reset();
-      return {};
+      return;
     }
-    auto contextScope = NativeUiContextScope::create(m_sdlWindow.get(), m_sdlGlContext.get(), m_imguiContext.get());
-    if (!contextScope && m_imguiContext)
+    if (m_imguiContext)
       ImGui::SetCurrentContext(m_imguiContext.get());
     closeAudioOutputDevice();
     closeAudioInputDevice();
@@ -1356,45 +1283,20 @@ private:
     m_platformServices.reset();
     m_renderer.reset();
     releaseNativeRenderer();
-    if (std::exchange(m_imguiOpenGlInitialized, false))
-      ImGui_ImplOpenGL3_Shutdown();
     if (std::exchange(m_imguiSdlInitialized, false)) {
       uninstallImguiPlatformCallbacks();
       ImGui_ImplSDL3_Shutdown();
     }
-    if (m_imguiContext) {
-      if (contextScope)
-        contextScope->discardImguiContext(m_imguiContext.get());
-      if (m_nativeContextScope)
-        m_nativeContextScope->discardImguiContext(m_imguiContext.get());
-      m_imguiContext.reset();
-    }
+    m_imguiContext.reset();
+    m_savedImguiContext.reset();
     m_SdlControllers.clear();
     SDL_SetCursor(nullptr);
     m_cursorCache.clear();
-    if (m_sdlGlContext) {
-      if (contextScope)
-        contextScope->discardGlContext(m_sdlGlContext.get());
-      if (m_nativeContextScope)
-        m_nativeContextScope->discardGlContext(m_sdlGlContext.get());
-      m_sdlGlContext.reset();
-    }
     m_sdlWindow.reset();
-    std::expected<void, StarException> result;
-    if (contextScope)
-      result = contextScope->restore();
-    else
-      result = std::unexpected(std::move(contextScope.error()));
-    if (m_nativeContextScope) {
-      if (auto restored = m_nativeContextScope->restore(); !restored && result)
-        result = std::unexpected(std::move(restored.error()));
-      m_nativeContextScope.reset();
-    }
     // Restore any SDL-installed dispositions while SDL is still initialized.
     m_signal_handler.reset();
-    if (std::exchange(m_sdlInitialized, false))
-      SDL_Quit();
-    return result;
+    SDL_Quit();
+    m_sdlInitialized = false;
   }
 
   using CursorDescriptor = std::tuple<float, Vec2I, String>;
@@ -1671,12 +1573,7 @@ private:
 
     [[nodiscard]] std::expected<void, StarException> setVSyncEnabled(bool vSync) override {
       return parent.m_dispatcher.invoke([&]() -> std::expected<void, StarException> {
-        if (parent.m_windowVSync != vSync) {
-          if (auto result = parent.setVSyncEnabled(vSync); !result)
-            return std::unexpected(std::move(result.error()));
-          parent.m_windowVSync = vSync;
-        }
-        return {};
+        return parent.m_vulkanRenderer->setVSyncEnabled(vSync);
       });
     }
 
@@ -1948,13 +1845,11 @@ private:
         m_ownerEvents.emplace_back(OwnerEvent{.input = std::move(starEvent)});
       }
     }
-    if (m_useVulkan) {
-      auto flags = SDL_GetWindowFlags(m_sdlWindow.get());
-      bool suspended = (flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))
-        || m_windowSize[0] == 0 || m_windowSize[1] == 0;
-      if (m_renderSuspended.exchange(suspended, std::memory_order_relaxed) != suspended)
-        m_dispatcher.wake();
-    }
+    auto flags = SDL_GetWindowFlags(m_sdlWindow.get());
+    bool suspended = (flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))
+      || m_windowSize[0] == 0 || m_windowSize[1] == 0;
+    if (m_renderSuspended.exchange(suspended, std::memory_order_relaxed) != suspended)
+      m_dispatcher.wake();
 
     if (m_cursorVisible || (m_platformServices && m_platformServices->overlayActive()))
       SDL_ShowCursor();
@@ -2102,27 +1997,6 @@ private:
     if (m_audioEnabled.load(std::memory_order_acquire))
       return m_application->getAudioData(samples, samples.size() / 2);
     std::ranges::fill(samples, 0);
-    return {};
-  }
-
-  [[nodiscard]] std::expected<void, StarException> setVSyncEnabled(bool vsyncEnabled) {
-    if (m_vulkanRenderer)
-      return m_vulkanRenderer->setVSyncEnabled(vsyncEnabled);
-    if (vsyncEnabled) {
-      // If VSync is requested, try for late swap tearing first, then fall back
-      // to regular VSync
-      if (auto result = m_logger->get().info("Application: Enabling adaptive VSync"); !result)
-        return std::unexpected(std::move(result.error()));
-      if (!SDL_GL_SetSwapInterval(-1)) {
-        if (auto result = m_logger->get().info("Application: Enabling adaptive VSync, falling back to full VSync"); !result)
-          return std::unexpected(std::move(result.error()));
-        SDL_GL_SetSwapInterval(1);
-      }
-    } else {
-      if (auto result = m_logger->get().info("Application: Disabling VSync"); !result)
-        return std::unexpected(std::move(result.error()));
-      SDL_GL_SetSwapInterval(0);
-    }
     return {};
   }
 
@@ -2306,10 +2180,8 @@ private:
   float m_renderRate = 0.0f;
 
   std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> m_sdlWindow{nullptr, SDL_DestroyWindow};
-  std::unique_ptr<std::remove_pointer_t<SDL_GLContext>, decltype(&SDL_GL_DestroyContext)> m_sdlGlContext{nullptr, SDL_GL_DestroyContext};
   std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> m_imguiContext{nullptr, ImGui::DestroyContext};
   bool m_imguiSdlInitialized = false;
-  bool m_imguiOpenGlInitialized = false;
   bool m_sdlInitialized = false;
   bool m_gamepadsAvailable = false;
   bool m_audioAvailable = false;
@@ -2341,8 +2213,6 @@ private:
   WindowMode m_windowMode = WindowMode::Normal;
 
   String m_windowTitle = "Asterbound";
-  bool m_windowVSync = true;
-  bool m_useVulkan = false;
   unsigned m_maxFrameSkip = 5;
   bool m_cursorVisible = true;
   bool m_cursorHardware = true;
@@ -2354,9 +2224,8 @@ private:
   std::atomic<float> m_displayScale = 1.0f;
 
   std::shared_ptr<ThreadedRenderer> m_renderer;
-  std::shared_ptr<NativeRenderer> m_nativeRenderer;
   std::shared_ptr<VulkanRenderer> m_vulkanRenderer;
-  std::optional<NativeUiContextScope> m_nativeContextScope;
+  std::optional<ImguiContextScope> m_savedImguiContext;
   std::optional<std::reference_wrapper<Logger>> m_logger;
   MainThreadDispatcher m_dispatcher;
   std::atomic<bool> m_ownerDone = false;

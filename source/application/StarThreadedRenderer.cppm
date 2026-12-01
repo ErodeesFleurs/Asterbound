@@ -52,7 +52,6 @@ public:
   [[nodiscard]] std::expected<void, StarException> releaseResources();
   [[nodiscard]] std::expected<void, StarException> setScreenSize(Vec2U size);
 
-  String rendererId() const override;
   Vec2U screenSize() const override;
   [[nodiscard]] std::expected<void, StarException> loadConfig(Json const& config) override;
   [[nodiscard]] std::expected<void, StarException> loadEffectConfig(String const& name, Json const& config, StringMap<String> const& shaders) override;

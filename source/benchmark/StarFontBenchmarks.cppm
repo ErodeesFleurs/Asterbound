@@ -1,5 +1,5 @@
 module;
-#include "GL/glew.h"
+#include <imgui.h>
 #include <benchmark/benchmark.h>
 
 import std;
@@ -13,6 +13,7 @@ import star.performance_benchmarks;
 import star.rect;
 import star.ref_ptr;
 import star.renderer;
+import star.renderer_vulkan;
 import star.root;
 import star.string;
 import star.string_view;
@@ -34,7 +35,7 @@ std::expected<std::shared_ptr<Font>, StarException> load_face(Root& root) {
   return (*source)->clone();
 }
 
-Result cold_raster(benchmark::State& state, PerformanceBenchmarkSession& session, std::shared_ptr<Renderer> const&) {
+Result cold_raster(benchmark::State& state, PerformanceBenchmarkSession& session, std::shared_ptr<VulkanRenderer> const&) {
   auto face = load_face(session.root);
   if (!face) return std::unexpected(std::move(face.error()));
   auto sized = (*face)->set_pixel_size(pixel_size);
@@ -80,10 +81,10 @@ Result configure_group(FontTextureGroup& group, std::shared_ptr<Font> const& fac
   return group.replace_fonts(std::move(fonts), "hobo", "", "");
 }
 
-Result hot_texture(benchmark::State& state, PerformanceBenchmarkSession& session, std::shared_ptr<Renderer> const& renderer) {
+Result hot_texture(benchmark::State& state, PerformanceBenchmarkSession& session, std::shared_ptr<VulkanRenderer> const& renderer) {
   auto face = load_face(session.root);
   if (!face) return std::unexpected(std::move(face.error()));
-  auto atlas = renderer->createTextureGroup(TextureGroupSize::Small);
+  auto atlas = renderer->createTextureGroup(TextureGroupSize::Small, TextureFiltering::Nearest);
   if (!atlas) return std::unexpected(std::move(atlas.error()));
   FontTextureGroup group(session.root, *atlas);
   auto configured = configure_group(group, *face);
@@ -108,10 +109,10 @@ Result hot_texture(benchmark::State& state, PerformanceBenchmarkSession& session
   return {};
 }
 
-Result alternating_width(benchmark::State& state, PerformanceBenchmarkSession& session, std::shared_ptr<Renderer> const& renderer) {
+Result alternating_width(benchmark::State& state, PerformanceBenchmarkSession& session, std::shared_ptr<VulkanRenderer> const& renderer) {
   auto face = load_face(session.root);
   if (!face) return std::unexpected(std::move(face.error()));
-  auto atlas = renderer->createTextureGroup(TextureGroupSize::Small);
+  auto atlas = renderer->createTextureGroup(TextureGroupSize::Small, TextureFiltering::Nearest);
   if (!atlas) return std::unexpected(std::move(atlas.error()));
   FontTextureGroup group(session.root, *atlas);
   auto configured = configure_group(group, *face);
@@ -141,26 +142,24 @@ Result alternating_width(benchmark::State& state, PerformanceBenchmarkSession& s
 }
 
 constexpr std::string_view line = "Asterbound0123456789";
-using Pixel = std::array<unsigned char, 4>;
-std::expected<std::vector<Pixel>, StarException> read_line(TextPainter& painter, Renderer& renderer,
+std::expected<Image, StarException> read_line(TextPainter& painter, VulkanRenderer& renderer,
     TextPositioning const& position, RectF const& expected) {
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  glClearColor(0, 0, 0, 1);
-  glClear(GL_COLOR_BUFFER_BIT);
   auto bounds = painter.renderLine(StringView(line), position);
   if (!bounds) return std::unexpected(std::move(bounds.error()));
   if (*bounds != expected || renderer.immediatePrimitives().size() != line.size() * 3)
     return std::unexpected(StarException("Layered line bounds or shadow/back/front quad count changed"));
-  auto drawn = renderer.flush();
-  if (!drawn) return std::unexpected(std::move(drawn.error()));
-  std::vector<Pixel> pixels(640 * 64);
-  glReadPixels(0, 0, 640, 64, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-  if (glGetError() != GL_NO_ERROR) return std::unexpected(StarException("Layered text framebuffer read failed"));
+  auto finished = renderer.finishFrame();
+  if (!finished) return std::unexpected(std::move(finished.error()));
+  ImDrawData no_gui;
+  auto pixels = renderer.captureFrame(no_gui, {640, 64});
+  if (!pixels) return pixels;
+  auto started = renderer.startFrame();
+  if (!started) return std::unexpected(std::move(started.error()));
   return pixels;
 }
 
-Result layered_line(benchmark::State& state, PerformanceBenchmarkSession& session, std::shared_ptr<Renderer> const& renderer) {
-  auto atlas = renderer->createTextureGroup(TextureGroupSize::Small);
+Result layered_line(benchmark::State& state, PerformanceBenchmarkSession& session, std::shared_ptr<VulkanRenderer> const& renderer) {
+  auto atlas = renderer->createTextureGroup(TextureGroupSize::Small, TextureFiltering::Nearest);
   if (!atlas) return std::unexpected(std::move(atlas.error()));
   auto painter = TextPainter::create(session.root, renderer, *atlas);
   if (!painter) return std::unexpected(std::move(painter.error()));
@@ -178,15 +177,29 @@ Result layered_line(benchmark::State& state, PerformanceBenchmarkSession& sessio
   auto before = read_line(**painter, *renderer, position, *expected);
   if (!before) return std::unexpected(std::move(before.error()));
   bool red = false, blue = false, white = false;
-  for (auto const& p : *before) {
-    red |= p[0] > p[1] && p[0] > p[2];
-    blue |= p[2] > p[1] && p[2] > p[0];
-    white |= p[0] == 255 && p[1] == 255 && p[2] == 255;
+  for (unsigned y = 0; y < before->height(); ++y) {
+    for (unsigned x = 0; x < before->width(); ++x) {
+      auto p = before->get32(x, y);
+      red |= p[0] > p[1] && p[0] > p[2];
+      blue |= p[2] > p[1] && p[2] > p[0];
+      white |= p[0] == 255 && p[1] == 255 && p[2] == 255;
+    }
   }
   if (!red || !blue || !white) return std::unexpected(StarException("Missing red outline, blue shadow or white text in readback"));
   // Time hot layout, selection and primitive assembly. Submit real draws in
-  // bounded batches outside timing; do not attribute GL stalls or swap to text.
+  // bounded batches outside timing; periodically present to retire per-frame GPU resources.
   constexpr unsigned batch = 8;
+  constexpr unsigned batches_per_frame = 32;
+  unsigned batches_in_frame = 0;
+  auto advance_frame = [&]() -> Result {
+    auto finished = renderer->finishFrame();
+    if (!finished) return finished;
+    ImDrawData no_gui;
+    auto presented = renderer->present(no_gui);
+    if (!presented) return std::unexpected(std::move(presented.error()));
+    if (!*presented) return std::unexpected(StarException("Vulkan skipped presentation of the layered text benchmark frame"));
+    return renderer->startFrame();
+  };
   for (auto _ : state) {
     for (unsigned i = 0; i < batch; ++i) {
       auto bounds = (*painter)->renderLine(StringView(line), position);
@@ -195,21 +208,30 @@ Result layered_line(benchmark::State& state, PerformanceBenchmarkSession& sessio
     }
     state.PauseTiming();
     auto drawn = renderer->flush();
+    if (drawn && ++batches_in_frame == batches_per_frame) {
+      drawn = advance_frame();
+      batches_in_frame = 0;
+    }
     state.ResumeTiming();
     if (!drawn) return drawn;
   }
+  if (batches_in_frame != 0) {
+    auto advanced = advance_frame();
+    if (!advanced) return advanced;
+  }
   auto after = read_line(**painter, *renderer, position, *expected);
   if (!after) return std::unexpected(std::move(after.error()));
-  if (*before != *after) return std::unexpected(StarException("Hot and cold layered text pixels differ"));
-  state.SetLabel(std::format("8 hot lines, shadow + red border + front; GL flush untimed; {}x{} pixels={:016x}",
-      expected->width(), expected->height(), xx_hash3(std::span(reinterpret_cast<char const*>(before->data()), before->size() * sizeof(Pixel)))));
+  auto pixels = before->span();
+  if (!std::ranges::equal(pixels, after->span())) return std::unexpected(StarException("Hot and cold layered text pixels differ"));
+  state.SetLabel(std::format("8 hot lines, shadow + red border + front; Vulkan flush/present untimed; {}x{} pixels={:016x}",
+      expected->width(), expected->height(), xx_hash3(std::span(reinterpret_cast<char const*>(pixels.data()), pixels.size()))));
   state.SetItemsProcessed(batch * state.iterations());
   return {};
 }
 } // namespace
 
-void register_font_benchmarks(PerformanceBenchmarkSession& session, std::shared_ptr<Renderer> const& renderer) {
-  using Operation = Result(benchmark::State&, PerformanceBenchmarkSession&, std::shared_ptr<Renderer> const&);
+void register_font_benchmarks(PerformanceBenchmarkSession& session, std::shared_ptr<VulkanRenderer> const& renderer) {
+  using Operation = Result(benchmark::State&, PerformanceBenchmarkSession&, std::shared_ptr<VulkanRenderer> const&);
   auto add = [&](std::string_view name, Operation& run) {
     benchmark::RegisterBenchmark(name.data(), [&session, renderer, &run](benchmark::State& state) {
       if (auto result = run(state, session, renderer); !result) session.fail(state, result.error());

@@ -1,5 +1,5 @@
 #include <cstdio>
-#include "GL/glew.h"
+#include <imgui.h>
 #include "SDL3/SDL.h"
 #include <benchmark/benchmark.h>
 
@@ -9,6 +9,7 @@ import star.tile_damage;
 import star.file;
 import star.format;
 import star.font_benchmarks;
+import star.image;
 import star.liquid_types;
 import star.liquids_database;
 import star.logging;
@@ -17,10 +18,9 @@ import star.material_render_profile;
 import star.material_types;
 import star.native_runtime;
 import star.benchmark_runner;
-import star.native_ui_context;
 import star.performance_benchmarks;
 import star.renderer;
-import star.renderer_opengl;
+import star.renderer_vulkan;
 import star.root;
 import star.root_loader;
 import star.string;
@@ -153,24 +153,33 @@ std::expected<TileFixture, StarException> makeFixture(Root& root) {
   return fixture;
 }
 
-std::expected<void, StarException> advance_native_frame(OpenGlRenderer& renderer) {
+std::expected<void, StarException> present_native_frame(VulkanRenderer& renderer) {
   auto finished = renderer.finishFrame();
   if (!finished)
     return finished;
-  if (!SDL_GL_SwapWindow(SDL_GL_GetCurrentWindow()))
-    return std::unexpected(StarException(Star::format("Could not present tile benchmark frame: {}", SDL_GetError())));
+  ImDrawData noGui;
+  auto presented = renderer.present(noGui);
+  if (!presented)
+    return std::unexpected(std::move(presented.error()));
+  if (!*presented)
+    return std::unexpected(StarException("Vulkan skipped presentation of the tile benchmark frame"));
+  return {};
+}
+
+std::expected<void, StarException> advance_native_frame(VulkanRenderer& renderer) {
+  auto presented = present_native_frame(renderer);
+  if (!presented)
+    return presented;
   return renderer.startFrame();
 }
 
-std::expected<std::uint64_t, StarException> imageHash(TilePainter& painter, TileFixture& fixture, OpenGlRenderer& renderer,
+std::expected<std::uint64_t, StarException> imageHash(TilePainter& painter, TileFixture& fixture, VulkanRenderer& renderer,
                                                       bool liquidOnly = false, bool prepare = true) {
   if (prepare) {
     auto setup = painter.setup(fixture.camera, fixture.data);
     if (!setup)
       return std::unexpected(std::move(setup.error()));
   }
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  glClear(GL_COLOR_BUFFER_BIT);
   if (!liquidOnly) {
     auto background = painter.renderBackground(fixture.camera);
     if (!background)
@@ -187,18 +196,22 @@ std::expected<std::uint64_t, StarException> imageHash(TilePainter& painter, Tile
     if (!foreground)
       return std::unexpected(std::move(foreground.error()));
   }
-  std::vector<char> pixels(640 * 360 * 4);
-  glReadPixels(0, 0, 640, 360, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-  if (auto error = glGetError(); error != GL_NO_ERROR)
-    return std::unexpected(StarException(Star::format("Tile fixture framebuffer read failed: {}", error)));
+  auto finished = renderer.finishFrame();
+  if (!finished)
+    return std::unexpected(std::move(finished.error()));
+  ImDrawData noGui;
+  auto image = renderer.captureFrame(noGui, {640, 360});
+  if (!image)
+    return std::unexpected(std::move(image.error()));
   painter.cleanup();
-  auto advanced = advance_native_frame(renderer);
-  if (!advanced)
-    return std::unexpected(std::move(advanced.error()));
-  return xx_hash3(std::span<char const>(pixels));
+  auto started = renderer.startFrame();
+  if (!started)
+    return std::unexpected(std::move(started.error()));
+  auto pixels = image->span();
+  return xx_hash3(std::span(reinterpret_cast<char const*>(pixels.data()), pixels.size()));
 }
 
-std::expected<void, StarException> validateFixture(Root& root, std::shared_ptr<OpenGlRenderer> const& renderer) {
+std::expected<void, StarException> validateFixture(Root& root, std::shared_ptr<VulkanRenderer> const& renderer) {
   auto fixture = makeFixture(root);
   if (!fixture)
     return std::unexpected(std::move(fixture.error()));
@@ -346,7 +359,7 @@ std::expected<void, StarException> validateFixture(Root& root, std::shared_ptr<O
 }// namespace
 
 std::expected<void, StarException> registerTilePerformanceBenchmarks(PerformanceBenchmarkSession& session,
-                                                                     std::shared_ptr<OpenGlRenderer> renderer) {
+                                                                     std::shared_ptr<VulkanRenderer> renderer) {
   auto validated = validateFixture(session.root, renderer);
   if (!validated)
     return validated;
@@ -437,7 +450,7 @@ std::expected<void, StarException> registerTilePerformanceBenchmarks(Performance
         if (!advanced)
           session.fail(state, advanced.error());
         state.SetItemsProcessed(state.iterations());
-        state.SetLabel("real SDL/OpenGL TilePainter; 640x360; 208x208 padded tiles; reset and cleanup untimed");
+        state.SetLabel("real SDL/Vulkan TilePainter; 640x360; 208x208 padded tiles; reset and cleanup untimed");
       })
       ->MinTime(0.1)
       ->UseRealTime();
@@ -455,10 +468,6 @@ struct SdlWindowDeleter {
   void operator()(SDL_Window* window) const { SDL_DestroyWindow(window); }
 };
 
-struct SdlGlContextDeleter {
-  void operator()(SDL_GLContext context) const { (void)SDL_GL_DestroyContext(context); }
-};
-
 struct BenchmarkRegistrations {
   ~BenchmarkRegistrations() { benchmark::ClearRegisteredBenchmarks(); }
 };
@@ -469,58 +478,32 @@ std::expected<int, StarException> run_native_benchmarks(Root& root) {
   SdlLifetime sdl_lifetime;
   if (!SDL_Init(SDL_INIT_VIDEO))
     return std::unexpected(StarException(Star::format("Could not initialize benchmark SDL video: {}", SDL_GetError())));
-  if (!SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3)
-      || !SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3)
-      || !SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE)
-      || !SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1))
-    return std::unexpected(StarException(Star::format("Could not configure benchmark OpenGL 3.3 context: {}", SDL_GetError())));
-
   std::unique_ptr<SDL_Window, SdlWindowDeleter> window{
-      SDL_CreateWindow("Asterbound TilePainter benchmark", 640, 360, SDL_WINDOW_OPENGL)};
+      SDL_CreateWindow("Asterbound TilePainter benchmark", 640, 360, SDL_WINDOW_VULKAN)};
   if (!window)
     return std::unexpected(StarException(Star::format("Could not create benchmark SDL window: {}", SDL_GetError())));
-  std::unique_ptr<std::remove_pointer_t<SDL_GLContext>, SdlGlContextDeleter> gl_context;
-  // Capture before context creation makes it current. Declaration order keeps
-  // the scope's restoration after renderer teardown and before context deletion.
-  auto native_scope = NativeUiContextScope::create(nullptr, nullptr, nullptr);
-  if (!native_scope)
-    return std::unexpected(std::move(native_scope.error()));
-  gl_context.reset(SDL_GL_CreateContext(window.get()));
-  if (!gl_context)
-    return std::unexpected(StarException(Star::format("Could not create benchmark OpenGL context: {}", SDL_GetError())));
-
-  auto renderer = OpenGlRenderer::create(root.logger());
+  auto renderer = VulkanRenderer::create(root.logger(), *window, false);
   if (!renderer)
     return std::unexpected(std::move(renderer.error()));
   auto screen = (*renderer)->setScreenSize({640, 360});
   if (!screen)
     return std::unexpected(std::move(screen.error()));
-  auto effect = (*renderer)->switchEffectConfig("internal");
-  if (!effect)
-    return std::unexpected(std::move(effect.error()));
-  if (!*effect)
-    return std::unexpected(StarException("Tile benchmark internal renderer effect is unavailable"));
   auto started = (*renderer)->startFrame();
   if (!started)
     return std::unexpected(std::move(started.error()));
 
   PerformanceBenchmarkSession session{root};
   // Registered closures borrow session/Root and retain the backend. Clear them
-  // on every exit before any of those owners or the native scope are released.
+  // on every exit before those owners and the SDL window are released.
   BenchmarkRegistrations registrations;
   auto registered = registerTilePerformanceBenchmarks(session, *renderer);
   if (!registered)
     return std::unexpected(std::move(registered.error()));
   register_font_benchmarks(session, *renderer);
   auto result = Star::run_registered_benchmarks();
-  auto finished = (*renderer)->finishFrame();
-  if (!finished)
-    return std::unexpected(std::move(finished.error()));
-  benchmark::ClearRegisteredBenchmarks();
-  renderer->reset();
-  auto restored = native_scope->restore();
-  if (!restored)
-    return std::unexpected(std::move(restored.error()));
+  auto presented = present_native_frame(**renderer);
+  if (!presented)
+    return std::unexpected(std::move(presented.error()));
   return session.failed || result != 0 ? 1 : 0;
 }
 

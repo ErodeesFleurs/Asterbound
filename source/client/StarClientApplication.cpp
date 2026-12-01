@@ -1160,11 +1160,8 @@ std::expected<void, StarException> ClientApplication::renderReload() {
     auto exists = assets->asset_exists(path);
     if (!exists)
       return std::unexpected(std::move(exists.error()));
-    if (!*exists) {
-      if (renderer->rendererId() == "Vulkan")
-        return std::unexpected(RendererException::format("Missing Vulkan effect configuration '{}'; use -renderer opengl or provide an explicit Vulkan effect", path));
-      return m_root->logger().warn("No rendering config found for renderer with id '{}'", renderer->rendererId());
-    }
+    if (!*exists)
+      return std::unexpected(RendererException::format("Missing Vulkan effect configuration '{}'", path));
     auto config = assets->json(path);
     if (!config)
       return std::unexpected(std::move(config.error()));
@@ -1180,32 +1177,42 @@ std::expected<void, StarException> ClientApplication::renderReload() {
       }
       return std::move(*shader);
     };
-    bool vulkan = renderer->rendererId() == "Vulkan";
-    if (vulkan) {
-      auto guards = config->get_object("vulkanLegacySourceGuard", {});
-      if (!guards) return std::unexpected(std::move(guards.error()));
-      if (!guards->empty()) {
-        auto legacy = config->get_object("effectShaders");
-        if (!legacy) return std::unexpected(std::move(legacy.error()));
-        for (auto const& [stage, expectedValue] : *guards) {
-          auto expected = expectedValue.to_string();
-          if (!expected) return std::unexpected(std::move(expected.error()));
-          auto entry = legacy->find_ref(stage);
-          if (!entry)
-            return std::unexpected(RendererException::format("Vulkan effect '{}' missing guarded legacy stage '{}'; use -renderer opengl or provide effectShadersVulkan and update/remove vulkanLegacySourceGuard", name, stage));
-          auto source = sourceFor(entry->get());
-          if (!source) return std::unexpected(std::move(source.error()));
-          auto fingerprint = legacyShaderSourceFingerprint(source->utf8());
-          if (*expected != Star::format("{:016x}", fingerprint))
-            return std::unexpected(RendererException::format("Vulkan effect '{}' legacy stage '{}' was modified without a matching Vulkan variant; use -renderer opengl or provide effectShadersVulkan and update/remove vulkanLegacySourceGuard", name, stage));
+    auto shaderConfig = config->get_object("effectShadersVulkan");
+    if (!shaderConfig)
+      return std::unexpected(RendererException::format("Effect '{}' requires effectShadersVulkan with explicit Vulkan vertex and fragment shaders", name));
+
+    // Older mods can override just a bundled stage path. Diagnose a stale
+    // Vulkan variant without shipping or compiling the retired shaders.
+    auto guards = config->get_object("vulkanLegacySourceGuard", {});
+    if (!guards) return std::unexpected(std::move(guards.error()));
+    if (!guards->empty()) {
+      auto legacy = config->get_object("effectShaders");
+      if (!legacy) return std::unexpected(std::move(legacy.error()));
+      for (auto const& [stage, expectedValue] : *guards) {
+        auto entry = legacy->find_ref(stage);
+        if (!entry)
+          return std::unexpected(RendererException::format("Effect '{}' is missing its guarded legacy stage '{}'", name, stage));
+        auto source = entry->get().string_ref();
+        if (!source) return std::unexpected(std::move(source.error()));
+        auto multiline = source->get().contains('\n');
+        if (!multiline) return std::unexpected(std::move(multiline.error()));
+        std::uint64_t fingerprint;
+        if (*multiline) {
+          fingerprint = legacyShaderSourceFingerprint(source->get().utf8());
+        } else {
+          auto legacyPath = AssetPath::relative_to(path, source->get());
+          auto supplied = assets->asset_exists(legacyPath);
+          if (!supplied) return std::unexpected(std::move(supplied.error()));
+          if (!*supplied) continue;
+          auto bytes = assets->bytes(legacyPath);
+          if (!bytes) return std::unexpected(std::move(bytes.error()));
+          fingerprint = legacyShaderSourceFingerprint(std::string_view((*bytes)->span()));
         }
+        auto expected = expectedValue.string_ref();
+        if (!expected) return std::unexpected(std::move(expected.error()));
+        if (expected->get() != Star::format("{:016x}", fingerprint))
+          return std::unexpected(RendererException::format("Effect '{}' overrides legacy stage '{}'; port it to effectShadersVulkan and update vulkanLegacySourceGuard", name, stage));
       }
-    }
-    auto shaderConfig = vulkan ? config->get_object("effectShadersVulkan") : config->get_object("effectShaders");
-    if (!shaderConfig) {
-      if (vulkan)
-        return std::unexpected(RendererException::format("Effect '{}' has no effectShadersVulkan; use -renderer opengl or provide explicit Vulkan vertex/fragment shaders", name));
-      return std::unexpected(std::move(shaderConfig.error()));
     }
     StringMap<String> shaders;
     for (auto const& [stage, value] : *shaderConfig) {
@@ -1216,10 +1223,10 @@ std::expected<void, StarException> ClientApplication::renderReload() {
     }
     return renderer->loadEffectConfig(name, *config, shaders);
   };
-  auto glConfig = assets->json(renderer->rendererId() == "Vulkan" ? "/rendering/vulkan.config" : "/rendering/opengl.config");
-  if (!glConfig)
-    return std::unexpected(std::move(glConfig.error()));
-  auto loaded = renderer->loadConfig(*glConfig);
+  auto renderConfig = assets->json("/rendering/vulkan.config");
+  if (!renderConfig)
+    return std::unexpected(std::move(renderConfig.error()));
+  auto loaded = renderer->loadConfig(*renderConfig);
   if (!loaded)
     return std::unexpected(std::move(loaded.error()));
   auto world = loadEffectConfig("world");

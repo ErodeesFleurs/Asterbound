@@ -7,7 +7,7 @@ Run commands from the repository root unless a step changes directories.
 - [Requirements](#requirements)
 - [Linux without Nix](#linux-without-nix)
 - [Nix on Linux](#nix-on-linux)
-- [Renderer selection](#renderer-selection)
+- [Graphics requirements](#graphics-requirements)
 - [Runtime paths and data import](#runtime-paths-and-data-import)
 - [Native CMake presets](#native-cmake-presets)
 - [Packaging and version metadata](#packaging-and-version-metadata)
@@ -33,7 +33,7 @@ manifest supplies the `SPNG` CMake package, including `spng::spng_static` for
 Windows; no libspng DLL is needed. Nix supplies the `spng` pkg-config module.
 Qt's PNG support still uses its own libpng dependency.
 
-Desktop GUI builds include both OpenGL and Vulkan. Vulkan needs headers/loader
+Desktop GUI builds use Vulkan. They need headers/loader
 version 1.3 or later, shaderc's C compiler API, SDL's Vulkan window support, and
 ImGui 1.92.8's Vulkan backend. Nix and the native vcpkg presets provide these
 dependencies; the GUI manifest feature explicitly enables `sdl3[vulkan]`.
@@ -75,11 +75,10 @@ On Ubuntu 24.04, install the bootstrap tools and native libraries used by the
 ```sh
 sudo apt-get update
 sudo apt-get install -y build-essential git curl zip unzip tar python3 cmake ninja-build \
-  libc6-dev pkgconf libxmu-dev libgl-dev libglu1-mesa-dev libasound2-dev libpulse-dev \
+  libc6-dev pkgconf libasound2-dev libpulse-dev \
   libaudio-dev libjack-dev libsndio-dev libx11-dev libxext-dev \
   libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
-  libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev \
-  libegl1-mesa-dev libdbus-1-dev libibus-1.0-dev libudev-dev libpipewire-0.3-dev \
+  libxkbcommon-dev libdbus-1-dev libibus-1.0-dev libudev-dev libpipewire-0.3-dev \
   libwayland-dev libdecor-0-dev liburing-dev '^libxcb.*-dev' libx11-xcb-dev \
   libxrender-dev libxkbcommon-x11-dev autoconf autoconf-archive automake \
   libtool libltdl-dev patchelf tarlz
@@ -243,25 +242,14 @@ Inspect platform binaries for accidental dynamic Qt or another C++ runtime.
 Windows/macOS need native validation in addition to Linux smoke checks.
 Static Qt distribution obligations are described in [OPENSOURCE.md](OPENSOURCE.md).
 
-## Renderer selection
+## Graphics requirements
 
-Vulkan is the default. Override the renderer at startup:
-
-```sh
-./dist/asterbound
-./dist/asterbound -renderer opengl
-# Nix launcher example; CLI selection takes precedence over the environment.
-ASTERBOUND_RENDERER=opengl ./result/bin/asterbound
-```
-
-If `-renderer` is absent, `ASTERBOUND_RENDERER` selects `opengl` or `vulkan`;
-when neither is provided, the renderer is `vulkan`. An unknown renderer or a
-Vulkan initialization failure produces an error rather than silently switching
-APIs. Selecting OpenGL does not require a working Vulkan device/driver. Vulkan
-requires a Vulkan 1.3-capable driver with dynamic rendering; installing the loader
-alone does not supply a GPU driver. On macOS this also requires an appropriate
-Vulkan implementation such as MoltenVK; native macOS runtime support must be
-checked on the target system.
+Start `asterbound` without a renderer selector. The client uses Vulkan only;
+remove `-renderer` from existing launch commands. There is no OpenGL fallback.
+The client requires a Vulkan 1.3-capable driver with dynamic rendering; the
+loader alone is not a driver. On Linux use SDL's X11 or Wayland window driver,
+not direct KMSDRM. On macOS the standalone package requires an external Vulkan
+loader and a compatible implementation such as MoltenVK.
 
 ### Output color and HDR10
 
@@ -277,8 +265,7 @@ the menu; an explicit unsupported HDR10 request never silently selects SDR.
 | `hdrPaperWhite` | `203` | Diffuse reference white and UI brightness, finite `80` to `500` nits |
 | `hdrPeakLuminance` | `1000` | Output peak, finite and at least paper white, at most `10000` nits |
 
-SDR linear-scene and HDR10 output require Vulkan; OpenGL accepts only legacy
-output. HDR10 additionally requires the window surface to advertise an HDR10
+HDR10 additionally requires the window surface to advertise an HDR10
 ST2084 10-bit format and colorspace. Enable HDR in the operating system/display
 configuration where supported; the game does not change desktop color modes.
 Software-GPU validation does not establish physical monitor HDR support.
@@ -291,24 +278,18 @@ require floating-point scene storage regardless of that legacy checkbox.
 
 ### Effect shader variants
 
-Vulkan uses explicit shader variants, not automatic translation of arbitrary
-OpenGL GLSL. Effect configurations retain `effectShaders` for OpenGL and supply
-`effectShadersVulkan` for Vulkan, using Vulkan GLSL and its explicit descriptor
-bindings. The selected asset sources are compiled to SPIR-V at runtime through
-shaderc, including reloads. A shader-changing Mod must provide a matching Vulkan
-variant; legacy OpenGL-only shaders are not a Vulkan compatibility guarantee and
-missing variants should be diagnosed rather than replaced with unrelated effects.
-Use `-renderer opengl` for Mods that have not supplied Vulkan variants.
+`effectShadersVulkan` is the only executable shader map. The client compiles
+its vertex and fragment sources to SPIR-V through shaderc at startup and on
+asset reload. Existing Vulkan variants keep their names, paths and bindings.
+OpenGL-only effects must be ported; there is no automatic translation.
 
-Bundled variants can carry a `vulkanLegacySourceGuard` object mapping each shader
-stage to the 16-digit lowercase hexadecimal FNV-1a-64 hash of its final OpenGL
-`effectShaders` source, with CRLF line endings treated as LF. All other bytes
-remain significant. Shader files are checked out with LF on all platforms to
-keep Windows asset packs stable; the runtime also accepts CRLF in external or
-generated sources. This detects Mods that replace an OpenGL stage while
-leaving an unrelated bundled Vulkan variant selected. When changing a guarded
-shader, supply the corresponding Vulkan variant and update the guard to match
-the final legacy source; do not bypass it to accept a stale variant.
+The bundled world and interface effects retain `effectShaders` paths **only
+as migration metadata**. The files at those retired paths are not shipped.
+If a mod supplies one of them (or inline source), `vulkanLegacySourceGuard`
+checks its final source against the recorded FNV-1a-64 fingerprint, treating
+CRLF as LF. A mismatch identifies the effect and stage instead of silently
+using a stale Vulkan shader. A dual-format mod that changes a guarded stage
+must supply its matching Vulkan variant and update the guard.
 
 Vulkan variant sources use GLSL 450. The engine supplies uniform and sampler
 declarations from the effect configuration; variant sources must not redeclare

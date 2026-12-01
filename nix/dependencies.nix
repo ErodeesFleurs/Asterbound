@@ -285,10 +285,10 @@ let
           # LD_LIBRARY_PATH in each downstream moc invocation.
           nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.autoPatchelfHook ];
           buildInputs = lib.subtractLists [ pkgs.libmysqlclient ] (old.buildInputs or [ ]);
-          # Only the Widgets/XCB dependency closure is needed. In particular,
-          # do not propagate unused SQL drivers, QtNetwork's proxy or Vulkan.
+          # Only the raster Widgets/XCB dependency closure is needed. In
+          # particular, do not propagate unused SQL or graphics backends.
           propagatedBuildInputs = with pkgs; [
-            zlib libGL harfbuzz libjpeg libpng pcre2 zstd libb2 md4c
+            zlib harfbuzz libjpeg libpng pcre2 zstd libb2 md4c
             dbus glib fontconfig freetype
             libx11 libxext libxi libxrender libxcb libxkbcommon
             libxcb-util libxcb-image libxcb-keysyms libxcb-render-util
@@ -310,6 +310,9 @@ let
             "-DQT_FEATURE_testlib=OFF"
             "-DQT_FEATURE_xml=OFF"
             "-DQT_FEATURE_vulkan=OFF"
+            "-DINPUT_opengl=no"
+            "-DCMAKE_DISABLE_FIND_PACKAGE_WrapOpenGL=ON"
+            "-DQT_FEATURE_egl=OFF"
           ];
           # Preserve split-output metadata fixups, not upstream's patchelf
           # operations on shared QtGui and the unused MySQL plugin.

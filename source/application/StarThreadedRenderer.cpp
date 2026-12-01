@@ -130,7 +130,7 @@ struct ProxyBuffer;
 
 struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererState> {
   explicit ThreadedRendererState(std::shared_ptr<NativeRenderer> renderer, MainThreadDispatcher& main)
-    : dispatcher(main), backend(std::move(renderer)), id(backend->rendererId()), screen(backend->screenSize()), scissor(backend->scissorRect()) {
+    : dispatcher(main), backend(std::move(renderer)), screen(backend->screenSize()), scissor(backend->scissorRect()) {
     knownEffects["internal"] = true;
   }
 
@@ -149,7 +149,6 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
   std::optional<ThreadedRenderer::FrameTicket> outstanding;
   bool preparing = false;
   std::atomic<bool> active{true};
-  String id;
   Vec2U screen;
   std::optional<RectI> scissor;
   StringMap<bool> knownEffects;
@@ -466,7 +465,6 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
 ThreadedRenderer::ThreadedRenderer(std::shared_ptr<NativeRenderer> backend, MainThreadDispatcher& dispatcher)
   : m_state(std::make_shared<ThreadedRendererState>(std::move(backend), dispatcher)) {}
 ThreadedRenderer::~ThreadedRenderer() = default;
-String ThreadedRenderer::rendererId() const { return m_state->id; }
 Vec2U ThreadedRenderer::screenSize() const { return m_state->screen; }
 std::optional<RectI> ThreadedRenderer::scissorRect() const { return m_state->scissor; }
 List<RenderPrimitive>& ThreadedRenderer::immediatePrimitives() { return m_state->immediate; }

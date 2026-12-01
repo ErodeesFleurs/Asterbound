@@ -1,4 +1,3 @@
-#include "GL/glew.h"
 #include <SDL3/SDL.h>
 #include <vulkan/vulkan.h>
 #include "imgui.h"
@@ -15,7 +14,6 @@ import star.byte_array;
 import star.file;
 import star.format;
 import star.renderer;
-import star.renderer_opengl;
 import star.renderer_vulkan;
 import star.vulkan_output_shader;
 import star.logging;
@@ -279,11 +277,12 @@ VKAPI_ATTR void VKAPI_CALL __wrap_vkCmdBlitImage(VkCommandBuffer command, VkImag
     VkImage destination, VkImageLayout destinationLayout, uint32_t count, VkImageBlit const* regions, VkFilter filter) {
   __real_vkCmdBlitImage(command, source, sourceLayout, destination, destinationLayout, count, regions, filter);
   if (!capture || count != 1) return;
-  // This backend uses vkCmdBlitImage only for its final presentation copy. Read
-  // its actual scene source, never the swapchain (which lacks TRANSFER_SRC).
+  // Read the final presentation blit's scene source, never the swapchain
+  // (which lacks TRANSFER_SRC).
   auto width = std::abs(regions[0].srcOffsets[1].x - regions[0].srcOffsets[0].x);
   auto height = std::abs(regions[0].srcOffsets[1].y - regions[0].srcOffsets[0].y);
-  if (sourceLayout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL || width != Width || height != Height) {
+  if (sourceLayout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+      || width <= 0 || std::cmp_greater(width, Width) || height <= 0 || std::cmp_greater(height, Height)) {
     capture->failure = "Unexpected presentation source dimensions/layout";
     return;
   }
@@ -320,20 +319,6 @@ VKAPI_ATTR void VKAPI_CALL __wrap_vkCmdBlitImage(VkCommandBuffer command, VkImag
 }
 
 namespace {
-char const* GlVertex = R"GLSL(#version 140
-uniform vec2 screenSize;
-uniform mat3 vertexTransform;
-in vec2 vertexPosition;
-in vec4 vertexColor;
-out vec2 uv;
-out vec4 color;
-void main() {
-  vec2 p = (vertexTransform * vec3(vertexPosition, 1)).xy;
-  gl_Position = vec4(p / screenSize * 2.0 - 1.0, 0, 1);
-  uv = vertexPosition / screenSize;
-  color = vertexColor;
-}
-)GLSL";
 char const* VkVertex = R"GLSL(#version 450
 layout(location=0) in vec2 vertexPosition;
 layout(location=2) in vec4 vertexColor;
@@ -347,15 +332,13 @@ void main() {
 }
 )GLSL";
 
-class RendererRegression : public testing::Test {
+class VulkanRendererRegression : public testing::Test {
 protected:
   Logger logger;
   SDL_Window* window = nullptr;
-  SDL_GLContext context = nullptr;
   std::shared_ptr<NativeRenderer> renderer;
   VulkanCapture vk;
   bool video = false;
-  virtual bool vulkan() const { return false; }
 
   void SetUp() override {
     auto lease = std::getenv("ASTERBOUND_RENDER_TEST_DISPLAY");
@@ -365,60 +348,38 @@ protected:
     ASSERT_TRUE(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "x11", SDL_HINT_OVERRIDE));
     ASSERT_TRUE(SDL_InitSubSystem(SDL_INIT_VIDEO)) << SDL_GetError();
     video = true;
-    if (!vulkan()) {
-      ASSERT_TRUE(SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3));
-      ASSERT_TRUE(SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3));
-      ASSERT_TRUE(SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE));
-      ASSERT_TRUE(SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1));
-    }
-    window = SDL_CreateWindow("Asterbound owned renderer regression", Width, Height,
-        vulkan() ? SDL_WINDOW_VULKAN : SDL_WINDOW_OPENGL);
+    window = SDL_CreateWindow("Asterbound owned renderer regression", Width, Height, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
     ASSERT_NE(window, nullptr) << SDL_GetError();
-    if (vulkan()) {
-      capture = &vk;
-      renderer = checked(VulkanRenderer::create(logger, *window, false));
-      ASSERT_TRUE(vk.failure.empty()) << vk.failure;
-    } else {
-      context = SDL_GL_CreateContext(window);
-      ASSERT_NE(context, nullptr) << SDL_GetError();
-      ASSERT_TRUE(SDL_GL_MakeCurrent(window, context)) << SDL_GetError();
-      renderer = checked(OpenGlRenderer::create(logger));
-    }
+    capture = &vk;
+    renderer = checked(VulkanRenderer::create(logger, *window, false));
+    ASSERT_TRUE(vk.failure.empty()) << vk.failure;
     checked(renderer->setScreenSize({Width, Height}));
   }
 
   void TearDown() override {
-    renderer.reset(); // Destroy all native resources before SDL/context teardown.
-    if (vulkan() && capture) {
+    renderer.reset(); // Destroy native resources while the SDL window is still alive.
+    if (capture == &vk) {
       EXPECT_TRUE(vk.failure.empty()) << vk.failure;
       EXPECT_EQ(vk.errors.load(), 0u) << "Including resource teardown validation";
       capture = nullptr;
     }
-    if (context) SDL_GL_DestroyContext(context);
     if (window) SDL_DestroyWindow(window);
     if (video) SDL_QuitSubSystem(SDL_INIT_VIDEO);
   }
 
-  void effect(char const* name, Json const& config, char const* body, bool sample = false) {
-    std::string fragment = vulkan()
-        ? "#version 450\nlayout(location=0) in vec2 uv;\nlayout(location=1) in vec4 color;\nlayout(location=0) out vec4 outColor;\n"
-        : "#version 140\nin vec2 uv;\nin vec4 color;\nout vec4 outColor;\n";
-    if (sample && !vulkan()) fragment += "uniform sampler2D inputTexture;\nuniform vec2 inputSize;\n";
+  void effect(char const* name, Json const& config, char const* body) {
+    std::string fragment = "#version 450\nlayout(location=0) in vec2 uv;\nlayout(location=1) in vec4 color;\nlayout(location=0) out vec4 outColor;\n";
     fragment += "void main() { ";
     fragment += body;
     fragment += " }\n";
     checked(renderer->loadEffectConfig(String(std::string_view(name)), config,
-        {{"vertex", String(std::string_view(vulkan() ? VkVertex : GlVertex))}, {"fragment", String(fragment)}}));
+        {{"vertex", String(std::string_view(VkVertex))}, {"fragment", String(fragment)}}));
   }
 
   void bundledEffect(String const& name, Json const& config) {
-    auto legacy = checked(config.get("effectShaders"));
-    auto guards = checked(config.get("vulkanLegacySourceGuard"));
-    auto shaders = vulkan() ? checked(config.get("effectShadersVulkan")) : legacy;
+    auto shaders = checked(config.get("effectShadersVulkan"));
     auto readStage = [&](String const& stage) {
-      auto source = bundledShader(checked(legacy.get_string(stage)));
-      EXPECT_EQ(std::format("{:016x}", legacyShaderSourceFingerprint(source.utf8())), checked(guards.get_string(stage)).utf8());
-      return vulkan() ? bundledShader(checked(shaders.get_string(stage))) : std::move(source);
+      return bundledShader(checked(shaders.get_string(stage)));
     };
     checked(renderer->loadEffectConfig(name, config, {{"vertex", readStage("vertex")}, {"fragment", readStage("fragment")}}));
   }
@@ -443,28 +404,26 @@ protected:
     checked(renderer->flush());
   }
 
-  std::vector<Pixel> pixels(unsigned width = Width, unsigned height = Height, bool currentTarget = false) {
-    checked(renderer->flush());
+  void resize(Vec2U size) {
+    if (!SDL_SetWindowSize(window, size[0], size[1]) || !SDL_SyncWindow(window))
+      GTEST_LOG_(FATAL) << "Could not resize Vulkan test window: " << SDL_GetError();
+    checked(renderer->setScreenSize(size));
+  }
+
+  std::vector<Pixel> pixels(unsigned width = Width, unsigned height = Height) {
+    checked(renderer->finishFrame());
+    ImDrawData empty;
+    auto& native = static_cast<VulkanRenderer&>(*renderer);
+    EXPECT_TRUE(checked(native.present(empty)));
+    if (vkDeviceWaitIdle(vk.device) != VK_SUCCESS)
+      GTEST_LOG_(FATAL) << "Could not wait for Vulkan readback";
+    if (!vk.captured || !vk.failure.empty())
+      GTEST_LOG_(FATAL) << (vk.failure.empty() ? "No Vulkan presentation capture" : vk.failure);
+    if (vk.width != width || vk.height != height)
+      GTEST_LOG_(FATAL) << "Unexpected Vulkan readback size " << vk.width << 'x' << vk.height;
     std::vector<Pixel> result(width * height);
-    if (vulkan()) {
-      checked(renderer->finishFrame());
-      ImDrawData empty;
-      auto& native = static_cast<VulkanRenderer&>(*renderer);
-      EXPECT_TRUE(checked(native.present(empty)));
-      EXPECT_EQ(vkDeviceWaitIdle(vk.device), VK_SUCCESS);
-      if (!vk.captured || !vk.failure.empty())
-        GTEST_LOG_(FATAL) << (vk.failure.empty() ? "No Vulkan presentation capture" : vk.failure);
-      std::memcpy(result.data(), vk.mapped, result.size() * sizeof(Pixel));
-      vk.captured = false;
-    } else {
-      GLint previous = 0, draw = 0;
-      glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous);
-      glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
-      glBindFramebuffer(GL_READ_FRAMEBUFFER, currentTarget ? draw : 0);
-      glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, result.data());
-      EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
-      glBindFramebuffer(GL_READ_FRAMEBUFFER, previous);
-    }
+    std::memcpy(result.data(), vk.mapped, result.size() * sizeof(Pixel));
+    vk.captured = false;
     return result;
   }
 
@@ -489,9 +448,9 @@ protected:
     checked(renderer->loadConfig(json(R"({"frameBuffers":{"scene":{"double":true}}})")));
     solid("seed", R"({"includeVBTextures":false,"frameBuffer":"scene"})");
     effect("multiply", json(R"({"includeVBTextures":false,"frameBuffer":"scene","frameBufferTextures":[{"framebuffer":"scene","texture":"input"}],"effectTextures":{"input":{"textureUniform":"inputTexture"}}})"),
-        "outColor = vec4(texture(inputTexture, uv).rgb * 0.5, 1);", true);
+        "outColor = vec4(texture(inputTexture, uv).rgb * 0.5, 1);");
     effect("output", json(R"({"includeVBTextures":false,"frameBufferTextures":[{"framebuffer":"scene","texture":"input"}],"effectTextures":{"input":{"textureUniform":"inputTexture"}}})"),
-        "outColor = vec4(texture(inputTexture, uv).rgb, 1);", true);
+        "outColor = vec4(texture(inputTexture, uv).rgb, 1);");
     for (unsigned passes : {2u, 3u}) {
       SCOPED_TRACE(testing::Message() << passes << " recursive passes");
       checked(renderer->startFrame());
@@ -508,7 +467,6 @@ protected:
       for (auto point : {std::pair{4u, 4u}, std::pair{Width / 2, Height / 2}, std::pair{Width - 5, Height - 5}})
         expectPixel(image, Width, point.first, point.second,
             {static_cast<unsigned char>(192 / divisor), static_cast<unsigned char>(128 / divisor), static_cast<unsigned char>(64 / divisor), 255}, 2);
-      if (!vulkan()) checked(renderer->finishFrame());
     }
   }
 
@@ -580,17 +538,11 @@ protected:
       expectPixel(image, Width, 4, Height - 4, {255, 255, 255, 255});
       expectPixel(image, Width, 12, Height - 4, reference(12, Height - 4, 253.0 / 255.0));
       expectPixel(image, Width, Width - 4, Height - 4, {13, 29, 61, 255});
-      if (!vulkan()) checked(renderer->finishFrame());
     }
   }
 };
 
-class OpenGlRendererRegression : public RendererRegression {};
-class VulkanRendererRegression : public RendererRegression {
-  bool vulkan() const override { return true; }
-};
-
-class OpenGlTileDirectiveRegression : public RendererRegression {
+class TileDirectiveRegression : public VulkanRendererRegression {
   void TestBody() override {
     RandomService random(0);
     auto directory = checked(File::temporary_directory(random));
@@ -689,7 +641,6 @@ class OpenGlTileDirectiveRegression : public RendererRegression {
           material[0], material[1], material[2], mod[0], mod[1], mod[2]));
       expectPixel(frame, Width, material_x, y, expected_material[slot], 0);
       expectPixel(frame, Width, mod_x, y, expected_mod[slot], 0);
-      checked(renderer->finishFrame());
       painter.cleanup();
     };
 
@@ -709,12 +660,12 @@ class OpenGlTileDirectiveRegression : public RendererRegression {
 
 auto const tile_directive_registration = [] {
   auto location = std::source_location::current();
-  return testing::RegisterTest("OpenGlTileDirectiveRegression", "TileDirectiveSlotsAreIndependent",
+  return testing::RegisterTest("TileDirectiveRegression", "TileDirectiveSlotsAreIndependent",
       nullptr, nullptr, location.file_name(), static_cast<int>(location.line()),
-      [] { return std::make_unique<OpenGlTileDirectiveRegression>().release(); });
+      [] { return std::make_unique<TileDirectiveRegression>().release(); });
 }();
 
-TEST_F(OpenGlRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryTextures) {
+TEST_F(VulkanRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryTextures) {
   RandomService random(0);
   auto directory = checked(File::temporary_directory(random));
   auto cleanup = make_scope_exit([&] { checked(File::remove_all(directory)); });
@@ -768,9 +719,7 @@ TEST_F(OpenGlRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryT
     checked(renderer->startFrame());
     select("internal");
     checked(painter->render_parallax_layers(world_position, camera, samples, sky));
-    auto frame = pixels();
-    checked(renderer->finishFrame());
-    return frame;
+    return pixels();
   };
   Pixel const black{0, 0, 0, 255};
   expectPixel(draw(), Width, 50, 34, black);
@@ -811,7 +760,7 @@ TEST_F(OpenGlRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryT
   expectPixel(integer_bottom, Width, 50, 17, {95, 0, 64, 255});
 }
 
-class SkyFieldRegression : public OpenGlRendererRegression {
+class SkyFieldRegression : public VulkanRendererRegression {
   static bool expect(bool success, std::string_view message, std::source_location where = std::source_location::current()) {
     if (!success)
       testing::internal::AssertHelper(testing::TestPartResult::kNonFatalFailure, where.file_name(), static_cast<int>(where.line()), "")
@@ -879,9 +828,7 @@ class SkyFieldRegression : public OpenGlRendererRegression {
       checked(painter->render_stars(1.0f, Vec2F(size), sky));
       if (debris)
         checked(painter->render_debris_fields(1.0f, Vec2F(size), sky));
-      auto frame = pixels(size[0], size[1]);
-      checked(renderer->finishFrame());
-      return frame;
+      return pixels(size[0], size[1]);
     };
 
     Pixel const black{0, 0, 0, 255}, red{255, 0, 0, 255}, green{0, 255, 0, 255};
@@ -910,7 +857,7 @@ class SkyFieldRegression : public OpenGlRendererRegression {
 
     constexpr Vec2U smaller{80, 48};
     constexpr unsigned margin_x = (Width - smaller[0]) / 2, margin_y = (Height - smaller[1]) / 2;
-    checked(renderer->setScreenSize(smaller));
+    resize(smaller);
     auto resized = draw(changed, false, smaller);
     for (unsigned y = 0; y < smaller[1]; ++y) {
       auto row = std::span(resized).subspan(y * smaller[0], smaller[0]);
@@ -927,7 +874,7 @@ auto const sky_field_registration = [] {
       [] { return std::make_unique<SkyFieldRegression>().release(); }));
 }();
 
-TEST_F(OpenGlRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeometry) {
+TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeometry) {
   RandomService random(0);
   auto directory = checked(File::temporary_directory(random));
   auto cleanup = make_scope_exit([&] { checked(File::remove_all(directory)); });
@@ -1052,11 +999,10 @@ TEST_F(OpenGlRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
       first_frame = std::move(image);
     else
       EXPECT_EQ(first_frame, image);
-    checked(renderer->finishFrame());
   }
 }
 
-TEST_F(OpenGlRendererRegression, RekeyedLayersPreserveOverlappingPixelsAndEntityOrder) {
+TEST_F(VulkanRendererRegression, RekeyedLayersPreserveOverlappingPixelsAndEntityOrder) {
   DrawablePainter painter(renderer, {});
   WorldRenderData frame;
   frame.entity_drawables.resize(2);
@@ -1082,11 +1028,10 @@ TEST_F(OpenGlRendererRegression, RekeyedLayersPreserveOverlappingPixelsAndEntity
     expectPixel(image, Width, 5, 5, red);
     expectPixel(image, Width, 15, 15, vehicle_layer > 20u ? red : Pixel{0, 255, 0, 255});
     expectPixel(image, Width, 45, 32, vehicle_layer > 20u ? red : Pixel{0, 0, 255, 255});
-    checked(renderer->finishFrame());
   }
 }
 
-TEST_F(OpenGlRendererRegression, ProjectedDrawableEdgesAndVertices) {
+TEST_F(VulkanRendererRegression, ProjectedDrawableEdgesAndVertices) {
   DrawablePainter painter(renderer, {});
   RectF const viewport(0, 0, Width, Height);
   auto const red = Color::rgb(255, 0, 0);
@@ -1154,11 +1099,10 @@ TEST_F(OpenGlRendererRegression, ProjectedDrawableEdgesAndVertices) {
     expectPixel(image, Width, Width - 1, 30, {0, 255, 0, 255});
     expectPixel(image, Width, 32, Height - 1, {0, 0, 255, 255});
     expectPixel(image, Width, 48, 34, {255, 255, 0, 255});
-    checked(renderer->finishFrame());
   }
 }
 
-TEST_F(OpenGlRendererRegression, UnsupportedOutputKeepsLastGoodModeAndFrame) {
+TEST_F(VulkanRendererRegression, UnsupportedOutputKeepsLastGoodModeAndFrame) {
   checked(renderer->loadConfig(json(R"({})")));
   solid("window", R"({"includeVBTextures":false})");
   RenderPreferences prefs;
@@ -1177,7 +1121,6 @@ TEST_F(OpenGlRendererRegression, UnsupportedOutputKeepsLastGoodModeAndFrame) {
   select("window");
   pattern(Width, Height);
   expectPattern(pixels());
-  checked(renderer->finishFrame());
 }
 
 TEST_F(VulkanRendererRegression, OutputChangeInsideFrameIsNotAPreferenceRejection) {
@@ -1191,16 +1134,8 @@ TEST_F(VulkanRendererRegression, OutputChangeInsideFrameIsNotAPreferenceRejectio
   expectPixel(pixels(), Width, 2, 2, {255, 0, 0, 255});
 }
 
-TEST_F(OpenGlRendererRegression, RepeatedPingPongPassesSamplePreviousResult) {
-  repeatedPasses();
-}
-
 TEST_F(VulkanRendererRegression, RepeatedPingPongPassesSamplePreviousResult) {
   repeatedPasses();
-}
-
-TEST_F(OpenGlRendererRegression, BundledWorldLightMatchesCubicReference) {
-  bundledWorldLight();
 }
 
 TEST_F(VulkanRendererRegression, BundledWorldLightMatchesCubicReference) {
@@ -1266,7 +1201,7 @@ TEST_F(VulkanRendererRegression, EmbeddedPqMatchesBt2020AndSt2084Reference) {
       int channel = min(int(uv.y * 3.0), 2);
       int code = int(clamp(texture(inputTexture, uv)[channel], 0.0, 1.0) * 1023.0 + 0.5);
       outColor = vec4(float(code / 256) / 255.0, float(code % 256) / 255.0, 0.0, 1.0);
-    )", true);
+    )");
   auto scene = checked(renderer->createTexture(floatImage({OutputSamples.size(), 1}, OutputSamples)));
   checked(renderer->startFrame());
   select("pq");
@@ -1304,38 +1239,56 @@ TEST_F(VulkanRendererRegression, ReleasedAtlasUploadsDoNotOverwriteReusedCells) 
   }
 }
 
-TEST_F(OpenGlRendererRegression, TargetViewportCoversDividedFixedAndRestoredWindow) {
+TEST_F(VulkanRendererRegression, TargetViewportCoversDividedFixedAndWindowAfterResize) {
   checked(renderer->loadConfig(json(R"({"frameBuffers":{"divided":{"sizeDiv":2},"fixed":{"size":[24,16]}}})")));
   solid("divided", R"({"includeVBTextures":false,"frameBuffer":"divided"})");
   solid("fixed", R"({"includeVBTextures":false,"frameBuffer":"fixed"})");
+  solid("dividedToWindow", R"({"includeVBTextures":false,"blitFrameBuffer":"divided"})");
+  solid("fixedToWindow", R"({"includeVBTextures":false,"blitFrameBuffer":"fixed"})");
   solid("window", R"({"includeVBTextures":false})");
-  checked(renderer->startFrame());
-  select("divided");
-  pattern(48, 32);
-  expectPattern(pixels(48, 32, true), 48, 32);
-  // Resize while the divided target is still current; no effect switch may be
-  // required to restore its dimensions/viewport/uniforms.
-  checked(renderer->setScreenSize({80, 48}));
-  pattern(40, 24);
-  expectPattern(pixels(40, 24, true), 40, 24);
-  select("divided"); // Reselecting the same ordinary effect must stay correct.
-  pattern(40, 24);
-  expectPattern(pixels(40, 24, true), 40, 24);
-  select("fixed");
-  pattern(24, 16);
-  expectPattern(pixels(24, 16, true), 24, 16);
-  select("window");
-  pattern(80, 48);
-  expectPattern(pixels(80, 48), 80, 48);
-  checked(renderer->finishFrame());
+
+  auto draw = [&](Vec2U size) {
+    checked(renderer->startFrame());
+    select("divided");
+    pattern(size[0] / 2, size[1] / 2);
+    select("divided");
+    pattern(size[0] / 2, size[1] / 2);
+    select("dividedToWindow");
+    expectPattern(pixels(size[0], size[1]), size[0], size[1]);
+
+    checked(renderer->startFrame());
+    select("fixed");
+    pattern(24, 16);
+    select("fixedToWindow");
+    expectPattern(pixels(size[0], size[1]), size[0], size[1]);
+
+    checked(renderer->startFrame());
+    select("window");
+    pattern(size[0], size[1]);
+    expectPattern(pixels(size[0], size[1]), size[0], size[1]);
+  };
+  draw({Width, Height});
+  resize({80, 48});
+  draw({80, 48});
 }
 
-TEST_F(OpenGlRendererRegression, BlitsScaleBothDirectionsAndRetainMsaaHdr) {
-  GLint maximumSamples = 0;
-  glGetIntegerv(GL_MAX_SAMPLES, &maximumSamples);
+TEST_F(VulkanRendererRegression, BlitsScaleBothDirectionsAndRetainMsaaHdr) {
+  VkPhysicalDeviceFeatures features;
+  vkGetPhysicalDeviceFeatures(vk.physical, &features);
+  auto supportsMsaa = [&](bool hdr) {
+    VkImageFormatProperties properties;
+    return features.sampleRateShading
+        && vkGetPhysicalDeviceImageFormatProperties(vk.physical,
+            hdr ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM,
+            VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT
+                | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+            hdr ? 0 : VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, &properties) == VK_SUCCESS
+        && (properties.sampleCounts & VK_SAMPLE_COUNT_4_BIT);
+  };
   for (unsigned samples : {0u, 4u}) {
-    if (samples && (maximumSamples < 4 || !GLEW_VERSION_4_0)) continue;
     for (bool hdr : {false, true}) {
+      if (samples && !supportsMsaa(hdr)) continue;
       for (bool fixed : {false, true}) {
         SCOPED_TRACE(testing::Message() << "samples=" << samples << " hdr=" << hdr << " fixed=" << fixed);
         checked(renderer->setMultiSampling(samples));
@@ -1354,45 +1307,42 @@ TEST_F(OpenGlRendererRegression, BlitsScaleBothDirectionsAndRetainMsaaHdr) {
         pattern(fixed ? 24 : 48, fixed ? 16 : 32);
         select("smallToWindow");
         expectPattern(pixels());
-        checked(renderer->finishFrame());
         checked(renderer->startFrame());
         select("large");
         pattern(Width, Height);
         select("largeToSmall");
         select("smallToWindow");
         expectPattern(pixels());
-        checked(renderer->finishFrame());
         checked(renderer->startFrame());
         select("large");
         pattern(Width, Height);
         select("largeToWindow"); // Original same-sized MSAA resolve path.
         expectPattern(pixels());
-        checked(renderer->finishFrame());
       }
     }
   }
 }
 
-TEST_F(OpenGlRendererRegression, FramebufferSamplerSizeRefreshesAfterResizeAndSameEffectReselect) {
+TEST_F(VulkanRendererRegression, FramebufferSamplerSizeRefreshesAfterResizeAndSameEffectReselect) {
   checked(renderer->loadConfig(json(R"({"frameBuffers":{"scene":{"sizeDiv":2}}})")));
   solid("seed", R"({"includeVBTextures":false,"frameBuffer":"scene"})");
   auto input = json(R"({"includeVBTextures":false,"frameBufferTextures":[{"framebuffer":"scene","texture":"input"}],"effectTextures":{"input":{"textureUniform":"inputTexture","textureSizeUniform":"inputSize"}}})");
-  effect("size", input, "outColor = vec4(inputSize / 128.0, texture(inputTexture, uv).b * 0.001, 1);", true);
+  effect("size", input, "outColor = vec4(inputSize / 128.0, texture(inputTexture, uv).b, 1);");
   checked(renderer->startFrame());
   select("seed");
   quad(48, 32, {0, 0, 64, 255});
   select("size");
   quad(Width, Height);
-  expectPixel(pixels(), Width, 70, 40, {96, 64, 0, 255});
-  checked(renderer->setScreenSize({80, 48}));
-  select("size"); // Ordinary effect remains current across the resize.
-  quad(80, 48);
-  expectPixel(pixels(80, 48), 80, 60, 36, {80, 48, 0, 255});
+  expectPixel(pixels(), Width, 70, 40, {96, 64, 64, 255});
+
+  resize({80, 48});
+  checked(renderer->startFrame());
   select("seed");
-  quad(40, 24);
-  select("size"); // Also cover normal re-entry with an already defined sampler.
+  quad(40, 24, {0, 0, 128, 255});
+  select("size");
   quad(80, 48);
-  expectPixel(pixels(80, 48), 80, 60, 36, {80, 48, 0, 255});
-  checked(renderer->finishFrame());
+  select("size"); // An ordinary same-effect reselect keeps the resized source.
+  quad(80, 48);
+  expectPixel(pixels(80, 48), 80, 60, 36, {80, 48, 128, 255});
 }
 }

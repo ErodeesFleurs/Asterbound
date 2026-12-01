@@ -225,16 +225,12 @@ class Renderer {
 public:
   virtual ~Renderer() = default;
 
-  virtual String rendererId() const = 0;
   virtual Vec2U screenSize() const = 0;
 
   [[nodiscard]] virtual std::expected<void, StarException> loadConfig(Json const& config) = 0;
 
-  // The actual shaders used by this renderer will be in a default no effects
-  // state when constructed, but can be overridden here.  This config will be
-  // specific to each type of renderer, so it will be necessary to key the
-  // configuration off of the renderId string.  This should not be called every
-  // frame, because it will result in a recompile of the underlying shader set.
+  // Replaces this effect's shader configuration. Loading recompiles the
+  // Vulkan shaders, so don't call it every frame.
   [[nodiscard]] virtual std::expected<void, StarException> loadEffectConfig(String const& name, Json const& effectConfig, StringMap<String> const& shaders) = 0;
 
   // The effect config will specify named parameters and textures which can be
@@ -271,7 +267,7 @@ public:
 };
 
 // Main-owned command consumer. CPU transport retirement does not imply GPU
-// completion; each backend owns the lifetime of submitted storage and resources.
+// completion; the native renderer owns the lifetime of submitted resources.
 class NativeRenderer : public Renderer {
 public:
   [[nodiscard]] virtual std::expected<void, StarException> appendImmediate(DetachedRenderGeometry const& geometry) = 0;

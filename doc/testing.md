@@ -83,7 +83,7 @@ rendered-session or cross-platform gameplay evidence.
 
 Linux GUI builds include `renderer_regression_tests`, which uses real SDL
 windows and backend rendering without Root or game assets. Put Xvfb on `PATH`,
-install working OpenGL and Vulkan drivers and the Khronos validation layer,
+install a working Vulkan driver and the Khronos validation layer,
 and launch the tests from the repository root:
 
 ```sh
@@ -115,25 +115,14 @@ Vulkan cases require the Khronos validation layer and enable synchronization
 validation. Readback copies the engine's presentation-source image, not the
 swapchain image; the latter is not allocated with transfer-source usage.
 
-The six cases cover canceled atlas uploads before differently sized cell reuse,
-two/three consecutive ping-pong passes in both backends, OpenGL fixed/divided
-target viewports and active-target resize, bidirectional framebuffer scaling
-with single-sample/4x MSAA and byte/float targets, and framebuffer sampler-size
-uniforms after resize with same-effect reselection. Pixel tolerances use integer
-byte differences, avoiding floating-point assertion behavior under fast-math.
-The old backend failed all five non-atlas pixel cases; its separate atlas
-reproducer reported `SYNC-HAZARD-WRITE-AFTER-WRITE`. The repaired suite passed all
-six cases on Mesa 26.3 llvmpipe/lvp with no Vulkan validation errors, including
-teardown. Both production backends also reached the title, resized to 960x720
-without clipping, and exited normally through Quit in private client fixtures.
-This is software Linux evidence, not Windows or hardware-driver proof.
+Exercise atlas cell reuse and repeated ping-pong passes with native pixel
+readback and synchronization validation. Use integer byte tolerances under
+fast-math, and check validation output through teardown.
 
-### Vulkan/OpenGL rendered-session checks
+### Vulkan rendered-session checks
 
-Both backends are built into GUI clients. Use a private HOME/XDG/D-Bus and
-storage fixture, then select `-renderer opengl` or `-renderer vulkan`; do not
-share writable saves between instances. Vulkan needs an actual WSI surface:
-SDL's OpenGL offscreen path is not a Vulkan window test. Enable the Khronos
+Use a private HOME/XDG/D-Bus and storage fixture; do not share writable saves
+between instances. Vulkan needs an actual WSI surface. Enable the Khronos
 validation layer and synchronization validation when available.
 
 Swapchain replacement must pass the current non-retired handle in
@@ -153,9 +142,9 @@ failure, and exited with no live swapchains or core/synchronization validation
 errors. The real client also resized its window, applied SDR through Graphics,
 and quit normally. This does not establish Windows or hardware-driver coverage.
 
-The November 2026 Linux X11/Xvfb check used Mesa 26.3 llvmpipe for both APIs.
-An actual `Application`/`ThreadedRenderer` probe produced byte-identical baseline
-RGB images, including ImGui. It exercised ordered getter/transport-slot reuse,
+Before removal of the second backend, the November 2026 Linux X11/Xvfb
+`Application`/`ThreadedRenderer` probe compared baseline RGB images including
+ImGui. It exercised ordered getter/transport-slot reuse,
 texture deletion before native flush, retained-buffer updates after an earlier
 draw, two ping-pong postprocess passes, rejected scriptable parameter types,
 MSAA/HDR toggles, resize, VSync changes, reload and normal teardown. Hidden-window
@@ -165,7 +154,7 @@ render loop. No Vulkan core or synchronization validation errors were observed.
 The real Vulkan client also created a private character, entered its ship,
 moved, opened inventory, reloaded assets and exited through Save & Quit.
 A legacy-only shader override was rejected with the affected effect/stage and
-OpenGL/variant migration instructions. The scheduler suite and 58 frontend cases
+variant migration instructions. The scheduler suite and 58 frontend cases
 passed; frontend execution used a newer compatible glibc loader because a host
 audio dependency required a newer symbol version than the pinned build runtime.
 
@@ -187,8 +176,7 @@ normally without core/synchronization validation errors. The three
 The real 800×600 client also exercised the expanded graphics menu: applying SDR,
 displaying an unsupported-HDR10 error without exiting, discarding staged changes
 with Back, and restoring the saved SDR/EV settings on restart. The final header,
-body and footer were inspected in the running client. A separate native OpenGL
-probe rejected linear SDR, accepted legacy again and exited normally. The full
+body and footer were inspected in the running client. The full
 client's unsupported-output startup logged the intended error but its unattended
 fatal-error path timed out; this is not clean-exit evidence.
 
@@ -1024,9 +1012,9 @@ platform search benchmark nor its output fingerprint measures actor tick cost.
 | Pools and small vectors | `./result/bin/block_allocator_benchmarks --benchmark_filter='^(BlockAllocator\|StdList\|StdMap\|SmallVector)/'` | Family allocation/reuse/release, real list/map nodes and inline/spill vectors. |
 | Type identity and casts | `./result/bin/casting_benchmarks --benchmark_filter='Casting/'` | Identity, graph/owner/borrow casts, diagnostics and real Reader/NetElement graphs. |
 
-`tile_performance_benchmarks` owns a visible SDL/OpenGL session on its calling
-thread and uses the concrete renderer with a current context, not the threaded
-application renderer facade. Keep cached/fresh framebuffer comparisons and
+`tile_performance_benchmarks` owns a visible SDL/Vulkan window on its calling
+thread and uses the concrete renderer, not the threaded application renderer
+facade. Keep cached/fresh framebuffer comparisons and
 setup-failure/recovery checks before timing. This isolated renderer workload is
 not production frame pacing or FPS evidence.
 
@@ -1048,7 +1036,7 @@ not production frame pacing or FPS evidence.
   storage throughput; file/log writes exclude durability sync. Full-hash collisions
   are stress cases. The image RGB alpha-only control is constant-foldable: count
   reductions, not pixel memory traffic (normalize the frozen consumer to one
-  reduction per iteration). Matrix upload packing is CPU copying, not GL/GPU work.
+  reduction per iteration). Matrix upload packing is CPU copying, not GPU work.
 - **Matrix baseline:** keep independent long-double full-value and cofactor
   oracles. Historical inverse results are incorrect; missing direction support and
   narrowed double-angle results also make `AfterOnly` cases incomparable. Exclude
@@ -1158,7 +1146,7 @@ not just nonzero alpha. Both formats place source row `y` at destination
 bytes belong to a row; source pitch can include padding or be negative.
 
 Use `tile_performance_benchmarks --benchmark_filter='^Font/'` with a private
-`-bootconfig` and a real OpenGL context. Separate CPU rasterization, cached
+`-bootconfig` and a real Vulkan surface. Separate CPU rasterization, cached
 texture lookup, alternating-size width lookup and layered drawing. Compare
 identical fonts, output fingerprints and renderer settings; synthetic pitch
 tests cover row layouts that the installed fonts need not exercise.
@@ -1292,23 +1280,21 @@ Use identical-binary A/A controls: affinity does not remove clock/cache/system
 noise, and overlapping work does not guarantee higher FPS.
 
 Measure uncapped rendering with VSync, capped with VSync and the same cap without
-VSync separately; record the actual swap interval, not just the requested setting.
+VSync separately; record the actual presentation mode, not just the requested setting.
 Keep synthetic waits out of performance runs. Delayed frame-setup handshakes and
 slow swaps are separate checks; compare presentation alpha with the scheduler's
 post-handshake sample.
 
-Record texture redefinitions versus subimage updates, uploaded bytes and buffer
-API CPU time before choosing a streaming scheme. Fewer storage-definition calls
-do not prove less driver work: in-use texture or VBO overwrites can wait.
+Record uploaded bytes, buffer reuse, fence waits and API CPU time before choosing
+a streaming scheme. Fewer allocations do not prove less driver work.
 Validate packed upload bytes and native pixels for both legacy and detached
 geometry, including atlas offsets, mixed primitives and multi-texture boundaries.
 
 Keep GPU-query diagnostics separate from throughput runs. Timestamp pairs around
 individual draw/upload calls measure those command spans, not utilization or the
 whole frame; report skipped and unresolved queries rather than extrapolating.
-They can materially perturb small draws. Offscreen EGL vendor selection must be
-explicit and checked against the actual renderer; `DRI_PRIME` alone need not
-override GLVND's selected vendor.
+They can materially perturb small draws. Record the selected Vulkan physical
+device and driver; an environment variable alone does not establish which GPU ran.
 
 Rendered-session evidence needs bounded readiness, not a fixed frame delay, and
 real native scene layers rather than HUD imitations. Preserve same-tick display

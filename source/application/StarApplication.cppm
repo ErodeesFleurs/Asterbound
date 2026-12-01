@@ -25,7 +25,7 @@ enum class WindowMode {
 };
 
 // Lifecycle, input, simulation and presentation preparation have one application
-// owner (ClientLogic), separate from the SDL/OpenGL main thread. Audio callbacks
+// owner (ClientLogic), separate from the SDL/Vulkan main thread. Audio callbacks
 // are the explicit exception below. Never share live UI/Lua/world state with
 // the graphics consumer.
 class Application {
