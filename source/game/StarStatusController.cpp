@@ -513,7 +513,7 @@ std::expected<void, StarException> StatusController::add_ephemeral_effect(Epheme
     auto const& instance = *existing->get();
     auto& metadata = *instance.metadata;
     if (metadata.duration) {
-      float duration = effect.duration.value_or(instance.definition.defaultDuration);
+      float duration = effect.duration.value_or(instance.definition.default_duration);
       if (duration > *metadata.duration) {
         metadata.source_entity_id.set(source_entity_id);
         metadata.duration = duration;
@@ -811,7 +811,7 @@ std::expected<void, StarException> StatusController::tick_master(float dt) {
   for (auto const& instance : *effects) {
     if (!instance->active) continue;
     auto duration = instance->metadata->duration;
-    auto const& blocking_stat = instance->definition.blockingStat;
+    auto const& blocking_stat = instance->definition.blocking_stat;
     if ((duration && (*duration <= 0.0f || stat_positive("statusImmunity")))
         || (blocking_stat && stat_positive(*blocking_stat))) {
       if (auto result = remove_unique_effect(instance); !result) return std::unexpected(std::move(result.error()));
@@ -1118,24 +1118,31 @@ std::invoke_result_t<call_type&> StatusController::dispatch_effect(UniqueEffectI
 
 std::expected<bool, StarException> StatusController::add_unique_effect(UniqueStatusEffect const& effect,
     bool ephemeral, std::optional<float> duration, std::optional<EntityId> source_id) {
-  auto database = m_root.statusEffectDatabase();
+  auto database = m_root.status_effect_database();
   if (!database) return std::unexpected(std::move(database.error()));
-  auto config = (*database)->unique_effect_config(effect);
-  if (!config) {
-    if (ephemeral) return std::unexpected(std::move(config.error()));
-    if (auto result = m_root.logger().warn("Unique status effect '{}' not found in status effect database", effect); !result) return std::unexpected(std::move(result.error()));
-    return false;
+  std::optional<std::reference_wrapper<UniqueStatusEffectConfig const>> config;
+  if (ephemeral) {
+    auto required = (*database)->unique_effect_config(effect);
+    if (!required) return std::unexpected(std::move(required.error()));
+    config = *required;
+  } else {
+    config = (*database)->find_unique_effect(effect);
+    if (!config) {
+      if (auto logged = m_root.logger().warn("Unique status effect '{}' not found in status effect database", effect); !logged)
+        return std::unexpected(std::move(logged.error()));
+      return false;
+    }
   }
   auto const& definition = config->get();
-  if ((ephemeral && stat_positive("statusImmunity")) || (definition.blockingStat && stat_positive(*definition.blockingStat))) return false;
-  if (ephemeral && !duration) duration = definition.defaultDuration;
+  if ((ephemeral && stat_positive("statusImmunity")) || (definition.blocking_stat && stat_positive(*definition.blocking_stat))) return false;
+  if (ephemeral && !duration) duration = definition.default_duration;
   auto metadata = UniqueEffectMetadata::create(effect, duration, source_id);
   if (!metadata) return std::unexpected(std::move(metadata.error()));
   auto instance = std::make_shared<UniqueEffectInstance>(m_root, std::move(*database), definition, std::move(*metadata));
   if (auto result = instance->script.set_scripts(definition.scripts); !result) return std::unexpected(std::move(result.error()));
-  instance->script.set_update_delta(definition.scriptDelta);
-  if (definition.animationConfig) {
-    auto animator = EffectAnimator::create(m_root, definition.animationConfig);
+  instance->script.set_update_delta(definition.script_delta);
+  if (definition.animation_config) {
+    auto animator = EffectAnimator::create(m_root, definition.animation_config);
     if (!animator) return std::unexpected(std::move(animator.error()));
     instance->animator = std::move(*animator);
   }
@@ -1237,7 +1244,7 @@ std::expected<void, StarException> StatusController::init_unique_effect_script(U
   if (!status_callbacks) return std::unexpected(std::move(status_callbacks.error()));
   if (auto result = unique_effect.script.add_callbacks("status", std::move(*status_callbacks)); !result) return std::unexpected(std::move(result.error()));
   auto config_callbacks = LuaBindings::makeConfigCallbacks([&unique_effect](String const& name, Json const& def) {
-    return unique_effect.definition.effectConfig.query(name, def);
+    return unique_effect.definition.effect_config.query(name, def);
   });
   if (!config_callbacks) return std::unexpected(std::move(config_callbacks.error()));
   if (auto result = unique_effect.script.add_callbacks("config", std::move(*config_callbacks)); !result) return std::unexpected(std::move(result.error()));
@@ -1303,7 +1310,7 @@ std::expected<LuaCallbacks, StarException> StatusController::make_unique_effect_
           controller.m_parent_directives_dirty = true;
       }); !result) return std::unexpected(std::move(result.error()));
   if (auto result = callbacks.register_callback("getParameter", [&unique_effect](String const& name, Json const& def) -> std::expected<Json, StarException> {
-    return unique_effect.definition.effectConfig.query(name, def);
+    return unique_effect.definition.effect_config.query(name, def);
   }); !result) return std::unexpected(std::move(result.error()));
   if (auto result = callbacks.register_callback("addStatModifierGroup", [&controller = *this, &unique_effect](List<StatModifier> const& modifiers) -> std::expected<StatModifierGroupId, StarException> {
     auto id = controller.m_stat_collection->add_stat_modifier_group(modifiers);

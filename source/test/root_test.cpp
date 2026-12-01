@@ -94,6 +94,7 @@ import star.line;
 import star.poly;
 import star.stored_functions;
 import star.status_controller;
+import star.status_effect_database;
 import star.status_types;
 import star.consumable_item;
 import star.light_source;
@@ -557,7 +558,7 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
     ASSERT_NO_FATAL_FAILURE(expectCatalog("terrainDatabase", root.terrainDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("biome_database", root.biome_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("liquids_database", root.liquids_database()));
-    ASSERT_NO_FATAL_FAILURE(expectCatalog("statusEffectDatabase", root.statusEffectDatabase()));
+    ASSERT_NO_FATAL_FAILURE(expectCatalog("statusEffectDatabase", root.status_effect_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("damageDatabase", root.damageDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("particle_database", root.particle_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("effectSourceDatabase", root.effectSourceDatabase()));
@@ -2899,6 +2900,231 @@ const GameTestRegistration statistics_catalog_retry(
   EXPECT_EQ(statistics.stat("count"), Json(111));
   ASSERT_TRUE(statistics.update());
   EXPECT_EQ(statistics.stat("count"), Json(111));
+});
+
+bool check_status_catalog_result(auto const& result, std::string_view operation,
+    std::source_location at = std::source_location::current()) {
+  return result || GameTest::check(false, Star::format("{}: {}", operation, result.error().what()), at);
+}
+
+void with_status_catalog_root(GameTest& fixture, std::initializer_list<std::pair<String, String>> definitions,
+    auto&& body) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!check_status_catalog_result(directory, "create status effect fixture directory")) return;
+  auto cleanup = make_scope_exit([&] {
+    check_status_catalog_result(File::remove_all(*directory), "remove status effect fixture directory");
+  });
+  auto settings = isolation_settings(fixture.rootSettings(), *directory, "status-catalog");
+  if (!check_status_catalog_result(settings, "isolate status effect assets")) return;
+  auto overlay = File::relative_to(*directory, "assets");
+  settings->assetDirectories.clear();
+  settings->assetSources = {overlay};
+  if (!check_status_catalog_result(File::create_directory(File::relative_to(overlay, "effects")), "create effect directory")
+      || !check_status_catalog_result(writeIsolationModules(overlay, {
+        {"preload.config", "[]"}, {"_metadata", R"({"name":"StatusCatalogFixture"})"},
+      }), "write minimal asset source")
+      || !check_status_catalog_result(writeIsolationModules(overlay, definitions), "write status effect definitions")) return;
+  auto root = Root::create(std::move(*settings));
+  if (!check_status_catalog_result(root, "create isolated status effect Root")) return;
+  body(**root, overlay);
+}
+
+void check_status_catalog_error(GameTest& fixture, StarException const& error, String const& overlay,
+    std::string_view path, std::string_view reason) {
+  auto const& summary = *error.diagnostic_summary();
+  fixture.check(summary.asset == path && summary.asset_provider.contains(overlay.utf8())
+      && summary.asset_provider.contains("StatusCatalogFixture"), error.what());
+  fixture.check(error.what().contains(reason), Star::format("Expected {} in diagnostic: {}", reason, error.what()));
+}
+
+const GameTestRegistration status_catalog_invalid(
+    "StatusEffectDatabaseTest", "RejectsMalformedAssetsInFieldOrderWithSourceContext", [](GameTest& fixture) {
+  with_status_catalog_root(fixture, {}, [&](Root& root, String const& overlay) {
+    struct InvalidEffect {
+      String content;
+      std::string_view reason;
+    };
+    for (auto const& [content, reason] : std::initializer_list<InvalidEffect>{
+        {"{\"name\":", "Cannot parse json file"},
+        {R"({"blockingStat":false,"defaultDuration":"bad"})", R"(No such key in Json::get("name"))"},
+        {R"({"name":"bad","blockingStat":false,"defaultDuration":"bad"})", "Cannot convert from bool to string"},
+        {R"({"name":"bad","defaultDuration":"bad","scripts":null})", "Improper conversion to double from string"},
+        {R"({"name":"bad","scripts":null,"scriptDelta":false})", "Improper conversion to JsonArray from null"},
+        {R"({"name":"bad","scripts":["good.lua",7],"scriptDelta":false})", "Cannot convert from int to string"},
+        {R"({"name":"bad","animationConfig":false,"label":[]})", "Cannot convert from bool to string"},
+    }) {
+      if (!check_status_catalog_result(writeIsolationModules(overlay, {{"effects/invalid.statuseffect", content}}),
+              "write malformed effect")
+          || !check_status_catalog_result(root.reload(), "reload isolated status effect assets")) return;
+      auto catalog = root.status_effect_database();
+      if (fixture.check(!catalog, Star::format("Reject malformed status effect: {}", content)))
+        check_status_catalog_error(fixture, catalog.error(), overlay, "/effects/invalid.statuseffect", reason);
+    }
+  });
+});
+
+const GameTestRegistration status_catalog_duplicate(
+    "StatusEffectDatabaseTest", "RejectsDuplicateNamesWithSourceContext", [](GameTest& fixture) {
+  with_status_catalog_root(fixture, {
+      {"effects/first.statuseffect", R"({"name":"duplicate-catalog-probe"})"},
+      {"effects/second.statuseffect", R"({"name":"duplicate-catalog-probe"})"},
+  }, [&](Root& root, String const& overlay) {
+    auto catalog = root.status_effect_database();
+    if (!fixture.check(!catalog, "duplicate status effects fail the entire catalog")) return;
+    auto const& error = catalog.error();
+    auto const& path = error.diagnostic_summary()->asset;
+    fixture.check(path == "/effects/first.statuseffect" || path == "/effects/second.statuseffect", error.what());
+    check_status_catalog_error(fixture, error, overlay, path, "Duplicate stat effect named 'duplicate-catalog-probe'");
+    fixture.check(error.diagnostic_summary()->operation == "Loading status effect", error.what());
+  });
+});
+
+const GameTestRegistration status_catalog_delta(
+    "StatusEffectDatabaseTest", "ValidatesScriptDeltaBeforeNarrowing", [](GameTest& fixture) {
+  constexpr auto maximum = std::numeric_limits<unsigned>::max();
+  with_status_catalog_root(fixture, {
+      {"effects/omitted.statuseffect", R"({"name":"omitted"})"},
+      {"effects/zero.statuseffect", R"({"name":"zero","scriptDelta":0})"},
+      {"effects/max.statuseffect", String(Star::format(R"({{"name":"max","scriptDelta":{}}})", maximum))},
+  }, [&](Root& root, String const& overlay) {
+    auto catalog = root.status_effect_database();
+    if (!check_status_catalog_result(catalog, "load valid script deltas")) return;
+    for (auto const& [name, expected_delta] :
+        {std::pair{String("omitted"), 1u}, std::pair{String("zero"), 0u}, std::pair{String("max"), maximum}}) {
+      auto effect = (*catalog)->unique_effect_config(name);
+      if (check_status_catalog_result(effect, "look up valid script delta"))
+        fixture.check(effect->get().script_delta == expected_delta, Star::format("Expected scriptDelta {} for {}", expected_delta, name));
+    }
+
+    constexpr auto overflow = static_cast<std::uint64_t>(maximum) + 1;
+    for (auto const& delta : {std::string("-1"), Star::format("{}", overflow)}) {
+      auto content = String(Star::format(R"({{"name":"invalid-delta","scriptDelta":{}}})", delta));
+      if (!check_status_catalog_result(writeIsolationModules(overlay, {{"effects/range.statuseffect", content}}),
+              "write invalid script delta")
+          || !check_status_catalog_result(root.reload(), "reload with invalid script delta")) return;
+      auto invalid = root.status_effect_database();
+      if (fixture.check(!invalid, Star::format("Reject scriptDelta {}", delta)))
+        check_status_catalog_error(fixture, invalid.error(), overlay, "/effects/range.statuseffect", "scriptDelta");
+    }
+  });
+});
+
+const GameTestRegistration status_catalog_export(
+    "StatusEffectDatabaseTest", "PreservesDefaultsPathOrderAndLuaExport", [](GameTest& fixture) {
+  with_status_catalog_root(fixture, {
+      {"effects/defaults.statuseffect", R"({"name":"defaults"})"},
+      {"effects/relative.statuseffect", R"({
+        "name":"relative","blockingStat":"ward","effectConfig":{"power":2},"defaultDuration":2.5,
+        "scripts":["logic.lua","/shared/logic.lua","logic.lua","other.lua"],"scriptDelta":0,
+        "animationConfig":"art/effect.animation","label":"Relative","description":"Metadata","icon":"art/icon.png"
+      })"},
+      {"effects/absolute.statuseffect", R"({
+        "name":"absolute","effectConfig":null,"animationConfig":"/shared/effect.animation","icon":"/shared/icon.png"
+      })"},
+  }, [&](Root& root, String const&) {
+    auto catalog = root.status_effect_database();
+    if (!check_status_catalog_result(catalog, "load effect definitions")) return;
+    auto defaults = (*catalog)->unique_effect_config("defaults");
+    auto relative = (*catalog)->unique_effect_config("relative");
+    auto absolute = (*catalog)->unique_effect_config("absolute");
+    if (!check_status_catalog_result(defaults, "look up default definition")
+        || !check_status_catalog_result(relative, "look up relative definition")
+        || !check_status_catalog_result(absolute, "look up absolute definition")) return;
+    auto const& default_config = defaults->get();
+    fixture.check(!default_config.blocking_stat && default_config.effect_config == Json(JsonObject{})
+        && default_config.default_duration == 0.0f && default_config.scripts.empty() && default_config.script_delta == 1u
+        && !default_config.animation_config && default_config.label.empty() && default_config.description.empty()
+        && !default_config.icon, "omitted fields get their native defaults");
+    auto const& relative_config = relative->get();
+    fixture.check(relative_config.scripts == StringList{"/effects/logic.lua", "/shared/logic.lua",
+        "/effects/logic.lua", "/effects/other.lua"}, "resolve scripts in order, retaining duplicates and absolute paths");
+    fixture.check(relative_config.animation_config == String("/effects/art/effect.animation")
+        && relative_config.icon == String("/effects/art/icon.png"), "resolve relative animation and icon paths");
+    auto const& absolute_config = absolute->get();
+    auto const exported_absolute = Json(absolute_config.to_json());
+    fixture.check(absolute_config.effect_config.is_null() && exported_absolute.get("effectConfig") == Json{}
+        && absolute_config.animation_config == String("/shared/effect.animation")
+        && absolute_config.icon == String("/shared/icon.png"), "keep explicit config null and absolute metadata paths");
+    auto borrowed = (*catalog)->find_unique_effect("relative");
+    fixture.check(borrowed && std::addressof(borrowed->get()) == std::addressof(relative_config),
+        "strict and optional hits borrow the same definition");
+
+    auto lua = isolationLua(root);
+    if (!check_status_catalog_result(lua, "create Lua root with native callbacks")) return;
+    auto context = (*lua)->create_context(StringList{});
+    if (!check_status_catalog_result(context, "create effectConfig Lua context")) return;
+    check_status_catalog_result(context->eval<void>(R"LUA(
+      local defaults = root.effectConfig("defaults")
+      assert(defaults.name == "defaults" and defaults.defaultDuration == 0 and defaults.scriptDelta == 1)
+      assert(defaults.blockingStat == nil and defaults.animationConfig == nil and defaults.icon == nil)
+      assert(defaults.label == "" and defaults.description == "")
+      assert(type(defaults.effectConfig) == "table" and next(defaults.effectConfig) == nil)
+      assert(type(defaults.scripts) == "table" and next(defaults.scripts) == nil)
+
+      local relative = root.effectConfig("relative")
+      assert(relative.name == "relative" and relative.blockingStat == "ward" and relative.effectConfig.power == 2)
+      assert(relative.defaultDuration == 2.5 and relative.scriptDelta == 0)
+      assert(relative.animationConfig == "/effects/art/effect.animation" and relative.icon == "/effects/art/icon.png")
+      assert(relative.label == "Relative" and relative.description == "Metadata")
+      assert(#relative.scripts == 4 and relative.scripts[1] == "/effects/logic.lua"
+        and relative.scripts[2] == "/shared/logic.lua" and relative.scripts[3] == "/effects/logic.lua"
+        and relative.scripts[4] == "/effects/other.lua")
+
+      local absolute = root.effectConfig("absolute")
+      assert(absolute.effectConfig == nil)
+      assert(absolute.animationConfig == "/shared/effect.animation" and absolute.icon == "/shared/icon.png")
+    )LUA"), "exercise normalized root.effectConfig from Lua");
+    auto missing = context->eval<Json>(R"(root.effectConfig("missing-catalog-probe"))");
+    if (fixture.check(!missing, "root.effectConfig is strict for unknown names"))
+      fixture.check(missing.error().what().contains("No such unique stat effect 'missing-catalog-probe'"), missing.error().what());
+  });
+});
+
+const GameTestRegistration status_catalog_missing(
+    "StatusEffectDatabaseTest", "MissingLookupsKeepControllerWarningAndErrorPolicy", [](GameTest& fixture) {
+  with_status_catalog_root(fixture, {}, [&](Root& root, String const&) {
+    class MissingEffectLogSink final : public LogSink {
+    public:
+      std::expected<void, StarException> log(std::string_view message, LogLevel level) override {
+        if (message == "Unique status effect 'missing-catalog-probe' not found in status effect database") {
+          if (level == LogLevel::Warn)
+            ++warnings;
+          else
+            ++wrong_level;
+        }
+        return {};
+      }
+
+      std::atomic<unsigned> warnings = 0;
+      std::atomic<unsigned> wrong_level = 0;
+    };
+    auto sink = std::make_shared<MissingEffectLogSink>();
+    sink->set_level(LogLevel::Debug);
+    root.logger().add_sink(sink);
+    auto catalog = root.status_effect_database();
+    if (!check_status_catalog_result(catalog, "load empty status effect catalog")) return;
+    UniqueStatusEffect const missing = "missing-catalog-probe";
+    auto strict = (*catalog)->unique_effect_config(missing);
+    if (!fixture.check(!strict, "strict lookup rejects unknown effects")) return;
+    fixture.check(strict.error().is<StatusEffectDatabaseException>()
+        && strict.error().what().contains("No such unique stat effect 'missing-catalog-probe'"), strict.error().what());
+    fixture.check(!(*catalog)->find_unique_effect(missing) && sink->warnings == 0 && sink->wrong_level == 0,
+        "optional lookup silently returns empty");
+
+    auto status = StatusController::create(root, JsonObject{{"minimumLiquidStatusEffectPercentage", 1},
+        {"appliesEnvironmentStatusEffects", false}, {"appliesWeatherStatusEffects", false}});
+    if (!check_status_catalog_result(status, "create status controller")) return;
+    check_status_catalog_result((*status)->add_persistent_effect("equipment", missing), "ignore missing persistent effect");
+    fixture.check(sink->warnings == 1 && sink->wrong_level == 0 && (*status)->get_persistent_effects("equipment").empty()
+        && !(*status)->unique_status_effect_active(missing), "missing persistent effect warns once and is not installed");
+
+    auto ephemeral = (*status)->add_ephemeral_effect({missing, {}});
+    if (fixture.check(!ephemeral, "missing ephemeral effect returns an error"))
+      fixture.check(ephemeral.error().is<StatusEffectDatabaseException>() && ephemeral.error().what() == strict.error().what(),
+          ephemeral.error().what());
+    fixture.check(sink->warnings == 1 && sink->wrong_level == 0 && !(*status)->unique_status_effect_active(missing),
+        "missing ephemeral effect adds neither a warning nor an active effect");
+  });
 });
 
 const GameTestRegistration status_lifecycle("StatusControllerTest", "ReentrantLuaRemovalPreservesInstanceIdentity", [](GameTest& fixture) {

@@ -195,7 +195,7 @@ public:
   [[nodiscard]] std::expected<std::shared_ptr<TerrainDatabase const>, StarException> terrainDatabase();
   [[nodiscard]] std::expected<std::shared_ptr<BiomeDatabase const>, StarException> biome_database();
   [[nodiscard]] std::expected<std::shared_ptr<LiquidsDatabase const>, StarException> liquids_database();
-  [[nodiscard]] std::expected<std::shared_ptr<StatusEffectDatabase const>, StarException> statusEffectDatabase();
+  [[nodiscard]] std::expected<std::shared_ptr<StatusEffectDatabase const>, StarException> status_effect_database();
   [[nodiscard]] std::expected<std::shared_ptr<DamageDatabase const>, StarException> damageDatabase();
   [[nodiscard]] std::expected<std::shared_ptr<ParticleDatabase const>, StarException> particle_database();
   [[nodiscard]] std::expected<std::shared_ptr<EffectSourceDatabase const>, StarException> effectSourceDatabase();

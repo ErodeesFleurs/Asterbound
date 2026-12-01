@@ -88,6 +88,12 @@ Status effect names on replicas require both peers to advertise
 names. A temporary effect with a zero peak duration reports zero progress until
 its normal expiration tick.
 
+In `.statuseffect` files, `scriptDelta` defaults to 1 and must fit an unsigned
+tick count. An omitted `scripts` field means no scripts; an explicit `null` is
+invalid. An omitted `effectConfig` is an empty object, whereas an explicit
+`null` remains `null` in `root.effectConfig`. Script, animation, and icon paths
+are resolved relative to the defining asset.
+
 Stagehand type names are case-sensitive. Omitting `scripts` creates a
 non-scripted entity; an explicit `scripts: []` still selects the scripted
 lifecycle. `scriptDelta` defaults to 5 and must fit an unsigned tick count.

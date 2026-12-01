@@ -837,7 +837,7 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeRootCallbacks(Root& 
   }); !r) return std::unexpected(std::move(r.error()));
 
   if (auto r = callbacks.register_callback("effectConfig", [&root](String const& effect) -> std::expected<Json, StarException> {
-    auto database = root.statusEffectDatabase();
+    auto database = root.status_effect_database();
     if (!database) return std::unexpected(std::move(database.error()));
     auto config = (*database)->unique_effect_config(effect);
     if (!config) return std::unexpected(std::move(config.error()));

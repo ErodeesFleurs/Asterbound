@@ -5,9 +5,6 @@ import star.string;
 import star.map;
 import star.format;
 import star.json;
-import star.strong_typedef;
-import star.data_stream;
-import star.id_map;
 import star.status_types;
 
 namespace Star {
@@ -22,12 +19,12 @@ using StatusEffectDatabaseException = StarError<StatusEffectDatabaseExceptionTag
 // Named, unique, unstackable scripted effects.
 struct UniqueStatusEffectConfig {
   String name;
-  std::optional<String> blockingStat;
-  Json effectConfig;
-  float defaultDuration;
+  std::optional<String> blocking_stat;
+  Json effect_config;
+  float default_duration;
   StringList scripts;
-  unsigned scriptDelta;
-  std::optional<String> animationConfig;
+  unsigned script_delta;
+  std::optional<String> animation_config;
 
   String label;
   String description;
@@ -37,18 +34,21 @@ struct UniqueStatusEffectConfig {
 };
 
 class StatusEffectDatabase {
+  struct ConstructionKey { explicit ConstructionKey() = default; };
+
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<StatusEffectDatabase>, StarException> create(std::shared_ptr<Assets const> assets);
+  explicit StatusEffectDatabase(ConstructionKey) {}
+  [[nodiscard]] static std::expected<std::shared_ptr<StatusEffectDatabase>, StarException> create(Assets const& assets);
 
   // Definitions are immutable and borrowed for this database generation.
+  [[nodiscard]] std::optional<std::reference_wrapper<UniqueStatusEffectConfig const>>
+      find_unique_effect(UniqueStatusEffect const& effect) const &;
   [[nodiscard]] std::expected<std::reference_wrapper<UniqueStatusEffectConfig const>, StarException>
       unique_effect_config(UniqueStatusEffect const& effect) const &;
 
 private:
-  StatusEffectDatabase() = default;
-  [[nodiscard]] std::expected<UniqueStatusEffectConfig, StarException> parseUniqueEffect(Json const& config, String const& path) const;
-
-  HashMap<UniqueStatusEffect, UniqueStatusEffectConfig> m_uniqueEffects;
+  [[nodiscard]] std::expected<void, StarException> register_file(Assets const& assets, String const& path);
+  HashMap<UniqueStatusEffect, UniqueStatusEffectConfig> m_unique_effects;
 };
 
 }

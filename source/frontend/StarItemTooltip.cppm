@@ -141,8 +141,6 @@ namespace ItemTooltipBuilder {
   [[nodiscard]] std::expected<void, StarException> buildItemDescription(GuiContext& context, std::shared_ptr<Widget> const& container, std::shared_ptr<Item> const& item);
   [[nodiscard]] std::expected<void, StarException> buildItemDescriptionInner(
       GuiContext& context, std::shared_ptr<Widget> const& container, std::shared_ptr<Item> const& item, String const& tooltipKind, String& title, String& subtitle, std::shared_ptr<Player> const& viewer = {});
-
-  [[nodiscard]] std::expected<void, StarException> describePersistentEffect(GuiContext& context, std::shared_ptr<ListWidget> const& container, PersistentStatusEffect const& effect);
 };
 }
 
@@ -225,6 +223,91 @@ return {};
   if (!getStringResult779)
     return std::unexpected(std::move(getStringResult779.error()));
   return std::move(*getStringResult779);
+}
+
+namespace {
+
+[[nodiscard]] std::expected<void, StarException> describe_persistent_effects(
+    Root& root, Assets const& assets, ListWidget& status_list, List<PersistentStatusEffect> const& effects) {
+  std::shared_ptr<StatusEffectDatabase const> catalog;
+  std::optional<Json> stats_config;
+
+  auto append_stat = [&](String const& stat_name, std::invocable auto make_label) -> std::expected<void, StarException> {
+    if (!stats_config) {
+      auto loaded = assets.json("/interface/stats/stats.config");
+      if (!loaded)
+        return std::unexpected(std::move(loaded.error()));
+      stats_config.emplace(std::move(*loaded));
+    }
+
+    auto stat = stats_config->find(stat_name);
+    if (!stat)
+      return std::unexpected(std::move(stat.error()));
+    if (!*stat)
+      return {};
+
+    auto row = status_list.addItem();
+    if (!row)
+      return std::unexpected(std::move(row.error()));
+    auto image = (*row)->requireChild<ImageWidget>("statusImage");
+    if (!image)
+      return std::unexpected(std::move(image.error()));
+    auto icon = (*stat)->get().get_string("icon");
+    if (!icon)
+      return std::unexpected(std::move(icon.error()));
+    if (auto set_image = (*image)->setImage(*icon); !set_image)
+      return set_image;
+    if (auto set_label = (*row)->setLabel("statusLabel", make_label()); !set_label)
+      return std::unexpected(std::move(set_label.error()));
+    return {};
+  };
+
+  for (auto const& effect : effects) {
+    if (std::holds_alternative<UniqueStatusEffect>(effect)) {
+      if (!catalog) {
+        auto loaded = root.status_effect_database();
+        if (!loaded)
+          return std::unexpected(std::move(loaded.error()));
+        catalog = std::move(*loaded);
+      }
+
+      auto definition = catalog->unique_effect_config(std::get<UniqueStatusEffect>(effect));
+      if (!definition)
+        return std::unexpected(std::move(definition.error()));
+      auto const& config = definition->get();
+      if (!config.icon)
+        continue;
+
+      auto row = status_list.addItem();
+      if (!row)
+        return std::unexpected(std::move(row.error()));
+      if (auto set_label = (*row)->setLabel("statusLabel", config.label); !set_label)
+        return std::unexpected(std::move(set_label.error()));
+      auto image = (*row)->requireChild<ImageWidget>("statusImage");
+      if (!image)
+        return std::unexpected(std::move(image.error()));
+      if (auto set_image = (*image)->setImage(*config.icon); !set_image)
+        return set_image;
+    } else if (std::holds_alternative<StatModifier>(effect)) {
+      auto appended = std::visit([&]<typename Modifier>(Modifier const& modifier) -> std::expected<void, StarException> {
+        if constexpr (std::same_as<Modifier, StatValueModifier>) {
+          return append_stat(modifier.stat_name, [&] { return Star::format("{}{:.2f}", modifier.value < 0 ? "-" : "", modifier.value); });
+        } else if constexpr (std::same_as<Modifier, StatBaseMultiplier>) {
+          return append_stat(modifier.stat_name, [&] { return Star::format("{:.1f}%", (modifier.base_multiplier - 1) * 100); });
+        } else if constexpr (std::same_as<Modifier, StatEffectiveMultiplier>) {
+          return append_stat(modifier.stat_name, [&] { return Star::format("{:.1f}%", (modifier.effective_multiplier - 1) * 100); });
+        } else {
+          static_assert(std::same_as<Modifier, std::monostate>);
+          return {};
+        }
+      }, std::get<StatModifier>(effect));
+      if (!appended)
+        return appended;
+    }
+  }
+  return {};
+}
+
 }
 
 std::expected<void, StarException> ItemTooltipBuilder::buildItemDescriptionInner(
@@ -559,22 +642,20 @@ std::expected<void, StarException> ItemTooltipBuilder::buildItemDescriptionInner
     return std::unexpected(std::move(setLabelResult847.error()));
 
   {
-    auto containsChildResult848 = container->containsChild("statusList");
-    if (!containsChildResult848)
-      return std::unexpected(std::move(containsChildResult848.error()));
-    if (std::move(*containsChildResult848)) {
-      auto fetchChildResult849 = container->fetchChild<ListWidget>("statusList");
-      if (!fetchChildResult849)
-        return std::unexpected(std::move(fetchChildResult849.error()));
-      auto statusList = std::move(*fetchChildResult849);
-      if (auto statusEffects = as<StatusEffectItem>(item)) {
-        auto effects = statusEffects->statusEffects();
+    auto has_status_list = container->containsChild("statusList");
+    if (!has_status_list)
+      return std::unexpected(std::move(has_status_list.error()));
+    if (*has_status_list) {
+      if (auto status_item = as<StatusEffectItem>(item)) {
+        auto effects = status_item->statusEffects();
         if (!effects)
           return std::unexpected(std::move(effects.error()));
-        for (auto const& effect : *effects) {
-          auto effectDescription = describePersistentEffect(context, statusList, effect);
-          if (!effectDescription)
-            return std::unexpected(std::move(effectDescription.error()));
+        if (!effects->empty()) {
+          auto status_list = container->requireChild<ListWidget>("statusList");
+          if (!status_list)
+            return std::unexpected(std::move(status_list.error()));
+          if (auto described = describe_persistent_effects(root, *assets, **status_list, *effects); !described)
+            return described;
         }
       }
     }
@@ -661,134 +742,4 @@ std::expected<void, StarException> ItemTooltipBuilder::buildItemDescriptionInner
   }
   return {};
 }
-
-
-std::expected<void, StarException> ItemTooltipBuilder::describePersistentEffect(
-    GuiContext& context, std::shared_ptr<ListWidget> const& container, PersistentStatusEffect const& effect) {
-  if (std::holds_alternative<UniqueStatusEffect>(effect)) {
-    auto statusEffectDatabaseResult866 = context.root().statusEffectDatabase();
-    if (!statusEffectDatabaseResult866)
-      return std::unexpected(std::move(statusEffectDatabaseResult866.error()));
-    auto statusEffectDatabase = std::move(*statusEffectDatabaseResult866);
-    auto definition = statusEffectDatabase->unique_effect_config(std::get<UniqueStatusEffect>(effect));
-    if (!definition)
-      return std::unexpected(std::move(definition.error()));
-    auto const& effectConfig = definition->get();
-    if (effectConfig.icon) {
-      auto addItemResult868 = container->addItem();
-      if (!addItemResult868)
-        return std::unexpected(std::move(addItemResult868.error()));
-      auto listItem = std::move(*addItemResult868);
-      auto setLabelResult869 = listItem->setLabel("statusLabel", effectConfig.label);
-      if (!setLabelResult869)
-        return std::unexpected(std::move(setLabelResult869.error()));
-      auto fetchChildResult870 = listItem->fetchChild<ImageWidget>("statusImage");
-      if (!fetchChildResult870)
-        return std::unexpected(std::move(fetchChildResult870.error()));
-      auto setImageResult871 = std::move(*fetchChildResult870)->setImage(*effectConfig.icon);
-      if (!setImageResult871)
-        return std::unexpected(std::move(setImageResult871.error()));
-    }
-  } else if (std::holds_alternative<StatModifier>(effect)) {
-    auto const& modifierEffect = std::get<StatModifier>(effect);
-    auto assetsResult872 = context.root().assets();
-    if (!assetsResult872)
-      return std::unexpected(std::move(assetsResult872.error()));
-    auto jsonResult873 = std::move(*assetsResult872)->json("/interface/stats/stats.config");
-    if (!jsonResult873)
-      return std::unexpected(std::move(jsonResult873.error()));
-    auto statsConfig = std::move(*jsonResult873);
-    if (std::holds_alternative<StatBaseMultiplier>(modifierEffect)) {
-      auto const& baseMultiplier = std::get<StatBaseMultiplier>(modifierEffect);
-      {
-        auto containsResult874 = statsConfig.contains(baseMultiplier.stat_name);
-        if (!containsResult874)
-          return std::unexpected(std::move(containsResult874.error()));
-        if (std::move(*containsResult874)) {
-          auto addItemResult875 = container->addItem();
-          if (!addItemResult875)
-            return std::unexpected(std::move(addItemResult875.error()));
-          auto listItem = std::move(*addItemResult875);
-          auto fetchChildResult876 = listItem->fetchChild<ImageWidget>("statusImage");
-          if (!fetchChildResult876)
-            return std::unexpected(std::move(fetchChildResult876.error()));
-          auto getResult877 = statsConfig.get(baseMultiplier.stat_name);
-          if (!getResult877)
-            return std::unexpected(std::move(getResult877.error()));
-          auto getStringResult878 = std::move(*getResult877).get_string("icon");
-          if (!getStringResult878)
-            return std::unexpected(std::move(getStringResult878.error()));
-          auto setImageResult879 = std::move(*fetchChildResult876)
-                      ->setImage(std::move(*getStringResult878));
-          if (!setImageResult879)
-            return std::unexpected(std::move(setImageResult879.error()));
-          auto setLabelResult880 = listItem->setLabel("statusLabel", Star::format("{:.1f}%", (baseMultiplier.base_multiplier - 1) * 100));
-          if (!setLabelResult880)
-            return std::unexpected(std::move(setLabelResult880.error()));
-        }
-      }
-    } else if (std::holds_alternative<StatValueModifier>(modifierEffect)) {
-      auto const& valueModifier = std::get<StatValueModifier>(modifierEffect);
-      {
-        auto containsResult881 = statsConfig.contains(valueModifier.stat_name);
-        if (!containsResult881)
-          return std::unexpected(std::move(containsResult881.error()));
-        if (std::move(*containsResult881)) {
-          auto addItemResult882 = container->addItem();
-          if (!addItemResult882)
-            return std::unexpected(std::move(addItemResult882.error()));
-          auto listItem = std::move(*addItemResult882);
-          auto fetchChildResult883 = listItem->fetchChild<ImageWidget>("statusImage");
-          if (!fetchChildResult883)
-            return std::unexpected(std::move(fetchChildResult883.error()));
-          auto getResult884 = statsConfig.get(valueModifier.stat_name);
-          if (!getResult884)
-            return std::unexpected(std::move(getResult884.error()));
-          auto getStringResult885 = std::move(*getResult884).get_string("icon");
-          if (!getStringResult885)
-            return std::unexpected(std::move(getStringResult885.error()));
-          auto setImageResult886 = std::move(*fetchChildResult883)
-                      ->setImage(std::move(*getStringResult885));
-          if (!setImageResult886)
-            return std::unexpected(std::move(setImageResult886.error()));
-          auto setLabelResult887 = listItem->setLabel("statusLabel", Star::format("{}{:.2f}", valueModifier.value < 0 ? "-" : "", valueModifier.value));
-          if (!setLabelResult887)
-            return std::unexpected(std::move(setLabelResult887.error()));
-        }
-      }
-    } else if (std::holds_alternative<StatEffectiveMultiplier>(modifierEffect)) {
-      auto const& effectiveMultiplier = std::get<StatEffectiveMultiplier>(modifierEffect);
-      {
-        auto containsResult888 = statsConfig.contains(effectiveMultiplier.stat_name);
-        if (!containsResult888)
-          return std::unexpected(std::move(containsResult888.error()));
-        if (std::move(*containsResult888)) {
-          auto addItemResult889 = container->addItem();
-          if (!addItemResult889)
-            return std::unexpected(std::move(addItemResult889.error()));
-          auto listItem = std::move(*addItemResult889);
-          auto fetchChildResult890 = listItem->fetchChild<ImageWidget>("statusImage");
-          if (!fetchChildResult890)
-            return std::unexpected(std::move(fetchChildResult890.error()));
-          auto getResult891 = statsConfig.get(effectiveMultiplier.stat_name);
-          if (!getResult891)
-            return std::unexpected(std::move(getResult891.error()));
-          auto getStringResult892 = std::move(*getResult891).get_string("icon");
-          if (!getStringResult892)
-            return std::unexpected(std::move(getStringResult892.error()));
-          auto setImageResult893 = std::move(*fetchChildResult890)
-                      ->setImage(std::move(*getStringResult892));
-          if (!setImageResult893)
-            return std::unexpected(std::move(setImageResult893.error()));
-          auto setLabelResult894 = listItem->setLabel("statusLabel", Star::format("{:.1f}%", (effectiveMultiplier.effective_multiplier - 1) * 100));
-          if (!setLabelResult894)
-            return std::unexpected(std::move(setLabelResult894.error()));
-        }
-      }
-    }
-  }
-  return {};
-}
-
-
 }

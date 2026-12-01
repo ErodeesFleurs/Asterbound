@@ -141,6 +141,8 @@ import star.asset_texture_group;
 import star.char_creation;
 import star.humanoid;
 import star.portrait_widget;
+import star.armors;
+import star.item_tooltip;
 #endif
 #include "gtest/gtest.h"
 #include "gtest/gtest-spi.h"
@@ -1965,6 +1967,99 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
 
 const GameTestRegistration inventory_tech_icons("InventoryPane", "TechIconsRebindAndTooltipsFollowEquipment", [](GameTest& fixture) {
   run_surface_scenario(fixture, exercise_inventory_tech_icons);
+});
+
+void exercise_tooltip_effect_sources(GameTest& fixture, Application const& application) {
+  String const icon_path = "/interface/inventory/portrait.png";
+  Json const armor_config = JsonObject{{"itemName", "fixture-tooltip-effects"}, {"rarity", "common"},
+      {"shortdescription", "Tooltip effects"}, {"inventoryIcon", icon_path}, {"maleFrames", icon_path},
+      {"femaleFrames", icon_path}, {"mask", ""}, {"tooltipKind", "/fixture-effects.tooltip"}};
+  Json const base = JsonObject{{"stat", "fixturePower"}, {"baseMultiplier", 1.25}};
+  Json const amount = JsonObject{{"stat", "fixturePower"}, {"amount", -3.5}};
+  Json const effective = JsonObject{{"stat", "fixturePower"}, {"effectiveMultiplier", 0.5}};
+
+  for (bool poison_catalog : {true, false}) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    if (!fixture.check(bool(directory), "create tooltip fixture directory")) return;
+    auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove tooltip fixture"); });
+    auto overlay = File::relative_to(*directory, "assets");
+    if (!fixture.check(bool(File::create_directories(File::relative_to(overlay, "interface/stats"))), "create tooltip asset paths")) return;
+    auto write_asset = [&](String const& path, std::string_view data) {
+      return File::write_file(String(data), File::relative_to(overlay, path));
+    };
+    if (!fixture.check(write_asset("_metadata", R"({"priority":1000})")
+        && write_asset("preload.config", "[]")
+        && write_asset("fixture-effects.tooltip", R"({
+      "statusList":{"type":"list","schema":{
+        "spacing":[0,0],"memberSize":[80,12],"listTemplate":{
+          "statusImage":{"type":"image"},"statusLabel":{"type":"label","position":[12,0]}
+        }
+      }}
+    })")
+        && write_asset("fixture-named.statuseffect", poison_catalog ? "{}" : R"({
+      "name":"fixture-tooltip-named","label":"Named effect","icon":"/interface/inventory/portrait.png"
+    })")
+        && write_asset("fixture-iconless.statuseffect", R"({"name":"fixture-tooltip-iconless"})")
+        && write_asset("interface/stats/stats.config", poison_catalog
+            ? R"({"fixturePower":{"icon":"/interface/inventory/portrait.png"},"fixtureBroken":{}})" : "{"), "write tooltip fixture assets")) return;
+
+    auto private_root = createPrivateOverlayRoot(fixture.rootSettings(), *directory, overlay, "tooltip-effects.config");
+    if (!fixture.check(bool(private_root), "initialize isolated tooltip root")) return;
+    auto& root = **private_root;
+    auto configuration = root.configuration();
+    if (!fixture.check(configuration && (*configuration)->set("bindings", JsonObject{}), "initialize tooltip bindings")) return;
+    auto context = GuiContext::create(root, {}, application.appController());
+    if (!fixture.check(context && (*context)->renderInit(application.renderer()), "initialize tooltip renderer")) return;
+
+    auto build_tooltip = [&](JsonArray effects) -> std::expected<std::shared_ptr<Pane>, StarException> {
+      auto armor = HeadArmor::create(root, armor_config, "/", JsonObject{{"statusEffects", std::move(effects)}});
+      if (!armor)
+        return std::unexpected(std::move(armor.error()));
+      return ItemTooltipBuilder::buildItemTooltip(**context, *armor);
+    };
+    auto expect_rows = [&](JsonArray effects, std::initializer_list<std::string_view> labels) {
+      auto tooltip = build_tooltip(std::move(effects));
+      if (!fixture.check(tooltip && *tooltip, "build effect tooltip")) return;
+      auto rows = (*tooltip)->requireChild<ListWidget>("statusList");
+      if (!fixture.check(rows && (*rows)->listSize() == labels.size(), "match number of visible effect rows")) return;
+      std::size_t index = 0;
+      for (auto expected_label : labels) {
+        auto row = (*rows)->itemAt(index++);
+        if (!fixture.check(bool(row), "locate effect row")) return;
+        auto label = row->requireChild<LabelWidget>("statusLabel");
+        auto image = row->requireChild<ImageWidget>("statusImage");
+        if (!fixture.check(label && image, "locate effect label and image")) return;
+        auto path = (*image)->image();
+        if (!fixture.check(path && *path == icon_path && (*label)->text() == String(expected_label),
+            "match effect icon and label in display order")) return;
+      }
+    };
+
+    expect_rows({}, {});
+    if (poison_catalog) {
+      expect_rows({base, JsonObject{{"stat", "fixtureUnmapped"}, {"amount", 1}}, amount, effective},
+          {"25.0%", "--3.50", "-50.0%"});
+      auto missing_icon = build_tooltip({JsonObject{{"stat", "fixtureBroken"}, {"amount", 1}}});
+      fixture.check(!missing_icon && std::string_view(missing_icon.error().what()).contains("icon"), "missing stat icon fails at the row");
+      fixture.check(!build_tooltip({"fixture-tooltip-named"}), "named item reports the malformed catalog");
+    } else {
+      expect_rows({"fixture-tooltip-iconless", "fixture-tooltip-named", "fixture-tooltip-named"},
+          {"Named effect", "Named effect"});
+      auto unknown_first = build_tooltip({"fixture-tooltip-unknown", base});
+      fixture.check(!unknown_first && std::string_view(unknown_first.error().what()).contains("No such unique stat effect 'fixture-tooltip-unknown'"),
+          "unknown first name fails before reading numeric config");
+      auto numeric_first = build_tooltip({base, "fixture-tooltip-unknown"});
+      auto assets = root.assets();
+      if (!fixture.check(bool(assets), "load tooltip fixture assets")) return;
+      auto stats = (*assets)->json("/interface/stats/stats.config");
+      fixture.check(!numeric_first && !stats && std::string_view(numeric_first.error().what()) == stats.error().what(),
+          "first numeric effect reports the stats asset error before an unknown name");
+    }
+  }
+}
+
+const GameTestRegistration tooltip_effect_sources("ItemTooltip", "LazilyLoadsEffectSourcesInRowOrder", [](GameTest& fixture) {
+  run_surface_scenario(fixture, exercise_tooltip_effect_sources);
 });
 
 void exercise_crafting(GameTest& fixture, Application const& application) {
