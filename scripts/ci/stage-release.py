@@ -248,7 +248,8 @@ def main():
     args = parser.parse_args()
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GH_TOKEN", "")
-    if not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", repo) or not re.fullmatch(r"[A-Za-z0-9_-]+", token):
+    # RFC 6750 bearer credentials can include periods and base64 padding.
+    if not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", repo) or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token):
         parser.error("valid GITHUB_REPOSITORY and GH_TOKEN are required")
     if not re.fullmatch(r"[1-9][0-9]*", args.run_id):
         parser.error("RUN_ID must be a positive decimal number")

@@ -51,7 +51,7 @@ if Path(sys.argv[0]).name == "gh":
 else:
     assert args[0] == "--disable" and "--location" in args and "--location-trusted" not in args
     assert "ghs_test" not in " ".join(args)
-    assert sys.stdin.read() == 'header = "Authorization: Bearer ghs_test"\\n'
+    assert sys.stdin.read() == 'header = "Authorization: Bearer ghs_test.segment+/=="\\n'
     endpoint = re.fullmatch(r"https://api\\.github\\.com/repos/Test/Release/actions/artifacts/(\\d+)/zip", args[-1])
     sys.stdout.buffer.write((fixture / endpoint[1]).read_bytes())
 '''
@@ -81,7 +81,7 @@ class ReleaseStaging(unittest.TestCase):
         subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", self.key], check=True)
         public = subprocess.check_output(["openssl", "pkey", "-in", self.key, "-pubout", "-outform", "DER"])
         self.env = {**os.environ, "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", "GITHUB_REPOSITORY": "Test/Release",
-                    "GH_TOKEN": "ghs_test", "STAGE_FIXTURE": str(self.root), "ASTERBOUND_UPDATE_PUBLIC_KEY": public[-32:].hex()}
+                    "GH_TOKEN": "ghs_test.segment+/==", "STAGE_FIXTURE": str(self.root), "ASTERBOUND_UPDATE_PUBLIC_KEY": public[-32:].hex()}
         self.assets = {name: name.encode() for name in RAW}
         self.assets[RAW[0]] = zip_bytes([("do-not-unwrap", b"raw Windows ZIP")])
         self.assets[RAW[2]] = b"LZIP" + b"x" * (1 << 20)
