@@ -9,64 +9,82 @@ import star.lua;
 
 namespace Star {
 
-class LuaCallbacks;
+class LuaBaseComponent;
 class LuaRoot;
 class StatisticsService;
 class Root;
 
 class Statistics {
-public:
-  [[nodiscard]] static std::expected<std::shared_ptr<Statistics>, StarException> create(Root& root, String const& storageDirectory, std::shared_ptr<StatisticsService> service = {});
+  struct ConstructionKey { explicit ConstructionKey() = default; };
 
-  [[nodiscard]] std::expected<void, StarException> writeStatistics();
+public:
+  [[nodiscard]] static std::expected<std::shared_ptr<Statistics>, StarException> create(Root& root, String storage_directory, std::shared_ptr<StatisticsService> service = {});
+  Statistics(ConstructionKey, Root& root, String storage_directory, std::shared_ptr<StatisticsService> service);
+  Statistics(Statistics const&) = delete;
+  Statistics& operator=(Statistics const&) = delete;
+
+  [[nodiscard]] std::expected<void, StarException> write_statistics();
 
   Json stat(String const& name, Json def = {}) const;
-  std::optional<String> statType(String const& name) const;
-  bool achievementUnlocked(String const& name) const;
+  std::optional<String> stat_type(String const& name) const;
+  bool achievement_unlocked(String const& name) const;
 
-  void recordEvent(String const& name, Json const& fields);
+  void record_event(String name, Json fields);
   bool reset();
 
   [[nodiscard]] std::expected<void, StarException> update();
 
 private:
   struct Stat {
-    [[nodiscard]] static std::expected<Stat, StarException> fromJson(Json const& json);
-    Json toJson() const;
+    [[nodiscard]] static std::expected<Stat, StarException> from_json(Json const& json);
+    Json to_json() const;
 
     String type;
     Json value;
   };
 
-  Statistics(Root& root, String const& storageDirectory, std::shared_ptr<StatisticsService> service);
-  [[nodiscard]] std::expected<void, StarException> processEvent(String const& name, Json const& fields);
+  struct Event {
+    String name;
+    Json fields;
+  };
 
-  // setStat and unlockAchievement must be kept private as some platforms'
-  // services don't implement the API calls these correspond to.
-  [[nodiscard]] std::expected<void, StarException> setStat(String const& name, String const& type, Json const& value);
-  [[nodiscard]] std::expected<void, StarException> unlockAchievement(String const& name);
-  [[nodiscard]] std::expected<bool, StarException> checkAchievement(String const& achievementName);
+  struct Platform {
+    explicit Platform(std::shared_ptr<StatisticsService> backend) : service(std::move(backend)) {}
+    std::shared_ptr<StatisticsService> service;
+    std::deque<Event> events;
+    StringSet stats;
+    StringSet unlocks;
+    std::optional<std::chrono::steady_clock::time_point> retry_unlocks_at;
+    bool ready = false;
+    bool needs_flush = false;
+  };
 
-  [[nodiscard]] std::expected<void, StarException> readStatistics();
-  [[nodiscard]] std::expected<void, StarException> mergeServiceStatistics();
+  struct ScriptRuntime {
+    std::shared_ptr<LuaRoot> root;
+    LuaCallbacks callbacks;
+  };
 
-  [[nodiscard]] std::expected<LuaCallbacks, StarException> makeStatisticsCallbacks();
-
-  template <typename Result = LuaValue, typename... V>
-  [[nodiscard]] std::expected<std::optional<Result>, StarException> runStatScript(StringList const& scripts, Json const& config, String const& functionName, V&&... args);
+  [[nodiscard]] std::expected<void, StarException> process_local_batch();
+  [[nodiscard]] std::expected<void, StarException> process_event(Event const& event, bool& entered_script);
+  [[nodiscard]] std::expected<bool, StarException> check_achievement(String const& name, bool& entered_script);
+  [[nodiscard]] std::expected<void, StarException> set_stat(String const& name, String type, Json value);
+  [[nodiscard]] std::expected<void, StarException> unlock_achievement(String const& name);
+  [[nodiscard]] std::expected<void, StarException> prepare_platform();
+  [[nodiscard]] std::expected<void, StarException> submit_platform();
+  [[nodiscard]] std::expected<void, StarException> read_statistics();
+  [[nodiscard]] std::expected<LuaCallbacks, StarException> make_statistics_callbacks();
+  [[nodiscard]] std::expected<void, StarException> prepare_script(LuaBaseComponent& script, StringList const& scripts, Json const& config);
 
   Root& m_root;
-  std::shared_ptr<StatisticsService> m_service;
-  String m_storageDirectory;
-  bool m_initialized;
-
-  List<std::pair<String, Json>> m_pendingEvents;
-  StringSet m_pendingAchievementChecks;
-
+  String m_storage_directory;
+  std::optional<Platform> m_platform;
+  std::deque<Event> m_events;
+  StringSet m_pending_checks;
+  List<std::reference_wrapper<String const>> m_active_checks;
   StringMap<Stat> m_stats;
   StringSet m_achievements;
 
-  std::shared_ptr<LuaRoot> m_luaRoot;
+  std::optional<ScriptRuntime> m_script_runtime;
 };
 
 }

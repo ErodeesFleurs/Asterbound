@@ -36,6 +36,8 @@ import star.root_lua_bindings;
 import star.string;
 import star.tech_controller;
 import star.tech_database;
+import star.statistics;
+import star.statistics_service;
 import star.statistics_database;
 import star.collision_block;
 import star.game_types;
@@ -2305,6 +2307,370 @@ writeIsolationModules(String const& overlay, std::initializer_list<std::pair<Str
   }
   return {};
 }
+
+class DeliveryTestStatisticsService final : public StatisticsService {
+public:
+  bool initialized() const override { return ready; }
+  std::optional<StarException> error() const override { return failure; }
+  std::expected<void, StarException> refresh() override { return {}; }
+
+  std::expected<bool, StarException> set_stat(String const& name, String const& type, Json const& value) override {
+    EXPECT_TRUE(ready && !failure);
+    stat_attempts.emplace_back(name, type, value);
+    if (std::exchange(fail_next_stat, false))
+      return std::unexpected(StarException("test stat submission failed"));
+    return name != "unsupported";
+  }
+
+  Json get_stat(String const&, String const&, Json) const override {
+    ADD_FAILURE() << "Platform stats must not replace local values";
+    return Json(999);
+  }
+
+  bool report_event(String const& name, Json const& fields) override {
+    EXPECT_TRUE(ready && !failure);
+    event_attempts.emplace_back(name, fields);
+    return name == "accepted";
+  }
+
+  std::expected<bool, StarException> unlock_achievement(String const& name) override {
+    EXPECT_TRUE(ready && !failure);
+    unlock_attempts.push_back(name);
+    if (std::exchange(reject_next_unlock, false))
+      return false;
+    if (name == fail_unlock) {
+      fail_unlock = {};
+      return std::unexpected(StarException("test achievement submission failed"));
+    }
+    return true;
+  }
+
+  StringSet achievements_unlocked() const override {
+    EXPECT_TRUE(ready && !failure);
+    return remote_achievements;
+  }
+
+  std::expected<void, StarException> flush() override {
+    EXPECT_TRUE(ready && !failure);
+    ++flush_calls;
+    if (std::exchange(fail_next_flush, false))
+      return std::unexpected(StarException("test flush failed"));
+    return {};
+  }
+
+  bool reset() override {
+    EXPECT_TRUE(ready && !failure);
+    ++reset_calls;
+    return accept_reset;
+  }
+
+  bool ready = false;
+  bool accept_reset = false;
+  bool fail_next_stat = false;
+  bool reject_next_unlock = false;
+  bool fail_next_flush = false;
+  unsigned flush_calls = 0;
+  unsigned reset_calls = 0;
+  String fail_unlock;
+  StringSet remote_achievements;
+  std::optional<StarException> failure;
+  std::vector<std::tuple<String, String, Json>> stat_attempts;
+  std::vector<std::pair<String, Json>> event_attempts;
+  StringList unlock_attempts;
+};
+
+std::expected<std::unique_ptr<Root>, StarException> make_statistics_test_root(
+    GameTest& fixture, String const& directory, std::initializer_list<std::pair<String, String>> extra = {}) {
+  auto settings = isolation_settings(fixture.rootSettings(), directory, "statistics-delivery");
+  if (!settings)
+    return std::unexpected(std::move(settings.error()));
+  auto overlay = File::relative_to(directory, "assets");
+  settings->assetSources = {overlay};
+  if (auto made = File::create_directory(File::relative_to(overlay, "versioning")); !made)
+    return std::unexpected(std::move(made.error()));
+  if (auto written = writeIsolationModules(overlay, {
+        {"preload.config", "[]"},
+        {"versioning.config", R"({"Statistics":1})"},
+        {"versioning/subVersioning.config", "{}"},
+        {"counter.event", R"({"eventName":"counter","scripts":["/counter.lua"]})"},
+        {"counter.lua", R"LUA(
+          function event(_, fields)
+            local name = fields.stat or "count"
+            statistics.setStat(name, "int", statistics.stat(name, 0) + fields.amount)
+            if fields.fail then error("test event failed after writing a stat") end
+          end
+        )LUA"},
+      }); !written)
+    return std::unexpected(std::move(written.error()));
+  if (auto written = writeIsolationModules(overlay, extra); !written)
+    return std::unexpected(std::move(written.error()));
+  return Root::create(std::move(*settings));
+}
+
+std::expected<std::unique_ptr<Root>, StarException> make_statistics_wave_root(GameTest& fixture, String const& directory) {
+  return make_statistics_test_root(fixture, directory, {
+    {"first.achievement", R"({"name":"first","triggers":["start_wave"],"scripts":["/wave.lua"]})"},
+    {"second.achievement", R"({"name":"second","triggers":["next_wave"],"scripts":["/wave.lua"]})"},
+    {"wave.lua", R"LUA(
+      local function increment(name)
+        local n = statistics.stat(name, 0) + 1
+        statistics.setStat(name, "int", n)
+        return n
+      end
+
+      function check(name)
+        if name == "first" then
+          -- A missing native cycle guard would reach this branch a second time.
+          if increment("first_checks") ~= 1 then return true end
+          increment("next_wave")
+          return statistics.checkAchievement("second")
+        end
+
+        increment("second_checks")
+        if not statistics.achievementUnlocked("first") then
+          if statistics.checkAchievement("first") ~= false then return false end
+          increment("cycle_returned_false")
+        end
+        return true
+      end
+    )LUA"},
+  });
+}
+
+const GameTestRegistration statistics_platform_delivery(
+    "StatisticsTest", "LateServiceAndNativeFailuresDoNotReplayLocalOrAcceptedWork", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  ASSERT_TRUE(directory);
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+  auto root = make_statistics_test_root(fixture, *directory);
+  ASSERT_TRUE(root) << root.error().what();
+  auto service = std::make_shared<DeliveryTestStatisticsService>();
+  service->remote_achievements = {"remote"};
+  auto created = Statistics::create(**root, *directory, service);
+  ASSERT_TRUE(created) << created.error().what();
+  auto& statistics = **created;
+
+  Json offline_fields = JsonObject{{"amount", 2}};
+  statistics.record_event("counter", offline_fields);
+  ASSERT_TRUE(statistics.update());
+  EXPECT_EQ(statistics.stat("count"), Json(2));
+  EXPECT_EQ(statistics.stat_type("count"), std::optional<String>("int"));
+  EXPECT_FALSE(statistics.achievement_unlocked("remote"));
+  EXPECT_FALSE(statistics.reset());
+  EXPECT_EQ(service->reset_calls, 0u);
+  EXPECT_TRUE(service->stat_attempts.empty());
+  EXPECT_TRUE(service->event_attempts.empty());
+  EXPECT_EQ(service->flush_calls, 0u);
+
+  service->ready = true;
+  ASSERT_TRUE(statistics.update());
+  EXPECT_EQ(statistics.stat("count"), Json(2));
+  EXPECT_TRUE(statistics.achievement_unlocked("remote"));
+  ASSERT_EQ(service->stat_attempts.size(), 1u);
+  EXPECT_EQ(service->stat_attempts.back(), (std::tuple{String("count"), String("int"), Json(2)}));
+  ASSERT_EQ(service->event_attempts.size(), 1u);
+  EXPECT_EQ(service->event_attempts.back(), (std::pair{String("counter"), offline_fields}));
+
+  service->fail_next_stat = true;
+  Json accepted_fields = JsonObject{{"tag", 42}};
+  statistics.record_event("accepted", accepted_fields);
+  statistics.record_event("counter", JsonObject{{"amount", 3}});
+  ASSERT_FALSE(statistics.update());
+  EXPECT_EQ(statistics.stat("count"), Json(5));
+
+  auto flushes = service->flush_calls;
+  service->fail_next_flush = true;
+  ASSERT_FALSE(statistics.update());
+  EXPECT_EQ(statistics.stat("count"), Json(5));
+  EXPECT_EQ(service->flush_calls, flushes + 1);
+  ASSERT_EQ(service->stat_attempts.size(), 3u);
+  EXPECT_EQ(service->stat_attempts[1], (std::tuple{String("count"), String("int"), Json(5)}));
+  EXPECT_EQ(service->stat_attempts[2], service->stat_attempts[1]);
+  ASSERT_EQ(service->event_attempts.size(), 3u);
+  EXPECT_EQ(std::ranges::count(service->event_attempts, std::pair{String("accepted"), accepted_fields}), 1);
+
+  ASSERT_TRUE(statistics.update());
+  EXPECT_EQ(statistics.stat("count"), Json(5));
+  EXPECT_EQ(service->stat_attempts.size(), 3u);
+  EXPECT_EQ(service->event_attempts.size(), 3u);
+  EXPECT_EQ(service->flush_calls, flushes + 2);
+
+  flushes = service->flush_calls;
+  statistics.record_event("counter", JsonObject{{"amount", 7}, {"stat", "unsupported"}});
+  ASSERT_TRUE(statistics.update());
+  ASSERT_TRUE(statistics.update());
+  EXPECT_EQ(statistics.stat("unsupported"), Json(7));
+  EXPECT_EQ(service->stat_attempts.size(), 4u);
+  EXPECT_EQ(service->event_attempts.size(), 4u);
+  EXPECT_EQ(service->flush_calls, flushes);
+
+  service->failure.emplace("test platform service detached");
+  statistics.record_event("counter", JsonObject{{"amount", 1}});
+  ASSERT_TRUE(statistics.update());
+  EXPECT_EQ(statistics.stat("count"), Json(6));
+  EXPECT_EQ(service->event_attempts.size(), 4u);
+  EXPECT_EQ(service->stat_attempts.size(), 4u);
+  EXPECT_EQ(service->flush_calls, flushes);
+});
+
+const GameTestRegistration statistics_achievement_waves(
+    "StatisticsTest", "NestedChecksBreakCyclesAndPreserveTheNextWave", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  ASSERT_TRUE(directory);
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+  auto root = make_statistics_wave_root(fixture, *directory);
+  ASSERT_TRUE(root) << root.error().what();
+  auto service = std::make_shared<DeliveryTestStatisticsService>();
+  service->ready = true;
+  auto created = Statistics::create(**root, *directory, service);
+  ASSERT_TRUE(created) << created.error().what();
+  auto& statistics = **created;
+  ASSERT_TRUE(statistics.update());
+
+  service->reject_next_unlock = true;
+  statistics.record_event("counter", JsonObject{{"amount", 1}, {"stat", "start_wave"}});
+  ASSERT_TRUE(statistics.update());
+  EXPECT_TRUE(statistics.achievement_unlocked("first"));
+  EXPECT_FALSE(statistics.achievement_unlocked("second"));
+  EXPECT_EQ(statistics.stat("first_checks"), Json(1));
+  EXPECT_EQ(statistics.stat("second_checks"), Json(1));
+  EXPECT_EQ(statistics.stat("cycle_returned_false"), Json(1));
+  EXPECT_EQ(service->unlock_attempts, (StringList{"first"}));
+
+  service->fail_unlock = "second";
+  ASSERT_FALSE(statistics.update());
+  EXPECT_TRUE(statistics.achievement_unlocked("second"));
+  EXPECT_EQ(statistics.stat("first_checks"), Json(1));
+  EXPECT_EQ(statistics.stat("second_checks"), Json(2));
+  ASSERT_TRUE(statistics.update());
+  ASSERT_TRUE(statistics.update());
+  EXPECT_EQ(statistics.stat("second_checks"), Json(2));
+  EXPECT_EQ(std::ranges::count(service->unlock_attempts, String("first")), 2);
+  EXPECT_EQ(std::ranges::count(service->unlock_attempts, String("second")), 2);
+});
+
+const GameTestRegistration statistics_pending_reset(
+    "StatisticsTest", "ResetAcceptanceControlsRetirementOfPendingWork", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  ASSERT_TRUE(directory);
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+  auto root = make_statistics_wave_root(fixture, *directory);
+  ASSERT_TRUE(root) << root.error().what();
+
+  for (bool accepted : {false, true}) {
+    SCOPED_TRACE(accepted);
+    auto service = std::make_shared<DeliveryTestStatisticsService>();
+    service->ready = true;
+    service->accept_reset = accepted;
+    auto created = Statistics::create(**root, *directory, service);
+    ASSERT_TRUE(created) << created.error().what();
+    auto& statistics = **created;
+    ASSERT_TRUE(statistics.update());
+
+    service->fail_next_flush = true;
+    statistics.record_event("counter", JsonObject{{"amount", 1}, {"stat", "start_wave"}});
+    ASSERT_FALSE(statistics.update());
+    ASSERT_TRUE(statistics.achievement_unlocked("first"));
+    ASSERT_FALSE(statistics.achievement_unlocked("second"));
+    statistics.record_event("counter", JsonObject{{"amount", 3}});
+    auto flushes = service->flush_calls;
+    auto stat_attempts = service->stat_attempts.size();
+    auto event_attempts = service->event_attempts.size();
+
+    EXPECT_EQ(statistics.reset(), accepted);
+    EXPECT_EQ(service->reset_calls, 1u);
+    EXPECT_EQ(statistics.achievement_unlocked("first"), !accepted);
+    EXPECT_EQ(statistics.stat("start_wave", 0), Json(accepted ? 0 : 1));
+    ASSERT_TRUE(statistics.update());
+    if (accepted) {
+      EXPECT_FALSE(statistics.achievement_unlocked("second"));
+      EXPECT_FALSE(statistics.stat_type("count"));
+      EXPECT_FALSE(statistics.stat_type("second_checks"));
+      EXPECT_EQ(service->flush_calls, flushes);
+      EXPECT_EQ(service->stat_attempts.size(), stat_attempts);
+      EXPECT_EQ(service->event_attempts.size(), event_attempts);
+    } else {
+      EXPECT_TRUE(statistics.achievement_unlocked("second"));
+      EXPECT_EQ(statistics.stat("count"), Json(3));
+      EXPECT_EQ(statistics.stat("start_wave"), Json(1));
+      EXPECT_EQ(statistics.stat("second_checks"), Json(2));
+      EXPECT_EQ(service->flush_calls, flushes + 1);
+      EXPECT_EQ(service->event_attempts.size(), event_attempts + 1);
+    }
+  }
+});
+
+const GameTestRegistration statistics_final_save(
+    "StatisticsTest", "RejectsPartialSaveAndSettlesFinalEventBeforeWriting", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  ASSERT_TRUE(directory);
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+  auto root = make_statistics_wave_root(fixture, *directory);
+  ASSERT_TRUE(root) << root.error().what();
+  VersionedJson malformed{"Statistics", 1, JsonObject{
+    {"stats", JsonObject{{"count", JsonObject{{"type", "int"}, {"value", 8}}}}},
+    {"achievements", JsonArray{"valid-prefix", 17}},
+  }, {}};
+  ASSERT_TRUE(VersionedJson::write_file(malformed, File::relative_to(*directory, "statistics")));
+
+  auto service = std::make_shared<DeliveryTestStatisticsService>();
+  auto created = Statistics::create(**root, *directory, service);
+  ASSERT_TRUE(created) << created.error().what();
+  auto& statistics = **created;
+  EXPECT_FALSE(statistics.stat_type("count"));
+  EXPECT_FALSE(statistics.achievement_unlocked("valid-prefix"));
+
+  statistics.record_event("counter", JsonObject{{"amount", 6}, {"stat", "start_wave"}});
+  auto written = statistics.write_statistics(); // No update between the event and shutdown save.
+  ASSERT_TRUE(written) << written.error().what();
+  EXPECT_TRUE(service->stat_attempts.empty());
+  EXPECT_TRUE(service->event_attempts.empty());
+  EXPECT_EQ(service->flush_calls, 0u);
+
+  auto reloaded = Statistics::create(**root, *directory);
+  ASSERT_TRUE(reloaded) << reloaded.error().what();
+  EXPECT_EQ((*reloaded)->stat("start_wave"), Json(6));
+  EXPECT_EQ((*reloaded)->stat_type("start_wave"), std::optional<String>("int"));
+  EXPECT_EQ((*reloaded)->stat("first_checks"), Json(1));
+  EXPECT_EQ((*reloaded)->stat("second_checks"), Json(2));
+  EXPECT_TRUE((*reloaded)->achievement_unlocked("first"));
+  EXPECT_TRUE((*reloaded)->achievement_unlocked("second"));
+  EXPECT_FALSE((*reloaded)->stat_type("count"));
+  EXPECT_FALSE((*reloaded)->achievement_unlocked("valid-prefix"));
+});
+
+const GameTestRegistration statistics_catalog_retry(
+    "StatisticsTest", "RetriesUnstartedEventWithoutReplayingScriptedSideEffects", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  ASSERT_TRUE(directory);
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+  auto root = make_statistics_test_root(fixture, *directory, {
+    {"repair.event", R"({"eventName":"repair","scripts":false})"},
+  });
+  ASSERT_TRUE(root) << root.error().what();
+  auto created = Statistics::create(**root, *directory);
+  ASSERT_TRUE(created) << created.error().what();
+  auto& statistics = **created;
+
+  statistics.record_event("counter", JsonObject{{"amount", 1}, {"fail", true}});
+  statistics.record_event("repair", JsonObject{{"amount", 10}});
+  statistics.record_event("counter", JsonObject{{"amount", 100}});
+  for (unsigned attempt = 0; attempt < 2; ++attempt) {
+    SCOPED_TRACE(attempt);
+    ASSERT_FALSE(statistics.update());
+    EXPECT_EQ(statistics.stat("count"), Json(1));
+  }
+
+  auto overlay = File::relative_to(*directory, "assets");
+  ASSERT_TRUE(writeIsolationModules(overlay, {
+    {"repair.event", R"({"eventName":"repair","scripts":["/counter.lua"]})"},
+  }));
+  ASSERT_TRUE((*root)->reload());
+  ASSERT_TRUE(statistics.update());
+  EXPECT_EQ(statistics.stat("count"), Json(111));
+  ASSERT_TRUE(statistics.update());
+  EXPECT_EQ(statistics.stat("count"), Json(111));
+});
 
 const GameTestRegistration status_lifecycle("StatusControllerTest", "ReentrantLuaRemovalPreservesInstanceIdentity", [](GameTest& fixture) {
   auto directory = File::temporary_directory(fixture.root().random());

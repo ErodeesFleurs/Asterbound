@@ -1770,7 +1770,7 @@ MessageResponseResult Player::receive_message(ConnectionId from_connection, Stri
     if (!event_result)
       return std::unexpected(std::move(event_result.error()));
     auto event = std::move(*event_result);
-    statistics()->recordEvent(event, fields);
+    statistics()->record_event(std::move(event), fields);
   } else if (message == "addCollectable") {
     auto collection_result = args.get(0).to_string();
     if (!collection_result)
@@ -2728,7 +2728,7 @@ std::expected<void, StarException> Player::trigger_pickup_events(std::shared_ptr
   if (!category_result)
     return std::unexpected(std::move(category_result.error()));
   auto category = std::move(*category_result);
-  statistics()->recordEvent(
+  statistics()->record_event(
     "item", JsonObject{{"itemName", item->name()}, {"count", item->count()}, {"category", std::move(category)}});
   return {};
 }

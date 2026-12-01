@@ -440,7 +440,7 @@ std::expected<void, StarException> ClientApplication::shutdown() {
     m_universeServer.reset();
   }
   if (m_statistics)
-    remember(m_statistics->writeStatistics());
+    remember(m_statistics->write_statistics());
   m_universeClient.reset();
   m_statistics.reset();
   http_session.reset();
@@ -1430,7 +1430,7 @@ std::expected<void, StarException> ClientApplication::teardownTransition(MainApp
   if (oldState >= MainAppState::Title && newState < MainAppState::Title) {
     m_player_storage.reset();
     if (m_statistics) {
-      remember(m_statistics->writeStatistics());
+      remember(m_statistics->write_statistics());
       m_statistics.reset();
     }
     if (http_session)

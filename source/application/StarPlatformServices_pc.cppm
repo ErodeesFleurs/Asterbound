@@ -89,7 +89,7 @@ private:
 
   std::shared_ptr<PcPlatformServicesState> m_state;
 
-  std::shared_ptr<StatisticsService> m_statisticsService;
+  std::shared_ptr<StatisticsService> m_statistics_service;
   std::shared_ptr<P2PNetworkingService> m_p2pNetworkingService;
   std::shared_ptr<UserGeneratedContentService> m_userGeneratedContentService;
   std::shared_ptr<DesktopService> m_desktopService;

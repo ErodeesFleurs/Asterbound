@@ -565,6 +565,23 @@ Reset unlocks the resource. An `initialValue` is an absolute amount clamped
 against the cap **at reset time**; `initialPercentage` is a fraction of that
 cap. Neither configured default is replaced by the current saved or network value.
 
+### Statistics delivery
+
+Player statistics are local counters, not status resources. Events are processed
+in FIFO order. A failure before entering an event's Lua session can be retried;
+once `init`, `event`, or `uninit` could have changed a counter, the event is not
+replayed. Checks scheduled by another achievement check run on the next update.
+A nested `statistics.checkAchievement` returns false on a cycle; independent
+checks still get fresh Lua globals and their own `init`/`uninit` lifecycle.
+
+Local counters are authoritative. The platform contributes unlocked achievements,
+not counter values. Unsupported counters stay local; accepted requests are not
+resent merely because a flush failed. Acceptance does not imply remote storage.
+A successful reset discards work queued before it. Shutdown settles outstanding
+local events and checks before replacing the `statistics` file, even offline.
+If scripted checks keep scheduling new waves, shutdown reports the failure
+and saves the progress already made rather than looping forever.
+
 ### Shutdown order
 
 Shutdown stops audio callbacks and client services first, releases SDK/GL owners

@@ -1180,7 +1180,7 @@ std::expected<void, StarException> InventoryPane::update(float dt) {
   m_trashSlot->showLinkIndicator(customBarItems.contains(m_trashSlot->item()));
   if (auto trashItem = m_trashSlot->item()) {
     if (m_trash_burn.tick(dt) && trashItem->count() > 0) {
-      m_player->statistics()->recordEvent("trashItem", JsonObject{
+      m_player->statistics()->record_event("trashItem", JsonObject{
           {"itemName", trashItem->name()},
           {"count", trashItem->count()},
           {"category", trashItem->category()}

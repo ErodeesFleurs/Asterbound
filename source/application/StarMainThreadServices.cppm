@@ -27,20 +27,20 @@ public:
   std::optional<StarException> error() const override {
     return m_dispatcher.invoke([&] { return m_service->error(); });
   }
-  std::expected<bool, StarException> setStat(String const& name, String const& type, Json const& value) override {
-    return m_dispatcher.invoke([&] { return m_service->setStat(name, type, value); });
+  std::expected<bool, StarException> set_stat(String const& name, String const& type, Json const& value) override {
+    return m_dispatcher.invoke([&] { return m_service->set_stat(name, type, value); });
   }
-  Json getStat(String const& name, String const& type, Json def) const override {
-    return m_dispatcher.invoke([&] { return m_service->getStat(name, type, std::move(def)); });
+  Json get_stat(String const& name, String const& type, Json fallback) const override {
+    return m_dispatcher.invoke([&] { return m_service->get_stat(name, type, std::move(fallback)); });
   }
-  bool reportEvent(String const& name, Json const& fields) override {
-    return m_dispatcher.invoke([&] { return m_service->reportEvent(name, fields); });
+  bool report_event(String const& name, Json const& fields) override {
+    return m_dispatcher.invoke([&] { return m_service->report_event(name, fields); });
   }
-  std::expected<bool, StarException> unlockAchievement(String const& name) override {
-    return m_dispatcher.invoke([&] { return m_service->unlockAchievement(name); });
+  std::expected<bool, StarException> unlock_achievement(String const& name) override {
+    return m_dispatcher.invoke([&] { return m_service->unlock_achievement(name); });
   }
-  StringSet achievementsUnlocked() const override {
-    return m_dispatcher.invoke([&] { return m_service->achievementsUnlocked(); });
+  StringSet achievements_unlocked() const override {
+    return m_dispatcher.invoke([&] { return m_service->achievements_unlocked(); });
   }
   std::expected<void, StarException> refresh() override {
     return m_dispatcher.invoke([&] { return m_service->refresh(); });

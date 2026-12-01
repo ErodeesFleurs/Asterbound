@@ -289,7 +289,7 @@ std::expected<std::unique_ptr<PcPlatformServices>, StarException> PcPlatformServ
     auto statistics = SteamStatisticsService::create(services->m_state);
     if (!statistics)
       return std::unexpected(std::move(statistics.error()));
-    services->m_statisticsService = std::move(*statistics);
+    services->m_statistics_service = std::move(*statistics);
     services->m_userGeneratedContentService = std::make_shared<SteamUserGeneratedContentService>(services->m_state);
     services->m_desktopService = std::make_shared<SteamDesktopService>(services->m_state);
   }
@@ -311,7 +311,7 @@ std::expected<std::unique_ptr<PcPlatformServices>, StarException> PcPlatformServ
 }
 
 std::shared_ptr<StatisticsService> PcPlatformServices::statisticsService() const {
-  return m_statisticsService;
+  return m_statistics_service;
 }
 
 std::shared_ptr<P2PNetworkingService> PcPlatformServices::p2pNetworkingService() const {

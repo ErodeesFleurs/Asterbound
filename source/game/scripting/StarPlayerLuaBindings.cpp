@@ -1819,8 +1819,8 @@ std::expected<LuaCallbacks, StarException> LuaBindings::make_player_callbacks(Ro
   }); !registered)
     return std::unexpected(std::move(registered.error()));
 
-  if (auto registered = callbacks.register_callback("recordEvent", [&player](String const& event_name, Json const& fields) -> std::expected<void, StarException> {
-    player.statistics()->recordEvent(event_name, fields);
+  if (auto registered = callbacks.register_callback("recordEvent", [&player](String event_name, Json fields) -> std::expected<void, StarException> {
+    player.statistics()->record_event(std::move(event_name), std::move(fields));
     return {};
   }); !registered)
     return std::unexpected(std::move(registered.error()));
