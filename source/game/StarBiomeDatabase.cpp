@@ -67,9 +67,9 @@ std::expected<void, StarException> visit_ores(Root& root, Json const& config, fl
   auto distribution = config.find("ores");
   if (!distribution) return std::unexpected(std::move(distribution.error()));
   if (!*distribution || (*distribution)->get().is_null()) return {};
-  auto functions = root.functionDatabase();
+  auto functions = root.function_database();
   if (!functions) return std::unexpected(std::move(functions.error()));
-  auto function = (*functions)->configFunction((*distribution)->get());
+  auto function = (*functions)->config_function((*distribution)->get());
   if (!function) return std::unexpected(std::move(function.error()));
   auto entries = (*function)->get(threat_level).and_then(&Json::iterate_array);
   if (!entries) return std::unexpected(std::move(entries.error()));

@@ -1676,12 +1676,12 @@ std::expected<void, StarException> WorldClient::render(WorldRenderData& render_d
 
       if (!layer.time_of_day_correlation.empty()) {
         if (!functions) {
-          auto database = this->root().functionDatabase();
+          auto database = this->root().function_database();
           if (!database)
             return std::unexpected(std::move(database.error()));
           functions = std::move(*database);
         }
-        auto correlation = functions->function(layer.time_of_day_correlation);
+        auto correlation = functions->named_function(layer.time_of_day_correlation);
         if (!correlation)
           return std::unexpected(std::move(correlation.error()));
         auto factor = (*correlation)->evaluate(m_sky->time_of_day() / m_sky->day_length());

@@ -361,18 +361,22 @@ if (!result44) return std::unexpected(std::move(result44.error()));
 }
 
   if (isMaster()) {
-    auto result46 = this->root().functionDatabase();
-if (!result46) return std::unexpected(std::move(result46.error()));
-auto functionDatabase = std::move(*result46);
-    auto result47 = functionDatabase->function(m_monster_variant.health_level_function);
-if (!result47) return std::unexpected(std::move(result47.error()));
-auto result48 = monster_level();
-if (!result48) return std::unexpected(std::move(result48.error()));
-auto result49 = std::move(*result47)->evaluate(std::move(*result48));
-if (!result49) return std::unexpected(std::move(result49.error()));
-float healthMultiplier = m_monster_variant.health_multiplier * std::move(*result49);
-    auto result50 = m_status_controller->set_persistent_effects("innate", {StatModifier(StatBaseMultiplier{"maxHealth", healthMultiplier})});
-if (!result50) return std::unexpected(std::move(result50.error()));
+    auto functions = this->root().function_database();
+    if (!functions)
+      return std::unexpected(std::move(functions.error()));
+    auto function = (*functions)->named_function(m_monster_variant.health_level_function);
+    if (!function)
+      return std::unexpected(std::move(function.error()));
+    auto level = monster_level();
+    if (!level)
+      return std::unexpected(std::move(level.error()));
+    auto multiplier = (*function)->evaluate(*level);
+    if (!multiplier)
+      return std::unexpected(std::move(multiplier.error()));
+    auto health_multiplier = static_cast<float>(m_monster_variant.health_multiplier * *multiplier);
+    auto effects = m_status_controller->set_persistent_effects("innate", {StatModifier(StatBaseMultiplier{"maxHealth", health_multiplier})});
+    if (!effects)
+      return std::unexpected(std::move(effects.error()));
 
 
     auto result51 = makeMonsterCallbacks();
@@ -613,7 +617,7 @@ std::expected<List<DamageNotification>, StarException> Monster::self_damage_noti
 }
 
 std::expected<float, StarException> Monster::damage_level_power() const {
-  auto functions = root().functionDatabase();
+  auto functions = root().function_database();
   if (!functions)
     return std::unexpected(std::move(functions.error()));
 
@@ -625,7 +629,7 @@ std::expected<float, StarException> Monster::damage_level_power() const {
       && !functions->owner_before(m_damage_level_power.functions))
     return m_damage_level_power.multiplier;
 
-  auto function = (*functions)->function(m_monster_variant.power_level_function);
+  auto function = (*functions)->named_function(m_monster_variant.power_level_function);
   if (!function)
     return std::unexpected(std::move(function.error()));
   auto level = monster_level();

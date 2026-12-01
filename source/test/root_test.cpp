@@ -42,6 +42,7 @@ import star.statistics_database;
 import star.collision_block;
 import star.game_types;
 import star.map;
+import star.biome_database;
 import star.material_database;
 import star.material_types;
 import star.rect;
@@ -563,7 +564,7 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
     ASSERT_NO_FATAL_FAILURE(expectCatalog("damageDatabase", root.damageDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("particle_database", root.particle_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("effectSourceDatabase", root.effectSourceDatabase()));
-    ASSERT_NO_FATAL_FAILURE(expectCatalog("functionDatabase", root.functionDatabase()));
+    ASSERT_NO_FATAL_FAILURE(expectCatalog("functionDatabase", root.function_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("treasureDatabase", root.treasureDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("dungeonDefinitions", root.dungeonDefinitions()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("emoteProcessor", root.emoteProcessor()));
@@ -676,6 +677,145 @@ const GameTestRegistration codex_catalog("CodexCatalog", "EmptyDefaultsRelativeI
   settings.defaultConfiguration = std::move(*configuration);
   return settings;
 }
+
+const GameTestRegistration stored_function_duplicate("StoredFunctionCatalog", "DuplicateWinsBeforeDescriptorParsing", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), directory ? "create duplicate fixture directory" : directory.error().what())) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove duplicate fixture directory"); });
+  auto path = [&](String const& name) { return File::relative_to(*directory, name); };
+  if (!fixture.check(bool(File::write_file(String("[]"), path("preload.config"))), "write empty preload list")) return;
+  if (!fixture.check(bool(File::write_file(String(R"({"name":"stored-function-test-provider"})"), path("_metadata"))),
+      "write duplicate fixture provider metadata")) return;
+  String const valid(R"({"sample":["Linear","Clamp",[0,4],[1,8]]})");
+  if (!fixture.check(bool(File::write_file(valid, path("a.functions"))), "write first candidate catalog file")) return;
+  if (!fixture.check(bool(File::write_file(valid, path("b.functions"))), "write second candidate catalog file")) return;
+
+  Logger logger;
+  Assets::Settings settings{};
+  settings.worker_pool_size = 1;
+  auto load_assets = [&] {
+    return Assets::create(logger, fixture.root().random(), fixture.root().logMap(), settings, {*directory});
+  };
+  auto assets = load_assets();
+  if (!fixture.check(bool(assets), assets ? "load duplicate fixture assets" : assets.error().what())) return;
+  auto files = (*assets)->scan_extension("functions");
+  if (!fixture.check(bool(files), files ? "scan duplicate fixture assets" : files.error().what())) return;
+  if (!fixture.check(files->get().size() == 2, "extension index contains both candidate catalog files")) return;
+  // The catalog traverses the extension index, not sorted filenames.
+  String const second = std::next(files->get().begin())->string();
+  auto second_file = path(File::base_name(second));
+  if (!fixture.check(bool(File::write_file(String(R"({"sample":["Linear","Clamp",[0]]})"), second_file)),
+      "make the second declaration malformed")) return;
+
+  auto duplicate = FunctionDatabase::create(**assets);
+  if (!fixture.check(!duplicate, "duplicate name must reject catalog creation")) return;
+  auto const& duplicate_summary = *duplicate.error().diagnostic_summary();
+  auto duplicate_text = std::string_view(duplicate.error().what());
+  fixture.check(duplicate_summary.asset == second.utf8(), "duplicate identifies the second declaration's asset");
+  fixture.check(duplicate_summary.asset_provider.contains("stored-function-test-provider"), "duplicate identifies its provider");
+  fixture.check(duplicate_text.contains("'sample' defined twice"), duplicate_text);
+  fixture.check(!duplicate_text.contains("Each point must be a list of size 2"), "duplicate is detected before parsing its descriptor");
+
+  assets->reset();
+  if (!fixture.check(bool(File::write_file(String(R"({"invalid":["Linear","Clamp",[0]]})"), second_file)),
+      "write the same malformed descriptor under a unique name")) return;
+  assets = load_assets();
+  if (!fixture.check(bool(assets), assets ? "reload descriptor error fixture assets" : assets.error().what())) return;
+  auto invalid = FunctionDatabase::create(**assets);
+  if (!fixture.check(!invalid, "a malformed descriptor must reject catalog creation")) return;
+  auto const& invalid_summary = *invalid.error().diagnostic_summary();
+  auto invalid_text = std::string_view(invalid.error().what());
+  fixture.check(invalid_summary.asset == second.utf8(), "descriptor error identifies the defining asset");
+  fixture.check(invalid_summary.asset_provider.contains("stored-function-test-provider"), "descriptor error identifies its provider");
+  fixture.check(invalid_text.contains("'invalid'"), invalid_text);
+  fixture.check(invalid_text.contains("Each point must be a list of size 2"), "descriptor error preserves the parser's cause");
+});
+
+const GameTestRegistration stored_function_generations("StoredFunctionCatalog", "NamespacesAndOwnedLookupsSurviveReload", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), directory ? "create generation fixture directory" : directory.error().what())) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove generation fixture directory"); });
+  auto settings = isolation_settings(fixture.rootSettings(), *directory, "stored-function-generations");
+  if (!fixture.check(bool(settings), settings ? "prepare generation fixture settings" : settings.error().what())) return;
+  auto path = [&](String const& name) { return File::relative_to(*directory, "assets/" + name); };
+  auto curve_file = path("registry.functions");
+  auto grid_file = path("registry.2functions");
+  auto config_file = path("registry.configfunctions");
+  if (!fixture.check(bool(File::write_file(String(R"({"stored-function-registry-shared":["Linear","Clamp",[0,4],[1,8]]})"), curve_file)),
+      "write first-generation curve")) return;
+  if (!fixture.check(bool(File::write_file(String(R"({"stored-function-registry-shared":["Linear","Clamp",[[null,0,2],[0,[10,14]],[2,[16,20]]]]})"), grid_file)),
+      "write first-generation grid")) return;
+  if (!fixture.check(bool(File::write_file(String(R"({"stored-function-registry-shared":[[1,{"generation":"first"}],[2,false],[3,true]]})"), config_file)),
+      "write first-generation config table")) return;
+  if (!fixture.check(bool(File::write_file(
+      String(R"({"stored-function-registry-ores":[[1,[["copperore",1]]],[2,[["ironore",1]]],[3,[["goldore",1]]]]})"),
+      path("registry-ores.configfunctions"))), "write named biome ore bins")) return;
+  if (!fixture.check(bool(File::write_file(
+      String(R"({"name":"stored-function-registry-biome","ores":"stored-function-registry-ores"})"), path("registry.biome"))),
+      "write biome using the named ore table")) return;
+  auto root = Root::create(std::move(*settings));
+  if (!fixture.check(bool(root), root ? "create isolated root" : root.error().what())) return;
+  auto first = (*root)->function_database();
+  if (!fixture.check(bool(first), first ? "load first function catalog generation" : first.error().what())) return;
+
+  auto biomes = (*root)->biome_database();
+  if (!fixture.check(bool(biomes), biomes ? "load the biome catalog" : biomes.error().what())) return;
+  auto ores = (*biomes)->biome_ores("stored-function-registry-biome", 2.9f);
+  fixture.check(ores == StringList{"copperore"}, ores ? "biome threat 2.9 selects the bin before truncated key 2" : ores.error().what());
+  ores = (*biomes)->biome_ores("stored-function-registry-biome", 3.0f);
+  fixture.check(ores == StringList{"ironore"}, ores ? "biome threat 3 selects the strict predecessor bin" : ores.error().what());
+
+  String const name = "stored-function-registry-shared";
+  Json const first_config = JsonObject{{"generation", "first"}};
+  Json const second_config = JsonObject{{"generation", "second"}};
+  for (auto const& names : {(*first)->named_functions(), (*first)->named_functions_2d(), (*first)->named_config_functions()})
+    fixture.check(std::ranges::count(names, name) == 1, "each namespace contains the shared name exactly once");
+  fixture.check((*first)->evaluate(name, 0.5) == 6.0, "first-generation direct curve evaluation");
+  fixture.check((*first)->evaluate_2d(name, 1.0, 1.0) == 15.0, "first-generation direct grid evaluation");
+  fixture.check(!(*first)->evaluate("stored-function-registry-missing", 0.5), "missing curve name reports an error");
+  fixture.check(!(*first)->evaluate_2d("stored-function-registry-missing", 1.0, 1.0), "missing grid name reports an error");
+  auto curve = (*first)->named_function(name);
+  auto grid = (*first)->function_2d(Json(name));
+  auto config = (*first)->config_function(Json(name));
+  if (!fixture.check(bool(curve), curve ? "hold the named curve" : curve.error().what())) return;
+  if (!fixture.check(bool(grid), grid ? "hold the named grid" : grid.error().what())) return;
+  if (!fixture.check(bool(config), config ? "hold the named config table" : config.error().what())) return;
+  fixture.check((*first)->function(Json(name)) == *curve, "JSON string and direct name resolve the same curve");
+  auto inline_curve = (*first)->function(JsonArray{"Linear", "Clamp", JsonArray{0, 3}, JsonArray{1, 7}});
+  auto inline_grid = (*first)->function_2d(JsonArray{"Linear", "Clamp",
+      JsonArray{JsonArray{Json(), 0, 2}, JsonArray{0, JsonArray{8, 12}}, JsonArray{2, JsonArray{14, 18}}}});
+  auto inline_config = (*first)->config_function(JsonArray{JsonArray{1, first_config}});
+  if (!fixture.check(bool(inline_curve), inline_curve ? "build inline curve" : inline_curve.error().what())) return;
+  if (!fixture.check(bool(inline_grid), inline_grid ? "build inline grid" : inline_grid.error().what())) return;
+  if (!fixture.check(bool(inline_config), inline_config ? "build inline config table" : inline_config.error().what())) return;
+
+  if (!fixture.check(bool(File::write_file(String(R"({"stored-function-registry-shared":["Linear","Clamp",[0,8],[1,12]]})"), curve_file)),
+      "write second-generation curve")) return;
+  if (!fixture.check(bool(File::write_file(String(R"({"stored-function-registry-shared":["Linear","Clamp",[[null,0,2],[0,[20,24]],[2,[26,30]]]]})"), grid_file)),
+      "write second-generation grid")) return;
+  if (!fixture.check(bool(File::write_file(String(R"({"stored-function-registry-shared":[[1,{"generation":"second"}],[2,false],[3,true]]})"), config_file)),
+      "write second-generation config table")) return;
+  auto reloaded = (*root)->reload();
+  if (!fixture.check(bool(reloaded), reloaded ? "reload isolated root" : reloaded.error().what())) return;
+  auto second = (*root)->function_database();
+  if (!fixture.check(bool(second), second ? "load second function catalog generation" : second.error().what())) return;
+  fixture.check(*first != *second, "reload publishes a new catalog generation");
+  fixture.check((*first)->evaluate(name, 0.5) == 6.0, "retired catalog retains its curve");
+  fixture.check((*first)->evaluate_2d(name, 1.0, 1.0) == 15.0, "retired catalog retains its grid");
+  fixture.check((*second)->evaluate(name, 0.5) == 10.0, "reloaded catalog evaluates the new curve");
+  fixture.check((*second)->evaluate_2d(name, 1.0, 1.0) == 25.0, "reloaded catalog evaluates the new grid");
+  auto reloaded_config = (*second)->config_function(Json(name));
+  if (!fixture.check(bool(reloaded_config), reloaded_config ? "get the reloaded config table" : reloaded_config.error().what())) return;
+  fixture.check((*reloaded_config)->get(2.9) == second_config, "reloaded config table selects its first bin");
+
+  first->reset();
+  fixture.check((*curve)->evaluate(0.5) == 6.0, "named curve survives retirement of its catalog");
+  fixture.check((*grid)->evaluate(1.0, 1.0) == 15.0, "named grid survives retirement of its catalog");
+  fixture.check((*config)->get(2.9) == first_config, "named config table survives retirement of its catalog");
+  fixture.check((*inline_curve)->evaluate(0.5) == 5.0, "inline curve owns its descriptor data");
+  fixture.check((*inline_grid)->evaluate(1.0, 1.0) == 13.0, "inline grid owns its descriptor data");
+  fixture.check((*inline_config)->get(2.9) == first_config, "inline config table owns its descriptor data");
+});
 
 const GameTestRegistration tech_sync("TechControllerRegression", "StableEquipmentAndForcedOverrideRestoration", [](GameTest& fixture) {
   auto directory = File::temporary_directory(fixture.root().random());
@@ -5064,7 +5204,7 @@ const GameTestRegistration monster_damage_sources("RootTest", "MonsterDamageSour
   variant->damage_team_type = TeamType::Enemy;
   variant->damage_team = 4;
 
-  auto functions = root.functionDatabase();
+  auto functions = root.function_database();
   ASSERT_TRUE(functions) << functions.error().what();
   auto power = (*functions)->function(variant->power_level_function);
   ASSERT_TRUE(power) << power.error().what();

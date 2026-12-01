@@ -150,8 +150,8 @@ namespace Star::LuaBindings {
     [[nodiscard]] std::expected<Json, StarException> assetJson(Root& root, String const& path);
     [[nodiscard]] std::expected<Json, StarException> makeCurrentVersionedJson(Root& root, String const& identifier, Json const& content);
     [[nodiscard]] std::expected<Json, StarException> loadVersionedJson(Root& root, std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog, Json const& versionedJson, String const& expectedIdentifier);
-    [[nodiscard]] std::expected<double, StarException> evalFunction(Root& root, String const& arg1, double arg2);
-    [[nodiscard]] std::expected<double, StarException> evalFunction2(Root& root, String const& arg1, double arg2, double arg3);
+    [[nodiscard]] std::expected<double, StarException> eval_function(Root& root, String const& name, double input);
+    [[nodiscard]] std::expected<double, StarException> eval_function_2d(Root& root, String const& name, double x, double y);
     [[nodiscard]] std::expected<Vec2U, StarException> image_size(Root& root, String const& arg1);
     [[nodiscard]] std::expected<List<Vec2I>, StarException> image_spaces(Root& root, String const& arg1, Vec2F const& arg2, float arg3, bool arg4);
     [[nodiscard]] std::expected<RectU, StarException> non_empty_region(Root& root, String const& arg1);
@@ -310,13 +310,13 @@ std::expected<LuaCallbacks, StarException> LuaBindings::makeRootCallbacks(Root& 
     return std::unexpected(std::move(r.error()));
   if (auto r = callbacks.register_callback_with_signature<std::expected<double, StarException>, String, double>(
         "evalFunction",
-        [&root](String const& name, double arg) { return RootCallbacks::evalFunction(root, name, arg); });
+        [&root](String const& name, double input) { return RootCallbacks::eval_function(root, name, input); });
       !r)
     return std::unexpected(std::move(r.error()));
   if (auto r = callbacks.register_callback_with_signature<std::expected<double, StarException>, String, double, double>(
         "evalFunction2",
-        [&root](String const& name, double arg1, double arg2) {
-          return RootCallbacks::evalFunction2(root, name, arg1, arg2);
+        [&root](String const& name, double x, double y) {
+          return RootCallbacks::eval_function_2d(root, name, x, y);
         });
       !r)
     return std::unexpected(std::move(r.error()));
@@ -917,20 +917,16 @@ std::expected<Json, StarException> LuaBindings::RootCallbacks::loadVersionedJson
   return (*database)->loadVersionedJson(*versioned, identifier, itemCatalog);
 }
 
-std::expected<double, StarException> LuaBindings::RootCallbacks::evalFunction(Root& root, String const& arg1, double arg2) {
-  auto database = root.functionDatabase();
+std::expected<double, StarException> LuaBindings::RootCallbacks::eval_function(Root& root, String const& name, double input) {
+  auto database = root.function_database();
   if (!database) return std::unexpected(std::move(database.error()));
-  auto function = (*database)->function(arg1);
-  if (!function) return std::unexpected(std::move(function.error()));
-  return (*function)->evaluate(arg2);
+  return (*database)->evaluate(name, input);
 }
 
-std::expected<double, StarException> LuaBindings::RootCallbacks::evalFunction2(Root& root, String const& arg1, double arg2, double arg3) {
-  auto database = root.functionDatabase();
+std::expected<double, StarException> LuaBindings::RootCallbacks::eval_function_2d(Root& root, String const& name, double x, double y) {
+  auto database = root.function_database();
   if (!database) return std::unexpected(std::move(database.error()));
-  auto function = (*database)->function2(arg1);
-  if (!function) return std::unexpected(std::move(function.error()));
-  return (*function)->evaluate(arg2, arg3);
+  return (*database)->evaluate_2d(name, x, y);
 }
 
 std::expected<Vec2U, StarException> LuaBindings::RootCallbacks::image_size(Root& root, String const& arg1) {

@@ -386,7 +386,7 @@ std::expected<void, StarException> Root::fully_load() {
     add(&Root::terrainDatabase),
     add(&Root::particle_database),
     add(&Root::versioningDatabase),
-    add(&Root::functionDatabase),
+    add(&Root::function_database),
     add(&Root::image_metadata_database),
     add(&Root::tenantDatabase),
     add(&Root::name_generator),
@@ -718,10 +718,10 @@ std::expected<std::shared_ptr<EffectSourceDatabase const>, StarException> Root::
   return load_resource(m_effect_source_database, "EffectSourceDatabase");
 }
 
-std::expected<std::shared_ptr<FunctionDatabase const>, StarException> Root::functionDatabase() {
+std::expected<std::shared_ptr<FunctionDatabase const>, StarException> Root::function_database() {
   return load_resource(m_function_database, "FunctionDatabase", [this] {
     return assets().and_then([](std::shared_ptr<Assets const> const& source) {
-      return FunctionDatabase::create(source);
+      return FunctionDatabase::create(*source);
     });
   });
 }

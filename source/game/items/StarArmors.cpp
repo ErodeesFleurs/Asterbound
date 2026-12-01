@@ -342,7 +342,7 @@ std::expected<void, StarException> ArmorItem::refresh_status_effects() {
   if (!leveled)
     return std::unexpected(std::move(leveled.error()));
   if (*leveled) {
-    auto database = root().functionDatabase();
+    auto database = root().function_database();
     if (!database)
       return std::unexpected(std::move(database.error()));
     auto level = instance_value("level", 1).and_then([](Json const& value) { return value.to_float(); });
@@ -356,10 +356,7 @@ std::expected<void, StarException> ArmorItem::refresh_status_effects() {
       auto name = effect_config.get_string("levelFunction");
       if (!name)
         return std::unexpected(std::move(name.error()));
-      auto function = (*database)->function(*name);
-      if (!function)
-        return std::unexpected(std::move(function.error()));
-      auto factor = (*function)->evaluate(*level);
+      auto factor = (*database)->evaluate(*name, *level);
       if (!factor)
         return std::unexpected(std::move(factor.error()));
       auto stat_modifier = json_to_stat_modifier(effect_config);

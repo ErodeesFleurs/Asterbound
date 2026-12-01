@@ -138,12 +138,10 @@ std::expected<void, StarException> read_movement_and_status(Root& root, NpcVaria
   if (!movement) return std::unexpected(std::move(movement.error()));
   auto status = disk ? config.get("statusControllerSettings", {}) : config.get("statusControllerSettings");
   if (!status) return std::unexpected(std::move(status.error()));
-  auto functions = root.functionDatabase();
+  auto functions = root.function_database();
   if (!functions) return std::unexpected(std::move(functions.error()));
   auto multiplier = [&](String const& name) -> std::expected<float, StarException> {
-    auto function = (*functions)->function(name);
-    if (!function) return std::unexpected(std::move(function.error()));
-    return (*function)->evaluate(variant.level);
+    return (*functions)->evaluate(name, variant.level);
   };
   auto power = multiplier("npcLevelPowerMultiplierModifier");
   if (!power) return std::unexpected(std::move(power.error()));

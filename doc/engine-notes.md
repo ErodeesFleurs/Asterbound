@@ -45,6 +45,18 @@ unchanged. For a different specialization use `Target::convert(source)`, which
 reports invalid conversions and preserves interpolation and bound modes for
 functions.
 
+Stored `.configfunctions` truncate fractional thresholds and queries toward
+zero, then apply the strict-predecessor rule above. The resulting integer must
+fit `int`; a non-finite query is invalid. `.2functions` axes and samples use
+the same JSON `to_float` conversion path as before. Exact intermediate
+rounding can depend on the build's floating-point settings.
+
+One-dimensional inverse lookup searches between the sampled endpoints, not
+through extrapolated or repeated periods. Samples must not change direction.
+A target outside the endpoint range uses the corresponding endpoint; `found`
+indicates whether its value is within tolerance. Cubic roots need not be unique,
+and a half-step curve may have no value within tolerance.
+
 ## Selected upstream optimizations and fixes
 
 These notes are grouped by subsystem, not by patch date. Linked OpenStarbound

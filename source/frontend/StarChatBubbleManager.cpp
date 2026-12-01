@@ -294,19 +294,19 @@ std::expected<void, StarException> ChatBubbleManager::initialize() {
     if (!value) return std::unexpected(std::move(value.error()));
     m_bubbles.set_movement_threshold(*value);
   }
-  auto functions = context.root().functionDatabase();
+  auto functions = context.root().function_database();
   if (!functions) return std::unexpected(std::move(functions.error()));
   {
     auto name = config->get_string("textFadeFunction");
     if (!name) return std::unexpected(std::move(name.error()));
-    auto value = (*functions)->function(*name);
+    auto value = (*functions)->named_function(*name);
     if (!value) return std::unexpected(std::move(value.error()));
     m_text_fade_function = std::move(*value);
   }
   {
     auto name = config->get_string("bubbleFadeFunction");
     if (!name) return std::unexpected(std::move(name.error()));
-    auto value = (*functions)->function(*name);
+    auto value = (*functions)->named_function(*name);
     if (!value) return std::unexpected(std::move(value.error()));
     m_bubble_fade_function = std::move(*value);
   }
