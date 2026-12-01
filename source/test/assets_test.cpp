@@ -1376,6 +1376,39 @@ const GameTestRegistration object_placeholder_recovery("ObjectDatabase", "Restor
   fixture.check((*restored)->disk_store() == original_store, "restore the original object's complete state and parameters");
 });
 
+const GameTestRegistration object_optional_lists("ObjectDatabase", "OptionalListsDistinguishMissingFromNull", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  ASSERT_TRUE(directory);
+  auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+  auto object = [](String name, String fields) {
+    return Star::format(R"({{"objectName":"{}","orientations":[{{"imageLayers":[]}}]{}}})", name, fields);
+  };
+  auto isolated = effect_test_root(fixture, *directory, {
+      {"absent.object", object("list-absent", "")},
+      {"present.object", object("list-present", R"(,"colonyTags":["b","a"],"scripts":["one.lua","/two.lua"],"animationScripts":["anim.lua"])")},
+      {"null-tags.object", object("list-null-tags", R"(,"colonyTags":null)")},
+      {"null-scripts.object", object("list-null-scripts", R"(,"scripts":null)")},
+      {"null-animation.object", object("list-null-animation", R"(,"animationScripts":null)")}}, true);
+  ASSERT_TRUE(isolated) << isolated.error().what();
+  auto database = (*isolated)->object_database();
+  ASSERT_TRUE(database) << database.error().what();
+  auto absent = (*database)->get_config("list-absent");
+  ASSERT_TRUE(absent) << absent.error().what();
+  EXPECT_TRUE((*absent)->colony_tags.empty());
+  EXPECT_TRUE((*absent)->scripts.empty());
+  EXPECT_TRUE((*absent)->animation_scripts.empty());
+  auto present = (*database)->get_config("list-present");
+  ASSERT_TRUE(present) << present.error().what();
+  EXPECT_EQ((*present)->colony_tags, (StringList{"b", "a"}));
+  EXPECT_EQ((*present)->scripts, (StringList{"/one.lua", "/two.lua"}));
+  EXPECT_EQ((*present)->animation_scripts, StringList{"/anim.lua"});
+  for (auto const& name : std::array{String{"list-null-tags"}, String{"list-null-scripts"}, String{"list-null-animation"}}) {
+    auto invalid = (*database)->get_config(name);
+    ASSERT_FALSE(invalid) << name.utf8();
+    EXPECT_TRUE(std::string_view(invalid.error().what()).contains("JsonArray")) << invalid.error().what();
+  }
+});
+
 const GameTestRegistration object_catalog_retry("ObjectDatabase", "ConcurrentReadersShareRetriedConfig", [](GameTest& fixture) {
   auto directory = File::temporary_directory(fixture.root().random());
   ASSERT_TRUE(directory);

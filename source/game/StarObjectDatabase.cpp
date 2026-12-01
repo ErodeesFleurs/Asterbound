@@ -1171,16 +1171,24 @@ std::expected<std::shared_ptr<ObjectConfig>, StarException> ObjectDatabase::read
       return std::unexpected(std::move(category_result.error()));
     auto category = std::move(*category_result);
     object_config->category = std::move(category);
-    auto colony_tags = config.get("colonyTags", JsonArray()).and_then(json_to_string_list);
+    auto read_string_list = [&config](String const& key) -> std::expected<StringList, StarException> {
+      auto field = config.find(key);
+      if (!field)
+        return std::unexpected(std::move(field.error()));
+      if (!*field)
+        return StringList{};
+      return json_to_string_list((**field).get());
+    };
+    auto colony_tags = read_string_list("colonyTags");
     if (!colony_tags)
       return std::unexpected(std::move(colony_tags.error()));
     object_config->colony_tags = std::move(*colony_tags);
-    auto scripts = config.get("scripts", JsonArray()).and_then(json_to_string_list);
+    auto scripts = read_string_list("scripts");
     if (!scripts)
       return std::unexpected(std::move(scripts.error()));
     std::ranges::for_each(*scripts, [&](String& script) { script = AssetPath::relative_to(path, script); });
     object_config->scripts = std::move(*scripts);
-    auto animation_scripts = config.get("animationScripts", JsonArray()).and_then(json_to_string_list);
+    auto animation_scripts = read_string_list("animationScripts");
     if (!animation_scripts)
       return std::unexpected(std::move(animation_scripts.error()));
     std::ranges::for_each(*animation_scripts, [&](String& script) { script = AssetPath::relative_to(path, script); });

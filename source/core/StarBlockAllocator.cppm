@@ -37,7 +37,7 @@ public:
   };
   template <allocator_value U> using rebind = Rebind<U>;
 
-  BlockAllocator() : m_family(std::make_shared<family_type>()) {}
+  BlockAllocator() = default;
   BlockAllocator(BlockAllocator const& other) noexcept : m_family(other.get_family()), m_data(other.m_data) {
     if (!m_data)
       inherit_data(other);

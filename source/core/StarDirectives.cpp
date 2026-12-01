@@ -250,11 +250,11 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
   return std::ref(ds);
 }
 
-std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream & ds, Directives const& directives) {
-  auto written = ds.write(directives.string());
-  if (!written)
-    return std::unexpected(std::move(written.error()));
-  return std::ref(ds);
+std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, Directives const& directives) {
+  Directives const owner = directives;
+  if (auto text = owner.maybe_string())
+    return ds << text->get();
+  return ds << String{};
 }
 
 DirectivesGroup::DirectivesGroup() = default;
@@ -349,10 +349,12 @@ void DirectivesGroup::append_to(String& string) const {
     string += text;
   }
 }
+// When a callback is present, callers pin the owners before borrowing here:
+// even copying the callback can replace or clear the original group.
 static std::expected<void, StarException>
-collect_image_operations(DirectivesGroup const& group, List<std::reference_wrapper<ImageOperation const>>& operations) {
+collect_image_operations(List<Directives> const& owners, List<std::reference_wrapper<ImageOperation const>>& operations) {
   bool first = true;
-  for (auto const& directives : group.list()) {
+  for (auto const& directives : owners) {
     auto parsed = directives.operations();
     for (auto const& entry : directives.entries()) {
       ImageOperation const& operation = parsed[entry.index];
@@ -374,7 +376,8 @@ std::expected<Image, StarException> DirectivesGroup::apply_new_image(Image const
                                                                      ImageReferenceCallback ref_callback) const {
   List<std::reference_wrapper<ImageOperation const>> operations;
   operations.reserve(m_count);
-  auto collected = collect_image_operations(*this, operations);
+  auto owners = ref_callback ? std::optional(m_directives) : std::nullopt;
+  auto collected = collect_image_operations(owners ? *owners : m_directives, operations);
   std::optional<Image> result;
   if (image.bytes_per_pixel() == 3 || image.bytes_per_pixel() == 4) {
     for (std::size_t i = 0; i < operations.size(); ++i) {
@@ -426,7 +429,8 @@ std::expected<void, StarException> DirectivesGroup::apply_existing_image(Image& 
                                                                          ImageReferenceCallback ref_callback) const {
   List<std::reference_wrapper<ImageOperation const>> operations;
   operations.reserve(m_count);
-  auto collected = collect_image_operations(*this, operations);
+  auto owners = ref_callback ? std::optional(m_directives) : std::nullopt;
+  auto collected = collect_image_operations(owners ? *owners : m_directives, operations);
   // A later parse error must not hide an earlier execution error or discard
   // the successfully applied prefix of an existing-image operation.
   auto applied = process_image_operations(std::span<std::reference_wrapper<ImageOperation const> const>(operations),

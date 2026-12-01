@@ -250,12 +250,117 @@ TEST(LuaTest, CheckedTextRetainsStringNulAndNestedTableConventions) {
   ASSERT_TRUE(write_text(text, LuaValue(*string)));
   EXPECT_EQ(text.view(), "é");
 
-  auto table = (*engine)->create_table();
+  auto context = (*engine)->create_context();
+  ASSERT_TRUE(context);
+  auto table = context->eval<LuaTable>(R"LUA(
+    local key = { ['é\0hidden'] = true }
+    local value = {-42, 1.23456789, -0.0, false, 'payload\0hidden'}
+    return {[key] = value}
+  )LUA");
   ASSERT_TRUE(table);
-  ASSERT_TRUE(table->set("key", LuaInt(42)));
+  auto registry_size = (*engine)->create_raw_function([](auto state) {
+    lua_pushinteger(state, lua_rawlen(state, LUA_REGISTRYINDEX));
+    return 1;
+  });
+  ASSERT_TRUE(registry_size);
+  auto before = registry_size->invoke<LuaInt>();
+  ASSERT_TRUE(before);
   TextBuffer output;
   ASSERT_TRUE(write_text(output, LuaValue(*table)));
-  EXPECT_EQ(output.view(), "{key: 42}");
+  EXPECT_EQ(output.view(), "{{é: true}: {1: -42, 2: 1.23457, 3: -0, 4: false, 5: payload}}");
+  EXPECT_EQ(registry_size->invoke<LuaInt>(), *before);
+}
+
+TEST(LuaTest, CheckedTextUsesActualOpaqueRegistryHandles) {
+  auto engine = LuaEngine::create();
+  ASSERT_TRUE(engine);
+  auto context = (*engine)->create_context();
+  ASSERT_TRUE(context);
+  auto function = (*engine)->create_function([] { return 1; });
+  auto thread = (*engine)->create_thread();
+  auto userdata = (*engine)->create_userdata(9);
+  ASSERT_TRUE(function);
+  ASSERT_TRUE(thread);
+  ASSERT_TRUE(userdata);
+  auto label = [](std::string_view kind, int handle) { return Star::format("<{} reg:{}>", kind, handle); };
+  auto check_root = [&](auto const& value, std::string_view kind) {
+    auto printed = print_lua_value(LuaValue(value));
+    ASSERT_TRUE(printed);
+    EXPECT_EQ(printed->utf8(), label(kind, value.handle_index()));
+  };
+  check_root(*function, "function");
+  check_root(*thread, "thread");
+  check_root(*userdata, "userdata");
+
+  ASSERT_TRUE(context->set("f", *function));
+  ASSERT_TRUE(context->set("t", *thread));
+  ASSERT_TRUE(context->set("u", *userdata));
+  auto table = context->eval<LuaTable>(R"(return {["key\0suffix"] = {[f] = {[t] = u}}})");
+  ASSERT_TRUE(table);
+  // Sample and restore the next three ids from Lua's actual registry freelist.
+  auto probe = (*engine)->create_raw_function([](auto state) {
+    std::array<int, 3> slots;
+    for (int& slot : slots) {
+      lua_pushboolean(state, true);
+      slot = luaL_ref(state, LUA_REGISTRYINDEX);
+    }
+    for (int slot : slots | std::views::reverse)
+      luaL_unref(state, LUA_REGISTRYINDEX, slot);
+    for (int slot : slots)
+      lua_pushinteger(state, slot);
+    return 3;
+  });
+  ASSERT_TRUE(probe);
+  auto slots = probe->invoke<LuaTupleReturn<int, int, int>>();
+  ASSERT_TRUE(slots);
+  auto const& [function_slot, thread_slot, userdata_slot] = static_cast<std::tuple<int, int, int> const&>(*slots);
+  auto printed = print_lua_value(LuaValue(*table));
+  ASSERT_TRUE(printed);
+  EXPECT_EQ(printed->utf8(), "{key: {" + label("function", function_slot) + ": {" +
+                              label("thread", thread_slot) + ": " + label("userdata", userdata_slot) + "}}}");
+}
+
+TEST(LuaTest, CheckedTextValidatesEachEntryBeforeOutputAndRestoresStack) {
+  auto engine = LuaEngine::create();
+  ASSERT_TRUE(engine);
+  auto context = (*engine)->create_context();
+  ASSERT_TRUE(context);
+  auto unsupported = (*engine)->create_raw_function([](auto state) {
+    lua_pushlightuserdata(state, state);
+    lua_newuserdatauv(state, 1, 0);
+    return 2;
+  });
+  ASSERT_TRUE(unsupported);
+  ASSERT_TRUE(context->set("unsupported", *unsupported));
+  auto tables = context->eval<LuaTupleReturn<LuaTable, LuaTable>>(R"LUA(
+    local light, bare = unsupported()
+    local first = setmetatable({'ok', light}, {__pairs = function() error("unexpected __pairs") end})
+    return first, {{'nested', [bare] = 'invalid key'}}
+  )LUA");
+  ASSERT_TRUE(tables);
+
+  auto check = (*engine)->create_wrapped_function([&](LuaStack stack) -> std::expected<int, StarException> {
+    auto verify = [&](LuaTable const& table, std::string_view error, std::string_view prefix) {
+      TextBuffer output;
+      output.append("prefix ");
+      auto written = write_text(output, LuaValue(table));
+      ASSERT_FALSE(written);
+      EXPECT_TRUE(written.error().is<LuaException>());
+      EXPECT_NE(std::string_view(written.error().what()).find(error), std::string_view::npos);
+      EXPECT_EQ(output.view(), prefix);
+      EXPECT_EQ(stack.top(), 1);
+    };
+    verify(std::get<0>(*tables), "Unsupported type", "prefix {1: ok");
+    verify(std::get<1>(*tables), "missing metatable", "prefix {1: {1: nested");
+    return 1;
+  });
+  ASSERT_TRUE(check);
+  EXPECT_EQ(check->invoke<int>(47), 47);
+  auto const& repaired = std::get<0>(*tables);
+  ASSERT_TRUE(repaired.set(2, "good"));
+  auto printed = print_lua_value(LuaValue(repaired));
+  ASSERT_TRUE(printed);
+  EXPECT_EQ(printed->utf8(), "{1: ok, 2: good}");
 }
 
 TEST(LuaTest, ImGuiRejectsSimulationCallsWithoutAbortingOrPoisoningLua) {

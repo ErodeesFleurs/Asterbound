@@ -219,7 +219,7 @@ void measure_metadata(benchmark::State& state) {
   label(state, input, output_hash, small_batch,
         Op == metadata_operation::empty
           ? "64 independent allocator constructions included; allocation(1), destruction and reset excluded"
-          : "64 first cross-type rebind constructions included; fresh source families, destruction and reset excluded");
+          : "64 first cross-type rebind constructions included; source construction, destruction and reset excluded");
 }
 
 enum class pool_operation { cold_single, reuse, random_release };

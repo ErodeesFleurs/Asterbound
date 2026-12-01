@@ -293,49 +293,96 @@ std::expected<LuaInt, StarException> LuaStackValue::length() const {
   return static_cast<LuaInt>(lua_tointeger(&state, -1));
 }
 
-std::expected<void, StarException> write_text(TextBuffer& output, LuaValue const& value) {
-  if (std::holds_alternative<LuaBoolean>(value)) {
-    output.append(std::get<LuaBoolean>(value) ? "true" : "false");
-  } else if (std::holds_alternative<LuaInt>(value)) {
-    append_text(output, std::get<LuaInt>(value));
-  } else if (std::holds_alternative<LuaFloat>(value)) {
-    append_text(output, std::get<LuaFloat>(value));
-  } else if (std::holds_alternative<LuaString>(value)) {
-    auto text = std::get<LuaString>(value).view().utf8();
-    output.append(text.substr(0, text.find('\0')));
-  } else if (std::holds_alternative<LuaTable>(value)) {
+namespace {
+using LuaDiagnosticResult = std::expected<void, StarException>;
+using LuaDiagnosticValue =
+  std::variant<LuaNilType, LuaBoolean, LuaInt, LuaFloat, std::string_view, LuaStackValue, LuaValue>;
+
+std::expected<LuaDiagnosticValue, StarException> prepare_lua_diagnostic_value(LuaStackValue value) {
+  switch (lua_type(&value.stack().state(), value.index())) {
+    case LUA_TNIL:
+      return LuaNilType{};
+    case LUA_TBOOLEAN:
+      return value.as<LuaBoolean>();
+    case LUA_TNUMBER:
+      if (value.is<LuaInt>())
+        return value.as<LuaInt>();
+      return value.as<LuaFloat>();
+    case LUA_TSTRING:
+      return value.string_view().utf8();
+    case LUA_TTABLE:
+      return value;
+    default:
+      // Opaque values need an actual registry reference for their label.
+      return value.own().transform([](LuaValue&& owned) { return LuaDiagnosticValue(std::move(owned)); });
+  }
+}
+
+struct LuaDiagnosticWriter {
+  TextBuffer& output;
+
+  template <typename Value>
+  LuaDiagnosticResult operator()(Value const& value) const {
+    if constexpr (std::same_as<Value, LuaTable> || std::same_as<Value, LuaStackValue>) {
+      return write_table(value);
+    } else if constexpr (std::same_as<Value, LuaDiagnosticValue> || std::same_as<Value, LuaValue>) {
+      return std::visit(*this, value);
+    } else if constexpr (std::same_as<Value, LuaNilType>) {
+      output.append("nil");
+    } else if constexpr (std::same_as<Value, LuaBoolean>) {
+      output.append(value ? "true" : "false");
+    } else if constexpr (std::same_as<Value, LuaInt> || std::same_as<Value, LuaFloat>) {
+      append_text(output, value);
+    } else if constexpr (std::same_as<Value, LuaString>) {
+      return (*this)(value.view().utf8());
+    } else if constexpr (std::same_as<Value, std::string_view>) {
+      output.append(value.substr(0, value.find('\0')));
+    } else {
+      if constexpr (std::same_as<Value, LuaFunction>) {
+        output.append("<function reg:");
+      } else if constexpr (std::same_as<Value, LuaThread>) {
+        output.append("<thread reg:");
+      } else {
+        static_assert(std::same_as<Value, LuaUserData>);
+        output.append("<userdata reg:");
+      }
+      append_text(output, value.handle_index());
+      output.push_back('>');
+    }
+    return {};
+  }
+
+private:
+  template <typename Table>
+  LuaDiagnosticResult write_table(Table const& table) const {
     output.push_back('{');
     bool first = true;
-    auto result = std::get<LuaTable>(value).iterate([&output, &first](LuaValue const& key, LuaValue const& value) -> std::expected<void, StarException> {
-      if (first)
-        first = false;
-      else
+    auto result = table.iterate([&](LuaStackValue key, LuaStackValue value) -> LuaDiagnosticResult {
+      // The iterator validates both slots. Prepare both before committing
+      // entry text so failure to acquire an opaque reference is atomic too.
+      auto prepared_key = prepare_lua_diagnostic_value(key);
+      if (!prepared_key)
+        return std::unexpected(std::move(prepared_key.error()));
+      auto prepared_value = prepare_lua_diagnostic_value(value);
+      if (!prepared_value)
+        return std::unexpected(std::move(prepared_value.error()));
+      if (!std::exchange(first, false))
         output.append(", ");
-      auto key_result = write_text(output, key);
-      if (!key_result)
-        return std::unexpected(std::move(key_result.error()));
+      if (auto written = (*this)(*prepared_key); !written)
+        return written;
       output.append(": ");
-      return write_text(output, value);
+      return (*this)(*prepared_value);
     });
     if (!result)
-      return std::unexpected(std::move(result.error()));
+      return result;
     output.push_back('}');
-  } else if (std::holds_alternative<LuaFunction>(value)) {
-    output.append("<function reg:");
-    append_text(output, std::get<LuaFunction>(value).handle_index());
-    output.push_back('>');
-  } else if (std::holds_alternative<LuaThread>(value)) {
-    output.append("<thread reg:");
-    append_text(output, std::get<LuaThread>(value).handle_index());
-    output.push_back('>');
-  } else if (std::holds_alternative<LuaUserData>(value)) {
-    output.append("<userdata reg:");
-    append_text(output, std::get<LuaUserData>(value).handle_index());
-    output.push_back('>');
-  } else {
-    output.append("nil");
+    return {};
   }
-  return {};
+};
+}// namespace
+
+std::expected<void, StarException> write_text(TextBuffer& output, LuaValue const& value) {
+  return LuaDiagnosticWriter{output}(value);
 }
 
 std::expected<String, StarException> print_lua_value(LuaValue const& value) {
