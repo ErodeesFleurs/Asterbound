@@ -456,7 +456,25 @@ Self-update is opt-in at **packaging time**. The first installation must already
    go -C scripts/updater run ./cmd/release sign /secure/release.pem /absolute/path/to/Asterbound-update-linux-amd64.zip
    ```
 
-5. Attach every ZIP **and** its `.zip.sig`, with the original filenames, to the draft GitHub Release tagged `v<version>`. Publish as stable/latest only after all files are available. A missing asset, bad signature, incompatible version or wrong platform must not trigger installation. To rotate keys, ship the next helper with the new public key in a transition payload signed by the old key; clients that miss the transition need a trusted manual reinstall.
+5. Publish with the [manual release workflow](../.github/workflows/release.yml). The workflow verifies the five signatures with `ASTERBOUND_UPDATE_PUBLIC_KEY`; it never receives the private key. A key rotation still requires a transition payload signed by the old key. Clients that miss that transition need a trusted manual reinstall.
+
+#### Run a stable release
+
+Commit the intended versions and synchronized metadata to `main` first. Wait for a successful **Build** on that exact commit (push, or manual with **all** platforms enabled). Copy the numeric run ID from its Actions URL. **Publish release** publishes that build as-is: it does not bump versions or rebuild. If `main` moves before dispatch, use a full Build and signatures for the new head.
+
+On a connected machine, `gh run download RUN_ID --pattern 'Update-*' --dir update-artifacts` retrieves the four wrappers from that Build and extracts the five ZIPs. Check the source commit before taking the ZIPs to the offline signer in steps 3–4. Return **only the five `.zip.sig` files** to a directory called `signatures/` on the connected machine. Convert them to the single public JSON input:
+
+```sh
+python3 -c 'import json,pathlib; print(json.dumps({f.stem: f.read_bytes().hex() for f in pathlib.Path("signatures").glob("*.zip.sig")}))' > signatures.json
+```
+
+In **Actions → Publish release → Run workflow**, select `main`, enter the four-part product version (no `v`), the Build run ID and the contents of `signatures.json`. Or, from the repository, for example:
+
+```sh
+gh workflow run release.yml --ref main -f version=0.1.5.2 -f build_run_id=123456789 -F signatures=@signatures.json
+```
+
+The job checks the build and artifact digests, verifies all signatures, uploads the distributions, update ZIPs, signatures and `SHA256SUMS` to a draft, then publishes it as **Latest** only after the complete remote inventory matches. A failed upload leaves the release unpublished. Use **Re-run failed jobs** on the same workflow run to resume its matching draft with the original commit and signatures. Do not upload, delete or replace draft assets concurrently. No PAT or signing secret is needed in Actions.
 
 **Interrupted update:** If `.asterbound-update` remains in the installation root, do not delete it blindly or run another updater. Stop any running client, server and updater for that installation. Inspect `plan.json` and `old/`; preserve the backup until all runtime files are from the same release. If recovery is uncertain, extract a verified client distribution into a fresh directory and import user data separately.
 

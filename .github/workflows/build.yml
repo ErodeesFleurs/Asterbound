@@ -92,6 +92,10 @@ jobs:
         run: python3 scripts/ci/smoke-nix-cache.py
       - name: Smoke test build cache retention boundaries
         run: python3 scripts/ci/smoke-build-cache-retention.py
+      - name: Smoke test release staging and publication
+        run: |
+          python3 scripts/ci/smoke-stage-release.py
+          python3 scripts/ci/smoke-publish-release.py
       - name: Install CMake and Ninja
         uses: lukka/get-cmake@30aea713799f46b5b60e60f5fa83f849abd52c22
         with:
