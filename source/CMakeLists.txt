@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 option(STAR_BUILD_GUI "Build GUI utilities and Client" ON)
+option(BUILD_TESTING "Build test projects" OFF)
 # vcpkg resolves the manifest during project(), before dependency discovery.
 # Keep the client's windowing and graphics dependencies out of headless builds.
 if(STAR_BUILD_GUI)
@@ -8,8 +9,11 @@ if(STAR_BUILD_GUI)
   if(STAR_BUILD_QT_TOOLS)
     list(APPEND VCPKG_MANIFEST_FEATURES qt-tools)
   endif()
-  list(REMOVE_DUPLICATES VCPKG_MANIFEST_FEATURES)
 endif()
+if(BUILD_TESTING)
+  list(APPEND VCPKG_MANIFEST_FEATURES tests)
+endif()
+list(REMOVE_DUPLICATES VCPKG_MANIFEST_FEATURES)
 
 # Remember command-line configuration flags before project() gives cache entries
 # their normal types. These values take precedence over project defaults.
@@ -311,6 +315,11 @@ target_link_libraries(star_extern_dependencies INTERFACE ${CMAKE_DL_LIBS})
 find_package(mimalloc CONFIG REQUIRED)
 target_link_libraries(star_core_dependencies INTERFACE mimalloc-static)
 
+# Only the headers are used: the engine and direct benchmark consumer inline
+# xxHash, including streaming state, without linking the package's library.
+find_package(xxHash 0.8.3 EXACT CONFIG REQUIRED)
+get_target_property(STAR_XXHASH_INCLUDE_DIRS xxHash::xxhash INTERFACE_INCLUDE_DIRECTORIES)
+
 find_package(zlib-ng CONFIG REQUIRED)
 # Keep project-wide definitions identical across module providers and importers.
 target_compile_definitions(star_build_config INTERFACE WITH_GZFILEOP)
@@ -328,7 +337,14 @@ else()
 endif()
 find_package(Freetype REQUIRED)
 find_package(CURL 8.8 REQUIRED)
-find_package(OggVorbis REQUIRED)
+find_package(Vorbis CONFIG QUIET)
+if(TARGET Vorbis::vorbisfile)
+  target_link_libraries(star_vorbis_dependencies INTERFACE Vorbis::vorbisfile)
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(STAR_VORBISFILE REQUIRED IMPORTED_TARGET vorbisfile)
+  target_link_libraries(star_vorbis_dependencies INTERFACE PkgConfig::STAR_VORBISFILE)
+endif()
 find_package(zstd CONFIG REQUIRED)
 find_package(imgui CONFIG REQUIRED)
 if(NOT STAR_SYSTEM_HAIKU)
@@ -352,11 +368,6 @@ endif()
 # companion needs the module group's include paths and native link dependency.
 target_link_libraries(star_core_dependencies INTERFACE ${STAR_SODIUM_TARGET})
 target_link_libraries(star_module_dependencies INTERFACE ${STAR_SODIUM_TARGET})
-
-target_include_directories(star_vorbis_dependencies SYSTEM INTERFACE
-  ${VORBIS_INCLUDE_DIR} ${OGG_INCLUDE_DIR})
-target_link_libraries(star_vorbis_dependencies INTERFACE
-  ${VORBISFILE_LIBRARY} ${VORBIS_LIBRARY} ${OGG_LIBRARY})
 
 target_include_directories(star_core_dependencies SYSTEM INTERFACE ${FREETYPE_INCLUDE_DIRS})
 target_link_libraries(star_core_dependencies INTERFACE
@@ -507,8 +518,6 @@ set(STAR_GAME_INCLUDES
   )
 add_subdirectory(game)
 
-# Googletest based tests
-option(BUILD_TESTING "Build test projects" OFF)
 option(STAR_BUILD_BENCHMARKS "Build standalone performance benchmarks" OFF)
 if(BUILD_TESTING OR STAR_BUILD_BENCHMARKS)
   add_library(star_dynamic_lib_fixture SHARED test/dynamic_lib_fixture.c)

@@ -337,7 +337,7 @@ void exercise_cooperative_drain() {
 }
 
 TEST(WorkerPoolTest, CaptureDestructionAndNestedDrainsCanReenterWithoutDeadlock) {
-  testing::GTEST_FLAG(death_test_style) = "threadsafe";
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT({
     // A stuck lock or join must fail only this child, on every supported OS.
     std::thread([] {

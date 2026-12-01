@@ -763,8 +763,7 @@ TEST_F(VulkanRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryT
 class SkyFieldRegression : public VulkanRendererRegression {
   static bool expect(bool success, std::string_view message, std::source_location where = std::source_location::current()) {
     if (!success)
-      testing::internal::AssertHelper(testing::TestPartResult::kNonFatalFailure, where.file_name(), static_cast<int>(where.line()), "")
-          = testing::Message() << message;
+      ADD_FAILURE_AT(where.file_name(), static_cast<int>(where.line())) << message;
     return success;
   }
 

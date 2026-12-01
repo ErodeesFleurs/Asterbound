@@ -190,7 +190,7 @@ namespace {
 // Start in a fresh, single-threaded test process before forking peers. Neither
 // descriptor surgery nor signal dispositions can affect the rest of core_tests.
 void isolated_lock_scenario(std::invocable<String const&> auto&& scenario) {
-  testing::GTEST_FLAG(death_test_style) = "threadsafe";
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT((in_lock_directory(scenario), std::_Exit(testing::Test::HasFailure() ? 1 : 0)),
               testing::ExitedWithCode(0), "");
 }
@@ -1129,7 +1129,7 @@ TEST(FileTest, OggDeviceCallbacksReadAndSeek) {
 #if GTEST_HAS_DEATH_TEST && !defined(STAR_SYSTEM_FAMILY_WINDOWS)
 TEST(FileHandleDeathTest, DescriptorZeroSupportsIoAndCheckedClose) {
   // Re-exec before releasing stdin; never touch the test runner's descriptors.
-  testing::GTEST_FLAG(death_test_style) = "threadsafe";
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   ASSERT_EXIT(
     {
       File file("/dev/null");

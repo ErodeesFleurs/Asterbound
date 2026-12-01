@@ -279,22 +279,22 @@ void exercise_handle_retirement(bool replace) {
 
 #if GTEST_HAS_DEATH_TEST
 TEST(Thread, JoinedRunningAndStoppedBeforeRestart) {
-  testing::GTEST_FLAG(death_test_style) = "threadsafe";
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(run_bounded(exercise_restart), testing::ExitedWithCode(0), "");
 }
 
 TEST(Thread, ExternalJoinDoesNotBlockWorkerQueryOrSelfJoin) {
-  testing::GTEST_FLAG(death_test_style) = "threadsafe";
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(run_bounded(exercise_concurrent_join), testing::ExitedWithCode(0), "");
 }
 
 TEST(Thread, FailedSelfFinishPreservesTypedResult) {
-  testing::GTEST_FLAG(death_test_style) = "threadsafe";
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(run_bounded(exercise_self_finish), testing::ExitedWithCode(0), "");
 }
 
 TEST(Thread, FinishReleasesCapturesOutsideJoinBeforeReturning) {
-  testing::GTEST_FLAG(death_test_style) = "threadsafe";
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(run_bounded([] {
     for (bool fail : {false, true}) {
       exercise_capture_release<int>(fail);
@@ -304,12 +304,12 @@ TEST(Thread, FinishReleasesCapturesOutsideJoinBeforeReturning) {
 }
 
 TEST(Thread, MovingResultCannotReenterAndConsumeItTwice) {
-  testing::GTEST_FLAG(death_test_style) = "threadsafe";
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(run_bounded(exercise_result_move), testing::ExitedWithCode(0), "");
 }
 
 TEST(Thread, RetiringCaptureSeesReplacementOrWithdrawnResult) {
-  testing::GTEST_FLAG(death_test_style) = "threadsafe";
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(run_bounded([] {
     exercise_handle_retirement(false);
     exercise_handle_retirement(true);

@@ -92,6 +92,14 @@ let
       cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-UBUILD_TESTING" ];
     })
   );
+  # Keep third-party checks on their existing package. Only Asterbound tests
+  # need the engine's no-RTTI/no-exception C++ ABI.
+  asterboundGtest = gtest.overrideAttrs (old: {
+    cmakeFlags = old.cmakeFlags ++ [
+      (lib.cmakeFeature "CMAKE_PROJECT_googletest-distribution_INCLUDE"
+        "${../cmake/dependencies/GTestBuildProfile.cmake}")
+    ];
+  });
   gbenchmark = instrument (
     (pkgs.gbenchmark.override { inherit stdenv gtest; }).overrideAttrs (old: {
       # The structured environment is sourced before LOCALE_ARCHIVE is set.
@@ -338,6 +346,7 @@ in
     instrument
     mimalloc
     gtest
+    asterboundGtest
     gbenchmark
     abseil-cpp
     icu

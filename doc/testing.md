@@ -230,8 +230,8 @@ span: failed growth preserves the size and contents, and shrinking on a fresh
 thread uses that thread's allocator heap. The Lua allocator callback and global
 replacement new/delete operators retain their required pointer-based ABIs.
 
-`star_test_gtest` compiles the shared GoogleTest implementation once. Test mains,
-Root providers, syscall wrappers and SDK configuration stay executable-specific.
+Test executables link the toolchain's static `GTest::gtest`, not `gtest_main`.
+Test mains, Root providers, syscall wrappers and SDK configuration stay executable-specific.
 Reuse fixtures/assertion sequences without collapsing distinct failures,
 single-pass inputs, recovery paths or lifecycle transitions.
 

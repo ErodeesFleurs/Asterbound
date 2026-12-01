@@ -5,8 +5,20 @@ import star.game_test;
 import star.root;
 import star.configuration;
 import star.logging;
+import star.item_descriptor;
+import star.text_formatter;
 
 namespace Star {
+
+void PrintTo(ItemDescriptor const& descriptor, std::ostream* stream) {
+  TextBuffer output;
+  auto printed = write_text(output, descriptor);
+  if (!printed)
+    *stream << "<ItemDescriptor rendering failed: " << printed.error().what() << ">";
+  else
+    *stream << output.view();
+}
+
 namespace {
 
 class ErrorLogSink : public LogSink {

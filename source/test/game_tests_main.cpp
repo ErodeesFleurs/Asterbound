@@ -11,7 +11,7 @@ import star.string;
 
 using namespace Star;
 
-GTEST_API_ int main(int argc, char** argv) {
+int main(int argc, char** argv) {
   auto nativeRuntime = Star::NativeRuntime::create();
   if (!nativeRuntime) {
     if (!Star::print(*stderr, "{}\n", nativeRuntime.error().what()))

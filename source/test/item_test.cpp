@@ -21,7 +21,6 @@ import star.ref_ptr;
 import star.logging;
 import star.listener;
 import std;
-import star.text_formatter;
 
 import star.drawable;
 import star.celestial_coordinate;
@@ -109,22 +108,15 @@ import star.tile_entity;
 import star.rpc_promise;
 import star.player_universe_map;
 import star.system_world;
-namespace Star {
-
-void PrintTo(ItemDescriptor const& descriptor, std::ostream* stream) {
-  TextBuffer output;
-  auto printed = write_text(output, descriptor);
-  if (!printed)
-    *stream << "<ItemDescriptor rendering failed: " << printed.error().what() << ">";
-  else
-    *stream << output.view();
-}
-
-}
-
 using namespace Star;
 
 namespace {
+
+TEST(ItemDescriptorTest, UsesCustomGoogleTestPrinter) {
+  auto descriptor = ItemDescriptor::create("fixture", 3);
+  ASSERT_TRUE(descriptor);
+  EXPECT_EQ(testing::PrintToString(*descriptor), "[fixture, 3, {}]");
+}
 
 TEST(GameTimerTest, SignedCountdownAndSingleExpiration) {
   GameTimer zero;

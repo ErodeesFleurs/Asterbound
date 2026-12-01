@@ -95,8 +95,8 @@ TEST(MemoryTest, ImpossibleNothrowAllocationsReturnNull) {
 
 #if GTEST_HAS_DEATH_TEST
 TEST(MemoryTest, ImpossibleThrowingAllocationsTerminate) {
-  auto oldStyle = testing::GTEST_FLAG(death_test_style);
-  testing::GTEST_FLAG(death_test_style) = "threadsafe";
+  auto oldStyle = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(
     {
       std::set_terminate([] { std::_Exit(73); });
@@ -113,6 +113,6 @@ TEST(MemoryTest, ImpossibleThrowingAllocationsTerminate) {
       std::_Exit(1);
     },
     testing::ExitedWithCode(73), "");
-  testing::GTEST_FLAG(death_test_style) = oldStyle;
+  GTEST_FLAG_SET(death_test_style, std::move(oldStyle));
 }
 #endif

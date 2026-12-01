@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <benchmark/benchmark.h>
 #define XXH_INLINE_ALL
-#include "xxhash.h"
+#include <xxhash.h>
 
 import std;
 import star.format;

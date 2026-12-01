@@ -269,10 +269,10 @@ int emergencyWithoutStderr() {
 class NativeRuntimeStdioDeathTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    m_previousStyle = testing::GTEST_FLAG(death_test_style);
-    testing::GTEST_FLAG(death_test_style) = "threadsafe";
+    m_previousStyle = GTEST_FLAG_GET(death_test_style);
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
   }
-  void TearDown() override { testing::GTEST_FLAG(death_test_style) = m_previousStyle; }
+  void TearDown() override { GTEST_FLAG_SET(death_test_style, std::move(m_previousStyle)); }
 
 private:
   std::string m_previousStyle;

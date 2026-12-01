@@ -16,8 +16,7 @@ namespace {
 
 bool check(bool passed, std::string_view message, std::source_location at = std::source_location::current()) {
   if (!passed)
-    testing::internal::AssertHelper(testing::TestPartResult::kNonFatalFailure, at.file_name(), static_cast<int>(at.line()), "")
-        = testing::Message() << message;
+    ADD_FAILURE_AT(at.file_name(), static_cast<int>(at.line())) << message;
   return passed;
 }
 

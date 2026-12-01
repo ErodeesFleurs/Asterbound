@@ -33,6 +33,18 @@ manifest supplies the `SPNG` CMake package, including `spng::spng_static` for
 Windows; no libspng DLL is needed. Nix supplies the `spng` pkg-config module.
 Qt's PNG support still uses its own libpng dependency.
 
+Ogg audio uses the existing Vorbis decoder. CMake links the vcpkg target
+`Vorbis::vorbisfile`, or the `vorbisfile` pkg-config module on Nix; the provider
+supplies Ogg and the low-level Vorbis headers. Both dependency sets pin xxHash
+0.8.3. A manual build needs its development headers and CMake config, not the
+runtime library: the engine uses the inline implementation.
+
+`BUILD_TESTING=ON` selects the vcpkg `tests` feature and requires a static
+GoogleTest 1.17.0 built with the same xclang and libc++ as the test executables.
+Both providers use [GTestBuildProfile.cmake](../cmake/dependencies/GTestBuildProfile.cmake)
+to select C++23 and disable exceptions and RTTI. The Nix development shell
+provides that build. `BUILD_TESTING=OFF` does not require GoogleTest.
+
 Desktop GUI builds use Vulkan. They need headers/loader
 version 1.3 or later, shaderc's C compiler API, SDL's Vulkan window support, and
 ImGui 1.92.8's Vulkan backend. Nix and the native vcpkg presets provide these

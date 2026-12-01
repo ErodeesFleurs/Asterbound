@@ -214,6 +214,17 @@ template <typename Hasher> void check_fragmentation() {
   }
 }
 
+// Input sequence and known answers from upstream's v0.8.3 xsum_sanity_check.c.
+constexpr auto xxhash_sanity_bytes = [] {
+  std::array<char, 2367> bytes{};
+  std::uint64_t generator = 2654435761u;
+  for (auto& byte : bytes) {
+    byte = static_cast<char>(generator >> 56);
+    generator *= 11400714785074694797ull;
+  }
+  return bytes;
+}();
+
 template <typename T, typename... Rest> void expect_static_stream_parity(T const& value, Rest const&... rest) {
   Star::XXHash32 stream32(2938728349u);
   Star::XXHash64 stream64(1997293021376312589);
@@ -244,6 +255,59 @@ TEST(HashAppendTest, StreamingFragmentationPreservesDigest) {
   check_fragmentation<Star::XXHash32>();
   check_fragmentation<Star::XXHash64>();
   check_fragmentation<Star::XXHash3>();
+}
+
+TEST(HashAppendTest, Xxh32AndXxh64MatchUpstreamKnownAnswers) {
+  constexpr std::uint32_t seed = 2654435761u;
+  constexpr std::span<char const> empty{};
+  EXPECT_EQ(Star::xx_hash32(empty), 0x02CC5D05u);
+  EXPECT_EQ(Star::xx_hash64(empty), 0xEF46DB3751D8E999ull);
+
+  auto bytes = std::span<char const>(xxhash_sanity_bytes).first(222);
+  EXPECT_EQ(Star::xx_hash32(bytes), 0x5BD11DBDu);
+  EXPECT_EQ(Star::xx_hash64(bytes), 0xB641AE8CB691C174ull);
+  EXPECT_EQ(Star::xx_hash32(bytes, seed), 0x58803C5Fu);
+  EXPECT_EQ(Star::xx_hash64(bytes, seed), 0x20CB8AB7AE10C14Aull);
+
+  Star::XXHash32 stream32(seed);
+  Star::XXHash64 stream64(seed);
+  for (auto chunk : {bytes.first(17), bytes.subspan(17, 16), bytes.subspan(33)}) {
+    stream32.push(chunk);
+    stream64.push(chunk);
+  }
+  EXPECT_EQ(stream32.digest(), 0x58803C5Fu);
+  EXPECT_EQ(stream64.digest(), 0x20CB8AB7AE10C14Aull);
+}
+
+TEST(HashAppendTest, Xxh3AndXxh128MatchUpstreamKnownAnswers) {
+  struct KnownAnswer {
+    std::size_t size;
+    std::uint64_t hash64;
+    std::uint64_t low128;
+    std::uint64_t high128;
+  };
+  constexpr KnownAnswer vectors[] = {
+    {0, 0x2D06800538D394C2ull, 0x6001C324468D497Full, 0x99AA06D3014798D8ull},
+    {1, 0xC44BDFF4074EECDBull, 0xC44BDFF4074EECDBull, 0xA6CD5E9392000F6Aull},
+    {48, 0x397DA259ECBA1F11ull, 0xF942219AED80F67Bull, 0xA002AC4E5478227Eull},
+    {403, 0xCDEB804D65C6DEA4ull, 0xCDEB804D65C6DEA4ull, 0x1B6DE21E332DD73Dull},
+    {2048, 0xDD59E2C3A5F038E0ull, 0xDD59E2C3A5F038E0ull, 0xF736557FD47073A5ull},
+    {2367, 0xCB37AEB9E5D361EDull, 0xCB37AEB9E5D361EDull, 0xE89C0F6FF369B427ull},
+  };
+  for (auto const& vector : vectors) {
+    SCOPED_TRACE(vector.size);
+    auto bytes = vector.size ? std::span<char const>(xxhash_sanity_bytes).first(vector.size) : std::span<char const>{};
+    EXPECT_EQ(Star::xx_hash3(bytes), vector.hash64);
+    auto hash128 = Star::xx_hash3_128(bytes);
+    EXPECT_EQ(hash128.low64, vector.low128);
+    EXPECT_EQ(hash128.high64, vector.high128);
+
+    Star::XXHash3 stream;
+    constexpr std::size_t chunk_size = 73;
+    for (std::size_t offset = 0; offset < bytes.size(); offset += chunk_size)
+      stream.push(bytes.subspan(offset, std::min(chunk_size, bytes.size() - offset)));
+    EXPECT_EQ(stream.digest(), vector.hash64);
+  }
 }
 
 TEST(HashAppendTest, Xxh3RetainsCStringPointerArguments) {

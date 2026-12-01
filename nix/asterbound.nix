@@ -20,6 +20,7 @@
   libogg,
   libvorbis,
   zstd,
+  xxhash,
   libopus,
   libsodium,
   sdl3,
@@ -299,6 +300,7 @@ stdenv.mkDerivation {
     libogg
     libvorbis
     zstd
+    xxhash
     libsodium
     imgui
     re2
@@ -321,6 +323,7 @@ stdenv.mkDerivation {
   ]
   ++ lib.optional (steamSupport || discordSupport) sdks
   ++ lib.optional qtSupport qt6.qtbase
+  ++ lib.optional withTests dependencies.asterboundGtest
   ++ lib.optional withBenchmarks dependencies.gbenchmark;
 
   # Append rather than replace the caller's compiler/linker flags. These are
@@ -404,7 +407,7 @@ stdenv.mkDerivation {
   doCheck = withTests;
   checkPhase = ''
     runHook preCheck
-    ${lib.optionalString sanitizers "ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 "}ctest --output-on-failure -L NoAssets
+    ${lib.optionalString sanitizers "ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 "}ctest --no-tests=error --output-on-failure -L NoAssets
     runHook postCheck
   '';
 

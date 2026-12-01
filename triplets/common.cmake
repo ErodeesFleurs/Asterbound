@@ -73,6 +73,13 @@ if(VCPKG_CMAKE_SYSTEM_NAME STREQUAL "MinGW" AND PORT STREQUAL "sdl3")
     set(VCPKG_LIBRARY_LINKAGE dynamic)
 endif()
 
+if(PORT STREQUAL "gtest")
+    set(gtest_profile "${CMAKE_CURRENT_LIST_DIR}/../cmake/dependencies/GTestBuildProfile.cmake")
+    list(APPEND VCPKG_HASH_ADDITIONAL_FILES "${gtest_profile}")
+    list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
+        "-DCMAKE_PROJECT_googletest-distribution_INCLUDE=${gtest_profile}")
+endif()
+
 if(PORT STREQUAL "opus")
     list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
         "-DOPUS_INSTALL_PKG_CONFIG_MODULE=OFF"

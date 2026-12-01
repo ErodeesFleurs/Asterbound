@@ -1,6 +1,12 @@
 module;
-#include "gtest/gtest.h"
+import star.item_descriptor;
 import std;
+
+namespace Star {
+  void PrintTo(ItemDescriptor const& descriptor, std::ostream* stream);
+}
+
+#include "gtest/gtest.h"
 import star.root;
 
 namespace Star {
@@ -28,8 +34,7 @@ public:
   Root::Settings const& rootSettings() const;
   static bool check(bool passed, std::string_view message, std::source_location at = std::source_location::current()) {
     if (!passed)
-      testing::internal::AssertHelper(testing::TestPartResult::kNonFatalFailure, at.file_name(), static_cast<int>(at.line()), "")
-          = testing::Message() << message;
+      ADD_FAILURE_AT(at.file_name(), static_cast<int>(at.line())) << message;
     return passed;
   }
 
@@ -60,6 +65,7 @@ void registerGameTests(GameTestEnvironment& environment);
 
 export module star.game_test;
 export namespace Star {
+  using ::Star::PrintTo;
   using ::Star::GameTest;
   using ::Star::GameTestEnvironment;
   using ::Star::GameTestRegistration;

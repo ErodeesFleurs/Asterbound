@@ -8,6 +8,7 @@
     "libspng",
     { "name": "libsodium", "version>=": "1.0.21" },
     "zstd",
+    "xxhash",
     { "name": "mimalloc", "default-features": false },
     "re2",
     { "name": "imgui", "features": ["freetype"] },
@@ -27,6 +28,10 @@
         "opus",
         { "name": "vulkan-loader", "features": ["wayland", "xcb", "xlib"], "platform": "linux" }
       ]
+    },
+    "tests": {
+      "description": "GoogleTest for the native test executables",
+      "dependencies": [{ "name": "gtest", "version>=": "1.17.0" }]
     },
     "benchmarks": {
       "description": "Standalone Google Benchmark performance executables",

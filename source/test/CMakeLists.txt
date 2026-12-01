@@ -1,10 +1,9 @@
-# All test executables use the same compiler/runtime/profile and GoogleTest
-# configuration. Keep executable-specific wrappers and standalone providers out
-# of this implementation target; no test main or Root provider is shared.
-add_library(star_test_gtest STATIC gtest/gtest-all.cc)
-target_include_directories(star_test_gtest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(star_test_gtest PRIVATE star_build_config)
-set_target_properties(star_test_gtest PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+find_package(GTest 1.17 CONFIG REQUIRED GLOBAL)
+get_target_property(gtest_library_type GTest::gtest TYPE)
+if(NOT gtest_library_type STREQUAL "STATIC_LIBRARY")
+  message(FATAL_ERROR
+    "Asterbound tests need a static GTest::gtest built with the engine's xclang/libc++ profile.")
+endif()
 
 set (star_core_tests_SOURCES
       core_tests_main.cpp
@@ -30,6 +29,7 @@ set (star_core_tests_SOURCES
       file_native_test.cpp
       file_test.cpp
       font_bitmap_test.cpp
+      gtest_compatibility_test.cpp
       hash_test.cpp
       hash_append_test.cpp
       host_address_test.cpp
@@ -108,9 +108,8 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(core_tests PRIVATE btree_repacker_test.cpp)
 
   add_executable(core_io_fault_tests core_tests_main.cpp core_io_fault_test.cpp)
-  target_include_directories(core_io_fault_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(core_io_fault_tests PRIVATE
-    star_test_gtest star_build_config star_modules star_core star_extern)
+    GTest::gtest star_build_config star_modules star_core star_extern)
   target_link_options(core_io_fault_tests PRIVATE "LINKER:--wrap=read" "LINKER:--wrap=write")
   set_target_properties(core_io_fault_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
   add_test(NAME core_io_fault_tests COMMAND core_io_fault_tests)
@@ -121,7 +120,6 @@ if (STAR_ENABLE_STEAM_INTEGRATION)
   target_include_directories (core_tests SYSTEM PRIVATE ${STEAM_API_INCLUDE_DIR})
   target_link_libraries (core_tests PRIVATE star_steam_dispatch_modules)
 endif ()
-# Test sources include the vendored GoogleTest headers from this directory.
 target_include_directories (core_tests PRIVATE
     ${STAR_EXTERN_INCLUDES}
     ${STAR_CORE_INCLUDES}
@@ -133,7 +131,7 @@ target_include_directories (core_tests PRIVATE
 # The star libraries are referenced by their objects, which carries no usage
 # requirements, so the module target has to be linked in explicitly wherever a
 # source imports it.
-target_link_libraries (core_tests PRIVATE star_test_gtest star_base_modules star_build_config star_vorbis_dependencies star_lua zlib-ng::zlib
+target_link_libraries (core_tests PRIVATE GTest::gtest star_base_modules star_build_config star_vorbis_dependencies star_lua zlib-ng::zlib
   $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
 set_target_properties (core_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
 add_test (NAME core_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:core_tests> COMMAND core_tests)
@@ -150,7 +148,7 @@ target_include_directories(fixed_scheduler_tests PRIVATE
   ${STAR_EXTERN_INCLUDES} ${STAR_CORE_INCLUDES} ${STAR_BASE_INCLUDES}
   ${STAR_PLATFORM_INCLUDES} ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(fixed_scheduler_tests PRIVATE
-  star_test_gtest star_base_modules star_build_config star_vorbis_dependencies star_lua
+  GTest::gtest star_base_modules star_build_config star_vorbis_dependencies star_lua
   $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
 set_target_properties(fixed_scheduler_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
 add_test(NAME fixed_scheduler_tests
@@ -171,7 +169,7 @@ if(STAR_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_compile_definitions(renderer_regression_tests PRIVATE
     "STAR_BUNDLED_FONTS=\"${PROJECT_SOURCE_DIR}/../assets/asterbound\"")
   target_link_libraries(renderer_regression_tests PRIVATE
-    star_test_gtest star_base_modules star_rendering_modules star_application_modules star_build_config
+    GTest::gtest star_base_modules star_rendering_modules star_application_modules star_build_config
     star_vorbis_dependencies star_lua
     $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>
     star_application_dependencies)
@@ -207,7 +205,7 @@ if (STAR_BUILD_GUI AND STAR_ENABLE_DISCORD_INTEGRATION)
     ${STAR_PLATFORM_INCLUDES} ${PROJECT_SOURCE_DIR}/application
     ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries (discord_lobby_tests PRIVATE
-    star_test_gtest star_base_modules star_platform_modules star_build_config
+    GTest::gtest star_base_modules star_platform_modules star_build_config
     star_vorbis_dependencies star_lua
     $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
   # Apply to the whole executable, including all three module interfaces.
@@ -329,7 +327,7 @@ target_include_directories (game_tests PRIVATE
     ${STAR_GAME_INCLUDES}
     ${CMAKE_CURRENT_SOURCE_DIR}
   )
-target_link_libraries (game_tests PRIVATE star_test_gtest star_base_modules star_server_modules star_game_modules star_build_config
+target_link_libraries (game_tests PRIVATE GTest::gtest star_base_modules star_server_modules star_game_modules star_build_config
   $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_compile_definitions (game_tests PRIVATE STAR_TEST_WRAP_PTHREAD_CREATE=1)
@@ -354,7 +352,7 @@ if(STAR_BUILD_GUI)
     ${STAR_RENDERING_INCLUDES} ${STAR_WINDOWING_INCLUDES} ${STAR_FRONTEND_INCLUDES}
     ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(frontend_tests PRIVATE
-    star_test_gtest star_base_modules star_frontend_modules star_application_modules star_build_config
+    GTest::gtest star_base_modules star_frontend_modules star_application_modules star_build_config
     $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>
     $<LINK_ONLY:star_application_dependencies> $<LINK_ONLY:star_voice_dependencies>)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

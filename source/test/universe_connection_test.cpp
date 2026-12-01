@@ -2096,8 +2096,8 @@ const GameTestRegistration universeConnectionsShardCallbacksReenterAndRemovalRet
 #ifdef STAR_TEST_WRAP_PTHREAD_CREATE
 const GameTestRegistration pool_start_rollback("WorkerPoolNativeDeathTest", "PartialStartupJoinsAndCanRestart",
     [](GameTest&) {
-  auto old_style = testing::GTEST_FLAG(death_test_style);
-  testing::GTEST_FLAG(death_test_style) = "threadsafe";
+  auto old_style = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(([] {
     alarm(8);
     WorkerPool pool("partial startup");
@@ -2118,14 +2118,14 @@ const GameTestRegistration pool_start_rollback("WorkerPoolNativeDeathTest", "Par
       std::_Exit(3);
     std::_Exit(0);
   }()), testing::ExitedWithCode(0), "");
-  testing::GTEST_FLAG(death_test_style) = old_style;
+  GTEST_FLAG_SET(death_test_style, std::move(old_style));
 });
 
 const GameTestRegistration universeConnectionsStartupFailureJoinsEveryPreviouslyStartedWorker(
     "UniverseConnectionsDeathTest", "StartupFailureJoinsEveryPreviouslyStartedWorker", [](GameTest& fixture) {
   auto& logger = fixture.root().logger();
-  auto oldStyle = testing::GTEST_FLAG(death_test_style);
-  testing::GTEST_FLAG(death_test_style) = "threadsafe";
+  auto oldStyle = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT(([&logger] {
     // A regression must fail this subprocess, not hang the whole asset suite.
     alarm(5);
@@ -2149,7 +2149,7 @@ const GameTestRegistration universeConnectionsStartupFailureJoinsEveryPreviously
     }
     std::_Exit(0);
   }()), testing::ExitedWithCode(0), "");
-  testing::GTEST_FLAG(death_test_style) = oldStyle;
+  GTEST_FLAG_SET(death_test_style, std::move(oldStyle));
 });
 #endif
 

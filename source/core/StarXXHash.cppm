@@ -1,7 +1,6 @@
 module;
 #define XXH_INLINE_ALL
-#include "xxhash.h"
-#include "xxh3.h"
+#include <xxhash.h>
 
 import std;
 import star.string;

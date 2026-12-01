@@ -59,8 +59,9 @@ protected:
   void run_tool(String const& target, int code, std::string const& diagnostic = "", rlim_t file_limit = 0) {
     // Fork only to install child-local limits and exec the real binary. A
     // re-exec of core_tests would build a different fixture directory.
-    auto style = std::exchange(testing::GTEST_FLAG(death_test_style), "fast");
-    auto restore = make_scope_exit([&] { testing::GTEST_FLAG(death_test_style) = std::move(style); });
+    auto style = GTEST_FLAG_GET(death_test_style);
+    GTEST_FLAG_SET(death_test_style, "fast");
+    auto restore = make_scope_exit([&] { GTEST_FLAG_SET(death_test_style, std::move(style)); });
     auto const& command = executable.utf8();
     auto const& source = input.utf8();
     auto const& destination = target.utf8();

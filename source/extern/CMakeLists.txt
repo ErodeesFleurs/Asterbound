@@ -1,11 +1,9 @@
 set (star_extern_HEADERS
     imgui_iterator.inl
     imgui_lua_bindings.hpp
-    xxhash.h
   )
 
 set (star_extern_SOURCES
-    xxhash.c
     imgui_lua_bindings.cpp
   )
 

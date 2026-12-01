@@ -231,9 +231,9 @@ const GameTestRegistration mixed_queue("CelestialDatabase", "ServerDeliversMapDa
 
 #if defined(STAR_SYSTEM_LINUX) && GTEST_HAS_DEATH_TEST
 const GameTestRegistration retry("CelestialDatabase", "RetriesPersistenceAfterFileGrowthFails", [](GameTest& fixture) {
-  auto old_style = testing::GTEST_FLAG(death_test_style);
-  testing::GTEST_FLAG(death_test_style) = "threadsafe";
-  auto restore_style = make_scope_exit([&] { testing::GTEST_FLAG(death_test_style) = old_style; });
+  auto old_style = GTEST_FLAG_GET(death_test_style);
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  auto restore_style = make_scope_exit([&] { GTEST_FLAG_SET(death_test_style, std::move(old_style)); });
   // Re-exec: neither SIGXFSZ nor the soft file size limit affects the test runner.
   auto exercise = [&] {
     auto& root = fixture.root();

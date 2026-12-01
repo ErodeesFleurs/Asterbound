@@ -742,7 +742,7 @@ void run_surface_scenario(GameTest& fixture, SurfaceScenario& scenario, char con
   ASSERT_TRUE(matches_test_display(lease)) << "Stale or invalid isolated test display: " << lease;
   // The native application owns process-wide signal registration for its
   // lifetime. Re-exec this selected case rather than starting SDL twice.
-  testing::GTEST_FLAG(death_test_style) = "threadsafe";
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   EXPECT_EXIT({
     bool presented = false;
     EXPECT_TRUE(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "x11", SDL_HINT_OVERRIDE));

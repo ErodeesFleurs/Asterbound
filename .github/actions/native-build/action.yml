@@ -40,7 +40,7 @@ runs:
       shell: bash
       env:
         CACHE_SCOPE: ${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-xclang23.1.5.2-${{ steps.sdk.outputs.sdk }}
-        DEPENDENCIES: ${{ hashFiles('source/vcpkg.json', 'source/vcpkg-configuration.json', 'source/CMakePresets.json', 'ports/**', 'triplets/**', 'scripts/ci/*.cmake') }}
+        DEPENDENCIES: ${{ hashFiles('source/vcpkg.json', 'source/vcpkg-configuration.json', 'source/CMakePresets.json', 'ports/**', 'triplets/**', 'cmake/dependencies/GTestBuildProfile.cmake', 'scripts/ci/*.cmake') }}
         COMPILER_CACHE_REVISION: ${{ runner.os == 'Windows' && format('win-clang-rsp-{0}', hashFiles('scripts/ci/install-sccache.py', 'scripts/ci/sccache-*.patch')) || 'v1' }}
         COMPILER_CACHE_SIZE: ${{ runner.os == 'Windows' && '2G' || '512M' }}
         LINK_CACHE_SIZE: ${{ runner.os == 'Windows' && '2g' || '512m' }}
