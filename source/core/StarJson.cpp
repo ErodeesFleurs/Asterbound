@@ -146,6 +146,18 @@ std::optional<std::int64_t> exact_json_integer(double value) {
 }
 }// namespace
 
+JsonReference json_detail::require_field(Json const& owner, String const& key) {
+  return require_json(owner, key);
+}
+
+std::expected<std::reference_wrapper<String const>, StarException>
+json_detail::string_field(Json const& owner, String const& key) {
+  auto value = require_json(owner, key);
+  if (!value)
+    return std::unexpected(std::move(value.error()));
+  return value->get().string_ref();
+}
+
 std::expected<Json::Type, StarException> Json::type_from_name(String const& t) {
   if (t == "float")
     return Type::Float;

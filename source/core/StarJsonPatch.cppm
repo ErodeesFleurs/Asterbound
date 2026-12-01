@@ -48,21 +48,8 @@ std::expected<Json, StarException> json_patch(Json const& base, JsonArray const&
 
 namespace JsonPatching {
 namespace {
-std::expected<std::reference_wrapper<Json const>, StarException> require_field(Json const& op, String const& key) {
-  auto value = op.find(key);
-  if (!value)
-    return std::unexpected(std::move(value.error()));
-  if (!*value)
-    return std::unexpected(JsonException::format("No such key in Json::get(\"{}\")", key));
-  return **value;
-}
-
-std::expected<std::reference_wrapper<String const>, StarException> string_field(Json const& op, String const& key) {
-  auto value = require_field(op, key);
-  if (!value)
-    return std::unexpected(std::move(value.error()));
-  return value->get().string_ref();
-}
+using json_detail::require_field;
+using json_detail::string_field;
 
 std::expected<std::optional<std::size_t>, StarException> find_match(Json const& searchable, Json const& value,
                                                                     String const& path) {

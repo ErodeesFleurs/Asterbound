@@ -505,12 +505,12 @@ std::expected<void, StarException> TechController::append_light_sources(List<Lig
 List<std::shared_ptr<AudioInstance>> TechController::pullNewAudios() {
   List<std::shared_ptr<AudioInstance>> newAudios;
 
-  for (auto const& animator : m_tech_animators.net_elements()) {
-    if (animator->isVisible())
-      newAudios.append_range(animator->dynamicTarget.pull_new_audios());
+  m_tech_animators.for_each_net_element([&](TechAnimator& animator) {
+    if (animator.isVisible())
+      newAudios.append_range(animator.dynamicTarget.pull_new_audios());
     else
-      animator->dynamicTarget.pull_new_audios();
-  }
+      animator.dynamicTarget.pull_new_audios();
+  });
 
   return newAudios;
 }
@@ -518,12 +518,12 @@ List<std::shared_ptr<AudioInstance>> TechController::pullNewAudios() {
 List<Particle> TechController::pullNewParticles() {
   List<Particle> newParticles;
 
-  for (auto const& animator : m_tech_animators.net_elements()) {
-    if (animator->isVisible())
-      newParticles.append_range(animator->dynamicTarget.pull_new_particles());
+  m_tech_animators.for_each_net_element([&](TechAnimator& animator) {
+    if (animator.isVisible())
+      newParticles.append_range(animator.dynamicTarget.pull_new_particles());
     else
-      animator->dynamicTarget.pull_new_particles();
-  }
+      animator.dynamicTarget.pull_new_particles();
+  });
 
   return newParticles;
 }

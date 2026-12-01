@@ -231,6 +231,8 @@ values in named locals and preserve first-error, ownership and transaction order
 - JsonPath free APIs use snake_case (`path_get_ref`, `path_apply`, `path_update`, `parse_pointer`). Readable and editable value protocols are separate; concrete parser/operation callables stay typed through traversal, including move-only mutable callbacks. Runtime `Path` keeps custom parser support and dispatches built-in parser variants once per call. Borrowed paths/callbacks never outlive their synchronous call.
 - `json_patch` search mutations resolve, match and modify in one traversal. `path_update` returns `expected<optional<Json>, StarException>`: an empty optional means no change and must not rebuild ancestors; a contained null Json is a replacement. Keep the first match, per-operation field/error order, lazy unreachable path suffixes and immutable snapshots. Search `move` deliberately adds before rewriting the original source array, unlike ordinary move. Nested Assets patch groups commit only after complete success; preserve test-failure versus patch-error categories.
 
+JSON RPC decodes the complete batch before dispatch. Handler arguments may borrow from that batch during the call, but dispatch must retain the callable itself: a handler may unregister itself before returning.
+
 ## UI and rendering preparation
 
 Follow [runtime ownership and timing](engine-notes.md#independent-simulation-and-rendering);

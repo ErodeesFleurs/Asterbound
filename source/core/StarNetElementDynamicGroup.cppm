@@ -63,8 +63,15 @@ public:
 
   std::size_t net_element_count() const { return m_id_map.size(); }
 
-  // Borrow const elements synchronously in ascending ID order. Callbacks must
-  // not retain references or modify group membership, including by reentry.
+  // Borrow elements synchronously in ascending ID order. Callbacks must not
+  // retain references or modify group membership, including by reentry.
+  template <typename Visitor>
+    requires std::same_as<std::invoke_result_t<Visitor&, Element&>, void>
+  void for_each_net_element(Visitor&& visit) {
+    for (auto const& entry : m_id_map)
+      std::invoke(visit, *entry.second);
+  }
+
   template <typename Visitor>
     requires std::same_as<std::invoke_result_t<Visitor&, Element const&>, void>
   void for_each_net_element(Visitor&& visit) const {

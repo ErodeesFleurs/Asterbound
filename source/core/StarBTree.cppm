@@ -904,22 +904,11 @@ namespace Star {
         info.state = IndexNeedsUpdate;
       } else {
 
-        Index left_index;
-        Index right_index;
+        auto sibling_index = m_storage.load_index(m_storage.index_pointer(index_node, left == i ? right : left));
+        if (!sibling_index) return std::unexpected(std::move(sibling_index.error()));
 
-        if (left == i) {
-
-          left_index = lower_index;
-          auto loaded_right_index = m_storage.load_index(m_storage.index_pointer(index_node, right));
-          if (!loaded_right_index) return std::unexpected(std::move(loaded_right_index.error()));
-          right_index = std::move(*loaded_right_index);
-        } else {
-
-          auto loaded_left_index = m_storage.load_index(m_storage.index_pointer(index_node, left));
-          if (!loaded_left_index) return std::unexpected(std::move(loaded_left_index.error()));
-          left_index = std::move(*loaded_left_index);
-          right_index = lower_index;
-        }
+        Index& left_index = left == i ? lower_index : *sibling_index;
+        Index& right_index = left == i ? *sibling_index : lower_index;
 
         auto right_key = leftmost_key(right_index);
         if (!right_key) return std::unexpected(std::move(right_key.error()));

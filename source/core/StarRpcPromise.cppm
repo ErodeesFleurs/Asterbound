@@ -551,9 +551,9 @@ RpcPromise<Result, Error>::with_cancellation(std::stop_token lifetime, Error rea
   }
   auto scoped =
     std::make_shared<ScopedState<Progress>>(std::move(source), lifetime, std::move(reason), std::move(progress));
-  RpcPromise view;
-  view.m_state = scoped;
   scoped->observe_stop(scoped);
+  RpcPromise view;
+  view.m_state = std::move(scoped);
   return view;
 }
 

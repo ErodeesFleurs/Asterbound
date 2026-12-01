@@ -803,15 +803,17 @@ bool StatusController::toolUsageSuppressed() const {
 
 List<std::shared_ptr<AudioInstance>> StatusController::pullNewAudios() {
   List<std::shared_ptr<AudioInstance>> newAudios;
-  for (auto const& animator : m_effectAnimators.net_elements())
-    newAudios.append_range(animator->dynamicTarget.pull_new_audios());
+  m_effectAnimators.for_each_net_element([&](EffectAnimator& animator) {
+    newAudios.append_range(animator.dynamicTarget.pull_new_audios());
+  });
   return newAudios;
 }
 
 List<Particle> StatusController::pullNewParticles() {
   List<Particle> newParticles;
-  for (auto const& animator : m_effectAnimators.net_elements())
-    newParticles.append_range(animator->dynamicTarget.pull_new_particles());
+  m_effectAnimators.for_each_net_element([&](EffectAnimator& animator) {
+    newParticles.append_range(animator.dynamicTarget.pull_new_particles());
+  });
   return newParticles;
 }
 

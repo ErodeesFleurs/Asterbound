@@ -303,25 +303,21 @@ struct LuaUserDataMethods<std::shared_ptr<AutoFailRpcPromiseKeeper<T>>> {
 
 template <typename T>
 [[nodiscard]] std::expected<LuaMethods<std::shared_ptr<AutoFailRpcPromiseKeeper<T>>>, StarException> LuaUserDataMethods<std::shared_ptr<AutoFailRpcPromiseKeeper<T>>>::make() {
-  LuaMethods<std::shared_ptr<AutoFailRpcPromiseKeeper<T>>> methods;
-  auto chain = methods.template register_method_with_signature<void, std::shared_ptr<AutoFailRpcPromiseKeeper<T>>, RpcPromise<T>>("chain", [](std::shared_ptr<AutoFailRpcPromiseKeeper<T>> const& keeper, RpcPromise<T> const& promise) {
-    return keeper->chain(promise);
-  });
+  using Keeper = AutoFailRpcPromiseKeeper<T>;
+  using Owner = std::shared_ptr<Keeper>;
+  LuaMethods<Owner> methods;
+  auto chain = methods.template register_method_with_signature<void, Owner, RpcPromise<T>>("chain", std::mem_fn(&Keeper::chain));
   if (!chain)
     return std::unexpected(std::move(chain.error()));
-  auto fulfill = methods.template register_method_with_signature<void, std::shared_ptr<AutoFailRpcPromiseKeeper<T>>, T>("fulfill", [](std::shared_ptr<AutoFailRpcPromiseKeeper<T>> const& keeper, T const& result) {
-    return keeper->fulfill(result);
-  });
+  auto fulfill = methods.template register_method_with_signature<void, Owner, T>("fulfill", std::mem_fn(&Keeper::fulfill));
   if (!fulfill)
     return std::unexpected(std::move(fulfill.error()));
-  auto fail = methods.template register_method_with_signature<void, std::shared_ptr<AutoFailRpcPromiseKeeper<T>>, String>("fail", [](std::shared_ptr<AutoFailRpcPromiseKeeper<T>> const& keeper, String const& error) {
-    return keeper->fail(error);
-  });
+  auto fail = methods.template register_method_with_signature<void, Owner, String>("fail", std::mem_fn(&Keeper::fail));
   if (!fail)
     return std::unexpected(std::move(fail.error()));
   if (auto registered = methods.register_method(
         "cancel",
-        [](std::shared_ptr<AutoFailRpcPromiseKeeper<T>> const& keeper) { return keeper->cancel("Cancelled"); });
+        [](Owner const& keeper) { return keeper->cancel("Cancelled"); });
       !registered)
     return std::unexpected(std::move(registered.error()));
   return methods;

@@ -324,6 +324,14 @@ private:
     m_data;
 };
 
+namespace json_detail {
+// Strict keyed borrows for synchronous JSON consumers; report get/get_string errors.
+std::expected<std::reference_wrapper<Json const>, StarException> require_field(Json const& owner, String const& key);
+std::expected<std::reference_wrapper<Json const>, StarException> require_field(Json const&&, String const&) = delete;
+std::expected<std::reference_wrapper<String const>, StarException> string_field(Json const& owner, String const& key);
+std::expected<std::reference_wrapper<String const>, StarException> string_field(Json const&&, String const&) = delete;
+}
+
 template <typename Value>
 concept json_source = std::convertible_to<Value const&, Json>;
 
@@ -458,5 +466,10 @@ using ::Star::json_partial_match;
 using ::Star::write_text;
 using ::Star::operator<<;
 using ::Star::operator>>;
+}
+
+export namespace Star::json_detail {
+using ::Star::json_detail::require_field;
+using ::Star::json_detail::string_field;
 }
 

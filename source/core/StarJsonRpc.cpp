@@ -80,44 +80,47 @@ std::expected<void, StarException> JsonRpc::receive(std::span<char const> bytes)
   if (!*end)
     return std::unexpected(JsonRpcException("Trailing bytes in RPC message batch"));
 
+  // These synchronous borrows stay inside this private, immutable batch.
   for (auto const& request : inbound) {
-    auto command = request.get_string("command");
+    auto command = json_detail::string_field(request, "command");
     if (!command)
       return std::unexpected(std::move(command.error()));
-    if (*command == "request") {
+    auto const& command_name = command->get();
+    if (command_name == "request") {
       // A request needs an ID even when its handler fails, so validate that
       // envelope before entering the existing per-handler recovery boundary.
-      auto id = request.get("id");
+      auto id = json_detail::require_field(request, "id");
       if (!id)
         return std::unexpected(std::move(id.error()));
       auto invoke = [&]() -> std::expected<Json, StarException> {
-        auto name = request.get_string("handler");
+        auto name = json_detail::string_field(request, "handler");
         if (!name)
           return std::unexpected(std::move(name.error()));
-        auto handler = m_handlers.find(*name);
+        auto handler = m_handlers.find(name->get());
         if (handler == m_handlers.end())
-          return std::unexpected(JsonRpcException::format("Unknown handler '{}'", *name));
-        auto arguments = request.get("arguments");
+          return std::unexpected(JsonRpcException::format("Unknown handler '{}'", name->get()));
+        auto arguments = json_detail::require_field(request, "arguments");
         if (!arguments)
           return std::unexpected(std::move(arguments.error()));
         auto active = handler->second.target;
-        return (*active)(*arguments);
+        return (*active)(arguments->get());
       };
       auto result = invoke();
       if (!result) {
         auto logged = m_logger.error("Error while handling variant rpc request handler call. {}", Star::output_exception(ExceptionDiagnostic(result.error()), false));
-        m_pending.push_back(JsonObject{{"command", "fail"}, {"id", *id}});
+        m_pending.push_back(JsonObject{{"command", "fail"}, {"id", id->get()}});
         if (!logged)
           return std::unexpected(std::move(logged.error()));
       } else {
-        m_pending.push_back(JsonObject{{"command", "response"}, {"id", *id}, {"result", std::move(*result)}});
+        m_pending.push_back(JsonObject{{"command", "response"}, {"id", id->get()}, {"result", std::move(*result)}});
       }
-    } else if (*command == "response" || *command == "fail") {
+    } else if (command_name == "response" || command_name == "fail") {
       auto complete = [&]() -> std::expected<void, StarException> {
         auto id = request.get_uint("id");
         if (!id)
           return std::unexpected(std::move(id.error()));
-        auto result = *command == "fail" ? std::expected<Json, StarException>(std::in_place) : request.get("result");
+        // The promise retains an owning value after this batch is discarded.
+        auto result = command_name == "fail" ? std::expected<Json, StarException>(std::in_place) : request.get("result");
         if (!result)
           return std::unexpected(std::move(result.error()));
         auto keeper = m_pending_response.extract_value(*id);

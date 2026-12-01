@@ -484,6 +484,77 @@ TEST(JsonRpcTest, SuccessfulTransportPreservesStructuredResult) {
   EXPECT_EQ(*error, std::optional<String>{});
 }
 
+TEST(JsonRpcTest, StrictFieldsPreserveRequestValidationOrder) {
+  class RecordingSink final : public LogSink {
+  public:
+    std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+      errors.emplace_back(message);
+      return {};
+    }
+    std::vector<std::string> errors;
+  };
+
+  Logger logger;
+  logger.remove_stdout_sink();
+  auto sink = std::make_shared<RecordingSink>();
+  logger.add_sink(sink);
+  JsonRpc receiver(logger);
+  int calls = 0;
+  ASSERT_TRUE(receiver.register_handler("echo", [&calls](Json const& arguments) -> std::expected<Json, StarException> {
+    ++calls;
+    return arguments;
+  }));
+
+  std::pair<Json, std::string_view> const invalid_envelopes[] = {
+    {JsonArray{}, "must be Object type"},
+    {JsonObject{}, "No such key in Json::get(\"command\")"},
+    {JsonObject{{"command", Json()}}, "Cannot convert from null to string"},
+    {JsonObject{{"command", "request"}, {"handler", Json()}}, "No such key in Json::get(\"id\")"},
+  };
+  for (auto const& [request, diagnostic] : invalid_envelopes) {
+    SCOPED_TRACE(diagnostic);
+    DataStreamBuffer wire;
+    ASSERT_TRUE(wire.write_container(List<Json>{request}));
+    auto received = receiver.receive(wire.span());
+    ASSERT_FALSE(received);
+    EXPECT_TRUE(received.error().is<JsonException>());
+    EXPECT_NE(std::string_view(received.error().what()).find(diagnostic), std::string_view::npos);
+  }
+  EXPECT_TRUE(sink->errors.empty());
+  EXPECT_FALSE(receiver.has_pending());
+
+  Json id = JsonObject{{"key", JsonArray{1, 2}}};
+  DataStreamBuffer wire;
+  ASSERT_TRUE(wire.write_container(List<Json>{
+    JsonObject{{"command", "request"}, {"id", "missing handler"}},
+    JsonObject{{"command", "request"}, {"id", "bad handler"}, {"handler", Json()}},
+    JsonObject{{"command", "request"}, {"id", "unknown handler"}, {"handler", "nope"}},
+    JsonObject{{"command", "request"}, {"id", "missing arguments"}, {"handler", "echo"}},
+    JsonObject{{"command", "ignored"}},
+    JsonObject{{"command", "request"}, {"id", id}, {"handler", "echo"}, {"arguments", Json()}},
+  }));
+  ASSERT_TRUE(receiver.receive(wire.span()));
+  EXPECT_EQ(calls, 1);
+  ASSERT_EQ(sink->errors.size(), 4u);
+  EXPECT_NE(sink->errors[0].find("No such key in Json::get(\"handler\")"), std::string::npos);
+  EXPECT_NE(sink->errors[1].find("Cannot convert from null to string"), std::string::npos);
+  EXPECT_NE(sink->errors[2].find("Unknown handler 'nope'"), std::string::npos);
+  EXPECT_NE(sink->errors[3].find("No such key in Json::get(\"arguments\")"), std::string::npos);
+
+  auto reply = receiver.send();
+  ASSERT_TRUE(reply);
+  DataStreamBuffer outgoing(std::move(*reply));
+  List<Json> replies;
+  ASSERT_TRUE(outgoing.read_container(replies));
+  EXPECT_EQ(replies, (List<Json>{
+    JsonObject{{"command", "fail"}, {"id", "missing handler"}},
+    JsonObject{{"command", "fail"}, {"id", "bad handler"}},
+    JsonObject{{"command", "fail"}, {"id", "unknown handler"}},
+    JsonObject{{"command", "fail"}, {"id", "missing arguments"}},
+    JsonObject{{"command", "response"}, {"id", id}, {"result", Json()}},
+  }));
+}
+
 TEST(JsonRpcTest, TruncatedContainerDoesNotDispatchItsCompleteFirstRequest) {
   Logger logger;
   JsonRpc sender(logger);
