@@ -329,6 +329,7 @@ std::expected<std::optional<String>, StarException> UniverseClient::connect(Univ
     if (!protocolResponse->allowed)
       return String(Star::format("Join failed! Server does not support connections with protocol version {}", star_protocol_version));
     VersionNumber peer_version = legacy_version;
+    bool status_effect_names = false;
     bool legacyServer = forceLegacy || protocolResponse->compression_mode() != PacketCompressionMode::Enabled;
     auto socketResult = connection.packetSocket();
     if (!socketResult)
@@ -341,6 +342,10 @@ std::expected<std::optional<String>, StarException> UniverseClient::connect(Univ
         if (!version)
           return std::unexpected(std::move(version.error()));
         peer_version = *version;
+        auto capability = protocolResponse->info.get_bool(status_effect_names_capability, false);
+        if (!capability)
+          return std::unexpected(std::move(capability.error()));
+        status_effect_names = *capability;
         auto compressionNameResult = protocolResponse->info.get_string("compression", "None");
         if (!compressionNameResult)
           return std::unexpected(std::move(compressionNameResult.error()));
@@ -373,7 +378,7 @@ std::expected<std::optional<String>, StarException> UniverseClient::connect(Univ
         }
       }
     }
-    NetCompatibilityRules rules(peer_version);
+    auto rules = NetCompatibilityRules(peer_version).with_status_effect_names(status_effect_names);
     socket.set_net_rules(rules);
     auto uuid_result = m_mainPlayer->uuid();
     if (!uuid_result)
@@ -389,8 +394,13 @@ std::expected<std::optional<String>, StarException> UniverseClient::connect(Univ
     auto ship_data = std::move(*ship_data_result);
     auto request = std::make_shared<ClientConnectPacket>(assets->digest(), allowAssetsMismatch, uuid, name,
         m_mainPlayer->ship_species(), std::move(ship_data), m_mainPlayer->ship_upgrades(), m_mainPlayer->log().intro_complete(), account);
-    if (!legacyServer)
-      request->info = JsonObject{{"brand", "Asterbound"}, {"openProtocolVersion", open_protocol_version}};
+    if (!legacyServer) {
+      JsonObject info{{"brand", "Asterbound"}, {"openProtocolVersion", open_protocol_version}};
+      // Echo only a capability this server offered; numeric versions are not mutual feature flags.
+      if (rules.supports_status_effect_names())
+        info.try_emplace(status_effect_names_capability, true);
+      request->info = std::move(info);
+    }
     auto operation8 = connection.pushSingle(std::move(request));
     if (!operation8)
       return std::unexpected(std::move(operation8.error()));

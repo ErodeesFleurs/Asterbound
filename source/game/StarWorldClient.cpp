@@ -420,6 +420,8 @@ std::expected<std::shared_ptr<WorldClient>, StarException> WorldClient::create(R
   if (!state)
     return std::unexpected(std::move(state.error()));
   client->m_clientState = std::move(*state);
+  if (auto context = universe.client_context())
+    client->m_clientState->setNetCompatibilityRules(context->net_compatibility_rules());
   auto weather = ClientWeather::create(root);
   if (!weather)
     return std::unexpected(std::move(weather.error()));

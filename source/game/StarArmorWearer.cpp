@@ -262,13 +262,13 @@ std::expected<void, StarException> synchronize_equipment_status_effects(
   auto armor_effects = armor.status_effects(cosmetic_only);
   if (!armor_effects)
     return std::unexpected(std::move(armor_effects.error()));
-  if (auto result = status_controller.setPersistentEffects("armor", *armor_effects); !result)
+  if (auto result = status_controller.set_persistent_effects("armor", *armor_effects); !result)
     return std::unexpected(std::move(result.error()));
 
   auto tool_effects = tools.statusEffects();
   if (!tool_effects)
     return std::unexpected(std::move(tool_effects.error()));
-  return status_controller.setPersistentEffects("tools", *tool_effects);
+  return status_controller.set_persistent_effects("tools", *tool_effects);
 }
 
 bool ArmorWearer::set_item(std::size_t slot, std::shared_ptr<ArmorItem> item, bool visible) {

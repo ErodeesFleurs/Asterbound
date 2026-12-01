@@ -113,9 +113,14 @@ import star.root;
 import star.file;
 import star.server_rcon;
 import star.universe_server;
+import star.universe_client;
+import star.client_context;
 import star.player;
 import star.player_factory;
 import star.world_server;
+import star.world_client;
+import star.world_client_state;
+import star.status_controller;
 
 #include "gtest/gtest.h"
 
@@ -894,6 +899,10 @@ const GameTestRegistration handshake_version_range("UniverseConnections", "Hands
 const GameTestRegistration local_legacy_handshake("UniverseConnections", "LocalForcedLegacyHandshake", [](GameTest& fixture) {
   auto legacy = TestUniverse::create(fixture.root(), Vec2U(100, 100), true);
   ASSERT_TRUE(legacy) << legacy.error().what();
+  auto context = (*legacy)->client()->client_context();
+  fixture.check(context && !context->net_compatibility_rules().supports_status_effect_names()
+          && !(*legacy)->worldClient()->clientState().netCompatibilityRules().supports_status_effect_names(),
+      "force-legacy never enables the status-effect name capability");
   ASSERT_TRUE((*legacy)->close());
 
   auto config = fixture.root().configuration();
@@ -919,6 +928,44 @@ const GameTestRegistration local_legacy_handshake("UniverseConnections", "LocalF
   auto current = TestUniverse::create(fixture.root(), Vec2U(100, 100));
   ASSERT_TRUE(current) << current.error().what();
   ASSERT_TRUE((*current)->close());
+});
+
+const GameTestRegistration local_status_effect_names_handshake(
+    "UniverseConnections", "LocalStatusEffectNamesHandshake", [](GameTest& fixture) {
+  auto universe = TestUniverse::create(fixture.root(), Vec2U(100, 100));
+  if (!fixture.check(bool(universe), universe ? "open the local universe" : universe.error().what())) return;
+  auto close = make_scope_exit([&] { fixture.check(bool((*universe)->close()), "close the negotiated connection"); });
+  auto& client = *(*universe)->client();
+  auto context = client.client_context();
+  if (!fixture.check(context && context->net_compatibility_rules().supports_status_effect_names()
+          && (*universe)->worldClient()->clientState().netCompatibilityRules().supports_status_effect_names(),
+      "the negotiated capability reaches both the client context and its primary world")) return;
+
+  auto headless = WorldClient::create(fixture.root(), min_client_sub_world_id, client);
+  if (!fixture.check(bool(headless), "create a headless world for the same connection")) return;
+  fixture.check((*headless)->clientState().netCompatibilityRules() == context->net_compatibility_rules(),
+      "headless world inherits the same negotiated rules");
+  if (!fixture.check(bool((*headless)->close()), "close the unused headless world")) return;
+
+  auto player = client.mainPlayer();
+  auto uuid = player->uuid();
+  if (!fixture.check(uuid && (*universe)->warpPlayer(ClientShipWorldId(*uuid)), "enter the local player's ship")) return;
+  String const effect = "ghostlyglow";
+  if (!fixture.check(player->status_controller().add_ephemeral_effect({effect, 60.0f})
+          && player->status_controller().unique_status_effect_active(effect),
+      "apply a native effect to the outbound player entity")) return;
+  bool server_has_name = false;
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (!server_has_name && std::chrono::steady_clock::now() < deadline) {
+    if (!fixture.check(bool((*universe)->update()), "publish the owned entity update")) return;
+    auto checked = (*universe)->server()->executeForClient(context->connection_id(),
+        [&](WorldServer&, std::shared_ptr<Player> replica) -> std::expected<void, StarException> {
+          server_has_name = replica->status_controller().unique_status_effect_active(effect);
+          return {};
+        });
+    if (!fixture.check(bool(checked), "inspect the server-owned player replica under the world lock")) return;
+  }
+  fixture.check(server_has_name, "the server negotiated and decoded the same named player status effect");
 });
 
 const GameTestRegistration packet_names_preserve_wire_and_lua_spelling(

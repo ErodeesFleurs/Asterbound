@@ -406,7 +406,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
                                  [&](std::shared_ptr<Entity> entity, String name,
                                      Json const& def = Json()) -> std::expected<std::optional<Json>, StarException> {
                                    if (auto actor = as_ref<ActorEntity>(*entity))
-                                     return actor->get().status_controller().statusProperty(name, def);
+                                     return actor->get().status_controller().status_property(name, def);
                                    return {};
                                  });
         !registration)
@@ -424,7 +424,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
           "statPositive",
           [&](std::shared_ptr<Entity> entity, String name) -> std::expected<std::optional<bool>, StarException> {
             if (auto actor = as_ref<ActorEntity>(*entity))
-              return actor->get().status_controller().statPositive(name);
+              return actor->get().status_controller().stat_positive(name);
             return {};
           });
         !registration)
@@ -433,7 +433,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
           "resourceNames",
           [&](std::shared_ptr<Entity> entity) -> std::expected<std::optional<StringList>, StarException> {
             if (auto actor = as_ref<ActorEntity>(*entity))
-              return actor->get().status_controller().resourceNames();
+              return actor->get().status_controller().resource_names();
             return {};
           });
         !registration)
@@ -451,7 +451,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
           "isResource",
           [&](std::shared_ptr<Entity> entity, String name) -> std::expected<std::optional<bool>, StarException> {
             if (auto actor = as_ref<ActorEntity>(*entity))
-              return actor->get().status_controller().isResource(name);
+              return actor->get().status_controller().is_resource(name);
             return {};
           });
         !registration)
@@ -460,7 +460,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
           "resourcePositive",
           [&](std::shared_ptr<Entity> entity, String name) -> std::expected<std::optional<bool>, StarException> {
             if (auto actor = as_ref<ActorEntity>(*entity))
-              return actor->get().status_controller().resourcePositive(name);
+              return actor->get().status_controller().resource_positive(name);
             return {};
           });
         !registration)
@@ -469,7 +469,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
           "resourceLocked",
           [&](std::shared_ptr<Entity> entity, String name) -> std::expected<std::optional<bool>, StarException> {
             if (auto actor = as_ref<ActorEntity>(*entity)) {
-              auto locked = actor->get().status_controller().resourceLocked(name);
+              auto locked = actor->get().status_controller().resource_locked(name);
               if (!locked)
                 return std::unexpected(std::move(locked.error()));
               return std::optional<bool>(*locked);
@@ -482,7 +482,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
           "resourceMax",
           [&](std::shared_ptr<Entity> entity, String name) -> std::expected<std::optional<float>, StarException> {
             if (auto actor = as_ref<ActorEntity>(*entity))
-              return actor->get().status_controller().resourceMax(name);
+              return actor->get().status_controller().resource_max(name);
             return {};
           });
         !registration)
@@ -491,7 +491,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
           "resourcePercentage",
           [&](std::shared_ptr<Entity> entity, String name) -> std::expected<std::optional<float>, StarException> {
             if (auto actor = as_ref<ActorEntity>(*entity))
-              return actor->get().status_controller().resourcePercentage(name);
+              return actor->get().status_controller().resource_percentage(name);
             return {};
           });
         !registration)
@@ -501,7 +501,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
           [&](std::shared_ptr<Entity> entity, String name) -> std::expected<std::optional<JsonArray>, StarException> {
             if (auto actor = as_ref<ActorEntity>(*entity)) {
               JsonArray effects;
-              for (auto const& effect : actor->get().status_controller().getPersistentEffects(name)) {
+              for (auto const& effect : actor->get().status_controller().get_persistent_effects(name)) {
                 auto json = jsonFromPersistentStatusEffect(effect);
                 if (!json)
                   return std::unexpected(std::move(json.error()));
@@ -517,7 +517,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
           "activeUniqueStatusEffectSummary",
           [&](std::shared_ptr<Entity> entity) -> std::expected<std::optional<List<JsonArray>>, StarException> {
             if (auto actor = as_ref<ActorEntity>(*entity))
-              return actor->get().status_controller().activeUniqueStatusEffectSummary().transformed(
+              return actor->get().status_controller().active_unique_status_effect_summary().transformed(
                 [](std::pair<UniqueStatusEffect, std::optional<float>> effect) {
                   JsonArray effectJson = {effect.first};
                   if (effect.second)
@@ -533,7 +533,7 @@ std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException> LuaUserDataMet
           "uniqueStatusEffectActive",
           [&](std::shared_ptr<Entity> entity, String name) -> std::expected<std::optional<bool>, StarException> {
             if (auto actor = as_ref<ActorEntity>(*entity))
-              return actor->get().status_controller().uniqueStatusEffectActive(name);
+              return actor->get().status_controller().unique_status_effect_active(name);
             return {};
           });
         !registration)

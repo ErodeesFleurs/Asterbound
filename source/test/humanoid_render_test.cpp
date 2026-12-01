@@ -17,6 +17,7 @@ import star.casting;
 import star.client_context;
 import star.chat_action;
 import star.damage;
+import star.directives;
 import star.drawable;
 import star.file;
 import star.entity;
@@ -1033,7 +1034,7 @@ const GameTestRegistration self_damage_history(
     ASSERT_TRUE(lua) << lua.error().what();
     auto context = (*lua)->create_context(StringList{});
     ASSERT_TRUE(context) << context.error().what();
-    auto callbacks = LuaBindings::makeStatusControllerCallbacks(player.status_controller());
+    auto callbacks = LuaBindings::make_status_controller_callbacks(player.status_controller());
     ASSERT_TRUE(callbacks) << callbacks.error().what();
     ASSERT_TRUE(context->set_callbacks("status", *callbacks));
     ASSERT_TRUE(context->set_path("player_id", player.entityId()));
@@ -1083,6 +1084,83 @@ const GameTestRegistration self_damage_history(
     )LUA");
     ASSERT_TRUE(inflicted) << inflicted.error().what();
     EXPECT_EQ(*inflicted, *observed);
+  });
+
+const GameTestRegistration status_parent_directives(
+  "StatusControllerTest", "ParentDirectivesPublishAtTickEndAcrossReentrantReplacement", [](GameTest& fixture) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    if (!fixture.check(bool(directory), "create private effect directory")) return;
+    auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove effect directory"); });
+    auto overlay = File::relative_to(*directory, "assets");
+    if (!fixture.check(bool(File::create_directory(overlay)), "create effect overlay")) return;
+    if (!fixture.check(bool(File::write_file(String(R"({
+      "name": "directive-probe", "defaultDuration": 10, "scripts": ["/directive-probe.lua"]
+    })"), File::relative_to(overlay, "directive-probe.statuseffect"))), "write directive effect")) return;
+    if (!fixture.check(bool(File::write_file(String(R"LUA(
+      function init()
+        local replacement = status.statusProperty("directiveReplacement", false)
+        effect.setParentDirectives(replacement and "?saturation=30" or "?brightness=20")
+        message.setHandler("directiveEdit", function(_, _, text)
+          effect.setParentDirectives(text)
+          return true
+        end)
+        message.setHandler("directiveReplace", function() replace_on_update = true end)
+      end
+
+      function update()
+        if not replace_on_update then return end
+        status.removeEphemeralEffect(effect.name())
+        effect.setParentDirectives("?hueshift=99")
+        status.setStatusProperty("detachedDirectiveCallbackReturned", true)
+      end
+
+      function onExpire()
+        if not replace_on_update then return end
+        status.setStatusProperty("directiveReplacement", true)
+        status.addEphemeralEffect(effect.name())
+      end
+    )LUA"), File::relative_to(overlay, "directive-probe.lua"))), "write directive effect callbacks")) return;
+    auto root = headless_player_root(fixture, *directory);
+    if (!fixture.check(bool(root), root ? "open effect assets" : root.error().what())) return;
+    PlayerWorldContext setup;
+    auto entered = setup.init(**root);
+    if (!fixture.check(bool(entered), entered ? "initialize master player" : entered.error().what())) return;
+    auto created = StatusController::create(**root, JsonObject{{"minimumLiquidStatusEffectPercentage", 1},
+        {"appliesEnvironmentStatusEffects", false}, {"appliesWeatherStatusEffects", false}, {"environmentStatusEffectUpdateTimer", 100}});
+    if (!fixture.check(bool(created), created ? "create status controller" : created.error().what())) return;
+    auto& status = **created;
+    auto initialized = status.init(*setup.player, setup.player->movement_controller());
+    if (!fixture.check(bool(initialized), initialized ? "initialize status controller" : initialized.error().what())) return;
+    auto stop = make_scope_exit([&] { fixture.check(bool(status.uninit()), "uninitialize status controller"); });
+    auto tick = [&] {
+      auto updated = status.tick_master(.1f);
+      return fixture.check(bool(updated), updated ? "tick master status" : updated.error().what());
+    };
+    auto published = [&](std::string_view expected, std::string_view message) {
+      return fixture.check(status.parent_directives().to_string() == expected, message);
+    };
+
+    if (!tick() || !published("", "initial tick publishes no directives")) return;
+    status.set_primary_directives("?hueshift=10");
+    if (!published("", "primary mutation remains unpublished before tick") || !tick()
+        || !published("?hueshift=10", "tick publishes primary directives")) return;
+    if (!fixture.check(bool(status.add_ephemeral_effect({"directive-probe", {}})), "add effect")
+        || !published("?hueshift=10", "initial effect directives remain unpublished before tick")
+        || !tick() || !published("?hueshift=10?brightness=20", "primary directives precede the effect")) return;
+    if (!fixture.check(bool(status.receive_message("directiveEdit", true, JsonArray{"?brightness=40"})), "mutate effect directives")
+        || !published("?hueshift=10?brightness=20", "effect mutation remains unpublished before tick")
+        || !tick() || !published("?hueshift=10?brightness=40", "tick publishes changed effect directives")) return;
+    if (!fixture.check(bool(status.receive_message("directiveEdit", true)), "clear effect directives with nil")
+        || !published("?hueshift=10?brightness=40", "clearing remains unpublished before tick")
+        || !tick() || !published("?hueshift=10", "tick publishes cleared effect directives")) return;
+    if (!fixture.check(bool(status.receive_message("directiveReplace", true)), "arm reentrant replacement during update")
+        || !tick() || !fixture.check(status.status_property("detachedDirectiveCallbackReturned") == Json(true), "detached callback finished")
+        || !published("?hueshift=10?saturation=30", "tick publishes the replacement, not the detached effect's last write")) return;
+    auto removed = status.remove_ephemeral_effect("directive-probe");
+    if (!fixture.check(removed && *removed, "remove replacement")
+        || !published("?hueshift=10?saturation=30", "removal remains unpublished before tick")
+        || !tick()) return;
+    published("?hueshift=10", "tick removes the detached effect's directives");
   });
 
 const GameTestRegistration armor_retry("ArmorWearerTest", "BadLegacyCosmeticCanRetrySameRevision", [](GameTest& fixture) {
@@ -2320,7 +2398,7 @@ const GameTestRegistration playerPresentationEvents(
     ASSERT_TRUE(player.collect_render_events(events));
     EXPECT_EQ(events.particles, 2u);
     EXPECT_EQ(events.audios, 2u);
-    ASSERT_TRUE(player.status_controller().setPersistentEffects(
+    ASSERT_TRUE(player.status_controller().set_persistent_effects(
       "presentationFixture", {StatModifier{StatValueModifier{"invisible", 1.0f}}}));
     ASSERT_TRUE(player.invisible());
     ASSERT_TRUE(player.add_particles({particle}));
@@ -2328,7 +2406,7 @@ const GameTestRegistration playerPresentationEvents(
     ASSERT_TRUE(player.collect_render_events(events));
     EXPECT_EQ(events.particles, 2u);
     EXPECT_EQ(events.audios, 2u);
-    ASSERT_TRUE(player.status_controller().clearPersistentEffects("presentationFixture"));
+    ASSERT_TRUE(player.status_controller().clear_persistent_effects("presentationFixture"));
     ASSERT_FALSE(player.invisible());
     ASSERT_TRUE(player.render(events));
     ASSERT_TRUE(player.collect_render_events(events));

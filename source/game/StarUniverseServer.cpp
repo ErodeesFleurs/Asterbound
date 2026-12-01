@@ -3590,7 +3590,8 @@ std::expected<void, StarException> UniverseServer::acceptConnection(UniverseConn
       auto modeName = net_compression_mode_names->get_right(mode);
       if (!modeName)
         return std::unexpected(std::move(modeName.error()));
-      response->info = JsonObject{{"compression", modeName->get()}, {"openProtocolVersion", open_protocol_version}};
+      response->info = JsonObject{{"compression", modeName->get()}, {"openProtocolVersion", open_protocol_version},
+          {status_effect_names_capability, true}};
     }
     if (auto pushed = connection.pushSingle(response); !pushed)
       return std::unexpected(std::move(pushed.error()));
@@ -3746,6 +3747,12 @@ std::expected<void, StarException> UniverseServer::acceptConnection(UniverseConn
         peer_version = legacy_version;
     }
     NetCompatibilityRules rules(peer_version, administrator);
+    if (!legacyClient && !rules.is_legacy() && connect->info) {
+      auto capability = connect->info.get_bool(status_effect_names_capability, false);
+      if (!capability)
+        return std::unexpected(std::move(capability.error()));
+      rules = rules.with_status_effect_names(*capability);
+    }
     socket->get().set_net_rules(rules);
     if (auto logged = m_root.logger().log(LogLevel::Info, connectionLog.utf8()); !logged)
       return std::unexpected(std::move(logged.error()));

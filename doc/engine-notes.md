@@ -77,6 +77,17 @@ however, it means a cap of zero: both the resource and its percentage are zero.
 A missing cap still has no percentage. Restoring a positive cap does not refill
 an empty resource.
 
+Environmental status effects are withdrawn on the next sampling tick when
+environment effects are disabled or the actor is immune. Disabling environment
+effects does not cancel temporary weather effects. Invalid status save fields
+are rejected before existing effects are removed; this does not roll back Lua
+side effects if applying a valid save later fails.
+
+Status effect names on replicas require both peers to advertise
+`asterboundStatusEffectNames`. Legacy peers still exchange durations without
+names. A temporary effect with a zero peak duration reports zero progress until
+its normal expiration tick.
+
 Stagehand type names are case-sensitive. Omitting `scripts` creates a
 non-scripted entity; an explicit `scripts: []` still selects the scripted
 lifecycle. `scriptDelta` defaults to 5 and must fit an unsigned tick count.

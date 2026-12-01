@@ -21,6 +21,12 @@ import star.net_element_float_fields;
 import star.net_compatibility;
 import star.data_stream_devices;
 import star.data_stream_extra;
+import star.algorithm;
+import star.file;
+import star.npc;
+import star.npc_database;
+import star.vector;
+import star.world_server;
 
 #include "gtest/gtest.h"
 import star.stat_collection;
@@ -291,16 +297,16 @@ const GameTestRegistration zero_maximum_player_and_lua(
   auto engine = LuaEngine::create();
   ASSERT_TRUE(engine);
   auto context = (*engine)->create_context();
-  auto callbacks = LuaBindings::makeStatusControllerCallbacks(status);
+  auto callbacks = LuaBindings::make_status_controller_callbacks(status);
   ASSERT_TRUE(context && callbacks);
   ASSERT_TRUE(context->set_callbacks("status", *callbacks));
 
   auto zero = StatModifier{StatEffectiveMultiplier{"maxHealth", 0.0f}};
-  ASSERT_TRUE(status.addPersistentEffect("zeroHealthCapTest", zero));
+  ASSERT_TRUE(status.add_persistent_effect("zeroHealthCapTest", zero));
   EXPECT_EQ((*player)->health_percentage(), 0.0f);
   EXPECT_EQ(context->eval<bool>("status.resourceMax('health') == 0 and status.resourcePercentage('health') == 0"), true);
-  ASSERT_TRUE(status.clearPersistentEffects("zeroHealthCapTest"));
-  ASSERT_TRUE(status.setResourcePercentage("health", 0.5f));
+  ASSERT_TRUE(status.clear_persistent_effects("zeroHealthCapTest"));
+  ASSERT_TRUE(status.set_resource_percentage("health", 0.5f));
   EXPECT_EQ((*player)->health_percentage(), 0.5f);
   EXPECT_EQ(context->eval<bool>("status.resourcePercentage('health') == 0.5"), true);
 });
@@ -506,13 +512,13 @@ const GameTestRegistration negative_maximum_player_and_lua(
   if (!fixture.check(bool(engine), "create Lua engine"))
     return;
   auto context = (*engine)->create_context();
-  auto callbacks = LuaBindings::makeStatusControllerCallbacks(status);
+  auto callbacks = LuaBindings::make_status_controller_callbacks(status);
   if (!fixture.check(context && callbacks && context->set_callbacks("status", *callbacks), "bind real player status callbacks"))
     return;
-  if (!fixture.check(bool(status.setResourcePercentage("health", 0.25f)), "seed a partially full health resource"))
+  if (!fixture.check(bool(status.set_resource_percentage("health", 0.25f)), "seed a partially full health resource"))
     return;
   auto negative = StatModifier{StatEffectiveMultiplier{"maxHealth", -1.0f}};
-  if (!fixture.check(bool(status.addPersistentEffect("negativeHealthCapTest", negative)), "apply a negative maxHealth multiplier"))
+  if (!fixture.check(bool(status.add_persistent_effect("negativeHealthCapTest", negative)), "apply a negative maxHealth multiplier"))
     return;
 
   fixture.check((*player)->max_health() == 0.0f && (*player)->health_percentage() == 0.0f,
@@ -522,7 +528,7 @@ const GameTestRegistration negative_maximum_player_and_lua(
       and status.resource('health') == 0 and status.resourcePercentage('health') == 0
   )") == true, "Lua sees the negative stat but numeric zero resource bounds and percentage");
 
-  if (!fixture.check(bool(status.clearPersistentEffects("negativeHealthCapTest")), "remove the negative health cap modifier"))
+  if (!fixture.check(bool(status.clear_persistent_effects("negativeHealthCapTest")), "remove the negative health cap modifier"))
     return;
   auto restored_maximum = (*player)->max_health();
   fixture.check(restored_maximum && *restored_maximum > 0.0f && (*player)->health_percentage() == 0.0f,
@@ -532,4 +538,124 @@ const GameTestRegistration negative_maximum_player_and_lua(
     return status.resourcePercentage('health') == 0.5
   )") == true && (*player)->health_percentage() == 0.5f,
       "a Lua percentage write fills the player resource normally after recovery");
+});
+
+const GameTestRegistration status_disk_predecode(
+    "StatusControllerTest", "MalformedLateDiskFieldsLeaveControllerAndLuaUnchanged", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create an isolated status disk fixture"))
+    return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove the isolated fixture"); });
+  auto overlay = File::relative_to(*directory, "assets");
+  if (!fixture.check(File::create_directory(overlay)
+          && File::write_file(String(R"({"name":"status-disk-script","defaultDuration":5,"scripts":["status-disk.lua"]})"),
+              File::relative_to(overlay, "status-disk-script.statuseffect"))
+          && File::write_file(String(R"({"name":"status-disk-passive"})"), File::relative_to(overlay, "status-disk-passive.statuseffect"))
+          && File::write_file(String(R"LUA(
+    local visits = 0
+    function init()
+      if status.statusProperty("marker") == "loaded" then
+        status.setStatusProperty("appliedInOrder", status.stat("diskPower") == 8
+          and status.resource("amount") == 4 and status.resourceLocked("amount"))
+      end
+      message.setHandler("statusDiskVisit", function()
+        visits = visits + 1
+        return visits
+      end)
+    end
+    function onExpire()
+      status.setStatusProperty("expired", true)
+    end
+    function uninit()
+      status.setStatusProperty("uninitialized", true)
+    end
+  )LUA"), File::relative_to(overlay, "status-disk.lua")), "write real passive and scripted status effects"))
+    return;
+
+  auto settings = fixture.rootSettings();
+  settings.assetSources.push_back(overlay);
+  settings.storageDirectory = File::relative_to(*directory, "storage");
+  settings.runtimeConfigFile = String("status-disk.config");
+  settings.logDirectory = {};
+  settings.logFile = {};
+  settings.includeUGC = false;
+  auto root = Root::create(std::move(settings));
+  if (!fixture.check(bool(root), root ? "create the isolated Root" : root.error().what()))
+    return;
+  auto storage = File::ephemeral_file((*root)->random());
+  if (!fixture.check(bool(storage), "open temporary world backing"))
+    return;
+  auto world = WorldServer::create(**root, Vec2U(2048, 2048), *storage);
+  if (!fixture.check(bool(world), world ? "create a world for the Lua effect" : world.error().what()))
+    return;
+  auto close = make_scope_exit([&] { fixture.check(bool((*world)->close()), "close the world"); });
+  auto npcs = (*root)->npc_database();
+  if (!fixture.check(bool(npcs), npcs ? "load the NPC database" : npcs.error().what()))
+    return;
+  auto variant = (*npcs)->generate_npc_variant("human", "villager", 1.0f, 1234, JsonObject{});
+  if (!fixture.check(bool(variant), variant ? "generate an NPC host" : variant.error().what()))
+    return;
+  auto npc = (*npcs)->create_npc(std::move(*variant));
+  if (!fixture.check(bool(npc), npc ? "create an NPC host" : npc.error().what()))
+    return;
+  (*npc)->set_position(Vec2F(100, 100));
+  if (!fixture.check(bool((*world)->addEntity(*npc)), "initialize the master NPC in the world"))
+    return;
+
+  auto config = Json::parse(R"({
+    "minimumLiquidStatusEffectPercentage":1,
+    "appliesEnvironmentStatusEffects":false,"appliesWeatherStatusEffects":false,
+    "stats":{"diskPower":{}},
+    "resources":{"amount":{"initialValue":4},"untouched":{"initialValue":2}}
+  })");
+  auto created = config.and_then([&](Json const& value) { return StatusController::create(**root, value); });
+  if (!fixture.check(bool(created), created ? "create the status controller" : created.error().what()))
+    return;
+  auto& status = **created;
+  auto stop = make_scope_exit([&] { fixture.check(bool(status.uninit()), "uninitialize the status controller"); });
+  if (!fixture.check(status.init(**npc, (*npc)->movement_controller())
+          && status.add_persistent_effect("oldEquipment", StatModifier{StatValueModifier{"diskPower", 2}})
+          && status.add_ephemeral_effect({"status-disk-script", 9})
+          && status.set_resource_locked("amount", true), "seed persistent effects, Lua state, resources and locks"))
+    return;
+  status.set_status_property("marker", "old");
+  auto visit_is = [&](int expected) {
+    auto reply = status.receive_message("statusDiskVisit", true);
+    return reply && *reply && std::holds_alternative<Json>(**reply) && std::get<Json>(**reply) == Json(expected);
+  };
+  auto before = status.disk_store();
+  if (!fixture.check(before && visit_is(1), "capture live controller state and prime the Lua closure"))
+    return;
+
+  auto valid = Json::parse(R"({
+    "statusProperties":{"marker":"loaded"},
+    "persistentEffectCategories":{"newEquipment":["status-disk-passive",{"stat":"diskPower","amount":8}]},
+    "ephemeralEffects":["status-disk-script"],
+    "resourceValues":{"amount":14,"removed":{"ignored":true}},
+    "resourcesLocked":{"amount":false,"removed":[42]}
+  })");
+  if (!fixture.check(bool(valid), "parse the replacement save"))
+    return;
+  auto bad_amount = valid->set("resourceValues", JsonObject{{"amount", JsonArray{}}});
+  auto bad_lock = valid->set("resourcesLocked", JsonObject{{"amount", JsonObject{}}});
+  if (!fixture.check(bad_amount && bad_lock, "prepare separate malformed value and lock fixtures"))
+    return;
+  fixture.check(!status.disk_load(*bad_amount) && status.disk_store() == *before && visit_is(2),
+      "a late malformed resource leaves the disk snapshot and original Lua closure untouched");
+  fixture.check(!status.disk_load(*bad_lock) && status.disk_store() == *before && visit_is(3),
+      "a late malformed lock does not apply valid earlier values or expire and recreate the effect");
+
+  auto loaded = status.disk_load(*valid);
+  if (!fixture.check(bool(loaded), loaded ? "apply the next valid save" : loaded.error().what()))
+    return;
+  auto after = status.disk_store();
+  fixture.check(after && after->query("statusProperties.marker") == Json("loaded")
+          && after->query("statusProperties.appliedInOrder") == Json(true)
+          && after->query("persistentEffectCategories", Json()) ==
+              Json(JsonObject{{"newEquipment", JsonArray{JsonObject{{"stat", "diskPower"}, {"amount", 8}}, "status-disk-passive"}}})
+          && after->query("ephemeralEffects[0].duration") == Json(5) && visit_is(1),
+      "valid load replaces properties and effects, preserving application order, save order and default duration");
+  fixture.check(status.resource("amount") == 14.0f && status.resource_locked("amount") == false
+          && status.resource("untouched") == 2.0f,
+      "known values and locks apply while invalid removed resources are ignored and omitted ones stay unchanged");
 });

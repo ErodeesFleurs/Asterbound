@@ -21,6 +21,10 @@ template <typename Element>
 concept dynamic_net_element = std::derived_from<Element, NetElement>
     && std::same_as<Element, std::remove_cv_t<Element>>;
 
+template <typename Visitor, typename ElementRef>
+concept fallible_net_element_visitor = std::invocable<Visitor&, ElementRef>
+    && std::same_as<std::invoke_result_t<Visitor&, ElementRef>, std::expected<void, StarException>>;
+
 // A dynamic group of NetElements that manages creation and destruction of
 // individual elements, that is itself a NetElement.  Element changes are not
 // delayed by the interpolation delay, they will always happen immediately, but
@@ -79,6 +83,25 @@ public:
   void for_each_net_element(Visitor&& visit) const {
     for (auto const& entry : m_id_map)
       std::invoke(visit, std::as_const(*entry.second));
+  }
+
+  // Same borrowing contract as for_each_net_element; return the first error.
+  template <fallible_net_element_visitor<Element&> Visitor>
+  [[nodiscard]] std::expected<void, StarException> try_for_each_net_element(Visitor&& visit) {
+    for (auto const& entry : m_id_map) {
+      if (auto result = std::invoke(visit, *entry.second); !result)
+        return result;
+    }
+    return {};
+  }
+
+  template <fallible_net_element_visitor<Element const&> Visitor>
+  [[nodiscard]] std::expected<void, StarException> try_for_each_net_element(Visitor&& visit) const {
+    for (auto const& entry : m_id_map) {
+      if (auto result = std::invoke(visit, std::as_const(*entry.second)); !result)
+        return result;
+    }
+    return {};
   }
 
   // Same borrowing contract as for_each_net_element; stop at the first match.
@@ -510,5 +533,6 @@ export module star.net_element_dynamic_group;
 
 export namespace Star {
   using ::Star::dynamic_net_element;
+  using ::Star::fallible_net_element_visitor;
   using ::Star::NetElementDynamicGroup;
 }

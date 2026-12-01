@@ -787,7 +787,7 @@ std::expected<void, StarException> MainInterface::synchronizeUiSession() {
     auto callbacks = LuaBindings::make_player_callbacks(context().root(), *m_uiPlayer);
     if (!callbacks) return std::unexpected(std::move(callbacks.error()));
     m_uiCapabilities.set("player", std::move(*callbacks));
-    auto status = LuaBindings::makeStatusControllerCallbacks(m_uiPlayer->status_controller());
+    auto status = LuaBindings::make_status_controller_callbacks(m_uiPlayer->status_controller());
     if (!status) return std::unexpected(std::move(status.error()));
     m_uiCapabilities.set("status", std::move(*status));
   }

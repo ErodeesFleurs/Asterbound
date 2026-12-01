@@ -245,7 +245,7 @@ if (!result18) return std::unexpected(std::move(result18.error()));
 
   auto result19 = diskStore.get("statusController");
 if (!result19) return std::unexpected(std::move(result19.error()));
-auto result20 = m_status_controller->diskLoad(std::move(*result19));
+auto result20 = m_status_controller->disk_load(std::move(*result19));
 if (!result20) return std::unexpected(std::move(result20.error()));
 
   auto result21 = diskStore.get_bool("damageOnTouch");
@@ -298,7 +298,7 @@ set_unique_id(std::move(*result31));
 std::expected<Json, StarException> Monster::diskStore() const {
   auto result35 = m_movement_controller->store_state();
 if (!result35) return std::unexpected(std::move(result35.error()));
-auto result36 = m_status_controller->diskStore();
+auto result36 = m_status_controller->disk_store();
 if (!result36) return std::unexpected(std::move(result36.error()));
 auto result37 = m_effect_emitter->to_json();
 if (!result37) return std::unexpected(std::move(result37.error()));
@@ -371,7 +371,7 @@ if (!result48) return std::unexpected(std::move(result48.error()));
 auto result49 = std::move(*result47)->evaluate(std::move(*result48));
 if (!result49) return std::unexpected(std::move(result49.error()));
 float healthMultiplier = m_monster_variant.health_multiplier * std::move(*result49);
-    auto result50 = m_status_controller->setPersistentEffects("innate", {StatModifier(StatBaseMultiplier{"maxHealth", healthMultiplier})});
+    auto result50 = m_status_controller->set_persistent_effects("innate", {StatModifier(StatBaseMultiplier{"maxHealth", healthMultiplier})});
 if (!result50) return std::unexpected(std::move(result50.error()));
 
 
@@ -397,7 +397,7 @@ if (!result57) return std::unexpected(std::move(result57.error()));
 auto result58 = m_script_component.add_callbacks("animator", std::move(*result57));
 if (!result58) return std::unexpected(std::move(result58.error()));
 
-    auto result59 = LuaBindings::makeStatusControllerCallbacks(*m_status_controller);
+    auto result59 = LuaBindings::make_status_controller_callbacks(*m_status_controller);
 if (!result59) return std::unexpected(std::move(result59.error()));
 auto result60 = m_script_component.add_callbacks("status", std::move(*result59));
 if (!result60) return std::unexpected(std::move(result60.error()));
@@ -554,7 +554,7 @@ std::expected<String, StarException> Monster::description() const {
 }
 
 std::expected<std::optional<HitType>, StarException> Monster::query_hit(DamageSource const& source) const {
-  if (!inWorld() || m_knocked_out || m_status_controller->statPositive("invulnerable"))
+  if (!inWorld() || m_knocked_out || m_status_controller->stat_positive("invulnerable"))
     return {};
 
   auto body = hit_poly();
@@ -602,7 +602,7 @@ if (!result94) return std::unexpected(std::move(result94.error()));
 
   }
 
-  if (!m_status_controller->resourcePositive("health"))
+  if (!m_status_controller->resource_positive("health"))
     m_death_damage_source_kinds.add(damage.damage_source_kind);
 
   return notifications;
@@ -829,7 +829,7 @@ std::expected<bool, StarException> Monster::should_die() {
     return std::unexpected(std::move(result.error()));
   if (*result)
     return **result;
-  return !m_status_controller->resourcePositive("health") || m_script_component.error();
+  return !m_status_controller->resource_positive("health") || m_script_component.error();
 }
 
 std::expected<void, StarException> Monster::knockout() {
@@ -958,7 +958,7 @@ if (!result133) return std::unexpected(std::move(result133.error()));
 if (!result134) return std::unexpected(std::move(result134.error()));
     auto result135 = render_callback->get().add_particles(m_networked_animator_dynamic_target.pull_new_particles());
 if (!result135) return std::unexpected(std::move(result135.error()));
-    auto result136 = render_callback->get().add_particles(m_status_controller->pullNewParticles());
+    auto result136 = render_callback->get().add_particles(m_status_controller->pull_new_particles());
 if (!result136) return std::unexpected(std::move(result136.error()));
   }
 
@@ -1018,11 +1018,11 @@ std::expected<void, StarException> Monster::update(float dt, std::uint64_t) {
     }
 
     if (auto result = m_movement_controller->tick_master(dt); !result) return result;
-    if (auto result = m_status_controller->tickMaster(dt); !result) return result;
+    if (auto result = m_status_controller->tick_master(dt); !result) return result;
     if (auto result = update_status(dt); !result) return result;
   } else {
     if (auto result = m_net_group.tick_net_interpolation(dt); !result) return result;
-    if (auto result = m_status_controller->tickSlave(dt); !result) return result;
+    if (auto result = m_status_controller->tick_slave(dt); !result) return result;
     if (auto result = update_status(dt); !result) return result;
     if (auto result = m_movement_controller->tick_slave(dt); !result) return result;
   }
@@ -1051,9 +1051,9 @@ std::expected<void, StarException> Monster::collect_render_events(RenderCallback
 if (!result158) return std::unexpected(std::move(result158.error()));
   auto result159 = render_callback.add_particles(m_networked_animator_dynamic_target.pull_new_particles());
 if (!result159) return std::unexpected(std::move(result159.error()));
-  auto result162 = render_callback.add_particles(m_status_controller->pullNewParticles());
+  auto result162 = render_callback.add_particles(m_status_controller->pull_new_particles());
 if (!result162) return std::unexpected(std::move(result162.error()));
-  auto result163 = render_callback.add_audios(m_status_controller->pullNewAudios());
+  auto result163 = render_callback.add_audios(m_status_controller->pull_new_audios());
 if (!result163) return std::unexpected(std::move(result163.error()));
 
   auto result164 = m_effect_emitter->collect_render_events(render_callback);
@@ -1071,7 +1071,7 @@ std::expected<void, StarException> Monster::render(RenderCallback& render_callba
   auto parts = sample.drawables(position());
   if (!parts) return std::unexpected(std::move(parts.error()));
   auto layer = m_monster_variant.render_layer;
-  auto const& directives = m_status_controller->parentDirectives();
+  auto const& directives = m_status_controller->parent_directives();
   std::shared_ptr<ImageMetadataDatabase const> metadata;
   for (auto& drawable : *parts) {
     if (!directives.empty() && drawable.is_image()) {
@@ -1130,7 +1130,7 @@ MessageResponseResult Monster::receive_message(ConnectionId sending_connection, 
 }
 
 std::expected<float, StarException> Monster::max_health() const {
-  auto maximum = m_status_controller->resourceMax("health");
+  auto maximum = m_status_controller->resource_max("health");
   if (!maximum) return std::unexpected(std::move(maximum.error()));
   if (!*maximum) return std::unexpected(MonsterException("Health resource has no maximum"));
   return **maximum;

@@ -660,7 +660,7 @@ const GameTestRegistration npc_contact_damage("RootTest", "NpcContactDamageUsesC
       movement.set_rotation(float(step) * 0.25f);
       ASSERT_TRUE(npc.eval_script(step == 1 ? "npc.setDamageTeam({type='friendly', team=1})"
                                            : "npc.setDamageTeam({type='friendly', team=2})"));
-      ASSERT_TRUE(npc.status_controller().setPersistentEffects("contact-test",
+      ASSERT_TRUE(npc.status_controller().set_persistent_effects("contact-test",
         {StatModifier(StatValueModifier{"powerMultiplier", float(step)})}));
       auto expected_config = config;
       if (config == shapes.back()) {

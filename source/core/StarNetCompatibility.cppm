@@ -6,6 +6,7 @@ import star.version;
 namespace Star {
 
 inline constexpr VersionNumber open_protocol_version = 18;
+inline constexpr char status_effect_names_capability[] = "asterboundStatusEffectNames";
 
 inline constexpr VersionNumber any_version = 0xFFFFFFFF;
 inline constexpr VersionNumber legacy_version = 0;
@@ -20,18 +21,27 @@ public:
   constexpr VersionNumber version() const { return m_version; }
   constexpr bool is_admin() const { return m_admin; }
   constexpr bool is_legacy() const { return m_version == legacy_version; }
+  constexpr bool supports_status_effect_names() const { return m_status_effect_names; }
+
+  constexpr NetCompatibilityRules with_status_effect_names(bool enabled) const {
+    auto rules = *this;
+    rules.m_status_effect_names = enabled && !is_legacy();
+    return rules;
+  }
 
   bool operator==(NetCompatibilityRules const&) const = default;
 
 private:
   VersionNumber m_version = open_protocol_version;
   bool m_admin = false;
+  bool m_status_effect_names = false;
 };
 
 template <>
 struct ValueHash<NetCompatibilityRules> {
   std::size_t operator()(NetCompatibilityRules const& rules) const {
-    return (static_cast<std::size_t>(rules.version()) << 1) | rules.is_admin();
+    return (static_cast<std::size_t>(rules.version()) << 2)
+        | (static_cast<std::size_t>(rules.is_admin()) << 1) | rules.supports_status_effect_names();
   }
 };
 
@@ -47,6 +57,7 @@ export namespace Star {
 
 export namespace Star {
   using ::Star::open_protocol_version;
+  using ::Star::status_effect_names_capability;
   using ::Star::any_version;
   using ::Star::legacy_version;
   using ::Star::NetCompatibilityRules;

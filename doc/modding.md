@@ -19,7 +19,7 @@ Asterbound is the current product; OpenStarbound is the upstream and compatibili
 | Boundary | Current contract |
 | --- | --- |
 | Network versions | Starbound protocol `747`, OpenStarbound extension protocol `18`, stream version `18` |
-| Handshake | `brand = "Asterbound"`; existing `openProtocolVersion`, compression negotiation, packet IDs and field layouts |
+| Handshake | `brand = "Asterbound"`; existing `openProtocolVersion`, compression negotiation and packet IDs; optional status-effect name capability |
 | Mod/resource identity | `asterbound_base`, `asterbound_compat`; owned virtual paths use `asterbound`, while entity IDs remain unchanged |
 | Script/input identity | Existing `OpenStarbound` script-context names and the `opensb` input group |
 | Public protocol APIs | `clientOpenProtocolVersion` / `serverOpenProtocolVersion` |
@@ -30,6 +30,8 @@ The existing handshake does not negotiate a common minimum version. Accepting a 
 The extension version selects the packet and nested entity field layouts; it is an unsigned 32-bit value. It does not grant access to another player's inventory. Cached entity deltas must also distinguish the recipient's inventory visibility, even for two clients using the same extension version.
 
 Status properties use a full property object for extension versions 0 and 1, including when a delta is needed. Later versions use map change records. A relay encodes newly added dynamic elements for the receiving peer; it does not forward opaque bytes from the sending peer.
+
+Status-effect names replicate only when the server offers `asterboundStatusEffectNames` and the client echoes it. The numeric version alone never enables the extra field. Older peers still exchange effect timings, but unnamed replica entries do not satisfy name-based queries.
 
 Brand artwork and scripts change the asset digest. A server requiring identical assets can reject an otherwise wire-compatible client. Do not disable this policy globally or advertise digest equality; deploy matching assets, or explicitly allow the difference on both endpoints when appropriate.
 

@@ -314,7 +314,7 @@ std::expected<void, StarException> PlayerCompanions::init(Player& player, World&
       return std::unexpected(std::move(result.error()));
     if (auto result = add("player", LuaBindings::make_player_callbacks(m_root, player)); !result)
       return std::unexpected(std::move(result.error()));
-    if (auto result = add("status", LuaBindings::makeStatusControllerCallbacks(player.status_controller())); !result)
+    if (auto result = add("status", LuaBindings::make_status_controller_callbacks(player.status_controller())); !result)
       return std::unexpected(std::move(result.error()));
     if (auto result = add("playerCompanions", make_companions_callbacks()); !result)
       return std::unexpected(std::move(result.error()));

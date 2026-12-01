@@ -1076,7 +1076,7 @@ std::expected<void, StarException> Quest::init_script_bindings() {
   auto added_entity = m_script_component.add_callbacks("entity", std::move(*entity));
   if (!added_entity)
     return std::unexpected(std::move(added_entity.error()));
-  auto status = LuaBindings::makeStatusControllerCallbacks(m_player->get().status_controller());
+  auto status = LuaBindings::make_status_controller_callbacks(m_player->get().status_controller());
   if (!status)
     return std::unexpected(std::move(status.error()));
   auto added_status = m_script_component.add_callbacks("status", std::move(*status));

@@ -180,7 +180,7 @@ m_death_particle_burst.set(std::move(*result16)->default_death_particles());
   auto result17 = StatusController::create(this->root(), m_npc_variant.status_controller_settings);
 if (!result17) return std::unexpected(std::move(result17.error()));
 m_status_controller = std::move(*result17);
-  auto result18 = m_status_controller->setPersistentEffects("innate", m_npc_variant.innate_status_effects);
+  auto result18 = m_status_controller->set_persistent_effects("innate", m_npc_variant.innate_status_effects);
 if (!result18) return std::unexpected(std::move(result18.error()));
 
   auto result19 = this->root().species_database();
@@ -188,12 +188,12 @@ if (!result19) return std::unexpected(std::move(result19.error()));
 auto result21 = (*result19)->species(species());
 if (!result21) return std::unexpected(std::move(result21.error()));
 auto species_definition = std::move(*result21);
-  auto result22 = m_status_controller->setPersistentEffects("species", species_definition->status_effects());
+  auto result22 = m_status_controller->set_persistent_effects("species", species_definition->status_effects());
 if (!result22) return std::unexpected(std::move(result22.error()));
 
-  m_status_controller->setStatusProperty("species", species());
-  if (!m_status_controller->statusProperty("effectDirectives"))
-    m_status_controller->setStatusProperty("effectDirectives", species_definition->effect_directives());
+  m_status_controller->set_status_property("species", species());
+  if (!m_status_controller->status_property("effectDirectives"))
+    m_status_controller->set_status_property("effectDirectives", species_definition->effect_directives());
 
 auto result25 = Songbook::create(this->root(), species());
 if (!result25) return std::unexpected(std::move(result25.error()));
@@ -245,7 +245,7 @@ if (!result33) return std::unexpected(std::move(result33.error()));
 
   auto result34 = disk_store.get("statusController");
 if (!result34) return std::unexpected(std::move(result34.error()));
-auto result35 = m_status_controller->diskLoad(std::move(*result34));
+auto result35 = m_status_controller->disk_load(std::move(*result34));
 if (!result35) return std::unexpected(std::move(result35.error()));
 
   auto result36 = disk_store.get("aimPosition");
@@ -352,7 +352,7 @@ auto result67 = std::move(*result66)->write_npc_variant_to_json(m_npc_variant);
 if (!result67) return std::unexpected(std::move(result67.error()));
 auto result68 = m_movement_controller->store_state();
 if (!result68) return std::unexpected(std::move(result68.error()));
-auto result69 = m_status_controller->diskStore();
+auto result69 = m_status_controller->disk_store();
 if (!result69) return std::unexpected(std::move(result69.error()));
 auto result70 = m_armor->disk_store();
 if (!result70) return std::unexpected(std::move(result70.error()));
@@ -461,7 +461,7 @@ if (!result92) return std::unexpected(std::move(result92.error()));
 auto result93 = m_script_component.add_callbacks("entity", std::move(*result92));
 if (!result93) return std::unexpected(std::move(result93.error()));
 
-    auto result94 = LuaBindings::makeStatusControllerCallbacks(*m_status_controller);
+    auto result94 = LuaBindings::make_status_controller_callbacks(*m_status_controller);
 if (!result94) return std::unexpected(std::move(result94.error()));
 auto result95 = m_script_component.add_callbacks("status", std::move(*result94));
 if (!result95) return std::unexpected(std::move(result95.error()));
@@ -714,7 +714,7 @@ std::expected<Json, StarException> Npc::script_config_parameter(String const& pa
 }
 
 std::expected<std::optional<HitType>, StarException> Npc::query_hit(DamageSource const& source) const {
-  if (!inWorld() || !m_status_controller->resourcePositive("health") || m_status_controller->statPositive("invulnerable"))
+  if (!inWorld() || !m_status_controller->resource_positive("health") || m_status_controller->stat_positive("invulnerable"))
     return {};
 
   {
@@ -777,7 +777,7 @@ std::expected<bool, StarException> Npc::should_destroy() const {
     return std::unexpected(std::move(result.error()));
   if (*result)
     return **result;
-  return !m_status_controller->resourcePositive("health") || m_script_component.error();
+  return !m_status_controller->resource_positive("health") || m_script_component.error();
 }
 
 std::expected<void, StarException> Npc::destroy(std::optional<std::reference_wrapper<RenderCallback>> render_callback) {
@@ -869,7 +869,7 @@ std::expected<void, StarException> Npc::update(float dt, std::uint64_t) {
         if (auto dance = set_dance(lounge.dance); !dance)
           return dance;
       }
-      if (auto effects = m_status_controller->setPersistentEffects("lounging", lounge.status_effects); !effects)
+      if (auto effects = m_status_controller->set_persistent_effects("lounging", lounge.status_effects); !effects)
         return effects;
       m_effect_emitter->add_effect_sources("normal", lounge.effect_emitters);
 
@@ -884,7 +884,7 @@ std::expected<void, StarException> Npc::update(float dt, std::uint64_t) {
         return std::unexpected(std::move(pose.error()));
       if (auto applied = (*pose)->set_state(state); !applied)
         return applied;
-    } else if (auto effects = m_status_controller->setPersistentEffects("lounging", {}); !effects) {
+    } else if (auto effects = m_status_controller->set_persistent_effects("lounging", {}); !effects) {
       return effects;
     }
 
@@ -897,7 +897,7 @@ std::expected<void, StarException> Npc::update(float dt, std::uint64_t) {
 
     if (auto moved = m_movement_controller->tick_master(dt); !moved)
       return std::unexpected(std::move(moved.error()));
-    if (auto updated = m_status_controller->tickMaster(dt); !updated)
+    if (auto updated = m_status_controller->tick_master(dt); !updated)
       return std::unexpected(std::move(updated.error()));
     if (auto updated = tick_shared(dt); !updated)
       return updated;
@@ -962,7 +962,7 @@ std::expected<void, StarException> Npc::update(float dt, std::uint64_t) {
       return std::unexpected(std::move(interpolated.error()));
     if (auto moved = m_movement_controller->tick_slave(dt); !moved)
       return std::unexpected(std::move(moved.error()));
-    if (auto updated = m_status_controller->tickSlave(dt); !updated)
+    if (auto updated = m_status_controller->tick_slave(dt); !updated)
       return std::unexpected(std::move(updated.error()));
     if (auto updated = tick_shared(dt); !updated)
       return updated;
@@ -985,9 +985,9 @@ std::expected<void, StarException> Npc::collect_render_events(RenderCallback& re
 if (!result246) return std::unexpected(std::move(result246.error()));
   auto result247 = render_callback.add_audios(m_humanoid_dynamic_target.pull_new_audios());
 if (!result247) return std::unexpected(std::move(result247.error()));
-  auto result250 = render_callback.add_particles(m_status_controller->pullNewParticles());
+  auto result250 = render_callback.add_particles(m_status_controller->pull_new_particles());
 if (!result250) return std::unexpected(std::move(result250.error()));
-  auto result251 = render_callback.add_audios(m_status_controller->pullNewAudios());
+  auto result251 = render_callback.add_audios(m_status_controller->pull_new_audios());
 if (!result251) return std::unexpected(std::move(result251.error()));
 
   auto current_world = world();
@@ -1007,7 +1007,7 @@ if (!result262) return std::unexpected(std::move(result262.error()));
 std::expected<void, StarException> Npc::update_humanoid_directives() {
   DirectivesGroup directives;
   Vec2F scale = Vec2F::filled(1.f);
-  for (auto const& entry : m_status_controller->parentDirectives().list()) {
+  for (auto const& entry : m_status_controller->parent_directives().list()) {
     auto extracted = Humanoid::extract_scale_from_directives(entry);
     if (!extracted)
       return std::unexpected(std::move(extracted.error()));
@@ -1094,7 +1094,7 @@ void Npc::set_position(Vec2F const& pos) {
 }
 
 std::expected<float, StarException> Npc::max_health() const {
-  auto maximum = m_status_controller->resourceMax("health");
+  auto maximum = m_status_controller->resource_max("health");
   if (!maximum) return std::unexpected(std::move(maximum.error()));
   if (!*maximum) return std::unexpected(NpcException("Health resource has no maximum"));
   return **maximum;
@@ -1563,7 +1563,7 @@ if (!result380) return std::unexpected(std::move(result380.error()));
   auto result381 = callbacks.register_callback("energy", [this]() { return m_status_controller->resource("energy"); });
 if (!result381) return std::unexpected(std::move(result381.error()));
 
-  auto result382 = callbacks.register_callback("maxEnergy", [this]() { return m_status_controller->resourceMax("energy"); });
+  auto result382 = callbacks.register_callback("maxEnergy", [this]() { return m_status_controller->resource_max("energy"); });
 if (!result382) return std::unexpected(std::move(result382.error()));
 
   auto result384 = callbacks.register_callback("say", [this](String line, std::optional<StringMap<String>> const& tags, Json const& config) -> std::expected<bool, StarException> {
@@ -2117,7 +2117,7 @@ auto item = std::move(*result491);
 std::expected<bool, StarException> Npc::can_use_tool() const {
   auto result497 = should_destroy();
 if (!result497) return std::unexpected(std::move(result497.error()));
-bool can_use = !std::move(*result497) && !m_status_controller->toolUsageSuppressed();
+bool can_use = !std::move(*result497) && !m_status_controller->tool_usage_suppressed();
   if (can_use) {
     auto anchor = m_movement_controller->entity_anchor();
     if (auto lounge_anchor = anchor ? as_ref<LoungeAnchor>(*anchor) : std::nullopt)
@@ -2246,14 +2246,14 @@ std::expected<bool, StarException> Npc::in_tool_range(Vec2F const&) const {
 }
 
 std::expected<void, StarException> Npc::add_ephemeral_status_effects(List<EphemeralStatusEffect> const& status_effects) {
-  auto result511 = m_status_controller->addEphemeralEffects(status_effects);
+  auto result511 = m_status_controller->add_ephemeral_effects(status_effects);
 if (!result511) return std::unexpected(std::move(result511.error()));
 
   return {};
 }
 
 std::expected<ActiveUniqueStatusEffectSummary, StarException> Npc::active_unique_status_effect_summary() const {
-  return m_status_controller->activeUniqueStatusEffectSummary();
+  return m_status_controller->active_unique_status_effect_summary();
 }
 
 std::expected<float, StarException> Npc::power_multiplier() const {
@@ -2261,7 +2261,7 @@ std::expected<float, StarException> Npc::power_multiplier() const {
 }
 
 std::expected<bool, StarException> Npc::full_energy() const {
-  auto percentage = m_status_controller->resourcePercentage("energy");
+  auto percentage = m_status_controller->resource_percentage("energy");
   if (!percentage) return std::unexpected(std::move(percentage.error()));
   if (!*percentage) return std::unexpected(NpcException("Energy resource has no maximum"));
   return **percentage >= 1.0f;
@@ -2272,11 +2272,11 @@ std::expected<float, StarException> Npc::energy() const {
 }
 
 std::expected<bool, StarException> Npc::energy_locked() const {
-  return m_status_controller->resourceLocked("energy");
+  return m_status_controller->resource_locked("energy");
 }
 
 std::expected<bool, StarException> Npc::consume_energy(float energy) {
-  return m_status_controller->overConsumeResource("energy", energy);
+  return m_status_controller->over_consume_resource("energy", energy);
 }
 
 std::expected<void, StarException> Npc::queue_ui_message(String const&) {  return {};
@@ -2700,7 +2700,7 @@ std::expected<void, StarException> Npc::restart_presentation_animator() {
 }
 
 bool Npc::force_nude() const {
-  return m_status_controller->statPositive("nude");
+  return m_status_controller->stat_positive("nude");
 }
 
 }

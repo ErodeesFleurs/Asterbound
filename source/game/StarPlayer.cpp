@@ -470,7 +470,7 @@ Player::initialize(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
 
   if (auto result = synchronize_equipment_status_effects(*m_armor, *m_tools, *m_status_controller); !result)
     return std::unexpected(std::move(result.error()));
-  if (auto result = m_status_controller->resetAllResources(); !result)
+  if (auto result = m_status_controller->reset_all_resources(); !result)
     return std::unexpected(std::move(result.error()));
 
   m_landing_noise_pending = false;
@@ -767,7 +767,7 @@ std::expected<void, StarException> Player::disk_load(Json const& disk_store) {
   if (!status_controller_result)
     return std::unexpected(std::move(status_controller_result.error()));
   auto status_controller = std::move(*status_controller_result);
-  if (auto result = m_status_controller->diskLoad(status_controller); !result)
+  if (auto result = m_status_controller->disk_load(status_controller); !result)
     return std::unexpected(std::move(result.error()));
   auto loaded_log = disk_store.get("log").and_then(PlayerLog::create);
   if (!loaded_log)
@@ -923,7 +923,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
   if (mode == EntityMode::Master) {
     m_scripted_animation_parameters.clear();
     m_movement_controller->set_rotation(0);
-    m_status_controller->setStatusProperty("ouchNoise", species_definition->ouch_noise(m_identity.gender));
+    m_status_controller->set_status_property("ouchNoise", species_definition->ouch_noise(m_identity.gender));
     m_emote_state = HumanoidEmote::Idle;
     if (auto result = m_quest_manager->init(*this, world); !result)
       return std::unexpected(std::move(result.error()));
@@ -932,7 +932,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
     if (auto result = m_deployment->init(*this, world); !result)
       return std::unexpected(std::move(result.error()));
     m_mission_radio_messages.clear();
-    if (auto result = m_status_controller->setPersistentEffects("species", species_definition->status_effects());
+    if (auto result = m_status_controller->set_persistent_effects("species", species_definition->status_effects());
         !result)
       return std::unexpected(std::move(result.error()));
     for (auto&& p : m_generic_script_contexts) {
@@ -950,7 +950,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entity_id
       auto entity_callbacks = std::move(*entity_callbacks_result);
       if (auto result = p.second->add_callbacks("entity", std::move(entity_callbacks)); !result)
         return std::unexpected(std::move(result.error()));
-      auto status_callbacks_result = LuaBindings::makeStatusControllerCallbacks(*m_status_controller);
+      auto status_callbacks_result = LuaBindings::make_status_controller_callbacks(*m_status_controller);
       if (!status_callbacks_result)
         return std::unexpected(std::move(status_callbacks_result.error()));
       auto status_callbacks = std::move(*status_callbacks_result);
@@ -1081,7 +1081,7 @@ std::expected<void, StarException> Player::update_humanoid_directives() {
   DirectivesGroup directives;
   Vec2F scale = Vec2F::filled(1.f);
   for (auto const& group :
-       {std::cref(m_tech_controller->parentDirectives()), std::cref(m_status_controller->parentDirectives())}) {
+       {std::cref(m_tech_controller->parentDirectives()), std::cref(m_status_controller->parent_directives())}) {
     for (auto const& entry : group.get().list()) {
       auto extracted = Humanoid::extract_scale_from_directives(entry);
       if (!extracted)
@@ -1172,7 +1172,7 @@ std::expected<List<Particle>, StarException> Player::particles() {
   particles.append_range(std::exchange(m_callback_particles, {}));
   particles.append_range(m_humanoid_dynamic_target.pull_new_particles());
   particles.append_range(m_tech_controller->pullNewParticles());
-  particles.append_range(m_status_controller->pullNewParticles());
+  particles.append_range(m_status_controller->pull_new_particles());
   return particles;
 }
 
@@ -1191,20 +1191,20 @@ Player::add_ephemeral_status_effects(List<EphemeralStatusEffect> const& status_e
   if (isSlave())
     return std::unexpected(
       PlayerException("Adding status effects to an entity can only be done directly on the master entity."));
-  return m_status_controller->addEphemeralEffects(status_effects);
+  return m_status_controller->add_ephemeral_effects(status_effects);
 }
 
 std::expected<ActiveUniqueStatusEffectSummary, StarException> Player::active_unique_status_effect_summary() const {
-  return m_status_controller->activeUniqueStatusEffectSummary();
+  return m_status_controller->active_unique_status_effect_summary();
 }
 
 std::expected<float, StarException> Player::power_multiplier() const {
   return m_status_controller->stat("powerMultiplier");
 }
 
-bool Player::is_dead() const { return !m_status_controller->resourcePositive("health"); }
+bool Player::is_dead() const { return !m_status_controller->resource_positive("health"); }
 
-std::expected<void, StarException> Player::kill() { return m_status_controller->setResource("health", 0); }
+std::expected<void, StarException> Player::kill() { return m_status_controller->set_resource("health", 0); }
 
 bool Player::wire_tool_in_use() const { return static_cast<bool>(as<WireTool>(m_tools->primaryHandItem())); }
 
@@ -1257,7 +1257,7 @@ std::expected<List<LightSource>, StarException> Player::presentation_light_sourc
 RectF Player::meta_bound_box() const { return m_config->meta_bound_box; }
 
 std::expected<std::optional<HitType>, StarException> Player::query_hit(DamageSource const& source) const {
-  if (!inWorld() || is_dead() || m_is_admin || is_teleporting() || m_status_controller->statPositive("invulnerable"))
+  if (!inWorld() || is_dead() || m_is_admin || is_teleporting() || m_status_controller->stat_positive("invulnerable"))
     return std::optional<HitType>{};
   auto shield_result = m_tools->queryShieldHit(source);
   if (!shield_result)
@@ -1415,7 +1415,7 @@ std::expected<void, StarException> Player::stop_lounging() {
     }
     m_state = State::Idle;
     {
-      if (auto result = m_status_controller->setPersistentEffects("lounging", {}); !result)
+      if (auto result = m_status_controller->set_persistent_effects("lounging", {}); !result)
         return std::unexpected(std::move(result.error()));
     }
   }
@@ -1493,9 +1493,9 @@ std::expected<void, StarException> Player::revive(Vec2F const& foot_position) {
   m_emote_state = HumanoidEmote::Idle;
   if (auto result = synchronize_equipment_status_effects(*m_armor, *m_tools, *m_status_controller); !result)
     return std::unexpected(std::move(result.error()));
-  if (auto result = m_status_controller->resetAllResources(); !result)
+  if (auto result = m_status_controller->reset_all_resources(); !result)
     return std::unexpected(std::move(result.error()));
-  if (auto result = m_status_controller->clearEphemeralEffects(); !result)
+  if (auto result = m_status_controller->clear_ephemeral_effects(); !result)
     return std::unexpected(std::move(result.error()));
   end_primary_fire();
   end_alt_fire();
@@ -1916,7 +1916,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
       if (m_state == State::Lounge) {
         if (auto lounge_anchor = as<LoungeAnchor>(m_movement_controller->entity_anchor())) {
           {
-            if (auto result = m_status_controller->setPersistentEffects("lounging", lounge_anchor->status_effects);
+            if (auto result = m_status_controller->set_persistent_effects("lounging", lounge_anchor->status_effects);
                 !result)
               return std::unexpected(std::move(result.error()));
           }
@@ -1948,7 +1948,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
             return std::unexpected(std::move(result.error()));
         }
         {
-          if (auto result = m_status_controller->setPersistentEffects("lounging", {}); !result)
+          if (auto result = m_status_controller->set_persistent_effects("lounging", {}); !result)
             return std::unexpected(std::move(result.error()));
         }
       }
@@ -2006,30 +2006,30 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
         return std::unexpected(std::move(result.error()));
 
       if (!is_dead()) {
-        if (auto result = m_status_controller->tickMaster(dt); !result)
+        if (auto result = m_status_controller->tick_master(dt); !result)
           return std::unexpected(std::move(result.error()));
       }
 
       if (!m_mode_config.hunger) {
-        if (auto result = m_status_controller->resetResource("food"); !result)
+        if (auto result = m_status_controller->reset_resource("food"); !result)
           return std::unexpected(std::move(result.error()));
       }
 
-      if (!m_status_controller->resourcePositive("food")) {
-        if (auto result = m_status_controller->setPersistentEffects("hunger", m_config->food_empty_status_effects);
+      if (!m_status_controller->resource_positive("food")) {
+        if (auto result = m_status_controller->set_persistent_effects("hunger", m_config->food_empty_status_effects);
             !result)
           return std::unexpected(std::move(result.error()));
       } else {
-        auto food_result = m_status_controller->resourcePercentage("food");
+        auto food_result = m_status_controller->resource_percentage("food");
         if (!food_result)
           return std::unexpected(std::move(food_result.error()));
         auto food = std::move(*food_result);
         if (food.value_or(0.0f) <= m_config->food_low_threshold) {
-          if (auto result = m_status_controller->setPersistentEffects("hunger", m_config->food_low_status_effects);
+          if (auto result = m_status_controller->set_persistent_effects("hunger", m_config->food_low_status_effects);
               !result)
             return std::unexpected(std::move(result.error()));
         } else {
-          if (auto result = m_status_controller->setPersistentEffects("hunger", {}); !result)
+          if (auto result = m_status_controller->set_persistent_effects("hunger", {}); !result)
             return std::unexpected(std::move(result.error()));
         }
       }
@@ -2052,19 +2052,19 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
 
     if (m_is_admin) {
       {
-        if (auto result = m_status_controller->resetResource("health"); !result)
+        if (auto result = m_status_controller->reset_resource("health"); !result)
           return std::unexpected(std::move(result.error()));
       }
       {
-        if (auto result = m_status_controller->resetResource("energy"); !result)
+        if (auto result = m_status_controller->reset_resource("energy"); !result)
           return std::unexpected(std::move(result.error()));
       }
       {
-        if (auto result = m_status_controller->resetResource("food"); !result)
+        if (auto result = m_status_controller->reset_resource("food"); !result)
           return std::unexpected(std::move(result.error()));
       }
       {
-        if (auto result = m_status_controller->resetResource("breath"); !result)
+        if (auto result = m_status_controller->reset_resource("breath"); !result)
           return std::unexpected(std::move(result.error()));
       }
     }
@@ -2125,7 +2125,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
         return std::unexpected(std::move(result.error()));
     }
     {
-      if (auto result = m_status_controller->tickSlave(dt); !result)
+      if (auto result = m_status_controller->tick_slave(dt); !result)
         return std::unexpected(std::move(result.error()));
     }
   }
@@ -2324,7 +2324,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
         auto primary = m_tools->primaryHandItem();
         auto alt = m_tools->altHandItem();
         String const disable_flag = "disableHeadRotation";
-        auto status_flag = m_status_controller->statusProperty(disable_flag);
+        auto status_flag = m_status_controller->status_property(disable_flag);
         bool disabled = false;
         if (status_flag.is_type(Json::Type::Bool)) {
           auto flag_result = status_flag.to_bool();
@@ -2467,7 +2467,7 @@ std::expected<void, StarException> Player::collect_render_events(RenderCallback&
     return std::unexpected(std::move(result.error()));
   if (auto result = render_callback.add_audios(m_tech_controller->pullNewAudios()); !result)
     return std::unexpected(std::move(result.error()));
-  if (auto result = render_callback.add_audios(m_status_controller->pullNewAudios()); !result)
+  if (auto result = render_callback.add_audios(m_status_controller->pull_new_audios()); !result)
     return std::unexpected(std::move(result.error()));
   if (auto result = render_callback.add_audios(m_humanoid_dynamic_target.pull_new_audios()); !result)
     return std::unexpected(std::move(result.error()));
@@ -3077,7 +3077,7 @@ std::expected<void, StarException> Player::play_emote(HumanoidEmote emote) {
 
 bool Player::can_use_tool() const {
   bool can_use = !is_dead() && !is_teleporting() && !m_tech_controller->toolUsageSuppressed()
-    && !m_status_controller->toolUsageSuppressed();
+    && !m_status_controller->tool_usage_suppressed();
   if (can_use) {
     if (auto lounge_anchor = as<LoungeAnchor>(m_movement_controller->entity_anchor()))
       if (lounge_anchor->suppressTools.value_or(lounge_anchor->controllable))
@@ -3243,7 +3243,7 @@ std::uint64_t Player::currency(String const& currency_type) const { return m_inv
 float Player::health() const { return m_status_controller->resource("health"); }
 
 std::expected<float, StarException> Player::max_health() const {
-  auto value_result = m_status_controller->resourceMax("health");
+  auto value_result = m_status_controller->resource_max("health");
   if (!value_result)
     return std::unexpected(std::move(value_result.error()));
   auto value = std::move(*value_result);
@@ -3255,7 +3255,7 @@ std::expected<float, StarException> Player::max_health() const {
 DamageBarType Player::damage_bar() const { return DamageBarType::Default; }
 
 std::expected<float, StarException> Player::health_percentage() const {
-  auto value_result = m_status_controller->resourcePercentage("health");
+  auto value_result = m_status_controller->resource_percentage("health");
   if (!value_result)
     return std::unexpected(std::move(value_result.error()));
   auto value = std::move(*value_result);
@@ -3267,7 +3267,7 @@ std::expected<float, StarException> Player::health_percentage() const {
 std::expected<float, StarException> Player::energy() const { return m_status_controller->resource("energy"); }
 
 std::expected<float, StarException> Player::max_energy() const {
-  auto value_result = m_status_controller->resourceMax("energy");
+  auto value_result = m_status_controller->resource_max("energy");
   if (!value_result)
     return std::unexpected(std::move(value_result.error()));
   auto value = std::move(*value_result);
@@ -3277,7 +3277,7 @@ std::expected<float, StarException> Player::max_energy() const {
 }
 
 std::expected<float, StarException> Player::energy_percentage() const {
-  auto value_result = m_status_controller->resourcePercentage("energy");
+  auto value_result = m_status_controller->resource_percentage("energy");
   if (!value_result)
     return std::unexpected(std::move(value_result.error()));
   auto value = std::move(*value_result);
@@ -3287,7 +3287,7 @@ std::expected<float, StarException> Player::energy_percentage() const {
 }
 
 std::expected<float, StarException> Player::energy_regen_block_percent() const {
-  auto value_result = m_status_controller->resourcePercentage("energyRegenBlock");
+  auto value_result = m_status_controller->resource_percentage("energyRegenBlock");
   if (!value_result)
     return std::unexpected(std::move(value_result.error()));
   auto value = std::move(*value_result);
@@ -3305,17 +3305,17 @@ std::expected<bool, StarException> Player::full_energy() const {
 }
 
 std::expected<bool, StarException> Player::energy_locked() const {
-  return m_status_controller->resourceLocked("energy");
+  return m_status_controller->resource_locked("energy");
 }
 
 std::expected<bool, StarException> Player::consume_energy(float energy) {
   if (m_is_admin)
     return true;
-  return m_status_controller->overConsumeResource("energy", energy);
+  return m_status_controller->over_consume_resource("energy", energy);
 }
 
 std::expected<float, StarException> Player::food_percentage() const {
-  auto value_result = m_status_controller->resourcePercentage("food");
+  auto value_result = m_status_controller->resource_percentage("food");
   if (!value_result)
     return std::unexpected(std::move(value_result.error()));
   auto value = std::move(*value_result);
@@ -3327,7 +3327,7 @@ std::expected<float, StarException> Player::food_percentage() const {
 float Player::breath() const { return m_status_controller->resource("breath"); }
 
 std::expected<float, StarException> Player::max_breath() const {
-  auto value_result = m_status_controller->resourceMax("breath");
+  auto value_result = m_status_controller->resource_max("breath");
   if (!value_result)
     return std::unexpected(std::move(value_result.error()));
   auto value = std::move(*value_result);
@@ -3338,7 +3338,7 @@ std::expected<float, StarException> Player::max_breath() const {
 
 float Player::protection() const { return m_status_controller->stat("protection"); }
 
-bool Player::force_nude() const { return m_status_controller->statPositive("nude"); }
+bool Player::force_nude() const { return m_status_controller->stat_positive("nude"); }
 
 std::expected<String, StarException> Player::description() const { return m_description; }
 
@@ -3369,7 +3369,7 @@ std::expected<void, StarException> Player::process_controls() {
   if (!current_world_result)
     return std::unexpected(std::move(current_world_result.error()));
   auto& current_world = current_world_result->get();
-  bool run = !m_shifting && !m_status_controller->statPositive("encumberance");
+  bool run = !m_shifting && !m_status_controller->stat_positive("encumberance");
 
   bool use_move_vector = m_move_vector.x() != 0.0f;
   if (use_move_vector) {
@@ -4026,7 +4026,7 @@ std::expected<void, StarException> Player::teleport_in() {
     auto effect = std::move(*effect_result);
     effects.push_back(std::move(effect));
   }
-  return m_status_controller->addEphemeralEffects(effects);
+  return m_status_controller->add_ephemeral_effects(effects);
 }
 
 std::expected<void, StarException> Player::teleport_abort() {
@@ -4468,7 +4468,7 @@ std::expected<Json, StarException> Player::disk_store() {
   if (!tech_controller_result)
     return std::unexpected(std::move(tech_controller_result.error()));
   auto tech_controller = std::move(*tech_controller_result);
-  auto status_controller_result = m_status_controller->diskStore();
+  auto status_controller_result = m_status_controller->disk_store();
   if (!status_controller_result)
     return std::unexpected(std::move(status_controller_result.error()));
   auto status_controller = std::move(*status_controller_result);
@@ -4571,7 +4571,7 @@ std::expected<void, StarException> Player::finalize_creation() {
   m_emote_state = HumanoidEmote::Idle;
   if (auto result = synchronize_equipment_status_effects(*m_armor, *m_tools, *m_status_controller); !result)
     return std::unexpected(std::move(result.error()));
-  if (auto result = m_status_controller->resetAllResources(); !result)
+  if (auto result = m_status_controller->reset_all_resources(); !result)
     return std::unexpected(std::move(result.error()));
   m_effect_emitter->reset();
   m_description =
@@ -4580,7 +4580,7 @@ std::expected<void, StarException> Player::finalize_creation() {
   return {};
 }
 
-bool Player::invisible() const { return m_status_controller->statPositive("invisible"); }
+bool Player::invisible() const { return m_status_controller->stat_positive("invisible"); }
 
 std::expected<void, StarException> Player::animate_portrait(float dt) {
   if (auto result = humanoid()->animate(dt, {}); !result)
@@ -4763,11 +4763,11 @@ std::expected<void, StarException> Player::set_pending_cinematic(Json const& cin
 
 std::expected<void, StarException> Player::set_in_cinematic(bool in_cinematic) {
   if (in_cinematic) {
-    if (auto result = m_status_controller->setPersistentEffects("cinematic", m_config->in_cinematic_status_effects);
+    if (auto result = m_status_controller->set_persistent_effects("cinematic", m_config->in_cinematic_status_effects);
         !result)
       return std::unexpected(std::move(result.error()));
   } else {
-    if (auto result = m_status_controller->setPersistentEffects("cinematic", {}); !result)
+    if (auto result = m_status_controller->set_persistent_effects("cinematic", {}); !result)
       return std::unexpected(std::move(result.error()));
   }
   return {};
@@ -4926,7 +4926,7 @@ std::expected<void, StarException> Player::refresh_humanoid_parameters() {
       return std::unexpected(std::move(result.error()));
     m_effects_animator->set_global_tag("effectDirectives", definition->effect_directives());
     m_death_particle_burst.set(humanoid()->default_death_particles());
-    m_status_controller->setStatusProperty("ouchNoise", definition->ouch_noise(m_identity.gender));
+    m_status_controller->set_status_property("ouchNoise", definition->ouch_noise(m_identity.gender));
     m_scripted_animation_parameters.clear();
   } else {
     m_humanoid_parameters = m_current_net_humanoid->humanoid_parameters();

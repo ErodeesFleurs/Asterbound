@@ -75,7 +75,10 @@ import star.player_log;
 import star.radio_message_database;
 import star.npc;
 import star.npc_database;
+import star.world_parameters;
+import star.world_template;
 import star.net_compatibility;
+import star.net_element;
 import star.name_generator;
 import star.species_database;
 import star.item_descriptor;
@@ -92,6 +95,7 @@ import star.poly;
 import star.stored_functions;
 import star.status_controller;
 import star.status_types;
+import star.consumable_item;
 import star.light_source;
 import star.world_lua_bindings;
 import star.lua_game_converters;
@@ -2905,6 +2909,10 @@ const GameTestRegistration status_lifecycle("StatusControllerTest", "ReentrantLu
   ASSERT_TRUE(settings) << settings.error().what();
   auto overlay = File::relative_to(*directory, "assets");
   ASSERT_TRUE(writeIsolationModules(overlay, {
+    {"sample-a.statuseffect", R"({"name":"sample-a","defaultDuration":5})"},
+    {"sample-b.statuseffect", R"({"name":"sample-b","defaultDuration":5})"},
+    {"sample-retry.statuseffect", R"({"name":"sample-retry","animationConfig":"/sample-retry.animation"})"},
+    {"sample-retry.animation", R"({"version":"malformed"})"},
     {"fallback.statuseffect", R"({"name":"reply-fallback","defaultDuration":5,"scripts":["fallback.lua"]})"},
     {"fallback.lua", R"LUA(
       function init()
@@ -3002,7 +3010,7 @@ const GameTestRegistration status_lifecycle("StatusControllerTest", "ReentrantLu
   auto first = handled->result();
   auto second = fallback->result();
   if (!fixture.check(first && *first && (**first).is_null() && second && *second && **second == Json("fallback")
-          && (*npc)->status_controller().statusProperty("fallbackVisits") == Json(1),
+          && (*npc)->status_controller().status_property("fallbackVisits") == Json(1),
       "handled nil stops dispatch; only an unhandled message visits the status script")) return;
   Json config = JsonObject{{"stats", JsonObject{{"probePower", JsonObject{}}}}, {"minimumLiquidStatusEffectPercentage", 1},
       {"appliesEnvironmentStatusEffects", false}, {"appliesWeatherStatusEffects", false}, {"environmentStatusEffectUpdateTimer", 100}};
@@ -3011,38 +3019,38 @@ const GameTestRegistration status_lifecycle("StatusControllerTest", "ReentrantLu
   auto& status = **created;
   ASSERT_TRUE(status.init(**npc, (*npc)->movement_controller()));
   auto stop = make_scope_exit([&] { EXPECT_TRUE(status.uninit()); });
-  ASSERT_TRUE(status.addEphemeralEffects({{"probe-a", {}}, {"probe-b", {}}}, 11));
-  ASSERT_TRUE(status.toolUsageSuppressed());
+  ASSERT_TRUE(status.add_ephemeral_effects({{"probe-a", {}}, {"probe-b", {}}}, 11));
+  ASSERT_TRUE(status.tool_usage_suppressed());
   auto broadcast = status.receive_message("broadcast", true);
   if (!fixture.check(broadcast && *broadcast && std::holds_alternative<Json>(**broadcast)
-          && std::get<Json>(**broadcast).is_null() && status.statusProperty("broadcastVisits") == Json(2),
+          && std::get<Json>(**broadcast).is_null() && status.status_property("broadcastVisits") == Json(2),
       "both effects run, but the first handled reply wins even when it is null")) return;
-  ASSERT_TRUE(status.tickMaster(1.0f));
-  EXPECT_EQ(status.statusProperty("updates"), Json(1));
-  EXPECT_EQ(status.statusProperty("returned"), Json(true));
-  EXPECT_EQ(status.statusProperty("inits"), Json(3));
-  EXPECT_EQ(status.statusProperty("expirations"), Json(2));
-  EXPECT_EQ(status.statusProperty("uninits"), Json(2));
+  ASSERT_TRUE(status.tick_master(1.0f));
+  EXPECT_EQ(status.status_property("updates"), Json(1));
+  EXPECT_EQ(status.status_property("returned"), Json(true));
+  EXPECT_EQ(status.status_property("inits"), Json(3));
+  EXPECT_EQ(status.status_property("expirations"), Json(2));
+  EXPECT_EQ(status.status_property("uninits"), Json(2));
   EXPECT_EQ(status.stat("probePower"), 1.0f);
-  EXPECT_FALSE(status.toolUsageSuppressed());
-  auto name = status.statusProperty("winner").to_string();
+  EXPECT_FALSE(status.tool_usage_suppressed());
+  auto name = status.status_property("winner").to_string();
   ASSERT_TRUE(name) << name.error().what();
-  auto summary = status.activeUniqueStatusEffectSummary();
+  auto summary = status.active_unique_status_effect_summary();
   ASSERT_EQ(summary.size(), 1u);
   EXPECT_EQ(summary.front().first, *name);
   EXPECT_EQ(summary.front().second, 1.0f);
-  ASSERT_TRUE(status.addEphemeralEffect({*name, 8}, 88)); // Equal duration must not steal the source.
+  ASSERT_TRUE(status.add_ephemeral_effect({*name, 8}, 88)); // Equal duration must not steal the source.
   ASSERT_TRUE(status.receive_message("observe", true));
-  EXPECT_EQ(status.statusProperty("duration"), Json(8));
-  EXPECT_EQ(status.statusProperty("source"), Json(77));
-  ASSERT_TRUE(status.tickMaster(2.0f));
-  ASSERT_TRUE(status.addEphemeralEffect({*name, {}}, 90)); // Default 5 < remaining 6.
+  EXPECT_EQ(status.status_property("duration"), Json(8));
+  EXPECT_EQ(status.status_property("source"), Json(77));
+  ASSERT_TRUE(status.tick_master(2.0f));
+  ASSERT_TRUE(status.add_ephemeral_effect({*name, {}}, 90)); // Default 5 < remaining 6.
   ASSERT_TRUE(status.receive_message("observe", true));
-  EXPECT_EQ(status.statusProperty("source"), Json(77));
-  EXPECT_EQ(status.statusProperty("duration"), Json(6));
-  ASSERT_TRUE(status.addEphemeralEffect({*name, 7}, 91)); // Extends duration but not the historical peak.
+  EXPECT_EQ(status.status_property("source"), Json(77));
+  EXPECT_EQ(status.status_property("duration"), Json(6));
+  ASSERT_TRUE(status.add_ephemeral_effect({*name, 7}, 91)); // Extends duration but not the historical peak.
   ASSERT_TRUE(status.receive_message("observe", true));
-  EXPECT_EQ(status.statusProperty("source"), Json(91));
+  EXPECT_EQ(status.status_property("source"), Json(91));
   DataStreamBuffer wire;
   ASSERT_TRUE(status.net_store(wire));
   ASSERT_TRUE(wire.seek(0));
@@ -3051,7 +3059,7 @@ const GameTestRegistration status_lifecycle("StatusControllerTest", "ReentrantLu
   ASSERT_TRUE((*receiver)->init(**npc, (*npc)->movement_controller()));
   auto stop_receiver = make_scope_exit([&] { EXPECT_TRUE((*receiver)->uninit()); });
   ASSERT_TRUE((*receiver)->net_load(wire, {}));
-  auto replicated = (*receiver)->activeUniqueStatusEffectSummary();
+  auto replicated = (*receiver)->active_unique_status_effect_summary();
   ASSERT_EQ(replicated.size(), 1u);
   EXPECT_EQ(replicated.front().second, 7.0f / 8.0f);
   List<LightSource> light_sources;
@@ -3059,18 +3067,79 @@ const GameTestRegistration status_lifecycle("StatusControllerTest", "ReentrantLu
   fixture.check(light_sources.size() == 1, "replica emits only the surviving effect's light");
 
   ASSERT_TRUE(status.receive_message("mark", true));
-  EXPECT_TRUE(status.uniqueStatusEffectActive(*name)); // effect.expire schedules, it does not remove.
-  ASSERT_TRUE(status.tickMaster(0.5f));
-  EXPECT_FALSE(status.uniqueStatusEffectActive(*name));
-  EXPECT_EQ(status.statusProperty("expirations"), Json(3));
-  EXPECT_EQ(status.statusProperty("uninits"), Json(3));
-  ASSERT_TRUE(status.addEphemeralEffect({*name, {}}, {}));
+  EXPECT_TRUE(status.unique_status_effect_active(*name)); // effect.expire schedules, it does not remove.
+  ASSERT_TRUE(status.tick_master(0.5f));
+  EXPECT_FALSE(status.unique_status_effect_active(*name));
+  EXPECT_EQ(status.status_property("expirations"), Json(3));
+  EXPECT_EQ(status.status_property("uninits"), Json(3));
+  ASSERT_TRUE(status.add_ephemeral_effect({*name, {}}, {}));
   ASSERT_TRUE(status.receive_message("remove", true));
-  EXPECT_EQ(status.statusProperty("removedInMessage"), Json(*name));
-  EXPECT_EQ(status.statusProperty("expirations"), Json(4));
-  EXPECT_EQ(status.statusProperty("uninits"), Json(4));
+  EXPECT_EQ(status.status_property("removedInMessage"), Json(*name));
+  EXPECT_EQ(status.status_property("expirations"), Json(4));
+  EXPECT_EQ(status.status_property("uninits"), Json(4));
   EXPECT_EQ(status.stat("probePower"), 0.0f);
-  EXPECT_TRUE(status.activeUniqueStatusEffectSummary().empty());
+  EXPECT_TRUE(status.active_unique_status_effect_summary().empty());
+
+  if (!fixture.check(bool(status.add_ephemeral_effect({*name, 0.0f})), "add a zero-duration effect")) return;
+  auto zero = status.active_unique_status_effect_summary();
+  fixture.check(zero.size() == 1 && zero.front().first == *name && zero.front().second == 0.0f
+          && status.unique_status_effect_active(*name) && status.status_property("expirations") == Json(4),
+      "a zero-duration effect remains named with zero progress until its expire tick");
+  if (!fixture.check(bool(status.tick_master(0.5f)), "tick zero-duration effect")) return;
+  fixture.check(!status.unique_status_effect_active(*name) && status.status_property("expirations") == Json(5),
+      "zero duration still expires through the normal callback on the next tick");
+
+  auto consumable_config = JsonObject{{"itemName", "status-block-test"}, {"rarity", "common"}, {"inventoryIcon", JsonArray{}},
+      {"blockingEffects", JsonArray{"absent-blocker", "reply-fallback"}}, {"effects", JsonArray{Json(JsonArray{"probe-a"})}},
+      {"emote", ""}, {"emitters", JsonArray{}}};
+  auto unowned = ConsumableItem::create(**root, consumable_config, "/", JsonObject{{"blockingEffects", JsonArray{}}});
+  if (!fixture.check(bool(unowned), "create consumable without blocking effects")) return;
+  fixture.check(!(*unowned)->fire_triggered(), "an empty blocking set must not hide the missing owner error");
+  auto consumable = ConsumableItem::create(**root, consumable_config, "/", JsonObject{});
+  if (!fixture.check(consumable && (*consumable)->init(**npc, ToolHand::Primary), "equip a consumable on the fixture NPC")) return;
+  auto unequip = make_scope_exit([&] { fixture.check(bool((*consumable)->uninit()), "unequip the consumable"); });
+  auto& npc_status = (*npc)->status_controller();
+  fixture.check(npc_status.unique_status_effect_active("reply-fallback"), "fixture holds a blocking effect");
+  fixture.check((*consumable)->fire_triggered() && !npc_status.unique_status_effect_active("probe-a"),
+      "the consumable does not apply its effect while a blocker is active");
+  auto unblocked = npc_status.remove_ephemeral_effect("reply-fallback");
+  if (!fixture.check(unblocked && *unblocked, "remove the only matching blocker")) return;
+  fixture.check((*consumable)->fire_triggered() && npc_status.unique_status_effect_active("probe-a"),
+      "the same consumable applies its effect when no blocker matches");
+  auto cleared = npc_status.remove_ephemeral_effect("probe-a");
+  fixture.check(cleared && *cleared, "remove the effect applied by the consumable");
+
+  auto sampled = StatusController::create(**root, JsonObject{{"minimumLiquidStatusEffectPercentage", 1},
+      {"appliesEnvironmentStatusEffects", true}, {"appliesWeatherStatusEffects", false}, {"environmentStatusEffectUpdateTimer", 0}});
+  if (!fixture.check(sampled && (*sampled)->init(**npc, (*npc)->movement_controller()), "attach sampled status controller")) return;
+  auto& controller = **sampled;
+  auto stop_sample = make_scope_exit([&] { fixture.check(bool(controller.uninit()), "detach sampled status controller"); });
+  auto sample_names = [&](StringList names) -> std::expected<void, StarException> {
+    auto parameters = std::make_shared<FloatingDungeonWorldParameters>();
+    parameters->environmentStatusEffects = std::move(names);
+    auto changed = (*world)->worldTemplate()->set_world_parameters(std::move(parameters));
+    if (!changed) return changed;
+    return controller.tick_master(0.0f);
+  };
+  if (!fixture.check(bool(sample_names({"sample-a", "sample-b"})) && controller.unique_status_effect_active("sample-b"),
+      "environment installs both names")) return;
+  if (!fixture.check(bool(sample_names({"sample-a", "sample-a"})) && !controller.unique_status_effect_active("sample-b"),
+      "duplicate names cannot mask removal of a different effect")) return;
+  if (!fixture.check(bool(controller.add_ephemeral_effect({"sample-b", 10})), "install independent temporary effect")) return;
+  controller.set_applies_environment_status_effects(false);
+  if (!fixture.check(controller.tick_master(0.0f) && !controller.unique_status_effect_active("sample-a")
+      && controller.unique_status_effect_active("sample-b"), "disabled environment only withdraws its own category")) return;
+  controller.set_applies_environment_status_effects(true);
+  if (!fixture.check(controller.tick_master(0.0f) && controller.unique_status_effect_active("sample-a"), "restore environment")) return;
+  if (!fixture.check(controller.add_persistent_effect("immunity", StatModifier{StatValueModifier{"statusImmunity", 1.0f}})
+      && controller.tick_master(0.0f) && !controller.unique_status_effect_active("sample-a"), "immunity withdraws sampled category")) return;
+  if (!fixture.check(bool(controller.clear_persistent_effects("immunity")), "release immunity")) return;
+  if (!fixture.check(!sample_names({"sample-retry"}) && !controller.unique_status_effect_active("sample-retry"),
+      "malformed animator prevents category publication")) return;
+  if (!fixture.check(File::write_file(String("{}"), File::relative_to(overlay, "sample-retry.animation")) && (*root)->hotReload(),
+      "repair animation for identical next sample")) return;
+  fixture.check(controller.tick_master(0.0f) && controller.unique_status_effect_active("sample-retry"),
+      "unchanged requested category retries failed application");
 });
 
 const GameTestRegistration status_generation("StatusControllerTest", "ExistingDefaultDurationSurvivesAssetReload", [](GameTest& fixture) {
@@ -3088,21 +3157,100 @@ const GameTestRegistration status_generation("StatusControllerTest", "ExistingDe
   auto status = StatusController::create(**root, JsonObject{{"minimumLiquidStatusEffectPercentage", 1},
       {"appliesEnvironmentStatusEffects", false}, {"appliesWeatherStatusEffects", false}});
   ASSERT_TRUE(status) << status.error().what();
-  ASSERT_TRUE((*status)->addEphemeralEffect({"probe", 1}));
+  ASSERT_TRUE((*status)->add_ephemeral_effect({"probe", 1}));
   ASSERT_TRUE(writeIsolationModules(overlay, {{"probe.statuseffect", R"({"name":"probe","defaultDuration":9})"}}));
   ASSERT_TRUE((*root)->reload());
-  ASSERT_TRUE((*status)->addEphemeralEffect({"probe", {}}));
-  auto old = (*status)->diskStore();
+  ASSERT_TRUE((*status)->add_ephemeral_effect({"probe", {}}));
+  auto old = (*status)->disk_store();
   ASSERT_TRUE(old) << old.error().what();
   EXPECT_EQ(old->query("ephemeralEffects[0].duration"), Json(5));
-  ASSERT_EQ((*status)->removeEphemeralEffect("probe"), true);
-  ASSERT_TRUE((*status)->addEphemeralEffect({"probe", {}}));
-  auto current = (*status)->diskStore();
+  ASSERT_EQ((*status)->remove_ephemeral_effect("probe"), true);
+  ASSERT_TRUE((*status)->add_ephemeral_effect({"probe", {}}));
+  auto current = (*status)->disk_store();
   ASSERT_TRUE(current) << current.error().what();
   EXPECT_EQ(current->query("ephemeralEffects[0].duration"), Json(9));
-  ASSERT_TRUE((*status)->addPersistentEffect("equipment", UniqueStatusEffect("probe")));
-  ASSERT_TRUE((*status)->addEphemeralEffect({"probe", 100}));
-  EXPECT_EQ((*status)->removeEphemeralEffect("probe"), false);
+  ASSERT_TRUE((*status)->add_persistent_effect("equipment", UniqueStatusEffect("probe")));
+  ASSERT_TRUE((*status)->add_ephemeral_effect({"probe", 100}));
+  EXPECT_EQ((*status)->remove_ephemeral_effect("probe"), false);
+});
+
+const GameTestRegistration status_metadata_wire(
+    "StatusControllerTest", "ReplicatesNamesOnlyForNegotiatedPeers", [](GameTest& fixture) {
+  auto directory = File::temporary_directory(fixture.root().random());
+  if (!fixture.check(bool(directory), "create isolated status wire directory")) return;
+  auto cleanup = make_scope_exit([&] { fixture.check(bool(File::remove_all(*directory)), "remove status wire directory"); });
+  auto settings = isolation_settings(fixture.rootSettings(), *directory, "status-wire");
+  if (!fixture.check(bool(settings), "configure isolated status wire root")) return;
+  auto overlay = File::relative_to(*directory, "assets");
+  settings->assetSources = {overlay};
+  if (!fixture.check(bool(writeIsolationModules(overlay, {{"preload.config", "[]"},
+          {"first.statuseffect", R"({"name":"wire-first","defaultDuration":4})"},
+          {"second.statuseffect", R"({"name":"wire-added","defaultDuration":6})"}})),
+      "install two independently named status effects")) return;
+  auto root = Root::create(std::move(*settings));
+  if (!fixture.check(bool(root), "load status wire root")) return;
+  Json config = JsonObject{{"minimumLiquidStatusEffectPercentage", 1},
+      {"appliesEnvironmentStatusEffects", false}, {"appliesWeatherStatusEffects", false}};
+  auto const existing = NetCompatibilityRules(open_protocol_version);
+  auto const negotiated = existing.with_status_effect_names(true);
+  fixture.check(negotiated != existing && negotiated.version() == existing.version(),
+      "same-version transport rules distinguish recipients which negotiated names");
+  for (auto rules : {negotiated, existing, NetCompatibilityRules(21u),
+                    NetCompatibilityRules(legacy_version).with_status_effect_names(true)}) {
+    bool named = rules == negotiated;
+    NetElementVersion clock;
+    auto sender = StatusController::create(**root, config);
+    auto receiver = StatusController::create(**root, config);
+    if (!fixture.check(sender && receiver, "create sender and receiver status controllers")) return;
+    (*sender)->init_net_version(std::cref(clock));
+    (*receiver)->init_net_version(std::cref(clock));
+    clock.increment();
+    if (!fixture.check(bool((*sender)->add_ephemeral_effect({"wire-first", {}})), "add the initial effect")) return;
+
+    auto exchange = [&](std::optional<std::uint64_t> since, std::string_view name_on_wire) {
+      DataStreamBuffer packet;
+      packet.set_stream_compatibility_version(rules);
+      if (since) {
+        auto written = (*sender)->write_net_delta(packet, *since, rules);
+        if (!fixture.check(written && *written, "serialize an incremental status update")) return false;
+      } else if (!fixture.check(bool((*sender)->net_store(packet, rules)), "serialize a full status update")) {
+        return false;
+      }
+      auto has_name = !std::ranges::search(packet.span(), name_on_wire).empty();
+      fixture.check(has_name == named, "only negotiated records contain the name bytes");
+      if (!fixture.check(bool(packet.seek(0)), "rewind status update")) return false;
+      auto loaded = since ? (*receiver)->read_net_delta(packet, 0.0f, rules) : (*receiver)->net_load(packet, rules);
+      return fixture.check(loaded && packet.at_end() == true, "read the entire status update using the receiving rules");
+    };
+
+    if (!exchange({}, "wire-first")) return;
+    auto full = (*receiver)->active_unique_status_effect_summary();
+    String first_name = named ? String("wire-first") : String();
+    fixture.check(full.size() == 1 && full.front() == std::pair(first_name, 1.0f)
+            && (*receiver)->unique_status_effect_active("wire-first") == named && !(*receiver)->unique_status_effect_active(""),
+        "full status replication keeps timing; legacy records have no queryable name");
+
+    auto added_version = clock.increment();
+    if (!fixture.check(bool((*sender)->add_ephemeral_effect({"wire-added", {}})), "add another effect after the full snapshot")) return;
+    if (!exchange(added_version, "wire-added")) return;
+    auto added = (*receiver)->active_unique_status_effect_summary();
+    String added_name = named ? String("wire-added") : String();
+    fixture.check(added.size() == 2 && std::ranges::find(added, std::pair(added_name, 1.0f)) != added.end()
+            && (*receiver)->any_unique_status_effect_active({"unknown", "wire-added"}) == named
+            && !(*receiver)->any_unique_status_effect_active({"unknown", ""}) && !(*receiver)->any_unique_status_effect_active({}),
+        "delta-added names take part in set membership without matching unknown or empty names");
+
+    auto replacement_version = clock.increment();
+    auto removed = (*sender)->remove_ephemeral_effect("wire-first");
+    if (!fixture.check(removed && *removed && (*sender)->add_ephemeral_effect({"wire-first", 0.0f}),
+        "remove and replace a namesake before sending a delta")) return;
+    if (!exchange(replacement_version, "wire-first")) return;
+    auto replacement = (*receiver)->active_unique_status_effect_summary();
+    fixture.check(replacement.size() == 2 && std::ranges::find(replacement, std::pair(first_name, 0.0f)) != replacement.end()
+            && std::ranges::find(replacement, std::pair(added_name, 1.0f)) != replacement.end()
+            && (*receiver)->unique_status_effect_active("wire-first") == named,
+        "same-name replacement carries the new record and zero progress without removing the other effect");
+  }
 });
 
 const GameTestRegistration versioning_migrations("VersioningDatabase", "RunsLuaAtEachReachedVersion",
@@ -5938,7 +6086,7 @@ const GameTestRegistration hudWorldViews("HudDomainTest", "WorldPortraitDeltasFo
   )LUA");
   ASSERT_TRUE(initial) << initial.error().what();
   EXPECT_TRUE(*initial);
-  ASSERT_TRUE((*first)->status_controller().setResourcePercentage("health", 0.25f));
+  ASSERT_TRUE((*first)->status_controller().set_resource_percentage("health", 0.25f));
   auto health = context->eval<bool>(R"LUA(
     local bar = world.entityDamageBar(firstId)
     assert(bar.maxHealth > 0 and math.abs(bar.health / bar.maxHealth - 0.25) < 0.00001)

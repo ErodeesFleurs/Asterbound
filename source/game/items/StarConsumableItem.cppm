@@ -252,14 +252,10 @@ std::expected<void, StarException> ConsumableItem::uninit() {
 std::expected<bool, StarException> ConsumableItem::canUse() const {
   if (!count() || m_consuming)
     return false;
-  auto itemOwner = owner();
-  if (!itemOwner)
-    return std::unexpected(std::move(itemOwner.error()));
-  for (auto const& pair : itemOwner->get().status_controller().activeUniqueStatusEffectSummary()) {
-    if (m_blockingEffects.contains(pair.first))
-      return false;
-  }
-  return true;
+  auto item_owner = owner();
+  if (!item_owner)
+    return std::unexpected(std::move(item_owner.error()));
+  return !item_owner->get().status_controller().any_unique_status_effect_active(m_blockingEffects);
 }
 
 std::expected<void, StarException> ConsumableItem::triggerEffects() {
@@ -283,17 +279,17 @@ std::expected<void, StarException> ConsumableItem::triggerEffects() {
         return std::unexpected(std::move(effect.error()));
       effects.push_back(std::move(*effect));
     }
-    auto added = itemOwner->get().status_controller().addEphemeralEffects(effects);
+    auto added = itemOwner->get().status_controller().add_ephemeral_effects(effects);
     if (!added)
       return std::unexpected(std::move(added.error()));
   }
   if (m_foodValue) {
-    itemOwner->get().status_controller().giveResource("food", *m_foodValue);
-    auto percentage = itemOwner->get().status_controller().resourcePercentage("food");
+    itemOwner->get().status_controller().give_resource("food", *m_foodValue);
+    auto percentage = itemOwner->get().status_controller().resource_percentage("food");
     if (!percentage)
       return std::unexpected(std::move(percentage.error()));
     if (*percentage == 1.0f) {
-      auto added = itemOwner->get().status_controller().addEphemeralEffect(
+      auto added = itemOwner->get().status_controller().add_ephemeral_effect(
         EphemeralStatusEffect{.uniqueEffect = UniqueStatusEffect("wellfed"), .duration = {}});
       if (!added)
         return std::unexpected(std::move(added.error()));

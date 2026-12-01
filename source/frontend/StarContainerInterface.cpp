@@ -268,10 +268,10 @@ std::expected<void, StarException> ContainerPane::initialize(std::shared_ptr<Wor
     auto addCallbacksResult236 = m_script->add_callbacks("player", std::move(*player_callbacks_result));
     if (!addCallbacksResult236)
       return std::unexpected(std::move(addCallbacksResult236.error()));
-    auto makeStatusControllerCallbacksResult237 = LuaBindings::makeStatusControllerCallbacks(m_player->status_controller());
-    if (!makeStatusControllerCallbacksResult237)
-      return std::unexpected(std::move(makeStatusControllerCallbacksResult237.error()));
-    auto addCallbacksResult238 = m_script->add_callbacks("status", std::move(*makeStatusControllerCallbacksResult237));
+    auto status_callbacks_result = LuaBindings::make_status_controller_callbacks(m_player->status_controller());
+    if (!status_callbacks_result)
+      return std::unexpected(std::move(status_callbacks_result.error()));
+    auto addCallbacksResult238 = m_script->add_callbacks("status", std::move(*status_callbacks_result));
     if (!addCallbacksResult238)
       return std::unexpected(std::move(addCallbacksResult238.error()));
 

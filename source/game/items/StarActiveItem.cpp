@@ -228,7 +228,7 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
     auto animatorCallbacks = LuaBindings::make_networked_animator_callbacks(*m_itemAnimator).and_then([&](LuaCallbacks callbacks) { return m_script.add_callbacks("animator", std::move(callbacks)); });
     if (!animatorCallbacks)
       return std::unexpected(std::move(animatorCallbacks.error()));
-    auto statusCallbacks = LuaBindings::makeStatusControllerCallbacks(owner.status_controller()).and_then([&](LuaCallbacks callbacks) { return m_script.add_callbacks("status", std::move(callbacks)); });
+    auto statusCallbacks = LuaBindings::make_status_controller_callbacks(owner.status_controller()).and_then([&](LuaCallbacks callbacks) { return m_script.add_callbacks("status", std::move(callbacks)); });
     if (!statusCallbacks)
       return std::unexpected(std::move(statusCallbacks.error()));
     auto movementCallbacks = m_script.add_actor_movement_callbacks(owner.movement_controller());

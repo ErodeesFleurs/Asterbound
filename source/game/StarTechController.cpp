@@ -744,7 +744,7 @@ std::expected<void, StarException> TechController::initialize_modules() {
         return std::unexpected(std::move(animator.error()));
       if (auto result = add("animator", LuaBindings::make_networked_animator_callbacks(*(*animator)->animator)); !result)
         return std::unexpected(std::move(result.error()));
-      if (auto result = add("status", LuaBindings::makeStatusControllerCallbacks(m_status_controller->get())); !result)
+      if (auto result = add("status", LuaBindings::make_status_controller_callbacks(m_status_controller->get())); !result)
         return std::unexpected(std::move(result.error()));
       if (auto player = as_ref<Player>(m_parent_entity->get())) {
         if (auto result = add("player", LuaBindings::make_player_callbacks(m_root, player->get())); !result)
