@@ -119,9 +119,10 @@ public:
 
     List<std::shared_ptr<SystemObject>> objects() const override;
     List<Uuid> object_keys() const override;
+    List<String> object_uuid_hexes() const;
     std::shared_ptr<SystemObject> get_object(Uuid const& uuid) const override;
 
-    List<std::shared_ptr<SystemClientShip>> ships() const;
+    List<String> remote_ship_uuid_hexes() const;
     std::shared_ptr<SystemClientShip> get_ship(Uuid const& uuid) const;
 
     Uuid spawn_object(String typeName, std::optional<Vec2F> position = {},
@@ -129,15 +130,15 @@ public:
 
     // returns whether the packet was handled
     [[nodiscard]] std::expected<bool, StarException>
-    handle_incoming_packet(std::shared_ptr<Packet> packet);
+    handle_incoming_packet(std::shared_ptr<Packet> const& packet);
     List<std::shared_ptr<Packet>> pull_outgoing_packets();
 private:
     [[nodiscard]] std::expected<void, StarException>
     update_ship_mapping_(SystemLocation const& location);
-    [[nodiscard]] std::expected<std::shared_ptr<SystemObject>, StarException>
-    net_load_object_(std::span<char const> netStore);
-    [[nodiscard]] std::expected<std::shared_ptr<SystemClientShip>, StarException>
-    net_load_ship_(std::span<char const> netStore);
+    [[nodiscard]] std::expected<void, StarException>
+    load_object_store_(std::span<char const> netStore);
+    [[nodiscard]] std::expected<void, StarException>
+    load_ship_store_(std::span<char const> netStore);
 
     // ship_ can be a null pointer, indicating that the system is not initialized
     std::shared_ptr<SystemClientShip> ship_;

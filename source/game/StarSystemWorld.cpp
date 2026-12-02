@@ -691,8 +691,8 @@ SystemWorld::object_warp_action(Uuid const& uuid) const {
     return std::optional<WarpAction>(std::move(warpAction));
 }
 
-SystemObject::SystemObject(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position,
-                           double spawnTime, JsonObject parameters)
+SystemObject::SystemObject(ConstructionKey, Root& root, SystemObjectConfig&& config, Uuid&& uuid,
+                           Vec2F const& position, double spawnTime, JsonObject&& parameters)
     : root_(root),
       config_(std::move(config)),
       uuid_(std::move(uuid)),
@@ -704,9 +704,9 @@ SystemObject::SystemObject(Root& root, SystemObjectConfig config, Uuid uuid, Vec
 std::expected<std::shared_ptr<SystemObject>, StarException>
 SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position,
                      JsonObject parameters) {
-    auto object =
-        std::shared_ptr<SystemObject>(new SystemObject(root, std::move(config), std::move(uuid),
-                                                       position, 0.0f, std::move(parameters)));
+    auto object = std::make_shared<SystemObject>(ConstructionKey{}, root, std::move(config),
+                                                  std::move(uuid), position, 0.0,
+                                                  std::move(parameters));
     auto initialized = object->init_();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
@@ -716,9 +716,9 @@ SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F con
 std::expected<std::shared_ptr<SystemObject>, StarException>
 SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position,
                      double spawnTime, JsonObject parameters) {
-    auto object =
-        std::shared_ptr<SystemObject>(new SystemObject(root, std::move(config), std::move(uuid),
-                                                       position, spawnTime, std::move(parameters)));
+    auto object = std::make_shared<SystemObject>(ConstructionKey{}, root, std::move(config),
+                                                  std::move(uuid), position, spawnTime,
+                                                  std::move(parameters));
     for (auto const& entry : object->config_.generatedParameters) {
         if (!object->parameters_.contains(entry.first)) {
             auto generator = root.name_generator();
@@ -739,8 +739,8 @@ SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F con
 std::expected<std::shared_ptr<SystemObject>, StarException>
 SystemObject::create(Root& root, SystemWorld& system, Json const& diskStore) {
     // Preserve the old disk-load constructor's random identity draw order.
-    auto object =
-        std::shared_ptr<SystemObject>(new SystemObject(root, {}, Uuid(root.random()), {}, 0, {}));
+    auto object = std::make_shared<SystemObject>(ConstructionKey{}, root, SystemObjectConfig{},
+                                                  Uuid(root.random()), Vec2F{}, 0.0, JsonObject{});
     auto uuidText = diskStore.get_string("uuid");
     if (!uuidText)
         return std::unexpected(std::move(uuidText.error()));
@@ -963,7 +963,7 @@ void SystemObject::set_position_(Vec2F const& position) {
     yPosition_.set(position[1]);
 }
 
-SystemClientShip::SystemClientShip(Uuid uuid)
+SystemClientShip::SystemClientShip(ConstructionKey, Uuid&& uuid)
     : uuid_(std::move(uuid)),
       departTimer_(0),
       speed_(0) {}
@@ -971,7 +971,7 @@ SystemClientShip::SystemClientShip(Uuid uuid)
 std::expected<std::shared_ptr<SystemClientShip>, StarException>
 SystemClientShip::create(SystemWorld& system, Uuid uuid, float speed,
                          SystemLocation const& location) {
-    auto ship = std::shared_ptr<SystemClientShip>(new SystemClientShip(std::move(uuid)));
+    auto ship = std::make_shared<SystemClientShip>(ConstructionKey{}, std::move(uuid));
     auto initialized = ship->initialize_(system, speed, location);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));

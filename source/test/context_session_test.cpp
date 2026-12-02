@@ -3,6 +3,7 @@ import star.algorithm;
 import star.byte_array;
 import star.casting;
 import star.celestial_coordinate;
+import star.celestial_lua_bindings;
 import star.client_context;
 import star.damage_types;
 import star.file;
@@ -12,6 +13,8 @@ import star.game_types;
 import star.host_address;
 import star.json;
 import star.list;
+import star.lua;
+import star.lua_root;
 import star.map;
 import star.net_compatibility;
 import star.net_packet_socket;
@@ -238,6 +241,104 @@ const GameTestRegistration
         fixture.check(player->universe_map()->is_mapped(second) == true,
                       "reselecting the first server restores its saved partition");
         player->set_client_context({});
+    });
+
+const GameTestRegistration SYSTEM_ENUMERATION(
+    "CelestialLua", "EnumeratesSystemObjectsAndRemoteShips", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto universe = TestUniverse::create(root, {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto client = (*universe)->client();
+        auto world = client->system_world_client();
+        ASSERT_TRUE(world);
+        auto localShip = client->main_player()->uuid();
+        ASSERT_TRUE(localShip) << localShip.error().what();
+        std::array const objectIds{Uuid(root.random()), Uuid(root.random())};
+        std::array const remoteShipIds{Uuid(root.random()), Uuid(root.random())};
+        auto apply = [&](std::shared_ptr<Packet> packet) {
+            auto handled = world->handle_incoming_packet(std::move(packet));
+            return fixture.check(handled && *handled,
+                                 handled ? "handle system packet" : handled.error().what());
+        };
+
+        List<ByteArray> objectStores;
+        for (auto const& id : objectIds) {
+            auto config = world->system_object_config("playerstation", id);
+            ASSERT_TRUE(config) << config.error().what();
+            auto object = SystemObject::create(root, std::move(*config), id, Vec2F{});
+            ASSERT_TRUE(object) << object.error().what();
+            auto store = (*object)->net_store();
+            ASSERT_TRUE(store) << store.error().what();
+            objectStores.push_back(std::move(*store));
+        }
+        SystemLocation const position{Vec2F{}};
+        List<ByteArray> shipStores;
+        for (auto const& id : remoteShipIds) {
+            auto ship = SystemClientShip::create(*world, id, position);
+            ASSERT_TRUE(ship) << ship.error().what();
+            auto store = (*ship)->net_store();
+            ASSERT_TRUE(store) << store.error().what();
+            shipStores.push_back(std::move(*store));
+        }
+        auto duplicateObject = std::make_shared<SystemObjectCreatePacket>(objectStores.front());
+        auto duplicateShip = std::make_shared<SystemShipCreatePacket>(shipStores.front());
+        ASSERT_TRUE(apply(std::make_shared<SystemWorldStartPacket>(
+            Vec3I{121, -45, 9}, std::move(objectStores), std::move(shipStores),
+            std::pair{*localShip, position})));
+
+        auto lua = LuaRoot::create(root);
+        ASSERT_TRUE(lua) << lua.error().what();
+        auto context = (*lua)->create_context(StringList{});
+        ASSERT_TRUE(context) << context.error().what();
+        auto callbacks = lua_bindings::make_celestial_callbacks(root, *client);
+        ASSERT_TRUE(callbacks) << callbacks.error().what();
+        ASSERT_TRUE(context->set_callbacks("celestial", *callbacks));
+        JsonArray objectOrder;
+        for (auto const& id : world->object_keys())
+            objectOrder.emplace_back(id.hex());
+        ASSERT_TRUE(context->set_path("expectedObjects", Json(std::move(objectOrder))));
+        ASSERT_TRUE(context->set_path("firstShip", remoteShipIds[0].hex()));
+        ASSERT_TRUE(context->set_path("secondShip", remoteShipIds[1].hex()));
+        auto initial = context->eval<bool>(R"lua(
+            function assertIds(actual, expected)
+                assert(#actual == #expected, "unexpected UUID count")
+                for i = 1, #expected do
+                    assert(actual[i] == expected[i], "unexpected UUID or order")
+                end
+            end
+            savedObjects = celestial.systemObjects()
+            savedShips = celestial.playerShips()
+            assertIds(savedObjects, expectedObjects)
+            assert(#savedShips == 2)
+            assert((savedShips[1] == firstShip and savedShips[2] == secondShip)
+                or (savedShips[1] == secondShip and savedShips[2] == firstShip))
+            return true
+        )lua");
+        ASSERT_TRUE(initial) << initial.error().what();
+
+        ASSERT_TRUE(apply(std::move(duplicateObject)));
+        ASSERT_TRUE(apply(std::move(duplicateShip)));
+        auto replaced = context->eval<bool>(R"lua(
+            assertIds(celestial.systemObjects(), expectedObjects)
+            assertIds(celestial.playerShips(), savedShips)
+            return true
+        )lua");
+        ASSERT_TRUE(replaced) << replaced.error().what();
+
+        for (auto const& id : objectIds)
+            ASSERT_TRUE(apply(std::make_shared<SystemObjectDestroyPacket>(id)));
+        for (auto const& id : remoteShipIds)
+            ASSERT_TRUE(apply(std::make_shared<SystemShipDestroyPacket>(id)));
+        auto removed = context->eval<bool>(R"lua(
+            assertIds(celestial.systemObjects(), {})
+            assertIds(celestial.playerShips(), {})
+            assertIds(savedObjects, expectedObjects)
+            assert(#savedShips == 2 and savedShips[1] ~= savedShips[2])
+            return true
+        )lua");
+        EXPECT_TRUE(removed) << removed.error().what();
+        auto closed = (*universe)->close();
+        EXPECT_TRUE(closed) << closed.error().what();
     });
 
 const GameTestRegistration

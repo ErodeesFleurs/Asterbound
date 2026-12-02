@@ -231,12 +231,24 @@ List<Uuid> SystemWorldClient::object_keys() const {
     return objects_.keys();
 }
 
+List<String> SystemWorldClient::object_uuid_hexes() const {
+    List<String> result;
+    result.reserve(objects_.size());
+    for (auto const& uuid : objects_.key_view())
+        result.push_back(uuid.hex());
+    return result;
+}
+
 std::shared_ptr<SystemObject> SystemWorldClient::get_object(Uuid const& uuid) const {
     return objects_.maybe(uuid).value_or(std::shared_ptr<SystemObject>{});
 }
 
-List<std::shared_ptr<SystemClientShip>> SystemWorldClient::ships() const {
-    return clientShips_.values();
+List<String> SystemWorldClient::remote_ship_uuid_hexes() const {
+    List<String> result;
+    result.reserve(clientShips_.size());
+    for (auto const& uuid : clientShips_.key_view())
+        result.push_back(uuid.hex());
+    return result;
 }
 
 std::shared_ptr<SystemClientShip> SystemWorldClient::get_ship(Uuid const& uuid) const {
@@ -253,86 +265,90 @@ Uuid SystemWorldClient::spawn_object(String typeName, std::optional<Vec2F> posit
 }
 
 std::expected<bool, StarException>
-SystemWorldClient::handle_incoming_packet(std::shared_ptr<Packet> packet) {
-    if (auto updatePacket = as<SystemWorldUpdatePacket>(packet)) {
-        for (auto const& entry : updatePacket->shipUpdates) {
-            auto ship = ship_ && entry.first == ship_->uuid() ? ship_ : get_ship(entry.first);
+SystemWorldClient::handle_incoming_packet(std::shared_ptr<Packet> const& packet) {
+    if (!packet)
+        return false;
+    auto const& incoming = *packet;
+    switch (incoming.type()) {
+    case PacketType::SystemWorldUpdate: {
+        auto update = as_ref<SystemWorldUpdatePacket>(incoming);
+        if (!update)
+            return false;
+        for (auto const& [uuid, state] : update->get().shipUpdates) {
+            auto ship = ship_ && uuid == ship_->uuid() ? std::optional{std::ref(ship_)}
+                                                       : clientShips_.find_ref(uuid);
             if (!ship)
                 return std::unexpected(
                     StarPacketException::format("System update references missing ship {}",
-                                                entry.first.hex()));
-            auto updated = ship->read_net_state(entry.second, SYSTEM_WORLD_TIME_STEP);
-            if (!updated)
+                                                uuid.hex()));
+            if (auto updated = ship->get()->read_net_state(state, SYSTEM_WORLD_TIME_STEP); !updated)
                 return std::unexpected(std::move(updated.error()));
         }
-        for (auto const& entry : updatePacket->objectUpdates) {
-            auto object = get_object(entry.first);
+        for (auto const& [uuid, state] : update->get().objectUpdates) {
+            auto object = objects_.find_ref(uuid);
             if (!object)
                 return std::unexpected(
                     StarPacketException::format("System update references missing object {}",
-                                                entry.first.hex()));
-            auto updated = object->read_net_state(entry.second, SYSTEM_WORLD_TIME_STEP);
-            if (!updated)
+                                                uuid.hex()));
+            if (auto updated = object->get()->read_net_state(state, SYSTEM_WORLD_TIME_STEP); !updated)
                 return std::unexpected(std::move(updated.error()));
         }
-    } else if (auto created = as<SystemObjectCreatePacket>(packet)) {
-        auto object = net_load_object_(created->objectStore.span());
-        if (!object)
-            return std::unexpected(std::move(object.error()));
-        auto uuid = (*object)->uuid();
-        objects_.set(uuid, std::move(*object));
-    } else if (auto destroyed = as<SystemObjectDestroyPacket>(packet)) {
-        objects_.remove(destroyed->objectUuid);
-        auto removed = universeMap_->remove_mapped_object(CelestialCoordinate(systemLocation),
-                                                          destroyed->objectUuid);
-        if (!removed)
-            return std::unexpected(std::move(removed.error()));
-    } else if (auto created = as<SystemShipCreatePacket>(packet)) {
-        auto ship = net_load_ship_(created->shipStore.span());
-        if (!ship)
-            return std::unexpected(std::move(ship.error()));
-        auto uuid = (*ship)->uuid();
-        clientShips_.set(uuid, std::move(*ship));
-    } else if (auto destroyed = as<SystemShipDestroyPacket>(packet)) {
-        clientShips_.remove(destroyed->shipUuid);
-    } else if (auto started = as<SystemWorldStartPacket>(packet)) {
+        return true;
+    }
+    case PacketType::SystemObjectCreate:
+        if (auto created = as_ref<SystemObjectCreatePacket>(incoming))
+            return load_object_store_(created->get().objectStore.span()).transform([] { return true; });
+        return false;
+    case PacketType::SystemObjectDestroy:
+        if (auto destroyed = as_ref<SystemObjectDestroyPacket>(incoming)) {
+            auto const& uuid = destroyed->get().objectUuid;
+            objects_.remove(uuid);
+            return universeMap_->remove_mapped_object(current_system(), uuid).transform([] { return true; });
+        }
+        return false;
+    case PacketType::SystemShipCreate:
+        if (auto created = as_ref<SystemShipCreatePacket>(incoming))
+            return load_ship_store_(created->get().shipStore.span()).transform([] { return true; });
+        return false;
+    case PacketType::SystemShipDestroy:
+        if (auto destroyed = as_ref<SystemShipDestroyPacket>(incoming)) {
+            clientShips_.remove(destroyed->get().shipUuid);
+            return true;
+        }
+        return false;
+    case PacketType::SystemWorldStart: {
+        auto started = as_ref<SystemWorldStartPacket>(incoming);
+        if (!started)
+            return false;
+        auto const& start = started->get();
         objects_.clear();
         clientShips_.clear();
-        systemLocation = started->location;
-        for (auto const& store : started->objectStores) {
-            auto object = net_load_object_(store.span());
-            if (!object)
-                return std::unexpected(std::move(object.error()));
-            auto uuid = (*object)->uuid();
-            objects_.set(uuid, std::move(*object));
+        systemLocation = start.location;
+        for (auto const& store : start.objectStores) {
+            if (auto loaded = load_object_store_(store.span()); !loaded)
+                return std::unexpected(std::move(loaded.error()));
         }
-        for (auto const& store : started->shipStores) {
-            auto ship = net_load_ship_(store.span());
-            if (!ship)
-                return std::unexpected(std::move(ship.error()));
-            auto uuid = (*ship)->uuid();
-            clientShips_.set(uuid, std::move(*ship));
+        for (auto const& store : start.shipStores) {
+            if (auto loaded = load_ship_store_(store.span()); !loaded)
+                return std::unexpected(std::move(loaded.error()));
         }
-        auto ship =
-            SystemClientShip::create(*this, started->clientShip.first, started->clientShip.second);
+        auto ship = SystemClientShip::create(*this, start.clientShip.first, start.clientShip.second);
         if (!ship)
             return std::unexpected(std::move(ship.error()));
         ship_ = std::move(*ship);
-        auto synchronized = synchronize_map();
-        if (!synchronized)
-            return std::unexpected(std::move(synchronized.error()));
-    } else {
+        return synchronize_map().transform([] { return true; });
+    }
+    default:
         return false;
     }
-    return true;
 }
 
 List<std::shared_ptr<Packet>> SystemWorldClient::pull_outgoing_packets() {
     return std::exchange(outgoingPackets_, {});
 }
 
-std::expected<std::shared_ptr<SystemObject>, StarException>
-SystemWorldClient::net_load_object_(std::span<char const> netStore) {
+std::expected<void, StarException>
+SystemWorldClient::load_object_store_(std::span<char const> netStore) {
     DataStreamReader ds{netStore};
     auto uuid = ds.read<Uuid>();
     if (!uuid)
@@ -349,12 +365,16 @@ SystemWorldClient::net_load_object_(std::span<char const> netStore) {
     auto parameters = ds.read<JsonObject>();
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    return SystemObject::create(root(), std::move(*config), std::move(*uuid), *position,
-                                std::move(*parameters));
+    auto object = SystemObject::create(root(), std::move(*config), *uuid, *position,
+                                       std::move(*parameters));
+    if (!object)
+        return std::unexpected(std::move(object.error()));
+    objects_.set(std::move(*uuid), std::move(*object));
+    return {};
 }
 
-std::expected<std::shared_ptr<SystemClientShip>, StarException>
-SystemWorldClient::net_load_ship_(std::span<char const> netStore) {
+std::expected<void, StarException>
+SystemWorldClient::load_ship_store_(std::span<char const> netStore) {
     DataStreamReader ds{netStore};
     auto uuid = ds.read<Uuid>();
     if (!uuid)
@@ -362,7 +382,11 @@ SystemWorldClient::net_load_ship_(std::span<char const> netStore) {
     auto location = ds.read<SystemLocation>();
     if (!location)
         return std::unexpected(std::move(location.error()));
-    return SystemClientShip::create(*this, std::move(*uuid), *location);
+    auto ship = SystemClientShip::create(*this, *uuid, *location);
+    if (!ship)
+        return std::unexpected(std::move(ship.error()));
+    clientShips_.set(std::move(*uuid), std::move(*ship));
+    return {};
 }
 
 }  // namespace Star

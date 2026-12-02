@@ -608,14 +608,9 @@ lua_bindings::make_celestial_callbacks(Root& root, Universe& universe) {
             return std::unexpected(std::move(registration.error()));
 
         if (auto registration =
-                callbacks
-                    .register_callback("systemObjects",
-                                       [systemWorld]() -> List<String> {
-                                           return systemWorld->objects().transformed(
-                                               [](std::shared_ptr<SystemObject> const& object) {
-                                                   return object->uuid().hex();
-                                               });
-                                       });
+                callbacks.register_callback("systemObjects", [systemWorld]() {
+                    return systemWorld->object_uuid_hexes();
+                });
             !registration)
             return std::unexpected(std::move(registration.error()));
         if (auto registration =
@@ -731,12 +726,9 @@ lua_bindings::make_celestial_callbacks(Root& root, Universe& universe) {
             return std::unexpected(std::move(registration.error()));
 
         if (auto registration =
-                callbacks.register_callback("playerShips",
-                                            [systemWorld]() -> List<String> {
-                                                return systemWorld->ships().transformed(
-                                                    [](std::shared_ptr<SystemClientShip> const&
-                                                           ship) { return ship->uuid().hex(); });
-                                            });
+                callbacks.register_callback("playerShips", [systemWorld]() {
+                    return systemWorld->remote_ship_uuid_hexes();
+                });
             !registration)
             return std::unexpected(std::move(registration.error()));
         if (auto registration =

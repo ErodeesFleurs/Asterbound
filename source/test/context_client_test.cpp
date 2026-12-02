@@ -465,4 +465,50 @@ const GameTestRegistration DOCK_MAPPING(
                           "a stale ship location cannot recreate a destroyed dock");
     });
 
+const GameTestRegistration SYSTEM_SHIP_DISPATCH(
+    "SystemWorld", "RoutesShipDeltasAndLeavesWorldPacketsUnhandled", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto map = std::make_shared<PlayerUniverseMap>();
+        map->set_server_uuid(Uuid::nil());
+        auto world = SystemWorldClient::create(root, std::make_shared<Clock>(), {}, map);
+        ASSERT_TRUE(world) << world.error().what();
+        auto& client = **world;
+        Uuid const local(root.random()), remote(root.random());
+        SystemLocation const origin{Vec2F{}}, destination{Vec2F{2, 3}};
+        auto start = std::make_shared<SystemWorldStartPacket>(
+            Vec3I{7, 3, 1}, List<ByteArray>{}, List<ByteArray>{}, std::pair{local, origin});
+        ASSERT_EQ(client.handle_incoming_packet(start), true);
+        auto state = SystemClientShip::create(client, remote, destination);
+        ASSERT_TRUE(state);
+        auto snapshot = (*state)->write_net_state(0);
+        ASSERT_TRUE(snapshot);
+        // A remote entry with the local ID must not intercept the local ship's delta.
+        for (auto const& id : {local, remote}) {
+            auto replica = SystemClientShip::create(client, id, origin);
+            ASSERT_TRUE(replica);
+            auto store = (*replica)->net_store();
+            ASSERT_TRUE(store);
+            ASSERT_EQ(client.handle_incoming_packet(
+                          std::make_shared<SystemShipCreatePacket>(std::move(*store))), true);
+        }
+        std::shared_ptr<Packet> miss = std::make_shared<WorldStopPacket>();
+        EXPECT_EQ(client.handle_incoming_packet(miss), false);
+        std::shared_ptr<Packet> hit = std::make_shared<SystemWorldUpdatePacket>(
+            HashMap<Uuid, ByteArray>{},
+            HashMap<Uuid, ByteArray>{{local, snapshot->first}, {remote, snapshot->first}});
+        ASSERT_EQ(client.handle_incoming_packet(hit), true);
+        auto duplicate = client.get_ship(local);
+        auto other = client.get_ship(remote);
+        ASSERT_TRUE(duplicate && other);
+        EXPECT_EQ(client.ship_location(), destination);
+        EXPECT_EQ(duplicate->system_location(), origin);
+        EXPECT_EQ(other->system_location(), destination);
+
+        ASSERT_EQ(client.handle_incoming_packet(std::make_shared<SystemShipDestroyPacket>(remote)),
+                  true);
+        auto stale = client.handle_incoming_packet(hit);
+        ASSERT_FALSE(stale);
+        EXPECT_TRUE(std::string_view(stale.error().what()).contains(remote.hex().utf8()));
+    });
+
 }  // namespace

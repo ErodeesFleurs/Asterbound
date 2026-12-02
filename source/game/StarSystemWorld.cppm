@@ -183,11 +183,18 @@ struct SystemObjectConfig {
 };
 
 class SystemObject {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
+
     Root& root_;
     Root& get_root_() const {
         return root_;
     }
 public:
+    SystemObject(ConstructionKey, Root& root, SystemObjectConfig&& config, Uuid&& uuid,
+                 Vec2F const& position, double spawnTime, JsonObject&& parameters);
+
     [[nodiscard]] static std::expected<std::shared_ptr<SystemObject>, StarException>
     create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position,
            JsonObject parameters = {});
@@ -237,8 +244,6 @@ private:
                                 StarException>
     mapped_parameters_();
 
-    SystemObject(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position,
-                 double spawnTime, JsonObject parameters);
     [[nodiscard]] std::expected<void, StarException> init_();
 
     void set_position_(Vec2F const& position);
@@ -260,7 +265,12 @@ private:
 };
 
 class SystemClientShip {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
+    explicit SystemClientShip(ConstructionKey, Uuid&& uuid);
+
     [[nodiscard]] static std::expected<std::shared_ptr<SystemClientShip>, StarException>
     create(SystemWorld& world, Uuid uuid, float speed, SystemLocation const& position);
     [[nodiscard]] static std::expected<std::shared_ptr<SystemClientShip>, StarException>
@@ -292,7 +302,6 @@ private:
         return systemLocation_.get();
     }
 
-    explicit SystemClientShip(Uuid uuid);
     [[nodiscard]] std::expected<void, StarException> initialize_(SystemWorld& system, float speed,
                                                                  SystemLocation const& position);
     struct ClientShipConfig {
