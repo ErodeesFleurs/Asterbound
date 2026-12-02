@@ -26,13 +26,13 @@ String base64_encode(ByteArray const& data);
 [[nodiscard]] ByteArray hex_decode(std::string_view data);
 [[nodiscard]] ByteArray base64_decode(std::string_view data);
 
-}
+}  // namespace Star
 
 export module star.encode;
 
 export namespace Star {
-  using ::Star::hex_encode;
-  using ::Star::hex_decode;
-  using ::Star::base64_encode;
-  using ::Star::base64_decode;
-}
+using ::Star::hex_encode;
+using ::Star::hex_decode;
+using ::Star::base64_encode;
+using ::Star::base64_decode;
+}  // namespace Star

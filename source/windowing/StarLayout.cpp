@@ -55,11 +55,11 @@ import star.layout;
 namespace Star {
 
 Layout::Layout(GuiContext& context) : Widget(context) {
-  markAsContainer();
+    markAsContainer();
 }
 
 std::expected<void, StarException> Layout::update(float dt) {
-  return Widget::update(dt);
+    return Widget::update(dt);
 }
 
-}
+}  // namespace Star

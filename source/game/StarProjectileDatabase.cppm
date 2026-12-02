@@ -28,145 +28,152 @@ class Root;
 class Projectile;
 
 struct ProjectileDatabaseExceptionTag {
-  static constexpr std::string_view name() { return "ProjectileDatabaseException"; }
+    static constexpr std::string_view name() {
+        return "ProjectileDatabaseException";
+    }
 };
 using ProjectileDatabaseException = StarError<ProjectileDatabaseExceptionTag, StarException>;
 
 struct ProjectileAnimationTiming {
-  float cycle;
-  float time_per_frame;
-  float windup_duration;
-  float winddown_duration;
+    float cycle;
+    float time_per_frame;
+    float windup_duration;
+    float winddown_duration;
 };
 
 struct ProjectilePhysicsTemplates {
-  // Both lists are in asset key order for the enabled elements on the wire.
-  std::vector<std::pair<PhysicsForceRegion, bool>> forces;
-  std::vector<std::pair<PhysicsMovingCollision, bool>> collisions;
+    // Both lists are in asset key order for the enabled elements on the wire.
+    std::vector<std::pair<PhysicsForceRegion, bool>> forces;
+    std::vector<std::pair<PhysicsMovingCollision, bool>> collisions;
 };
 
 struct ProjectileConfig {
-  [[nodiscard]] std::expected<ProjectileAnimationTiming, StarException> animation_timing(double raw_cycle) const;
-  [[nodiscard]] std::expected<MovementParameters, StarException> merge_movement_parameters(Json const& overrides) const;
+    [[nodiscard]] std::expected<ProjectileAnimationTiming, StarException>
+    animation_timing(double raw_cycle) const;
+    [[nodiscard]] std::expected<MovementParameters, StarException>
+    merge_movement_parameters(Json const& overrides) const;
 
-  Json config;
+    Json config;
 
-  String type_name;
-  String directory;
-  String description;
-  RectF bound_box{-5, -5, 5, 5};
+    String type_name;
+    String directory;
+    String description;
+    RectF bound_box{-5, -5, 5, 5};
 
-  // Preserve the raw merge input for instances that override movement settings.
-  // A bad default must not hide an asset, or prevent a valid override from repairing it.
-  Json movement_settings;
-  std::expected<MovementParameters, StarException> default_movement;
-  std::expected<float, StarException> gravity_multiplier = 1.0f;
+    // Preserve the raw merge input for instances that override movement settings.
+    // A bad default must not hide an asset, or prevent a valid override from repairing it.
+    Json movement_settings;
+    std::expected<MovementParameters, StarException> default_movement;
+    std::expected<float, StarException> gravity_multiplier = 1.0f;
 
-  float time_to_live = 5.0f;
-  float initial_speed = 50.0f;
-  float acceleration = 0.0f;
-  float power = 1.0f;
-  PolyF damage_poly;
-  bool piercing = false;
-  bool falldown = false;
-  bool ray_check_to_source = false;
-  float knockback = 0.0f;
-  bool knockback_directional = false;
+    float time_to_live = 5.0f;
+    float initial_speed = 50.0f;
+    float acceleration = 0.0f;
+    float power = 1.0f;
+    PolyF damage_poly;
+    bool piercing = false;
+    bool falldown = false;
+    bool ray_check_to_source = false;
+    float knockback = 0.0f;
+    bool knockback_directional = false;
 
-  // Negative value means infinite bounces.
-  int bounces = 0;
+    // Negative value means infinite bounces.
+    int bounces = 0;
 
-  // Happens each time the projectile collides with a solid material.
-  JsonArray action_on_collide;
+    // Happens each time the projectile collides with a solid material.
+    JsonArray action_on_collide;
 
-  // Happens when the projectile dies in any fashion.
-  JsonArray action_on_reap;
+    // Happens when the projectile dies in any fashion.
+    JsonArray action_on_reap;
 
-  // Happens when the projectile dies after having collided.
-  JsonArray action_on_hit;
+    // Happens when the projectile dies after having collided.
+    JsonArray action_on_hit;
 
-  // Happens when the projectile dies without having collided.
-  JsonArray action_on_timeout;
+    // Happens when the projectile dies without having collided.
+    JsonArray action_on_timeout;
 
-  // Time, repeat flag, and action config.
-  List<std::tuple<float, bool, Json>> periodic_actions;
+    // Time, repeat flag, and action config.
+    List<std::tuple<float, bool, Json>> periodic_actions;
 
-  String image;
-  unsigned frame_number = 1;
-  float animation_cycle = 1.0f;
-  bool animation_loops = true;
-  unsigned windup_frames = 0;
-  bool intangible_windup = false;
-  unsigned winddown_frames = 0;
-  bool intangible_winddown = false;
-  bool flippable = false;
-  bool orientation_locked = false;
+    String image;
+    unsigned frame_number = 1;
+    float animation_cycle = 1.0f;
+    bool animation_loops = true;
+    unsigned windup_frames = 0;
+    bool intangible_windup = false;
+    unsigned winddown_frames = 0;
+    bool intangible_winddown = false;
+    bool flippable = false;
+    bool orientation_locked = false;
 
-  bool fullbright = false;
-  EntityRenderLayer render_layer{};
+    bool fullbright = false;
+    EntityRenderLayer render_layer{};
 
-  Color light_color;
-  Vec2F light_position;
-  LightType light_type = LightType::Spread;
+    Color light_color;
+    Vec2F light_position;
+    LightType light_type = LightType::Spread;
 
-  String persistent_audio;
-  String damage_kind_image;
-  String damage_kind;
-  std::expected<DamageType, StarException> damage_type = DamageType::Damage;
-  Json damage_team;
-  std::optional<String> damage_repeat_group;
-  std::optional<float> damage_repeat_timeout;
-  List<EphemeralStatusEffect> status_effects;
+    String persistent_audio;
+    String damage_kind_image;
+    String damage_kind;
+    std::expected<DamageType, StarException> damage_type = DamageType::Damage;
+    Json damage_team;
+    std::optional<String> damage_repeat_group;
+    std::optional<float> damage_repeat_timeout;
+    List<EphemeralStatusEffect> status_effects;
 
-  StringSet emitters;
-  bool hydrophobic = false;
-  bool only_hit_terrain = false;
-  ClientEntityMode client_entity_mode = ClientEntityMode::ClientMasterAllowed;
-  bool master_only = false;
+    StringSet emitters;
+    bool hydrophobic = false;
+    bool only_hit_terrain = false;
+    ClientEntityMode client_entity_mode = ClientEntityMode::ClientMasterAllowed;
+    bool master_only = false;
 
-  StringList scripts;
-  List<PersistentStatusEffect> persistent_status_effects;
-  PolyF status_effect_area;
-  std::expected<ProjectilePhysicsTemplates, StarException> physics_templates;
+    StringList scripts;
+    List<PersistentStatusEffect> persistent_status_effects;
+    PolyF status_effect_area;
+    std::expected<ProjectilePhysicsTemplates, StarException> physics_templates;
 };
 
 class ProjectileDatabase {
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<ProjectileDatabase>, StarException> create(Root& root);
+    [[nodiscard]] static std::expected<std::shared_ptr<ProjectileDatabase>, StarException>
+    create(Root& root);
 
-  StringList all_projectile_types() const;
-  bool is_projectile(String const& type_name) const;
+    StringList all_projectile_types() const;
+    bool is_projectile(String const& type_name) const;
 
-  [[nodiscard]] std::expected<Json, StarException> projectile_config(String const& type) const;
-  [[nodiscard]] std::expected<String, StarException> damage_kind_image(String const& type) const;
-  [[nodiscard]] std::expected<float, StarException> gravity_multiplier(String const& type) const;
+    [[nodiscard]] std::expected<Json, StarException> projectile_config(String const& type) const;
+    [[nodiscard]] std::expected<String, StarException> damage_kind_image(String const& type) const;
+    [[nodiscard]] std::expected<float, StarException> gravity_multiplier(String const& type) const;
 
-  [[nodiscard]] std::expected<std::shared_ptr<Projectile>, StarException> create_projectile(String const& type, Json const& parameters = JsonObject()) const;
-  [[nodiscard]] std::expected<std::shared_ptr<Projectile>, StarException> net_load_projectile(ByteArray const& net_store, NetCompatibilityRules rules = {}) const;
-
+    [[nodiscard]] std::expected<std::shared_ptr<Projectile>, StarException>
+    create_projectile(String const& type, Json const& parameters = JsonObject()) const;
+    [[nodiscard]] std::expected<std::shared_ptr<Projectile>, StarException>
+    net_load_projectile(ByteArray const& net_store, NetCompatibilityRules rules = {}) const;
 private:
-  explicit ProjectileDatabase(Root& root) : m_root(root) {}
-  [[nodiscard]] static std::expected<std::shared_ptr<const ProjectileConfig>, StarException>
-  read_config(Assets const& assets, String const& path);
+    explicit ProjectileDatabase(Root& root) : m_root(root) {}
+    [[nodiscard]] static std::expected<std::shared_ptr<const ProjectileConfig>, StarException>
+    read_config(Assets const& assets, String const& path);
 
-  [[nodiscard]] std::expected<std::reference_wrapper<std::shared_ptr<const ProjectileConfig> const>, StarException>
-  find_config(String const& type) const;
+    [[nodiscard]] std::expected<
+        std::reference_wrapper<std::shared_ptr<const ProjectileConfig> const>, StarException>
+    find_config(String const& type) const;
 
-  Root& m_root;
+    Root& m_root;
 
-  StringMap<std::shared_ptr<const ProjectileConfig>> m_configs;
+    StringMap<std::shared_ptr<const ProjectileConfig>> m_configs;
 };
 
-}
+}  // namespace Star
 
 export module star.projectile_database;
 
 export namespace Star {
-  using ::Star::ProjectileDatabaseExceptionTag;
-  using ::Star::ProjectileDatabaseException;
-  using ::Star::ProjectileAnimationTiming;
-  using ::Star::ProjectilePhysicsTemplates;
-  using ::Star::ProjectileConfig;
-  using ::Star::Projectile;
-  using ::Star::ProjectileDatabase;
-}
+using ::Star::ProjectileDatabaseExceptionTag;
+using ::Star::ProjectileDatabaseException;
+using ::Star::ProjectileAnimationTiming;
+using ::Star::ProjectilePhysicsTemplates;
+using ::Star::ProjectileConfig;
+using ::Star::Projectile;
+using ::Star::ProjectileDatabase;
+}  // namespace Star

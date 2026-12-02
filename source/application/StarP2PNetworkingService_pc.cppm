@@ -34,183 +34,196 @@ namespace Star {
 
 class PcP2PNetworkingService : public P2PNetworkingService {
 public:
-  PcP2PNetworkingService(std::shared_ptr<PcPlatformServicesState> state);
-  ~PcP2PNetworkingService() override;
+    PcP2PNetworkingService(std::shared_ptr<PcPlatformServicesState> state);
+    ~PcP2PNetworkingService() override;
 
-  [[nodiscard]] std::expected<void, StarException> setJoinUnavailable() override;
-  [[nodiscard]] std::expected<void, StarException> setJoinLocal(std::uint32_t capacity) override;
-  [[nodiscard]] std::expected<void, StarException> setJoinRemote(HostAddressWithPort location) override;
-  [[nodiscard]] std::expected<void, StarException> setActivityData(std::string_view title, std::string_view details, std::int64_t startTime, std::optional<std::pair<std::uint16_t, std::uint16_t>>) override;
+    [[nodiscard]] std::expected<void, StarException> setJoinUnavailable() override;
+    [[nodiscard]] std::expected<void, StarException> setJoinLocal(std::uint32_t capacity) override;
+    [[nodiscard]] std::expected<void, StarException>
+    setJoinRemote(HostAddressWithPort location) override;
+    [[nodiscard]] std::expected<void, StarException>
+    setActivityData(std::string_view title, std::string_view details, std::int64_t startTime,
+                    std::optional<std::pair<std::uint16_t, std::uint16_t>>) override;
 
-  std::variant<std::monostate, P2PNetworkingPeerId, HostAddressWithPort> pullPendingJoin() override;
-  std::optional<std::pair<String, RpcPromiseKeeper<P2PJoinRequestReply>>> pullJoinRequest() override;
+    std::variant<std::monostate, P2PNetworkingPeerId, HostAddressWithPort>
+    pullPendingJoin() override;
+    std::optional<std::pair<String, RpcPromiseKeeper<P2PJoinRequestReply>>>
+    pullJoinRequest() override;
 
-  void setAcceptingP2PConnections(bool acceptingP2PConnections) override;
-  List<std::unique_ptr<P2PSocket>> acceptP2PConnections() override;
-  [[nodiscard]] std::expected<void, StarException> update() override;
-  [[nodiscard]] std::expected<std::unique_ptr<P2PSocket>, StarException> connectToPeer(P2PNetworkingPeerId peerId) override;
+    void setAcceptingP2PConnections(bool acceptingP2PConnections) override;
+    List<std::unique_ptr<P2PSocket>> acceptP2PConnections() override;
+    [[nodiscard]] std::expected<void, StarException> update() override;
+    [[nodiscard]] std::expected<std::unique_ptr<P2PSocket>, StarException>
+    connectToPeer(P2PNetworkingPeerId peerId) override;
 
-  [[nodiscard]] std::expected<void, StarException> addPendingJoin(std::string_view connectionString);
-
+    [[nodiscard]] std::expected<void, StarException>
+    addPendingJoin(std::string_view connectionString);
 private:
-  struct JoinUnavailable {
-    auto operator<=>(JoinUnavailable const&) const = default;
-  };
-  struct JoinLocal {
-    bool operator==(JoinLocal const& rhs) const { return capacity == rhs.capacity; };
-    std::uint32_t capacity;
-  };
-  using JoinLocation = std::variant<JoinUnavailable, JoinLocal, HostAddressWithPort>;
+    struct JoinUnavailable {
+        auto operator<=>(JoinUnavailable const&) const = default;
+    };
+    struct JoinLocal {
+        bool operator==(JoinLocal const& rhs) const {
+            return capacity == rhs.capacity;
+        };
+        std::uint32_t capacity;
+    };
+    using JoinLocation = std::variant<JoinUnavailable, JoinLocal, HostAddressWithPort>;
 
-  struct DiscordPeer {
-    std::int64_t user;
-    std::int64_t lobby;
-    std::string_view secret;
-  };
-  using PeerTarget = std::variant<std::uint64_t, DiscordPeer>;
-  // Borrows the null-terminated invitation; caller holds m_mutex.
-  std::expected<PeerTarget, StarException> parsePeer(std::string_view target) const;
-  std::expected<void, StarException> queueInvitation(std::string_view command);
+    struct DiscordPeer {
+        std::int64_t user;
+        std::int64_t lobby;
+        std::string_view secret;
+    };
+    using PeerTarget = std::variant<std::uint64_t, DiscordPeer>;
+    // Borrows the null-terminated invitation; caller holds m_mutex.
+    std::expected<PeerTarget, StarException> parsePeer(std::string_view target) const;
+    std::expected<void, StarException> queueInvitation(std::string_view command);
 
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
 
-  struct SteamP2PSocket : P2PSocket {
-    explicit SteamP2PSocket(PcP2PNetworkingService& service) : parent(service) {}
-    ~SteamP2PSocket();
+    struct SteamP2PSocket : P2PSocket {
+        explicit SteamP2PSocket(PcP2PNetworkingService& service) : parent(service) {}
+        ~SteamP2PSocket();
 
-    bool isOpen() override;
-    [[nodiscard]] std::expected<bool, StarException> sendMessage(ByteArray const& message) override;
-    [[nodiscard]] std::expected<std::optional<ByteArray>, StarException> receiveMessage() override;
+        bool isOpen() override;
+        [[nodiscard]] std::expected<bool, StarException>
+        sendMessage(ByteArray const& message) override;
+        [[nodiscard]] std::expected<std::optional<ByteArray>, StarException>
+        receiveMessage() override;
 
-    std::mutex mutex;
-    std::optional<StarException> error;
-    std::reference_wrapper<PcP2PNetworkingService> parent;
-    CSteamID steamId = CSteamID();
-    Deque<ByteArray> incoming;
-    bool connected = false;
-  };
+        std::mutex mutex;
+        std::optional<StarException> error;
+        std::reference_wrapper<PcP2PNetworkingService> parent;
+        CSteamID steamId = CSteamID();
+        Deque<ByteArray> incoming;
+        bool connected = false;
+    };
 
-  std::unique_ptr<SteamP2PSocket> createSteamP2PSocket(CSteamID steamId);
+    std::unique_ptr<SteamP2PSocket> createSteamP2PSocket(CSteamID steamId);
 
-  std::expected<void, StarException> steamOnConnectionFailure(P2PSessionConnectFail_t& callback);
-  std::expected<void, StarException> steamOnJoinRequested(GameRichPresenceJoinRequested_t& callback);
-  std::expected<void, StarException> steamOnSessionRequest(P2PSessionRequest_t& callback);
+    std::expected<void, StarException> steamOnConnectionFailure(P2PSessionConnectFail_t& callback);
+    std::expected<void, StarException>
+    steamOnJoinRequested(GameRichPresenceJoinRequested_t& callback);
+    std::expected<void, StarException> steamOnSessionRequest(P2PSessionRequest_t& callback);
 
-  void steamCloseSocket(SteamP2PSocket& socket);
-  std::expected<void, StarException> steamReceiveAll();
+    void steamCloseSocket(SteamP2PSocket& socket);
+    std::expected<void, StarException> steamReceiveAll();
 
 #endif
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
 
-  // Core dispatch, token access and service teardown are serialized by
-  // PcPlatformServicesState::discordMutex (always before m_mutex).
-  // SDK callbacks retain only this token, never the service or its Core owner.
-  struct DiscordCallbackLifetime {
-    std::optional<std::reference_wrapper<PcP2PNetworkingService>> service;
-  };
+    // Core dispatch, token access and service teardown are serialized by
+    // PcPlatformServicesState::discordMutex (always before m_mutex).
+    // SDK callbacks retain only this token, never the service or its Core owner.
+    struct DiscordCallbackLifetime {
+        std::optional<std::reference_wrapper<PcP2PNetworkingService>> service;
+    };
 
-  enum class DiscordSocketMode {
-    Startup,
-    Connected,
-    Disconnected
-  };
+    enum class DiscordSocketMode { Startup, Connected, Disconnected };
 
-  struct DiscordP2PSocket : P2PSocket {
-    DiscordP2PSocket() = default;
-    ~DiscordP2PSocket() override;
+    struct DiscordP2PSocket : P2PSocket {
+        DiscordP2PSocket() = default;
+        ~DiscordP2PSocket() override;
 
-    bool isOpen() override;
-    [[nodiscard]] std::expected<bool, StarException> sendMessage(ByteArray const& message) override;
-    [[nodiscard]] std::expected<std::optional<ByteArray>, StarException> receiveMessage() override;
+        bool isOpen() override;
+        [[nodiscard]] std::expected<bool, StarException>
+        sendMessage(ByteArray const& message) override;
+        [[nodiscard]] std::expected<std::optional<ByteArray>, StarException>
+        receiveMessage() override;
 
-    std::mutex mutex;
-    std::optional<StarException> error;
-    std::shared_ptr<PcPlatformServicesState> state;
-    std::shared_ptr<DiscordCallbackLifetime> lifetime;
-    std::uint64_t connectionGeneration = 0;
-    DiscordSocketMode mode = DiscordSocketMode::Disconnected;
-    discord::LobbyId lobbyId = {};
-    discord::UserId remoteUserId;
-    Deque<ByteArray> incoming;
-  };
+        std::mutex mutex;
+        std::optional<StarException> error;
+        std::shared_ptr<PcPlatformServicesState> state;
+        std::shared_ptr<DiscordCallbackLifetime> lifetime;
+        std::uint64_t connectionGeneration = 0;
+        DiscordSocketMode mode = DiscordSocketMode::Disconnected;
+        discord::LobbyId lobbyId = {};
+        discord::UserId remoteUserId;
+        Deque<ByteArray> incoming;
+    };
 
-  std::expected<std::unique_ptr<P2PSocket>, StarException> discordConnectRemote(DiscordPeer const& peer);
-  void discordCloseSocket(DiscordP2PSocket& socket);
-  void discordReleaseLobby();
-  void discordDisconnectCallbacks();
+    std::expected<std::unique_ptr<P2PSocket>, StarException>
+    discordConnectRemote(DiscordPeer const& peer);
+    void discordCloseSocket(DiscordP2PSocket& socket);
+    void discordReleaseLobby();
+    void discordDisconnectCallbacks();
 
-  void discordOnReceiveMessage(discord::LobbyId lobbyId, discord::UserId userId, discord::NetworkChannelId channel, std::span<std::uint8_t const> data);
-  void discordOnLobbyMemberConnect(discord::LobbyId lobbyId, discord::UserId userId);
-  void discordOnLobbyMemberUpdate(discord::LobbyId lobbyId, discord::UserId userId);
-  void discordOnLobbyMemberDisconnect(discord::LobbyId lobbyId, discord::UserId userId);
+    void discordOnReceiveMessage(discord::LobbyId lobbyId, discord::UserId userId,
+                                 discord::NetworkChannelId channel,
+                                 std::span<std::uint8_t const> data);
+    void discordOnLobbyMemberConnect(discord::LobbyId lobbyId, discord::UserId userId);
+    void discordOnLobbyMemberUpdate(discord::LobbyId lobbyId, discord::UserId userId);
+    void discordOnLobbyMemberDisconnect(discord::LobbyId lobbyId, discord::UserId userId);
 
 #endif
-  
-  std::expected<void, StarException> setJoinLocation(JoinLocation joinLocation);
 
-  std::shared_ptr<PcPlatformServicesState> m_state;
+    std::expected<void, StarException> setJoinLocation(JoinLocation joinLocation);
+
+    std::shared_ptr<PcPlatformServicesState> m_state;
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
-  SteamCallback<PcP2PNetworkingService, P2PSessionConnectFail_t> m_callbackConnectionFailure;
-  SteamCallback<PcP2PNetworkingService, GameRichPresenceJoinRequested_t> m_callbackJoinRequested;
-  SteamCallback<PcP2PNetworkingService, P2PSessionRequest_t> m_callbackSessionRequest;
+    SteamCallback<PcP2PNetworkingService, P2PSessionConnectFail_t> m_callbackConnectionFailure;
+    SteamCallback<PcP2PNetworkingService, GameRichPresenceJoinRequested_t> m_callbackJoinRequested;
+    SteamCallback<PcP2PNetworkingService, P2PSessionRequest_t> m_callbackSessionRequest;
 #endif
 
-  std::mutex m_mutex;
-  JoinLocation m_joinLocation;
-  bool m_acceptingP2PConnections = false;
-  List<std::unique_ptr<P2PSocket>> m_pendingIncomingConnections;
-  std::variant<std::monostate, P2PNetworkingPeerId, HostAddressWithPort> m_pendingJoin;
+    std::mutex m_mutex;
+    JoinLocation m_joinLocation;
+    bool m_acceptingP2PConnections = false;
+    List<std::unique_ptr<P2PSocket>> m_pendingIncomingConnections;
+    std::variant<std::monostate, P2PNetworkingPeerId, HostAddressWithPort> m_pendingJoin;
 
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
 
-  HashMap<uint64, std::reference_wrapper<SteamP2PSocket>> m_steamOpenSockets;
-  std::string m_steamStatusText;
-  std::optional<std::pair<std::uint16_t, std::uint16_t>> m_steamStatusPlayers;
-  std::chrono::steady_clock::time_point m_steamStatusRetryAfter{};
+    HashMap<uint64, std::reference_wrapper<SteamP2PSocket>> m_steamOpenSockets;
+    std::string m_steamStatusText;
+    std::optional<std::pair<std::uint16_t, std::uint16_t>> m_steamStatusPlayers;
+    std::chrono::steady_clock::time_point m_steamStatusRetryAfter{};
 
 #endif
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
 
-  std::shared_ptr<DiscordCallbackLifetime> m_discordLifetime = std::make_shared<DiscordCallbackLifetime>();
-  std::uint64_t m_discordLobbyGeneration = 0;
-  bool m_discordLobbiesAvailable = true;
-  bool m_discordHostDeferred = false;
-  std::uint64_t m_discordConnectionGeneration = 0;
-  
-  List<std::pair<discord::UserId, String>> m_discordJoinRequests;
-  List<std::pair<discord::UserId, RpcPromise<P2PJoinRequestReply>>> m_pendingDiscordJoinRequests;
+    std::shared_ptr<DiscordCallbackLifetime> m_discordLifetime =
+        std::make_shared<DiscordCallbackLifetime>();
+    std::uint64_t m_discordLobbyGeneration = 0;
+    bool m_discordLobbiesAvailable = true;
+    bool m_discordHostDeferred = false;
+    std::uint64_t m_discordConnectionGeneration = 0;
 
-  HashMap<discord::UserId, std::reference_wrapper<DiscordP2PSocket>> m_discordOpenSockets;
-  String m_discordActivityTitle;
-  String m_discordActivityDetails;
-  std::int64_t m_discordActivityStartTime = 0;
-  std::optional<std::pair<std::uint16_t, std::uint16_t>> m_discordPartySize;
-  std::optional<discord::UserId> m_discordActivityJoinUser;
-  bool m_discordForceUpdateActivity = false;
-  bool m_discordUpdatingActivity = false;
-  struct DiscordLobby {
-    discord::LobbyId id;
-    String secret; // Empty for remote memberships.
-    discord::UserId owner;
-  };
-  std::optional<DiscordLobby> m_discordServerLobby;
+    List<std::pair<discord::UserId, String>> m_discordJoinRequests;
+    List<std::pair<discord::UserId, RpcPromise<P2PJoinRequestReply>>> m_pendingDiscordJoinRequests;
 
-  int m_discordOnActivityJoinToken = -1;
-  int m_discordOnActivityRequestToken = -1;
-  int m_discordOnReceiveMessage = -1;
-  int m_discordOnLobbyMemberConnect = -1;
-  int m_discordOnLobbyMemberUpdate = -1;
-  int m_discordOnLobbyMemberDisconnect = -1;
+    HashMap<discord::UserId, std::reference_wrapper<DiscordP2PSocket>> m_discordOpenSockets;
+    String m_discordActivityTitle;
+    String m_discordActivityDetails;
+    std::int64_t m_discordActivityStartTime = 0;
+    std::optional<std::pair<std::uint16_t, std::uint16_t>> m_discordPartySize;
+    std::optional<discord::UserId> m_discordActivityJoinUser;
+    bool m_discordForceUpdateActivity = false;
+    bool m_discordUpdatingActivity = false;
+    struct DiscordLobby {
+        discord::LobbyId id;
+        String secret;  // Empty for remote memberships.
+        discord::UserId owner;
+    };
+    std::optional<DiscordLobby> m_discordServerLobby;
+
+    int m_discordOnActivityJoinToken = -1;
+    int m_discordOnActivityRequestToken = -1;
+    int m_discordOnReceiveMessage = -1;
+    int m_discordOnLobbyMemberConnect = -1;
+    int m_discordOnLobbyMemberUpdate = -1;
+    int m_discordOnLobbyMemberDisconnect = -1;
 
 #endif
 };
 
-}
+}  // namespace Star
 
 export module star.p2p_networking_service_pc;
 
 export namespace Star {
-  using ::Star::PcP2PNetworkingService;
+using ::Star::PcP2PNetworkingService;
 }

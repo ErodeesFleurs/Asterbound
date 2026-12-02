@@ -49,25 +49,28 @@ namespace Star {
 
 class StackWidget : public Widget {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<StackWidget, Widget>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<StackWidget>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<StackWidget, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<StackWidget>();
+    }
 
-  explicit StackWidget(GuiContext& context) : Widget(context) {}
+    explicit StackWidget(GuiContext& context) : Widget(context) {}
 
-  [[nodiscard]] std::expected<void, StarException> showPage(std::size_t page);
-  [[nodiscard]] std::expected<void, StarException> showPage(String const& name);
+    [[nodiscard]] std::expected<void, StarException> showPage(std::size_t page);
+    [[nodiscard]] std::expected<void, StarException> showPage(String const& name);
 
-  [[nodiscard]] std::expected<void, StarException> addChild(String const& name,
-                                                            std::shared_ptr<Widget> member) override;
-
+    [[nodiscard]] std::expected<void, StarException>
+    addChild(String const& name, std::shared_ptr<Widget> member) override;
 private:
-  std::shared_ptr<Widget> m_shownPage;
+    std::shared_ptr<Widget> m_shownPage;
 };
 
-}
+}  // namespace Star
 
 export module star.stack_widget;
 
 export namespace Star {
-  using ::Star::StackWidget;
+using ::Star::StackWidget;
 }

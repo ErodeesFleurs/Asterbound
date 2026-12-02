@@ -45,9 +45,6 @@ import star.collision_block;
 import star.tile_entity;
 import star.container_entity;
 
-
-
-
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -75,57 +72,60 @@ class ItemBag;
 
 class ContainerPane : public Pane {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<ContainerPane, Pane>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ContainerPane>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ContainerPane, Pane>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ContainerPane>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<ContainerPane>, StarException> create(GuiContext& guiContext, std::shared_ptr<WorldClient> worldClient, std::shared_ptr<Player> player, std::shared_ptr<ContainerInteractor> containerInteractor);
+    [[nodiscard]] static std::expected<std::shared_ptr<ContainerPane>, StarException>
+    create(GuiContext& guiContext, std::shared_ptr<WorldClient> worldClient,
+           std::shared_ptr<Player> player,
+           std::shared_ptr<ContainerInteractor> containerInteractor);
 
-  [[nodiscard]] std::expected<void, StarException> displayed() override;
-  [[nodiscard]] std::expected<void, StarException> dismissed() override;
-  [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException> createTooltip(Vec2I const& screenPosition) override;
+    [[nodiscard]] std::expected<void, StarException> displayed() override;
+    [[nodiscard]] std::expected<void, StarException> dismissed() override;
+    [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
+    createTooltip(Vec2I const& screenPosition) override;
 
-  [[nodiscard]] std::expected<bool, StarException> giveContainerResult(ContainerResult result);
-
+    [[nodiscard]] std::expected<bool, StarException> giveContainerResult(ContainerResult result);
 protected:
-  [[nodiscard]] std::expected<void, StarException> update(float dt) override;
-
+    [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 private:
-  explicit ContainerPane(GuiContext& guiContext);
-  [[nodiscard]] std::expected<void, StarException> initialize(std::shared_ptr<WorldClient> worldClient, std::shared_ptr<Player> player, std::shared_ptr<ContainerInteractor> containerInteractor);
-  enum class ExpectingSwap {
-    None,
-    Inventory,
-    SwapSlot,
-    SwapSlotStack
-  };
+    explicit ContainerPane(GuiContext& guiContext);
+    [[nodiscard]] std::expected<void, StarException>
+    initialize(std::shared_ptr<WorldClient> worldClient, std::shared_ptr<Player> player,
+               std::shared_ptr<ContainerInteractor> containerInteractor);
+    enum class ExpectingSwap { None, Inventory, SwapSlot, SwapSlotStack };
 
-  [[nodiscard]] std::expected<void, StarException> swapSlot(ItemGridWidget& grid);
-  [[nodiscard]] std::expected<void, StarException> toggle_crafting();
-  [[nodiscard]] std::expected<void, StarException> clear();
-  [[nodiscard]] std::expected<void, StarException> burn();
+    [[nodiscard]] std::expected<void, StarException> swapSlot(ItemGridWidget& grid);
+    [[nodiscard]] std::expected<void, StarException> toggle_crafting();
+    [[nodiscard]] std::expected<void, StarException> clear();
+    [[nodiscard]] std::expected<void, StarException> burn();
 
-  std::shared_ptr<WorldClient> m_worldClient;
-  std::shared_ptr<Player> m_player;
-  std::shared_ptr<ContainerInteractor> m_containerInteractor;
-  std::shared_ptr<ItemBag> m_itemBag;
+    std::shared_ptr<WorldClient> m_worldClient;
+    std::shared_ptr<Player> m_player;
+    std::shared_ptr<ContainerInteractor> m_containerInteractor;
+    std::shared_ptr<ItemBag> m_itemBag;
 
-  ExpectingSwap m_expectingSwap;
+    ExpectingSwap m_expectingSwap;
 
-  GuiReader m_reader;
+    GuiReader m_reader;
 
-  std::optional<LuaWorldUpdateScript> m_script;
+    std::optional<LuaWorldUpdateScript> m_script;
 };
 
-}
+}  // namespace Star
 
 export module star.container_interface;
 
 export namespace Star {
-  using ::Star::ContainerEntity;
-  using ::Star::Player;
-  using ::Star::WorldClient;
-  using ::Star::Item;
-  using ::Star::ItemGridWidget;
-  using ::Star::ItemBag;
-  using ::Star::ContainerPane;
-}
+using ::Star::ContainerEntity;
+using ::Star::Player;
+using ::Star::WorldClient;
+using ::Star::Item;
+using ::Star::ItemGridWidget;
+using ::Star::ItemBag;
+using ::Star::ContainerPane;
+}  // namespace Star

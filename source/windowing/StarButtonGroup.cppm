@@ -53,64 +53,64 @@ class ButtonWidget;
 // at any time.
 class ButtonGroup {
 public:
-  friend class ButtonWidget;
+    friend class ButtonWidget;
 
-  static constexpr int NoButton = -1;
+    static constexpr int NoButton = -1;
 
-  // Callback is called when any child buttons checked state is changed, and
-  // its parameter is the button being checked.
-  void setCallback(WidgetCallbackFunc callback);
+    // Callback is called when any child buttons checked state is changed, and
+    // its parameter is the button being checked.
+    void setCallback(WidgetCallbackFunc callback);
 
-  std::optional<std::reference_wrapper<ButtonWidget>> button(int id) const;
-  List<std::reference_wrapper<ButtonWidget>> buttons() const;
-  std::size_t buttonCount() const;
+    std::optional<std::reference_wrapper<ButtonWidget>> button(int id) const;
+    List<std::reference_wrapper<ButtonWidget>> buttons() const;
+    std::size_t buttonCount() const;
 
-  int addButton(ButtonWidget& button, int id = NoButton);
-  void removeButton(ButtonWidget& button);
+    int addButton(ButtonWidget& button, int id = NoButton);
+    void removeButton(ButtonWidget& button);
 
-  int id(ButtonWidget const& button) const;
+    int id(ButtonWidget const& button) const;
 
-  [[nodiscard]] std::expected<void, StarException> select(int id);
+    [[nodiscard]] std::expected<void, StarException> select(int id);
 
-  // Will return empty if no button is checked.
-  std::optional<std::reference_wrapper<ButtonWidget>> checkedButton() const;
-  // Will return NoButton if no button is checked.
-  int checkedId() const;
+    // Will return empty if no button is checked.
+    std::optional<std::reference_wrapper<ButtonWidget>> checkedButton() const;
+    // Will return NoButton if no button is checked.
+    int checkedId() const;
 
-  // when true it is not required for one of the buttons to be selected
-  bool toggle() const;
-  void setToggle(bool toggleMode);
-
+    // when true it is not required for one of the buttons to be selected
+    bool toggle() const;
+    void setToggle(bool toggleMode);
 protected:
-  // Should be called by child button widgets when they are changed from
-  // unchecked to checked.
-  [[nodiscard]] std::expected<void, StarException> wasChecked(ButtonWidget& self);
-
+    // Should be called by child button widgets when they are changed from
+    // unchecked to checked.
+    [[nodiscard]] std::expected<void, StarException> wasChecked(ButtonWidget& self);
 private:
-  WidgetCallbackFunc m_callback;
-  Map<int, std::weak_ptr<Widget>> m_buttons;
-  Map<std::weak_ptr<Widget const>, int, std::owner_less<std::weak_ptr<Widget const>>> m_buttonIds;
-  bool m_toggle = false;
+    WidgetCallbackFunc m_callback;
+    Map<int, std::weak_ptr<Widget>> m_buttons;
+    Map<std::weak_ptr<Widget const>, int, std::owner_less<std::weak_ptr<Widget const>>> m_buttonIds;
+    bool m_toggle = false;
 };
 
 class ButtonGroupWidget : public ButtonGroup, public Widget {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    // ButtonGroup is a non-polymorphic sibling, not a query-protocol base.
-    if (query.match(static_cast<ButtonGroup const&>(*this)))
-      return;
-    query_type_of<ButtonGroupWidget, Widget>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ButtonGroupWidget>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        // ButtonGroup is a non-polymorphic sibling, not a query-protocol base.
+        if (query.match(static_cast<ButtonGroup const&>(*this)))
+            return;
+        query_type_of<ButtonGroupWidget, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ButtonGroupWidget>();
+    }
 
-  explicit ButtonGroupWidget(GuiContext& context) : Widget(context) {}
+    explicit ButtonGroupWidget(GuiContext& context) : Widget(context) {}
 };
-}
+}  // namespace Star
 
 export module star.button_group;
 
 export namespace Star {
-  using ::Star::ButtonGroup;
-  using ::Star::ButtonGroupWidget;
-  using ::Star::ButtonWidget;
-}
+using ::Star::ButtonGroup;
+using ::Star::ButtonGroupWidget;
+using ::Star::ButtonWidget;
+}  // namespace Star

@@ -68,10 +68,10 @@ void main() {
   outColor = vec4(rgb, c.a);
 }
 )GLSL";
-} // namespace Star::VulkanShaders
+}  // namespace Star::VulkanShaders
 
 export module star.vulkan_output_shader;
 
 export namespace Star::VulkanShaders {
-  using ::Star::VulkanShaders::OutputFragment;
+using ::Star::VulkanShaders::OutputFragment;
 }

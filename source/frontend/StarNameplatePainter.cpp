@@ -107,8 +107,6 @@ import star.weather;
 import star.game_timers;
 import star.world_client;
 
-
-
 import star.chat_bubble_separation;
 import star.renderer;
 import star.font_texture_group;
@@ -121,7 +119,6 @@ import star.root;
 import star.text_painter;
 
 import star.world_camera;
-
 
 import star.nameplate_painter;
 import star.damage_types;
@@ -169,186 +166,279 @@ import star.gui_context;
 namespace Star {
 NameplatePainter::NameplatePainter(GuiContext& context) : m_guiContext(context) {}
 
-std::expected<std::unique_ptr<NameplatePainter>, StarException> NameplatePainter::create(GuiContext& context) {
-  auto painter = std::unique_ptr<NameplatePainter>(new NameplatePainter(context));
-  auto initialized = painter->initialize();
-  if (!initialized) return std::unexpected(std::move(initialized.error()));
-  return painter;
+std::expected<std::unique_ptr<NameplatePainter>, StarException>
+NameplatePainter::create(GuiContext& context) {
+    auto painter = std::unique_ptr<NameplatePainter>(new NameplatePainter(context));
+    auto initialized = painter->initialize();
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    return painter;
 }
 
 std::expected<void, StarException> NameplatePainter::initialize() {
-  auto assets = m_guiContext.get().root().assets();
-  if (!assets) return std::unexpected(std::move(assets.error()));
-  auto config = (*assets)->json("/interface.config:nametag");
-  if (!config) return std::unexpected(std::move(config.error()));
-  { auto value = config->get_bool("showMasterNames"); if (!value) return std::unexpected(std::move(value.error())); m_showMasterNames = *value; }
-  { auto value = config->get_float("opacityRate"); if (!value) return std::unexpected(std::move(value.error())); m_opacityRate = *value; }
-  { auto value = config->query_float("inspectOpacityRate", m_opacityRate); if (!value) return std::unexpected(std::move(value.error())); m_inspectOpacityRate = *value; }
-  { auto value = config->get_float("opacityBoost"); if (!value) return std::unexpected(std::move(value.error())); m_opacityBoost = *value; }
-  { auto json = config->get("offset"); if (!json) return std::unexpected(std::move(json.error())); auto value = json_to_vec2f(*json); if (!value) return std::unexpected(std::move(value.error())); m_offset = *value; }
-  { auto json = config->get("statusOffset"); if (!json) return std::unexpected(std::move(json.error())); auto value = json_to_vec2f(*json); if (!value) return std::unexpected(std::move(value.error())); m_statusOffset = *value; }
-  auto textJson = config->get("textStyle");
-  if (!textJson) return std::unexpected(std::move(textJson.error()));
-  auto text = TextStyle::create(*textJson);
-  if (!text) return std::unexpected(std::move(text.error()));
-  m_textStyle = std::move(*text);
-  auto statusJson = config->get("statusTextStyle", *textJson);
-  if (!statusJson) return std::unexpected(std::move(statusJson.error()));
-  auto status = TextStyle::create(*statusJson);
-  if (!status) return std::unexpected(std::move(status.error()));
-  m_statusTextStyle = std::move(*status);
-  auto colorJson = config->get("statusColor");
-  if (!colorJson) return std::unexpected(std::move(colorJson.error()));
-  auto color = json_to_color(*colorJson);
-  if (!color) return std::unexpected(std::move(color.error()));
-  m_statusTextStyle.color = color->to_rgba();
-  auto tween = config->get_float("tweenFactor");
-  if (!tween) return std::unexpected(std::move(tween.error()));
-  m_nametags.set_tween_factor(*tween);
-  auto threshold = config->get_float("movementThreshold");
-  if (!threshold) return std::unexpected(std::move(threshold.error()));
-  m_nametags.set_movement_threshold(*threshold);
-  return {};
+    auto assets = m_guiContext.get().root().assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto config = (*assets)->json("/interface.config:nametag");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    {
+        auto value = config->get_bool("showMasterNames");
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        m_showMasterNames = *value;
+    }
+    {
+        auto value = config->get_float("opacityRate");
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        m_opacityRate = *value;
+    }
+    {
+        auto value = config->query_float("inspectOpacityRate", m_opacityRate);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        m_inspectOpacityRate = *value;
+    }
+    {
+        auto value = config->get_float("opacityBoost");
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        m_opacityBoost = *value;
+    }
+    {
+        auto json = config->get("offset");
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto value = json_to_vec2f(*json);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        m_offset = *value;
+    }
+    {
+        auto json = config->get("statusOffset");
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto value = json_to_vec2f(*json);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        m_statusOffset = *value;
+    }
+    auto textJson = config->get("textStyle");
+    if (!textJson)
+        return std::unexpected(std::move(textJson.error()));
+    auto text = TextStyle::create(*textJson);
+    if (!text)
+        return std::unexpected(std::move(text.error()));
+    m_textStyle = std::move(*text);
+    auto statusJson = config->get("statusTextStyle", *textJson);
+    if (!statusJson)
+        return std::unexpected(std::move(statusJson.error()));
+    auto status = TextStyle::create(*statusJson);
+    if (!status)
+        return std::unexpected(std::move(status.error()));
+    m_statusTextStyle = std::move(*status);
+    auto colorJson = config->get("statusColor");
+    if (!colorJson)
+        return std::unexpected(std::move(colorJson.error()));
+    auto color = json_to_color(*colorJson);
+    if (!color)
+        return std::unexpected(std::move(color.error()));
+    m_statusTextStyle.color = color->to_rgba();
+    auto tween = config->get_float("tweenFactor");
+    if (!tween)
+        return std::unexpected(std::move(tween.error()));
+    m_nametags.set_tween_factor(*tween);
+    auto threshold = config->get_float("movementThreshold");
+    if (!threshold)
+        return std::unexpected(std::move(threshold.error()));
+    m_nametags.set_movement_threshold(*threshold);
+    return {};
 }
 
-std::expected<void, StarException> NameplatePainter::update(float dt, std::shared_ptr<WorldClient> const& world, WorldCamera const& camera, bool inspectionMode) {
-  if (m_world.lock() != world) {
-    m_nametags.clear();
-    m_world = world;
-  }
-  if (m_pixelRatio != camera.pixelRatio()) {
-    m_nametags.reset_presentation();
-    m_pixelRatio = camera.pixelRatio();
-  }
-  m_entitiesWithNametags.clear();
-  m_nametags.filter([&](BubbleState<Nametag> const&, Nametag const& nametag) {
-    auto entity = world->entity(nametag.entityId);
-    if (!entity || nametag.instance.lock() != entity)
-      return false;
-    m_entitiesWithNametags.insert(nametag.entityId);
-    return true;
-  });
-  auto& foundEntities = m_foundEntities;
-  foundEntities.clear();
-  auto entities = world->query<NametagEntity>(camera.worldScreenRect());
-  if (!entities) return std::unexpected(std::move(entities.error()));
-  for (auto const& entity : *entities) {
-    if ((entity->isMaster() && !m_showMasterNames) || !entity->display_nametag()) continue;
-    if (auto player = as<Player>(entity)) {
-      if (player->is_teleporting()) continue;
+std::expected<void, StarException>
+NameplatePainter::update(float dt, std::shared_ptr<WorldClient> const& world,
+                         WorldCamera const& camera, bool inspectionMode) {
+    if (m_world.lock() != world) {
+        m_nametags.clear();
+        m_world = world;
     }
-    foundEntities.insert(entity->entityId());
-    if (!m_entitiesWithNametags.contains(entity->entityId())) {
-      auto name = entity->nametag();
-      if (!name) return std::unexpected(std::move(name.error()));
-      auto color = entity->nametag_color();
-      if (!color) return std::unexpected(std::move(color.error()));
-      Nametag nametag = {.name = std::move(*name),
-                         .statusText = entity->status_text(),
-                         .color = *color,
-                         .opacity = 1.0f,
-                         .entityId = entity->entityId(),
-                         .origin = {},
-                         .instance = entity,
-                         .presentation_epoch = entity->presentation_epoch()};
-      auto bounds = determineBoundBox(Vec2F(), nametag);
-      if (!bounds) return std::unexpected(std::move(bounds.error()));
-      m_nametags.add_bubble(Vec2F(), *bounds, std::move(nametag));
+    if (m_pixelRatio != camera.pixelRatio()) {
+        m_nametags.reset_presentation();
+        m_pixelRatio = camera.pixelRatio();
     }
-  }
-  m_nametags.filter([&foundEntities](BubbleState<Nametag> const&, Nametag const& nametag) { return foundEntities.contains(nametag.entityId); });
-  auto updated = m_nametags.update_destinations([&world, &camera, this, inspectionMode](BubbleState<Nametag>& bubble_state, Nametag& nametag) -> std::expected<void, StarException> {
-    if (auto entity = as<NametagEntity>(world->entity(nametag.entityId))) {
-      if (nametag.presentation_epoch != entity->presentation_epoch()) {
-        bubble_state.reset_presentation();
-        nametag.presentation_epoch = entity->presentation_epoch();
-      }
-      auto origin = entity->nametag_origin();
-      if (!origin) return std::unexpected(std::move(origin.error()));
-      nametag.origin = *origin;
-      bubble_state.ideal_destination = camera.worldToScreen(*origin) + m_offset * camera.pixelRatio();
-      auto bounds = determineBoundBox(bubble_state.ideal_destination, nametag);
-      if (!bounds) return std::unexpected(std::move(bounds.error()));
-      bubble_state.bound_box = *bounds;
-      nametag.statusText = entity->status_text();
-      auto name = entity->nametag();
-      if (!name) return std::unexpected(std::move(name.error()));
-      nametag.name = std::move(*name);
-      auto color = entity->nametag_color();
-      if (!color) return std::unexpected(std::move(color.error()));
-      nametag.color = *color;
-      auto fullyOnScreen = world->geometry().rect_contains(camera.worldScreenRect(), entity->position());
-      if (!fullyOnScreen) return std::unexpected(std::move(fullyOnScreen.error()));
-      if (inspectionMode) nametag.opacity = approach(1.0f, nametag.opacity, m_inspectOpacityRate);
-      else if (*fullyOnScreen) nametag.opacity = approach(0.0f, nametag.opacity, m_opacityRate);
-      else nametag.opacity = approach(m_opacityBoost, nametag.opacity, m_opacityRate);
+    m_entitiesWithNametags.clear();
+    m_nametags.filter([&](BubbleState<Nametag> const&, Nametag const& nametag) {
+        auto entity = world->entity(nametag.entityId);
+        if (!entity || nametag.instance.lock() != entity)
+            return false;
+        m_entitiesWithNametags.insert(nametag.entityId);
+        return true;
+    });
+    auto& foundEntities = m_foundEntities;
+    foundEntities.clear();
+    auto entities = world->query<NametagEntity>(camera.worldScreenRect());
+    if (!entities)
+        return std::unexpected(std::move(entities.error()));
+    for (auto const& entity : *entities) {
+        if ((entity->isMaster() && !m_showMasterNames) || !entity->display_nametag())
+            continue;
+        if (auto player = as<Player>(entity)) {
+            if (player->is_teleporting())
+                continue;
+        }
+        foundEntities.insert(entity->entityId());
+        if (!m_entitiesWithNametags.contains(entity->entityId())) {
+            auto name = entity->nametag();
+            if (!name)
+                return std::unexpected(std::move(name.error()));
+            auto color = entity->nametag_color();
+            if (!color)
+                return std::unexpected(std::move(color.error()));
+            Nametag nametag = {.name = std::move(*name),
+                               .statusText = entity->status_text(),
+                               .color = *color,
+                               .opacity = 1.0f,
+                               .entityId = entity->entityId(),
+                               .origin = {},
+                               .instance = entity,
+                               .presentation_epoch = entity->presentation_epoch()};
+            auto bounds = determineBoundBox(Vec2F(), nametag);
+            if (!bounds)
+                return std::unexpected(std::move(bounds.error()));
+            m_nametags.add_bubble(Vec2F(), *bounds, std::move(nametag));
+        }
     }
+    m_nametags.filter([&foundEntities](BubbleState<Nametag> const&, Nametag const& nametag) {
+        return foundEntities.contains(nametag.entityId);
+    });
+    auto updated = m_nametags.update_destinations(
+        [&world, &camera, this,
+         inspectionMode](BubbleState<Nametag>& bubble_state,
+                         Nametag& nametag) -> std::expected<void, StarException> {
+            if (auto entity = as<NametagEntity>(world->entity(nametag.entityId))) {
+                if (nametag.presentation_epoch != entity->presentation_epoch()) {
+                    bubble_state.reset_presentation();
+                    nametag.presentation_epoch = entity->presentation_epoch();
+                }
+                auto origin = entity->nametag_origin();
+                if (!origin)
+                    return std::unexpected(std::move(origin.error()));
+                nametag.origin = *origin;
+                bubble_state.ideal_destination =
+                    camera.worldToScreen(*origin) + m_offset * camera.pixelRatio();
+                auto bounds = determineBoundBox(bubble_state.ideal_destination, nametag);
+                if (!bounds)
+                    return std::unexpected(std::move(bounds.error()));
+                bubble_state.bound_box = *bounds;
+                nametag.statusText = entity->status_text();
+                auto name = entity->nametag();
+                if (!name)
+                    return std::unexpected(std::move(name.error()));
+                nametag.name = std::move(*name);
+                auto color = entity->nametag_color();
+                if (!color)
+                    return std::unexpected(std::move(color.error()));
+                nametag.color = *color;
+                auto fullyOnScreen =
+                    world->geometry().rect_contains(camera.worldScreenRect(), entity->position());
+                if (!fullyOnScreen)
+                    return std::unexpected(std::move(fullyOnScreen.error()));
+                if (inspectionMode)
+                    nametag.opacity = approach(1.0f, nametag.opacity, m_inspectOpacityRate);
+                else if (*fullyOnScreen)
+                    nametag.opacity = approach(0.0f, nametag.opacity, m_opacityRate);
+                else
+                    nametag.opacity = approach(m_opacityBoost, nametag.opacity, m_opacityRate);
+            }
+            return {};
+        });
+    if (!updated)
+        return std::unexpected(std::move(updated.error()));
+    std::swap(m_entitiesWithNametags, m_foundEntities);
+    m_nametags.update(dt);
     return {};
-  });
-  if (!updated) return std::unexpected(std::move(updated.error()));
-  std::swap(m_entitiesWithNametags, m_foundEntities);
-  m_nametags.update(dt);
-  return {};
 }
 
-std::expected<void, StarException> NameplatePainter::render(WorldClient const& world, WorldCamera const& camera, PresentationContext presentation) {
-  if (m_world.lock().get() != &world)
-    return {};
-  if (m_presentation_epoch != presentation.epoch()) {
-    m_nametags.reset_presentation();
-    m_presentation_epoch = presentation.epoch();
-  }
-  auto& context = m_guiContext.get();
-  return m_nametags.for_each([&context, &world, &camera, presentation, this](BubbleState<Nametag> const& bubble, Nametag const& nametag) -> std::expected<void, StarException> {
-    if (nametag.opacity == 0.0f) return {};
-    auto entity = world.entity(nametag.entityId);
-    if (!entity || nametag.instance.lock() != entity)
-      return {};
-    auto origin = nametag.origin + world.sample_entity(*entity, presentation).offset;
-    auto position = camera.worldToScreen(origin) + m_offset * camera.pixelRatio()
-        + bubble.sample_offset(nametag.presentation_epoch == entity->presentation_epoch() ? presentation.interpolation() : 1.0f);
-    auto style = context.setTextStyle(m_textStyle);
-    if (!style) return std::unexpected(std::move(style.error()));
-    auto color = Color::rgb(nametag.color);
-    color.set_alpha_f(nametag.opacity);
-    style->get().color = color.to_rgba();
-    auto name = context.renderText(nametag.name, namePosition(position));
-    if (!name) return std::unexpected(std::move(name.error()));
-    if (nametag.statusText) {
-      auto status = context.setTextStyle(m_statusTextStyle);
-      if (!status) return std::unexpected(std::move(status.error()));
-      status->get().color[3] *= nametag.opacity;
-      auto drawn = context.renderText(*nametag.statusText, statusPosition(position));
-      if (!drawn) return std::unexpected(std::move(drawn.error()));
+std::expected<void, StarException> NameplatePainter::render(WorldClient const& world,
+                                                            WorldCamera const& camera,
+                                                            PresentationContext presentation) {
+    if (m_world.lock().get() != &world)
+        return {};
+    if (m_presentation_epoch != presentation.epoch()) {
+        m_nametags.reset_presentation();
+        m_presentation_epoch = presentation.epoch();
     }
-    return context.clearTextStyle();
-  });
+    auto& context = m_guiContext.get();
+    return m_nametags.for_each(
+        [&context, &world, &camera, presentation,
+         this](BubbleState<Nametag> const& bubble,
+               Nametag const& nametag) -> std::expected<void, StarException> {
+            if (nametag.opacity == 0.0f)
+                return {};
+            auto entity = world.entity(nametag.entityId);
+            if (!entity || nametag.instance.lock() != entity)
+                return {};
+            auto origin = nametag.origin + world.sample_entity(*entity, presentation).offset;
+            auto position =
+                camera.worldToScreen(origin) + m_offset * camera.pixelRatio() +
+                bubble.sample_offset(nametag.presentation_epoch == entity->presentation_epoch()
+                                         ? presentation.interpolation()
+                                         : 1.0f);
+            auto style = context.setTextStyle(m_textStyle);
+            if (!style)
+                return std::unexpected(std::move(style.error()));
+            auto color = Color::rgb(nametag.color);
+            color.set_alpha_f(nametag.opacity);
+            style->get().color = color.to_rgba();
+            auto name = context.renderText(nametag.name, namePosition(position));
+            if (!name)
+                return std::unexpected(std::move(name.error()));
+            if (nametag.statusText) {
+                auto status = context.setTextStyle(m_statusTextStyle);
+                if (!status)
+                    return std::unexpected(std::move(status.error()));
+                status->get().color[3] *= nametag.opacity;
+                auto drawn = context.renderText(*nametag.statusText, statusPosition(position));
+                if (!drawn)
+                    return std::unexpected(std::move(drawn.error()));
+            }
+            return context.clearTextStyle();
+        });
 }
 
 TextPositioning NameplatePainter::namePosition(Vec2F position) const {
-  return TextPositioning(position, HorizontalAnchor::HMidAnchor, VerticalAnchor::BottomAnchor);
+    return TextPositioning(position, HorizontalAnchor::HMidAnchor, VerticalAnchor::BottomAnchor);
 }
 
 TextPositioning NameplatePainter::statusPosition(Vec2F position) const {
-  return TextPositioning(position + m_statusOffset * m_guiContext.get().interfaceScale(), HorizontalAnchor::HMidAnchor, VerticalAnchor::BottomAnchor);
+    return TextPositioning(position + m_statusOffset * m_guiContext.get().interfaceScale(),
+                           HorizontalAnchor::HMidAnchor, VerticalAnchor::BottomAnchor);
 }
 
-std::expected<RectF, StarException> NameplatePainter::determineBoundBox(Vec2F position, Nametag const& nametag) const {
-  auto& context = m_guiContext.get();
-  auto style = context.setTextStyle(m_textStyle);
-  if (!style) return std::unexpected(std::move(style.error()));
-  auto bounds = context.determineTextSize(nametag.name, namePosition(position));
-  if (!bounds) return std::unexpected(std::move(bounds.error()));
-  if (nametag.statusText) {
-    auto status = context.setTextStyle(m_statusTextStyle);
-    if (!status) return std::unexpected(std::move(status.error()));
-    auto statusBounds = context.determineTextSize(*nametag.statusText, statusPosition(position));
-    if (!statusBounds) return std::unexpected(std::move(statusBounds.error()));
-    bounds->combine(*statusBounds);
-  }
-  auto cleared = context.clearTextStyle();
-  if (!cleared) return std::unexpected(std::move(cleared.error()));
-  return *bounds;
+std::expected<RectF, StarException>
+NameplatePainter::determineBoundBox(Vec2F position, Nametag const& nametag) const {
+    auto& context = m_guiContext.get();
+    auto style = context.setTextStyle(m_textStyle);
+    if (!style)
+        return std::unexpected(std::move(style.error()));
+    auto bounds = context.determineTextSize(nametag.name, namePosition(position));
+    if (!bounds)
+        return std::unexpected(std::move(bounds.error()));
+    if (nametag.statusText) {
+        auto status = context.setTextStyle(m_statusTextStyle);
+        if (!status)
+            return std::unexpected(std::move(status.error()));
+        auto statusBounds =
+            context.determineTextSize(*nametag.statusText, statusPosition(position));
+        if (!statusBounds)
+            return std::unexpected(std::move(statusBounds.error()));
+        bounds->combine(*statusBounds);
+    }
+    auto cleared = context.clearTextStyle();
+    if (!cleared)
+        return std::unexpected(std::move(cleared.error()));
+    return *bounds;
 }
 
-}
+}  // namespace Star

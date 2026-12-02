@@ -20,81 +20,86 @@ class Assets;
 class Root;
 
 struct TenantExceptionTag {
-  static constexpr std::string_view name() { return "TenantException"; }
+    static constexpr std::string_view name() {
+        return "TenantException";
+    }
 };
 using TenantException = StarError<TenantExceptionTag, StarException>;
 
 struct TenantNpcSpawnable {
-  List<String> species;
-  String type;
-  std::optional<float> level;
-  std::optional<Json> overrides;
+    List<String> species;
+    String type;
+    std::optional<float> level;
+    std::optional<Json> overrides;
 };
 
 struct TenantMonsterSpawnable {
-  String type;
-  std::optional<float> level;
-  std::optional<Json> overrides;
+    String type;
+    std::optional<float> level;
+    std::optional<Json> overrides;
 };
 
 using TenantSpawnable = std::variant<std::monostate, TenantNpcSpawnable, TenantMonsterSpawnable>;
 
 struct TenantRent {
-  Vec2F periodRange;
-  String pool;
+    Vec2F periodRange;
+    String pool;
 };
 
 struct Tenant {
-  bool criteriaSatisfied(StringMap<unsigned> const& colonyTags) const;
+    bool criteriaSatisfied(StringMap<unsigned> const& colonyTags) const;
 
-  String name;
-  float priority;
+    String name;
+    float priority;
 
-  // The colonyTag multiset the house must contain in order to satisfy this
-  // tenant.
-  StringMap<unsigned> colonyTagCriteria;
+    // The colonyTag multiset the house must contain in order to satisfy this
+    // tenant.
+    StringMap<unsigned> colonyTagCriteria;
 
-  List<TenantSpawnable> tenants;
+    List<TenantSpawnable> tenants;
 
-  std::optional<TenantRent> rent;
+    std::optional<TenantRent> rent;
 
-  // The Json this tenant was parsed from
-  Json config;
+    // The Json this tenant was parsed from
+    Json config;
 };
 
 class TenantDatabase {
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<TenantDatabase>, StarException> create(Root& root);
+    [[nodiscard]] static std::expected<std::shared_ptr<TenantDatabase>, StarException>
+    create(Root& root);
 
-  void cleanup();
+    void cleanup();
 
-  [[nodiscard]] std::expected<std::shared_ptr<Tenant>, StarException> getTenant(String const& name) const;
+    [[nodiscard]] std::expected<std::shared_ptr<Tenant>, StarException>
+    getTenant(String const& name) const;
 
-  // Return the list of all tenants for which colonyTags is a superset of
-  // colonyTagCriteria
-  [[nodiscard]] std::expected<List<std::shared_ptr<Tenant>>, StarException> getMatchingTenants(StringMap<unsigned> const& colonyTags) const;
-
+    // Return the list of all tenants for which colonyTags is a superset of
+    // colonyTagCriteria
+    [[nodiscard]] std::expected<List<std::shared_ptr<Tenant>>, StarException>
+    getMatchingTenants(StringMap<unsigned> const& colonyTags) const;
 private:
-  explicit TenantDatabase(Root& root);
-  [[nodiscard]] static std::expected<std::shared_ptr<Tenant>, StarException> readTenant(Assets const& assets, String const& path);
+    explicit TenantDatabase(Root& root);
+    [[nodiscard]] static std::expected<std::shared_ptr<Tenant>, StarException>
+    readTenant(Assets const& assets, String const& path);
 
-  Root& m_root;
-  Map<String, String> m_paths;
-  mutable std::mutex m_cacheMutex;
-  mutable HashTtlCache<String, std::shared_ptr<Tenant>> m_tenantCache;
+    Root& m_root;
+    Map<String, String> m_paths;
+    mutable std::mutex m_cacheMutex;
+    mutable HashTtlCache<String, std::shared_ptr<Tenant>> m_tenantCache;
 };
 
-}
+}  // namespace Star
 
 export module star.tenant_database;
 
 export namespace Star {
-  using ::Star::Tenant;
-  using ::Star::TenantDatabase;
-  using ::Star::TenantExceptionTag;
-  using ::Star::TenantException;
-  using ::Star::TenantNpcSpawnable;
-  using ::Star::TenantMonsterSpawnable;
-  using ::Star::TenantSpawnable;
-  using ::Star::TenantRent;
-}
+using ::Star::Tenant;
+using ::Star::TenantDatabase;
+using ::Star::TenantExceptionTag;
+using ::Star::TenantException;
+using ::Star::TenantNpcSpawnable;
+using ::Star::TenantMonsterSpawnable;
+using ::Star::TenantSpawnable;
+using ::Star::TenantRent;
+}  // namespace Star

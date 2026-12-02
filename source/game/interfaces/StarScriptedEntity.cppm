@@ -26,22 +26,26 @@ namespace Star {
 // All ScriptedEntity methods should only be called on master entities
 class ScriptedEntity : public virtual Entity {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<ScriptedEntity, Entity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ScriptedEntity>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ScriptedEntity, Entity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ScriptedEntity>();
+    }
 
-  // Missing/unloaded script contexts return an empty optional; execution errors
-  // are returned separately without losing the diagnostic.
-  [[nodiscard]] virtual std::expected<std::optional<LuaValue>, StarException> call_script(String const& func, LuaVariadic<LuaValue> const& args) = 0;
+    // Missing/unloaded script contexts return an empty optional; execution errors
+    // are returned separately without losing the diagnostic.
+    [[nodiscard]] virtual std::expected<std::optional<LuaValue>, StarException>
+    call_script(String const& func, LuaVariadic<LuaValue> const& args) = 0;
 
-  [[nodiscard]] virtual std::expected<std::optional<LuaValue>, StarException> eval_script(String const& code) = 0;
+    [[nodiscard]] virtual std::expected<std::optional<LuaValue>, StarException>
+    eval_script(String const& code) = 0;
 };
 
-}
+}  // namespace Star
 
 export module star.scripted_entity;
 
 export namespace Star {
-  using ::Star::ScriptedEntity;
+using ::Star::ScriptedEntity;
 }

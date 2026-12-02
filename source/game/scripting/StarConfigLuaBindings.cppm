@@ -9,10 +9,11 @@ namespace Star {
 class Json;
 class String;
 class LuaCallbacks;
-}
+}  // namespace Star
 
 export module star.config_lua_bindings;
 
 export namespace Star::LuaBindings {
-  [[nodiscard]] std::expected<LuaCallbacks, StarException> makeConfigCallbacks(std::function<std::expected<Json, StarException>(String const&, Json const&)> getParameter);
+[[nodiscard]] std::expected<LuaCallbacks, StarException> makeConfigCallbacks(
+    std::function<std::expected<Json, StarException>(String const&, Json const&)> getParameter);
 }

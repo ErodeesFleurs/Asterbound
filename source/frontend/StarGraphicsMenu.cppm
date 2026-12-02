@@ -27,9 +27,6 @@ import star.map;
 
 import star.ordered_map;
 
-
-
-
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -57,56 +54,64 @@ class ShadersMenu;
 
 class GraphicsMenu : public Pane {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<GraphicsMenu, Pane>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<GraphicsMenu>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<GraphicsMenu, Pane>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<GraphicsMenu>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<GraphicsMenu>, StarException> create(GuiContext& guiContext, PaneManager& manager, std::shared_ptr<UniverseClient> client);
-  void detachInterface() noexcept;
+    [[nodiscard]] static std::expected<std::shared_ptr<GraphicsMenu>, StarException>
+    create(GuiContext& guiContext, PaneManager& manager, std::shared_ptr<UniverseClient> client);
+    void detachInterface() noexcept;
 
-  [[nodiscard]] std::expected<void, StarException> show() override;
-  [[nodiscard]] std::expected<void, StarException> dismissed() override;
+    [[nodiscard]] std::expected<void, StarException> show() override;
+    [[nodiscard]] std::expected<void, StarException> dismissed() override;
 
-  [[nodiscard]] std::expected<void, StarException> toggleFullscreen();
-
+    [[nodiscard]] std::expected<void, StarException> toggleFullscreen();
 private:
-  GraphicsMenu(GuiContext& guiContext, PaneManager& manager);
-  [[nodiscard]] std::expected<void, StarException> init(std::shared_ptr<UniverseClient> client);
-  static StringList const ConfigKeys;
+    GraphicsMenu(GuiContext& guiContext, PaneManager& manager);
+    [[nodiscard]] std::expected<void, StarException> init(std::shared_ptr<UniverseClient> client);
+    static StringList const ConfigKeys;
 
-  [[nodiscard]] std::expected<void, StarException> initConfig();
-  enum class SettingUpdate { Staged, Live };
-  [[nodiscard]] std::expected<void, StarException> updateFloatSlider(String const& name, String const& key,
-                                                                     List<float> const& values, SettingUpdate update);
-  [[nodiscard]] std::expected<void, StarException> applyLiveSetting(String const& key, Json const& value);
-  [[nodiscard]] std::expected<void, StarException> syncGui();
-  [[nodiscard]] std::expected<void, StarException> updateOutputSlider(String const& name, String const& key, List<double> const& values);
+    [[nodiscard]] std::expected<void, StarException> initConfig();
+    enum class SettingUpdate { Staged, Live };
+    [[nodiscard]] std::expected<void, StarException> updateFloatSlider(String const& name,
+                                                                       String const& key,
+                                                                       List<float> const& values,
+                                                                       SettingUpdate update);
+    [[nodiscard]] std::expected<void, StarException> applyLiveSetting(String const& key,
+                                                                      Json const& value);
+    [[nodiscard]] std::expected<void, StarException> syncGui();
+    [[nodiscard]] std::expected<void, StarException>
+    updateOutputSlider(String const& name, String const& key, List<double> const& values);
 
-  [[nodiscard]] std::expected<void, StarException> apply();
-  [[nodiscard]] std::expected<void, StarException> applyWindowSettings();
+    [[nodiscard]] std::expected<void, StarException> apply();
+    [[nodiscard]] std::expected<void, StarException> applyWindowSettings();
 
-  [[nodiscard]] std::expected<void, StarException> displayShaders();
+    [[nodiscard]] std::expected<void, StarException> displayShaders();
 
-  List<Vec2U> m_resList;
-  List<float> m_interfaceScaleList;
-  List<float> m_zoomList;
-  List<float> m_cameraSpeedList;
-  List<double> m_renderFpsPresets;
-  List<double> m_renderFpsList;
-  List<double> m_renderExposureList;
-  List<double> m_hdrPaperWhiteList;
-  List<double> m_hdrPeakList;
+    List<Vec2U> m_resList;
+    List<float> m_interfaceScaleList;
+    List<float> m_zoomList;
+    List<float> m_cameraSpeedList;
+    List<double> m_renderFpsPresets;
+    List<double> m_renderFpsList;
+    List<double> m_renderExposureList;
+    List<double> m_hdrPaperWhiteList;
+    List<double> m_hdrPeakList;
 
-  JsonObject m_localChanges;
-  
-  std::shared_ptr<ShadersMenu> m_shadersMenu;
-  std::optional<std::reference_wrapper<PaneManager>> m_paneManager;
+    JsonObject m_localChanges;
+
+    std::shared_ptr<ShadersMenu> m_shadersMenu;
+    std::optional<std::reference_wrapper<PaneManager>> m_paneManager;
 };
 
-}
+}  // namespace Star
 
 export module star.graphics_menu;
 
 export namespace Star {
-  using ::Star::GraphicsMenu;
-  using ::Star::ShadersMenu;
-}
+using ::Star::GraphicsMenu;
+using ::Star::ShadersMenu;
+}  // namespace Star

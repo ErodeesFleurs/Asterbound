@@ -50,17 +50,21 @@ namespace Star {
 // VERY simple base class for a layout container object.
 class Layout : public Widget {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<Layout, Widget>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<Layout>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<Layout, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<Layout>();
+    }
 
-  Layout(GuiContext& context);
-  [[nodiscard]] std::expected<void, StarException> update(float dt) override;
+    Layout(GuiContext& context);
+    [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 };
 
-}
+}  // namespace Star
 
 export module star.layout;
 
 export namespace Star {
-  using ::Star::Layout;
+using ::Star::Layout;
 }

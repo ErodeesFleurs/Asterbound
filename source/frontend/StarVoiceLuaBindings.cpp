@@ -29,53 +29,103 @@ namespace Star {
 
 using SpeakerId = Voice::SpeakerId;
 std::expected<LuaCallbacks, StarException> LuaBindings::makeVoiceCallbacks(Voice& voice) {
-  LuaCallbacks callbacks;
-  if (auto r = callbacks.register_callback("devices", [&voice]() { return voice.availableDevices(); }); !r)
-    return std::unexpected(std::move(r.error()));
-  if (auto r = callbacks.register_callback("getSettings", [&voice]() { return voice.saveJson(); }); !r)
-    return std::unexpected(std::move(r.error()));
-  if (auto r = callbacks.register_callback("mergeSettings", [&voice](Json const& settings) { return voice.loadJson(settings); }); !r)
-    return std::unexpected(std::move(r.error()));
-  if (auto r = callbacks.register_callback("setSpeakerMuted", [&voice](SpeakerId id, bool muted) -> std::expected<void, StarException> {
-    auto speaker = voice.speaker(id);
-    if (!speaker) return std::unexpected(std::move(speaker.error()));
-    (*speaker)->muted = muted;
-    return {};
-  }); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = callbacks.register_callback("speakerMuted", [&voice](SpeakerId id) -> std::expected<bool, StarException> {
-    auto speaker = voice.speaker(id);
-    if (!speaker) return std::unexpected(std::move(speaker.error()));
-    return static_cast<bool>((*speaker)->muted);
-  }); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = callbacks.register_callback("setSpeakerVolume", [&voice](SpeakerId id, float volume) -> std::expected<void, StarException> {
-    auto speaker = voice.speaker(id);
-    if (!speaker) return std::unexpected(std::move(speaker.error()));
-    (*speaker)->volume = volume;
-    return {};
-  }); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = callbacks.register_callback("speakerVolume", [&voice](SpeakerId id) -> std::expected<float, StarException> {
-    auto speaker = voice.speaker(id);
-    if (!speaker) return std::unexpected(std::move(speaker.error()));
-    return static_cast<float>((*speaker)->volume);
-  }); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = callbacks.register_callback("speakerPosition", [&voice](SpeakerId id) -> std::expected<Vec2F, StarException> {
-    auto speaker = voice.speaker(id);
-    if (!speaker) return std::unexpected(std::move(speaker.error()));
-    return (*speaker)->position;
-  }); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = callbacks.register_callback("speaker", [&voice](std::optional<SpeakerId> id) -> std::expected<Json, StarException> {
-    if (!id) return voice.localSpeaker()->toJson();
-    auto speaker = voice.speaker(*id);
-    if (!speaker) return std::unexpected(std::move(speaker.error()));
-    return (*speaker)->toJson();
-  }); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = callbacks.register_callback("speakers", [&voice](std::optional<bool> onlyPlaying) -> List<Json> {
-    List<Json> list;
-    for (auto& speaker : voice.sortedSpeakers(onlyPlaying.value_or(true)))
-      list.push_back(speaker->toJson());
-    return list;
-  }); !r) return std::unexpected(std::move(r.error()));
-  return callbacks;
+    LuaCallbacks callbacks;
+    if (auto r =
+            callbacks.register_callback("devices", [&voice]() { return voice.availableDevices(); });
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r =
+            callbacks.register_callback("getSettings", [&voice]() { return voice.saveJson(); });
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = callbacks.register_callback("mergeSettings",
+                                             [&voice](Json const& settings) {
+                                                 return voice.loadJson(settings);
+                                             });
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r =
+            callbacks.register_callback("setSpeakerMuted",
+                                        [&voice](SpeakerId id,
+                                                 bool muted) -> std::expected<void, StarException> {
+                                            auto speaker = voice.speaker(id);
+                                            if (!speaker)
+                                                return std::unexpected(std::move(speaker.error()));
+                                            (*speaker)->muted = muted;
+                                            return {};
+                                        });
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r =
+            callbacks.register_callback("speakerMuted",
+                                        [&voice](
+                                            SpeakerId id) -> std::expected<bool, StarException> {
+                                            auto speaker = voice.speaker(id);
+                                            if (!speaker)
+                                                return std::unexpected(std::move(speaker.error()));
+                                            return static_cast<bool>((*speaker)->muted);
+                                        });
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r =
+            callbacks.register_callback("setSpeakerVolume",
+                                        [&voice](SpeakerId id, float volume)
+                                            -> std::expected<void, StarException> {
+                                            auto speaker = voice.speaker(id);
+                                            if (!speaker)
+                                                return std::unexpected(std::move(speaker.error()));
+                                            (*speaker)->volume = volume;
+                                            return {};
+                                        });
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r =
+            callbacks.register_callback("speakerVolume",
+                                        [&voice](
+                                            SpeakerId id) -> std::expected<float, StarException> {
+                                            auto speaker = voice.speaker(id);
+                                            if (!speaker)
+                                                return std::unexpected(std::move(speaker.error()));
+                                            return static_cast<float>((*speaker)->volume);
+                                        });
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r =
+            callbacks.register_callback("speakerPosition",
+                                        [&voice](
+                                            SpeakerId id) -> std::expected<Vec2F, StarException> {
+                                            auto speaker = voice.speaker(id);
+                                            if (!speaker)
+                                                return std::unexpected(std::move(speaker.error()));
+                                            return (*speaker)->position;
+                                        });
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r =
+            callbacks.register_callback("speaker",
+                                        [&voice](std::optional<SpeakerId> id)
+                                            -> std::expected<Json, StarException> {
+                                            if (!id)
+                                                return voice.localSpeaker()->toJson();
+                                            auto speaker = voice.speaker(*id);
+                                            if (!speaker)
+                                                return std::unexpected(std::move(speaker.error()));
+                                            return (*speaker)->toJson();
+                                        });
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r =
+            callbacks.register_callback("speakers",
+                                        [&voice](std::optional<bool> onlyPlaying) -> List<Json> {
+                                            List<Json> list;
+                                            for (auto& speaker :
+                                                 voice.sortedSpeakers(onlyPlaying.value_or(true)))
+                                                list.push_back(speaker->toJson());
+                                            return list;
+                                        });
+        !r)
+        return std::unexpected(std::move(r.error()));
+    return callbacks;
 }
 
-}
+}  // namespace Star

@@ -33,46 +33,49 @@ namespace Star {
 // 'defaultConfiguration' - Merged with base default configuration
 class RootLoader : public VersionOptionParser {
 public:
-  struct Defaults {
-    // Merged on top of the base assets settings hard-coded in RootLoader.
-    Json additional_assets_settings;
+    struct Defaults {
+        // Merged on top of the base assets settings hard-coded in RootLoader.
+        Json additional_assets_settings;
 
-    // Merged on top of the base default configuration hard-coded in RootLoader.
-    Json additional_default_configuration;
+        // Merged on top of the base default configuration hard-coded in RootLoader.
+        Json additional_default_configuration;
 
-    // Relative to logDirectory, or storageDirectory if unset.
-    std::optional<String> log_file;
+        // Relative to logDirectory, or storageDirectory if unset.
+        std::optional<String> log_file;
 
-    // The minimum log level to write to any log sink
-    LogLevel log_level;
+        // The minimum log level to write to any log sink
+        LogLevel log_level;
 
-    // If true, doesn't write any logging to stdout, only to the log file if
-    // given.
-    bool quiet;
+        // If true, doesn't write any logging to stdout, only to the log file if
+        // given.
+        bool quiet;
 
-    // If given, will write changed configuration to the given file within the
-    // storage directory.
-    std::optional<String> runtime_config_file;
-  };
+        // If given, will write changed configuration to the given file within the
+        // storage directory.
+        std::optional<String> runtime_config_file;
+    };
 
-  [[nodiscard]] static std::expected<RootLoader, StarException> create(Defaults defaults);
+    [[nodiscard]] static std::expected<RootLoader, StarException> create(Defaults defaults);
 
-  [[nodiscard]] std::expected<std::pair<Root::Settings, Options>, StarException> parse_or_die(std::span<String const> arguments) const;
-  [[nodiscard]] std::expected<std::pair<std::unique_ptr<Root>, Options>, StarException> init_or_die(std::span<String const> arguments) const;
+    [[nodiscard]] std::expected<std::pair<Root::Settings, Options>, StarException>
+    parse_or_die(std::span<String const> arguments) const;
+    [[nodiscard]] std::expected<std::pair<std::unique_ptr<Root>, Options>, StarException>
+    init_or_die(std::span<String const> arguments) const;
 
-  [[nodiscard]] std::expected<std::pair<Root::Settings, Options>, StarException> command_parse_or_die(std::span<String const> argv);
-  [[nodiscard]] std::expected<std::pair<std::unique_ptr<Root>, Options>, StarException> command_init_or_die(std::span<String const> argv);
-
+    [[nodiscard]] std::expected<std::pair<Root::Settings, Options>, StarException>
+    command_parse_or_die(std::span<String const> argv);
+    [[nodiscard]] std::expected<std::pair<std::unique_ptr<Root>, Options>, StarException>
+    command_init_or_die(std::span<String const> argv);
 private:
-  explicit RootLoader(Defaults defaults);
+    explicit RootLoader(Defaults defaults);
 
-  Defaults m_defaults;
+    Defaults m_defaults;
 };
 
-}
+}  // namespace Star
 
 export module star.root_loader;
 
 export namespace Star {
-  using ::Star::RootLoader;
+using ::Star::RootLoader;
 }

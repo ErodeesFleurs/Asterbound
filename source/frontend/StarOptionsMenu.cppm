@@ -27,9 +27,6 @@ import star.map;
 
 import star.ordered_map;
 
-
-
-
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -63,72 +60,77 @@ class BindingsMenu;
 
 class OptionsMenu : public Pane {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<OptionsMenu, Pane>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<OptionsMenu>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<OptionsMenu, Pane>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<OptionsMenu>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<OptionsMenu>, StarException> create(GuiContext& guiContext, PaneManager& manager, std::shared_ptr<UniverseClient> client);
-  void detachInterface() noexcept;
+    [[nodiscard]] static std::expected<std::shared_ptr<OptionsMenu>, StarException>
+    create(GuiContext& guiContext, PaneManager& manager, std::shared_ptr<UniverseClient> client);
+    void detachInterface() noexcept;
 
-  [[nodiscard]] std::expected<void, StarException> show() override;
+    [[nodiscard]] std::expected<void, StarException> show() override;
 
-  [[nodiscard]] std::expected<void, StarException> toggleFullscreen();
-
+    [[nodiscard]] std::expected<void, StarException> toggleFullscreen();
 private:
-  OptionsMenu(GuiContext& guiContext, PaneManager& manager);
-  [[nodiscard]] std::expected<void, StarException> init(std::shared_ptr<UniverseClient> client);
-  static StringList const ConfigKeys;
+    OptionsMenu(GuiContext& guiContext, PaneManager& manager);
+    [[nodiscard]] std::expected<void, StarException> init(std::shared_ptr<UniverseClient> client);
+    static StringList const ConfigKeys;
 
-  [[nodiscard]] std::expected<void, StarException> initConfig();
+    [[nodiscard]] std::expected<void, StarException> initConfig();
 
-  [[nodiscard]] std::expected<void, StarException> updateVolume(String const& key, SliderBarWidget& slider,
-                                                                LabelWidget& label);
-  [[nodiscard]] std::expected<void, StarException> updateBool(String const& key, ButtonWidget& button);
-  [[nodiscard]] std::expected<void, StarException> update_head_rotation();
+    [[nodiscard]] std::expected<void, StarException>
+    updateVolume(String const& key, SliderBarWidget& slider, LabelWidget& label);
+    [[nodiscard]] std::expected<void, StarException> updateBool(String const& key,
+                                                                ButtonWidget& button);
+    [[nodiscard]] std::expected<void, StarException> update_head_rotation();
 
-  [[nodiscard]] std::expected<void, StarException> sync_gui_to_conf();
+    [[nodiscard]] std::expected<void, StarException> sync_gui_to_conf();
 
-  [[nodiscard]] std::expected<void, StarException> displayControls();
-  [[nodiscard]] std::expected<void, StarException> displayVoiceSettings();
-  [[nodiscard]] std::expected<void, StarException> displayGraphics();
+    [[nodiscard]] std::expected<void, StarException> displayControls();
+    [[nodiscard]] std::expected<void, StarException> displayVoiceSettings();
+    [[nodiscard]] std::expected<void, StarException> displayGraphics();
 
-  std::shared_ptr<SliderBarWidget> m_instrumentSlider;
-  std::shared_ptr<SliderBarWidget> m_sfxSlider;
-  std::shared_ptr<SliderBarWidget> m_musicSlider;
-  std::shared_ptr<ButtonWidget> m_tutorialMessagesButton;
-  std::shared_ptr<ButtonWidget> m_interactiveHighlightButton;
-  std::shared_ptr<ButtonWidget> m_clientIPJoinableButton;
-  std::shared_ptr<ButtonWidget> m_clientP2PJoinableButton;
-  std::shared_ptr<ButtonWidget> m_allowAssetsMismatchButton;
-  std::shared_ptr<ButtonWidget> m_head_rotation_button;
+    std::shared_ptr<SliderBarWidget> m_instrumentSlider;
+    std::shared_ptr<SliderBarWidget> m_sfxSlider;
+    std::shared_ptr<SliderBarWidget> m_musicSlider;
+    std::shared_ptr<ButtonWidget> m_tutorialMessagesButton;
+    std::shared_ptr<ButtonWidget> m_interactiveHighlightButton;
+    std::shared_ptr<ButtonWidget> m_clientIPJoinableButton;
+    std::shared_ptr<ButtonWidget> m_clientP2PJoinableButton;
+    std::shared_ptr<ButtonWidget> m_allowAssetsMismatchButton;
+    std::shared_ptr<ButtonWidget> m_head_rotation_button;
 
-  std::shared_ptr<LabelWidget> m_instrumentLabel;
-  std::shared_ptr<LabelWidget> m_sfxLabel;
-  std::shared_ptr<LabelWidget> m_musicLabel;
-  std::shared_ptr<LabelWidget> m_p2pJoinableLabel;
+    std::shared_ptr<LabelWidget> m_instrumentLabel;
+    std::shared_ptr<LabelWidget> m_sfxLabel;
+    std::shared_ptr<LabelWidget> m_musicLabel;
+    std::shared_ptr<LabelWidget> m_p2pJoinableLabel;
 
-  //TODO: add instrument range (or just use one range for all 3, it's kinda silly.)
-  Vec2I m_sfxRange;
-  Vec2I m_musicRange;
+    //TODO: add instrument range (or just use one range for all 3, it's kinda silly.)
+    Vec2I m_sfxRange;
+    Vec2I m_musicRange;
 
-  JsonObject m_origConfig;
-  JsonObject m_localChanges;
+    JsonObject m_origConfig;
+    JsonObject m_localChanges;
 
-  std::shared_ptr<VoiceSettingsMenu> m_voiceSettingsMenu;
-  std::shared_ptr<BindingsMenu> m_bindingsMenu;
-  std::shared_ptr<GraphicsMenu> m_graphicsMenu;
-  std::optional<std::reference_wrapper<PaneManager>> m_paneManager;
+    std::shared_ptr<VoiceSettingsMenu> m_voiceSettingsMenu;
+    std::shared_ptr<BindingsMenu> m_bindingsMenu;
+    std::shared_ptr<GraphicsMenu> m_graphicsMenu;
+    std::optional<std::reference_wrapper<PaneManager>> m_paneManager;
 };
 
-}
+}  // namespace Star
 
 export module star.options_menu;
 
 export namespace Star {
-  using ::Star::SliderBarWidget;
-  using ::Star::ButtonWidget;
-  using ::Star::LabelWidget;
-  using ::Star::VoiceSettingsMenu;
-  using ::Star::GraphicsMenu;
-  using ::Star::BindingsMenu;
-  using ::Star::OptionsMenu;
-}
+using ::Star::SliderBarWidget;
+using ::Star::ButtonWidget;
+using ::Star::LabelWidget;
+using ::Star::VoiceSettingsMenu;
+using ::Star::GraphicsMenu;
+using ::Star::BindingsMenu;
+using ::Star::OptionsMenu;
+}  // namespace Star

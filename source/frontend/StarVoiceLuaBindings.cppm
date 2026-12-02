@@ -5,10 +5,10 @@ import star.format;
 namespace Star {
 class LuaCallbacks;
 class Voice;
-}
+}  // namespace Star
 
 export module star.voice_lua_bindings;
 
 export namespace Star::LuaBindings {
-  [[nodiscard]] std::expected<LuaCallbacks, StarException> makeVoiceCallbacks(Voice& voice);
+[[nodiscard]] std::expected<LuaCallbacks, StarException> makeVoiceCallbacks(Voice& voice);
 }

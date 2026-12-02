@@ -28,7 +28,6 @@ import star.lua_components;
 import star.lua;
 import star.lua_root;
 
-
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -54,68 +53,77 @@ class CanvasWidget;
 
 class BaseScriptPane : public Pane {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<BaseScriptPane, Pane>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<BaseScriptPane>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<BaseScriptPane, Pane>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<BaseScriptPane>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<BaseScriptPane>, StarException> create(GuiContext& guiContext, Json config, bool construct = true);
+    [[nodiscard]] static std::expected<std::shared_ptr<BaseScriptPane>, StarException>
+    create(GuiContext& guiContext, Json config, bool construct = true);
 
-  [[nodiscard]] std::expected<void, StarException> add_callbacks(String name, LuaCallbacks callbacks);
-  [[nodiscard]] std::expected<bool, StarException> remove_callbacks(String const& name);
-  [[nodiscard]] std::expected<void, StarException> set_lua_root(std::shared_ptr<LuaRoot> root);
-  // Retire borrowed script capabilities without dismissing the presentation.
-  [[nodiscard]] std::expected<void, StarException> stopScripts();
-  [[nodiscard]] std::expected<void, StarException> resumeScripts();
-  [[nodiscard]] std::expected<std::optional<Json>, StarException> call(String const& method, JsonArray const& args = {});
-  [[nodiscard]] std::expected<bool, StarException> hasMethod(String const& method);
-  [[nodiscard]] std::expected<Json, StarException> inputJson(InputEvent const& event) const;
-  [[nodiscard]] std::expected<bool, StarException> forwardEvent(InputEvent const& event);
+    [[nodiscard]] std::expected<void, StarException> add_callbacks(String name,
+                                                                   LuaCallbacks callbacks);
+    [[nodiscard]] std::expected<bool, StarException> remove_callbacks(String const& name);
+    [[nodiscard]] std::expected<void, StarException> set_lua_root(std::shared_ptr<LuaRoot> root);
+    // Retire borrowed script capabilities without dismissing the presentation.
+    [[nodiscard]] std::expected<void, StarException> stopScripts();
+    [[nodiscard]] std::expected<void, StarException> resumeScripts();
+    [[nodiscard]] std::expected<std::optional<Json>, StarException>
+    call(String const& method, JsonArray const& args = {});
+    [[nodiscard]] std::expected<bool, StarException> hasMethod(String const& method);
+    [[nodiscard]] std::expected<Json, StarException> inputJson(InputEvent const& event) const;
+    [[nodiscard]] std::expected<bool, StarException> forwardEvent(InputEvent const& event);
 
-  [[nodiscard]] std::expected<void, StarException> show() override;
-  [[nodiscard]] std::expected<void, StarException> displayed() override;
-  [[nodiscard]] std::expected<void, StarException> dismissed() override;
+    [[nodiscard]] std::expected<void, StarException> show() override;
+    [[nodiscard]] std::expected<void, StarException> displayed() override;
+    [[nodiscard]] std::expected<void, StarException> dismissed() override;
 
-  [[nodiscard]] std::expected<void, StarException> tick(float dt) override;
+    [[nodiscard]] std::expected<void, StarException> tick(float dt) override;
 
-  [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
-  
-  Json const& config() const;
-  Json const& rawConfig() const;
+    [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
 
-  bool interactive() const override;
+    Json const& config() const;
+    Json const& rawConfig() const;
 
-  [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException> createTooltip(Vec2I const& screenPosition) override;
-  [[nodiscard]] std::expected<std::optional<String>, StarException> cursorOverride(Vec2I const& screenPosition) override;
-  [[nodiscard]] std::expected<std::optional<std::shared_ptr<Item>>, StarException> shiftItemFromInventory(std::shared_ptr<Item> const& input) override;
-  [[nodiscard]] std::expected<LuaCallbacks, StarException> makePaneCallbacks() override;
+    bool interactive() const override;
 
+    [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
+    createTooltip(Vec2I const& screenPosition) override;
+    [[nodiscard]] std::expected<std::optional<String>, StarException>
+    cursorOverride(Vec2I const& screenPosition) override;
+    [[nodiscard]] std::expected<std::optional<std::shared_ptr<Item>>, StarException>
+    shiftItemFromInventory(std::shared_ptr<Item> const& input) override;
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> makePaneCallbacks() override;
 protected:
-  explicit BaseScriptPane(GuiContext& guiContext);
-  [[nodiscard]] std::expected<void, StarException> init(Json config, bool construct = true);
-  std::shared_ptr<GuiReader> reader() override;
-  [[nodiscard]] std::expected<void, StarException> construct(Json config);
-  [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException> buildScriptTooltip(Json const& value);
-  [[nodiscard]] std::expected<void, StarException> renderImpl() override;
+    explicit BaseScriptPane(GuiContext& guiContext);
+    [[nodiscard]] std::expected<void, StarException> init(Json config, bool construct = true);
+    std::shared_ptr<GuiReader> reader() override;
+    [[nodiscard]] std::expected<void, StarException> construct(Json config);
+    [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
+    buildScriptTooltip(Json const& value);
+    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
 
-  Json m_config;
-  Json m_rawConfig;
+    Json m_config;
+    Json m_rawConfig;
 
-  std::shared_ptr<GuiReader> m_reader;
+    std::shared_ptr<GuiReader> m_reader;
 
-  Map<std::shared_ptr<CanvasWidget>, String> m_canvasClickCallbacks;
-  Map<std::shared_ptr<CanvasWidget>, String> m_canvasKeyCallbacks;
+    Map<std::shared_ptr<CanvasWidget>, String> m_canvasClickCallbacks;
+    Map<std::shared_ptr<CanvasWidget>, String> m_canvasKeyCallbacks;
 
-  bool m_interactive;
+    bool m_interactive;
 
-  bool m_callbacksAdded;
-  mutable LuaUpdateScript m_script;
+    bool m_callbacksAdded;
+    mutable LuaUpdateScript m_script;
 };
 
-
-}
+}  // namespace Star
 
 export module star.base_script_pane;
 
 export namespace Star {
-  using ::Star::CanvasWidget;
-  using ::Star::BaseScriptPane;
-}
+using ::Star::CanvasWidget;
+using ::Star::BaseScriptPane;
+}  // namespace Star

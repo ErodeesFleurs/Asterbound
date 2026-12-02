@@ -48,26 +48,30 @@ import star.widget_parsing;
 namespace Star {
 
 struct GUIBuilderExceptionTag {
-  static constexpr std::string_view name() { return "GUIBuilderException"; }
+    static constexpr std::string_view name() {
+        return "GUIBuilderException";
+    }
 };
 using GUIBuilderException = StarError<GUIBuilderExceptionTag, StarException>;
 
 class GuiReader : public WidgetParser {
 public:
-  GuiReader(GuiContext& context);
-
+    GuiReader(GuiContext& context);
 protected:
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> titleHandler(String const& _unused, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> paneFeatureHandler(String const& _unused, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> backgroundHandler(String const& _unused, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    titleHandler(String const& _unused, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    paneFeatureHandler(String const& _unused, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    backgroundHandler(String const& _unused, Json const& config);
 };
 
-}
+}  // namespace Star
 
 export module star.gui_reader;
 
 export namespace Star {
-  using ::Star::GUIBuilderExceptionTag;
-  using ::Star::GuiReader;
-  using ::Star::GUIBuilderException;
-}
+using ::Star::GUIBuilderExceptionTag;
+using ::Star::GuiReader;
+using ::Star::GUIBuilderException;
+}  // namespace Star

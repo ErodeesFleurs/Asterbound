@@ -34,7 +34,9 @@ class World;
 struct DamageNotification;
 
 struct EntityExceptionTag {
-  static constexpr std::string_view name() { return "EntityException"; }
+    static constexpr std::string_view name() {
+        return "EntityException";
+    }
 };
 using EntityException = StarError<EntityExceptionTag, StarException>;
 
@@ -43,214 +45,233 @@ using EntityException = StarError<EntityExceptionTag, StarException>;
 // whether it is allowed to be master on the client, and whether client master
 // entities should contribute to client presence.
 enum class ClientEntityMode {
-  // Always a slave on the client
-  ClientSlaveOnly,
-  // Can be a master on the client
-  ClientMasterAllowed,
-  // Can be a master on the client, and when it is contributes to client
-  // presence.
-  ClientPresenceMaster
+    // Always a slave on the client
+    ClientSlaveOnly,
+    // Can be a master on the client
+    ClientMasterAllowed,
+    // Can be a master on the client, and when it is contributes to client
+    // presence.
+    ClientPresenceMaster
 };
 extern std::expected<EnumMap<ClientEntityMode>, StarException> const ClientEntityModeNames;
 
 // The top-level entity type.  The enum order is intended to be in the order in
 // which entities should be updated every tick
 enum class EntityType : std::uint8_t {
-  Plant,
-  Object,
-  Vehicle,
-  ItemDrop,
-  PlantDrop,
-  Projectile,
-  Stagehand,
-  Monster,
-  Npc,
-  Player
+    Plant,
+    Object,
+    Vehicle,
+    ItemDrop,
+    PlantDrop,
+    Projectile,
+    Stagehand,
+    Monster,
+    Npc,
+    Player
 };
 extern std::expected<EnumMap<EntityType>, StarException> const EntityTypeNames;
 
 class Entity {
 public:
-  virtual void query_type(TypeQuery& query) const noexcept { query_type_of<Entity>(*this, query); }
-  virtual std::string_view dynamic_type_name() const noexcept { return Star::type_name<Entity>(); }
+    virtual void query_type(TypeQuery& query) const noexcept {
+        query_type_of<Entity>(*this, query);
+    }
+    virtual std::string_view dynamic_type_name() const noexcept {
+        return Star::type_name<Entity>();
+    }
 
-  virtual ~Entity();
+    virtual ~Entity();
 
-  Root& root() const;
+    Root& root() const;
 
-  virtual EntityType entity_type() const = 0;
+    virtual EntityType entity_type() const = 0;
 
-  // Called when an entity is first inserted into a World.  Calling base class
-  // init binds the world, entityId, and entityMode.
-  [[nodiscard]] virtual std::expected<void, StarException> init(World& world, EntityId entityId, EntityMode mode);
+    // Called when an entity is first inserted into a World.  Calling base class
+    // init binds the world, entityId, and entityMode.
+    [[nodiscard]] virtual std::expected<void, StarException> init(World& world, EntityId entityId,
+                                                                  EntityMode mode);
 
-  // Should do whatever steps necessary to take an entity out of a world,
-  // default implementation clears the world binding, entityMode, and entityId.
-  [[nodiscard]] virtual std::expected<void, StarException> uninit();
+    // Should do whatever steps necessary to take an entity out of a world,
+    // default implementation clears the world binding, entityMode, and entityId.
+    [[nodiscard]] virtual std::expected<void, StarException> uninit();
 
-  // Write state data that changes over time, and is used to keep slaves in
-  // sync.  Can return empty and this is the default.  May be called
-  // uninitalized.  Should return the delta to be written to the slave, along
-  // with the version to pass into writeDeltaState on the next call.  The first
-  // delta written to a slave entity will always be the delta starting with 0.
-  [[nodiscard]] virtual std::expected<std::pair<ByteArray, std::uint64_t>, StarException> write_net_state(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {});
-  // Synchronously reads a delta from write_net_state, even if empty. The bytes
-  // are borrowed only for this call. An empty delta still drives interpolation.
-  [[nodiscard]] virtual std::expected<void, StarException> read_net_state(ByteArray const& data, float interpolation_time = 0.0f, NetCompatibilityRules rules = {});
+    // Write state data that changes over time, and is used to keep slaves in
+    // sync.  Can return empty and this is the default.  May be called
+    // uninitalized.  Should return the delta to be written to the slave, along
+    // with the version to pass into writeDeltaState on the next call.  The first
+    // delta written to a slave entity will always be the delta starting with 0.
+    [[nodiscard]] virtual std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
+    write_net_state(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {});
+    // Synchronously reads a delta from write_net_state, even if empty. The bytes
+    // are borrowed only for this call. An empty delta still drives interpolation.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    read_net_state(ByteArray const& data, float interpolation_time = 0.0f,
+                   NetCompatibilityRules rules = {});
 
-  [[nodiscard]] virtual std::expected<void, StarException> enable_interpolation(float extrapolation_hint);
-  [[nodiscard]] virtual std::expected<void, StarException> disable_interpolation();
+    [[nodiscard]] virtual std::expected<void, StarException>
+    enable_interpolation(float extrapolation_hint);
+    [[nodiscard]] virtual std::expected<void, StarException> disable_interpolation();
 
-  // Base position of this entity, bound boxes, drawables, and other entity
-  // positions are relative to this.
-  virtual Vec2F position() const = 0;
+    // Base position of this entity, bound boxes, drawables, and other entity
+    // positions are relative to this.
+    virtual Vec2F position() const = 0;
 
-  // Largest bounding-box of this entity.  Any damage boxes / drawables / light
-  // or sound *sources* must be contained within this bounding box.  Used for
-  // all top-level spatial queries.
-  virtual RectF meta_bound_box() const = 0;
+    // Largest bounding-box of this entity.  Any damage boxes / drawables / light
+    // or sound *sources* must be contained within this bounding box.  Used for
+    // all top-level spatial queries.
+    virtual RectF meta_bound_box() const = 0;
 
-  // By default returns a null rect, if non-null, it defines the area around
-  // this entity where it is likely for the entity to physically collide with
-  // collision geometry.
-  virtual RectF collision_area() const;
+    // By default returns a null rect, if non-null, it defines the area around
+    // this entity where it is likely for the entity to physically collide with
+    // collision geometry.
+    virtual RectF collision_area() const;
 
-  // Should this entity allow object / block placement over it, and can the
-  // entity immediately be despawned without terribly bad effects?
-  virtual bool ephemeral() const;
+    // Should this entity allow object / block placement over it, and can the
+    // entity immediately be despawned without terribly bad effects?
+    virtual bool ephemeral() const;
 
-  // How should this entity be treated if created on the client?  Defaults to
-  // ClientSlave.
-  virtual ClientEntityMode client_entity_mode() const;
-  // Should this entity only exist on the master side?
-  virtual bool master_only() const;
+    // How should this entity be treated if created on the client?  Defaults to
+    // ClientSlave.
+    virtual ClientEntityMode client_entity_mode() const;
+    // Should this entity only exist on the master side?
+    virtual bool master_only() const;
 
-  [[nodiscard]] virtual std::expected<String, StarException> name() const;
-  [[nodiscard]] virtual std::expected<String, StarException> description() const;
+    [[nodiscard]] virtual std::expected<String, StarException> name() const;
+    [[nodiscard]] virtual std::expected<String, StarException> description() const;
 
-  // Gameplay affecting light sources (separate from light sources added during
-  // rendering)
-  [[nodiscard]] virtual std::expected<List<LightSource>, StarException> light_sources() const;
+    // Gameplay affecting light sources (separate from light sources added during
+    // rendering)
+    [[nodiscard]] virtual std::expected<List<LightSource>, StarException> light_sources() const;
 
-  // All damage sources for this frame.
-  [[nodiscard]] virtual std::expected<List<DamageSource>, StarException> damage_sources() const;
+    // All damage sources for this frame.
+    [[nodiscard]] virtual std::expected<List<DamageSource>, StarException> damage_sources() const;
 
-  // Return the damage that would result from being hit by the given damage
-  // source.  Will be called on master and slave entities.  Culling based on
-  // team damage and self damage will be done outside of this query.
-  [[nodiscard]] virtual std::expected<std::optional<HitType>, StarException> query_hit(DamageSource const& source) const;
+    // Return the damage that would result from being hit by the given damage
+    // source.  Will be called on master and slave entities.  Culling based on
+    // team damage and self damage will be done outside of this query.
+    [[nodiscard]] virtual std::expected<std::optional<HitType>, StarException>
+    query_hit(DamageSource const& source) const;
 
-  // Return the polygonal area in which the entity can be hit. Not used for
-  // actual hit computation, only for determining more precisely where a
-  // hit intersection occurred (e.g. by projectiles)
-  [[nodiscard]] virtual std::expected<std::optional<PolyF>, StarException> hit_poly() const;
+    // Return the polygonal area in which the entity can be hit. Not used for
+    // actual hit computation, only for determining more precisely where a
+    // hit intersection occurred (e.g. by projectiles)
+    [[nodiscard]] virtual std::expected<std::optional<PolyF>, StarException> hit_poly() const;
 
-  // Apply a request to damage this entity. Will only be called on Master
-  // entities. DamageRequest might be adjusted based on protection and other
-  // effects
-  [[nodiscard]] virtual std::expected<List<DamageNotification>, StarException> apply_damage(DamageRequest const& damage);
+    // Apply a request to damage this entity. Will only be called on Master
+    // entities. DamageRequest might be adjusted based on protection and other
+    // effects
+    [[nodiscard]] virtual std::expected<List<DamageNotification>, StarException>
+    apply_damage(DamageRequest const& damage);
 
-  // Pull any pending damage notifications applied internally, only called on
-  // Master entities.
-  [[nodiscard]] virtual std::expected<List<DamageNotification>, StarException> self_damage_notifications();
+    // Pull any pending damage notifications applied internally, only called on
+    // Master entities.
+    [[nodiscard]] virtual std::expected<List<DamageNotification>, StarException>
+    self_damage_notifications();
 
-  // Called on master entities when a DamageRequest has been generated due to a
-  // DamageSource from this entity being applied to another entity.  Will be
-  // called on the *causing* entity of the damage.
-  [[nodiscard]] virtual std::expected<void, StarException> hit_other(EntityId targetEntityId, DamageRequest const& damageRequest);
+    // Called on master entities when a DamageRequest has been generated due to a
+    // DamageSource from this entity being applied to another entity.  Will be
+    // called on the *causing* entity of the damage.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    hit_other(EntityId targetEntityId, DamageRequest const& damageRequest);
 
-  // Called on master entities when this entity has damaged another entity.
-  // Only called on the *source entity* of the damage, which may be different
-  // than the causing entity.
-  [[nodiscard]] virtual std::expected<void, StarException> damaged_other(DamageNotification const& damage);
+    // Called on master entities when this entity has damaged another entity.
+    // Only called on the *source entity* of the damage, which may be different
+    // than the causing entity.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    damaged_other(DamageNotification const& damage);
 
-  // Returning true here indicates that this entity should be removed from the
-  // world, default returns false.
-  [[nodiscard]] virtual std::expected<bool, StarException> should_destroy() const;
-  // Will be called once before removing the entity from the World on both
-  // master and slave entities. The callback is absent on the server.
-  [[nodiscard]] virtual std::expected<void, StarException> destroy(std::optional<std::reference_wrapper<RenderCallback>> render_callback);
+    // Returning true here indicates that this entity should be removed from the
+    // world, default returns false.
+    [[nodiscard]] virtual std::expected<bool, StarException> should_destroy() const;
+    // Will be called once before removing the entity from the World on both
+    // master and slave entities. The callback is absent on the server.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    destroy(std::optional<std::reference_wrapper<RenderCallback>> render_callback);
 
-  // Entities can send other entities potentially remote messages and get
-  // responses back from them, and should implement this to receive and respond
-  // to messages.  If the message is NOT handled, should return Nothing,
-  // otherwise should return some Json value.
-  // This will only ever be called on master entities.
-  [[nodiscard]] virtual MessageResponseResult receive_message(ConnectionId sending_connection, String const& message, JsonArray const& args);
+    // Entities can send other entities potentially remote messages and get
+    // responses back from them, and should implement this to receive and respond
+    // to messages.  If the message is NOT handled, should return Nothing,
+    // otherwise should return some Json value.
+    // This will only ever be called on master entities.
+    [[nodiscard]] virtual MessageResponseResult
+    receive_message(ConnectionId sending_connection, String const& message, JsonArray const& args);
 
-  [[nodiscard]] virtual std::expected<void, StarException> update(float dt, std::uint64_t currentStep);
+    [[nodiscard]] virtual std::expected<void, StarException> update(float dt,
+                                                                    std::uint64_t currentStep);
 
-  // Once-only client presentation effects, collected after each fixed tick even
-  // when the entity is outside the display window.
-  [[nodiscard]] virtual std::expected<void, StarException> collect_render_events(RenderCallback& renderer);
+    // Once-only client presentation effects, collected after each fixed tick even
+    // when the entity is outside the display window.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    collect_render_events(RenderCallback& renderer);
 
-  virtual std::uint64_t presentation_epoch() const;
-  void resetPresentation();
+    virtual std::uint64_t presentation_epoch() const;
+    void resetPresentation();
 
-  [[nodiscard]] virtual std::expected<void, StarException> render(RenderCallback& renderer);
+    [[nodiscard]] virtual std::expected<void, StarException> render(RenderCallback& renderer);
 
-  [[nodiscard]] virtual std::expected<void, StarException> render_light_sources(RenderCallback& renderer);
+    [[nodiscard]] virtual std::expected<void, StarException>
+    render_light_sources(RenderCallback& renderer);
 
-  EntityId entityId() const;
+    EntityId entityId() const;
 
-  EntityDamageTeam getTeam() const;
+    EntityDamageTeam getTeam() const;
 
-  // Returns true if an entity is initialized in a world, and thus has a valid
-  // world binding, entity id, and entity mode.
-  bool inWorld() const;
+    // Returns true if an entity is initialized in a world, and thus has a valid
+    // world binding, entity id, and entity mode.
+    bool inWorld() const;
 
-  // Reports an error if not currently in a world.
-  [[nodiscard]] std::expected<std::reference_wrapper<World>, StarException> world() const;
-  // Returns empty if not currently in a world.
-  std::optional<std::reference_wrapper<World>> maybeWorld() const;
+    // Reports an error if not currently in a world.
+    [[nodiscard]] std::expected<std::reference_wrapper<World>, StarException> world() const;
+    // Returns empty if not currently in a world.
+    std::optional<std::reference_wrapper<World>> maybeWorld() const;
 
-  // Specifies if the entity is to be saved to disk alongside the sector or
-  // despawned.
-  bool persistent() const;
+    // Specifies if the entity is to be saved to disk alongside the sector or
+    // despawned.
+    bool persistent() const;
 
-  // Entity should keep any sector it is in alive.  Default implementation
-  // returns false.
-  bool keepAlive() const;
+    // Entity should keep any sector it is in alive.  Default implementation
+    // returns false.
+    bool keepAlive() const;
 
-  // If set, then the entity will be discoverable by its unique id and will be
-  // indexed in the stored world.  Unique ids must be different across all
-  // entities in a single world.
-  std::optional<String> uniqueId() const;
+    // If set, then the entity will be discoverable by its unique id and will be
+    // indexed in the stored world.  Unique ids must be different across all
+    // entities in a single world.
+    std::optional<String> uniqueId() const;
 
-  // EntityMode will only be set if the entity is initialized, if the entity is
-  // uninitialized then isMaster and isSlave will both return false.
-  std::optional<EntityMode> entityMode() const;
-  bool isMaster() const;
-  bool isSlave() const;
-
+    // EntityMode will only be set if the entity is initialized, if the entity is
+    // uninitialized then isMaster and isSlave will both return false.
+    std::optional<EntityMode> entityMode() const;
+    bool isMaster() const;
+    bool isSlave() const;
 protected:
-  explicit Entity(Root& root);
-  void capturePresentationRotation(float rotation);
-  float samplePresentationRotation(float rotation, float interpolation) const;
+    explicit Entity(Root& root);
+    void capturePresentationRotation(float rotation);
+    float samplePresentationRotation(float rotation, float interpolation) const;
 
-  void setPersistent(bool persistent);
-  void setKeepAlive(bool keepAlive);
-  void set_unique_id(std::optional<String> uniqueId);
-  void setTeam(EntityDamageTeam newTeam);
-
+    void setPersistent(bool persistent);
+    void setKeepAlive(bool keepAlive);
+    void set_unique_id(std::optional<String> uniqueId);
+    void setTeam(EntityDamageTeam newTeam);
 private:
-  Root& m_root;
-  EntityId m_entityId;
-  std::optional<EntityMode> m_entityMode;
-  bool m_persistent;
-  bool m_keepAlive;
-  std::optional<String> m_uniqueId;
-  std::optional<std::reference_wrapper<World>> m_world;
-  EntityDamageTeam m_team;
-  std::uint64_t m_presentation_epoch = 0;
-  std::optional<float> m_previousPresentationRotation;
+    Root& m_root;
+    EntityId m_entityId;
+    std::optional<EntityMode> m_entityMode;
+    bool m_persistent;
+    bool m_keepAlive;
+    std::optional<String> m_uniqueId;
+    std::optional<std::reference_wrapper<World>> m_world;
+    EntityDamageTeam m_team;
+    std::uint64_t m_presentation_epoch = 0;
+    std::optional<float> m_previousPresentationRotation;
 };
 
 template <typename EntityT>
-using EntityCallbackOf = std::function<std::expected<void, StarException>(std::shared_ptr<EntityT> const&)>;
+using EntityCallbackOf =
+    std::function<std::expected<void, StarException>(std::shared_ptr<EntityT> const&)>;
 
 template <typename EntityT>
-using EntityFilterOf = std::function<std::expected<bool, StarException>(std::shared_ptr<EntityT> const&)>;
+using EntityFilterOf =
+    std::function<std::expected<bool, StarException>(std::shared_ptr<EntityT> const&)>;
 
 using EntityCallback = EntityCallbackOf<Entity>;
 using EntityFilter = EntityFilterOf<Entity>;
@@ -259,34 +280,34 @@ using EntityFilter = EntityFilterOf<Entity>;
 // the given derived type filter.
 template <typename EntityT>
 EntityFilter entityTypeFilter(EntityFilterOf<EntityT> filter = {}) {
-  return [filter](std::shared_ptr<Entity> const& e) -> std::expected<bool, StarException> {
-    if (auto entity = as<EntityT>(e)) {
-      if (!filter)
-        return true;
-      return filter(entity);
-    } else {
-      return false;
-    }
-  };
+    return [filter](std::shared_ptr<Entity> const& e) -> std::expected<bool, StarException> {
+        if (auto entity = as<EntityT>(e)) {
+            if (!filter)
+                return true;
+            return filter(entity);
+        } else {
+            return false;
+        }
+    };
 }
-}
+}  // namespace Star
 
 export module star.entity;
 
 export namespace Star {
-  using ::Star::RenderCallback;
-  using ::Star::World;
-  using ::Star::DamageNotification;
-  using ::Star::Entity;
-  using ::Star::EntityExceptionTag;
-  using ::Star::EntityException;
-  using ::Star::ClientEntityMode;
-  using ::Star::ClientEntityModeNames;
-  using ::Star::EntityType;
-  using ::Star::EntityTypeNames;
-  using ::Star::EntityCallbackOf;
-  using ::Star::EntityFilterOf;
-  using ::Star::EntityCallback;
-  using ::Star::EntityFilter;
-  using ::Star::entityTypeFilter;
-}
+using ::Star::RenderCallback;
+using ::Star::World;
+using ::Star::DamageNotification;
+using ::Star::Entity;
+using ::Star::EntityExceptionTag;
+using ::Star::EntityException;
+using ::Star::ClientEntityMode;
+using ::Star::ClientEntityModeNames;
+using ::Star::EntityType;
+using ::Star::EntityTypeNames;
+using ::Star::EntityCallbackOf;
+using ::Star::EntityFilterOf;
+using ::Star::EntityCallback;
+using ::Star::EntityFilter;
+using ::Star::entityTypeFilter;
+}  // namespace Star

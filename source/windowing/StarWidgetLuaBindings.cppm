@@ -54,38 +54,44 @@ class CanvasWidget;
 
 // Keep the native surface owned, but retire its script access with its issuer.
 struct LuaCanvas {
-  std::shared_ptr<CanvasWidget> canvas;
-  std::stop_token lifetime;
-  std::stop_token hostLifetime;
-  std::optional<std::weak_ptr<Widget>> owner;
+    std::shared_ptr<CanvasWidget> canvas;
+    std::stop_token lifetime;
+    std::stop_token hostLifetime;
+    std::optional<std::weak_ptr<Widget>> owner;
 };
 
-template <> struct LuaConverter<LuaCanvas> : LuaUserDataConverter<LuaCanvas> {};
+template <>
+struct LuaConverter<LuaCanvas> : LuaUserDataConverter<LuaCanvas> {};
 
-template <> struct LuaUserDataMethods<LuaCanvas> {
-  [[nodiscard]] static std::expected<LuaMethods<LuaCanvas>, StarException> make();
+template <>
+struct LuaUserDataMethods<LuaCanvas> {
+    [[nodiscard]] static std::expected<LuaMethods<LuaCanvas>, StarException> make();
 };
 
 namespace LuaBindings {
-  [[nodiscard]] std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& context, Widget& parentWidget, std::shared_ptr<GuiReader> reader = {});
+[[nodiscard]] std::expected<LuaCallbacks, StarException>
+makeWidgetCallbacks(GuiContext& context, Widget& parentWidget,
+                    std::shared_ptr<GuiReader> reader = {});
 }
 
-}
+}  // namespace Star
 
 export module star.widget_lua_bindings;
 
 export namespace Star {
-template <> struct LuaConverter<LuaCanvas>;
+template <>
+struct LuaConverter<LuaCanvas>;
 
-template <> struct LuaUserDataMethods<LuaCanvas>;
+template <>
+struct LuaUserDataMethods<LuaCanvas>;
 
 using ::Star::CanvasWidget;
 using ::Star::LuaCanvas;
 using ::Star::LuaConverter;
 using ::Star::LuaUserDataMethods;
 using ::Star::Widget;
-}
+}  // namespace Star
 
 export namespace Star::LuaBindings {
-  using ::Star::LuaBindings::makeWidgetCallbacks;
+using ::Star::LuaBindings::makeWidgetCallbacks;
 }

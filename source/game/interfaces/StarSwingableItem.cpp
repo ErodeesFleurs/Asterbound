@@ -57,66 +57,70 @@ import star.math_common;
 namespace Star {
 
 SwingableItem::SwingableItem() {
-  m_swingAimFactor = 0;
-  m_swingStart = 0;
-  m_swingFinish = 0;
+    m_swingAimFactor = 0;
+    m_swingStart = 0;
+    m_swingFinish = 0;
 }
 
 std::expected<void, StarException> SwingableItem::initializeSwingable(Json const& params) {
-  auto initialized = initializeFireable(params);
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  return setParams(params);
+    auto initialized = initializeFireable(params);
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    return setParams(params);
 }
 
 std::expected<void, StarException> SwingableItem::setParams(Json const& params) {
-  auto start = params.get_float("swingStart", 60);
-  if (!start)
-    return std::unexpected(std::move(start.error()));
-  m_swingStart = *start * std::numbers::pi / 180;
-  auto finish = params.get_float("swingFinish", -40);
-  if (!finish)
-    return std::unexpected(std::move(finish.error()));
-  m_swingFinish = *finish * std::numbers::pi / 180;
-  auto factor = params.get_float("swingAimFactor", 1);
-  if (!factor)
-    return std::unexpected(std::move(factor.error()));
-  m_swingAimFactor = *factor;
-  auto coolingDown = params.opt_float("coolingDownAngle");
-  if (!coolingDown)
-    return std::unexpected(std::move(coolingDown.error()));
-  m_coolingDownAngle = coolingDown->transform([](float angle) { return angle * std::numbers::pi / 180; });
-  return FireableItem::setParams(params);
+    auto start = params.get_float("swingStart", 60);
+    if (!start)
+        return std::unexpected(std::move(start.error()));
+    m_swingStart = *start * std::numbers::pi / 180;
+    auto finish = params.get_float("swingFinish", -40);
+    if (!finish)
+        return std::unexpected(std::move(finish.error()));
+    m_swingFinish = *finish * std::numbers::pi / 180;
+    auto factor = params.get_float("swingAimFactor", 1);
+    if (!factor)
+        return std::unexpected(std::move(factor.error()));
+    m_swingAimFactor = *factor;
+    auto coolingDown = params.opt_float("coolingDownAngle");
+    if (!coolingDown)
+        return std::unexpected(std::move(coolingDown.error()));
+    m_coolingDownAngle =
+        coolingDown->transform([](float angle) { return angle * std::numbers::pi / 180; });
+    return FireableItem::setParams(params);
 }
 
 std::expected<float, StarException> SwingableItem::getAngleDir(float angle, Direction) {
-  return getAngle(angle);
+    return getAngle(angle);
 }
 
 std::expected<float, StarException> SwingableItem::getAngle(float aimAngle) {
-  if (!ready()) {
-    if (coolingDown()) {
-      if (m_coolingDownAngle)
-        return *m_coolingDownAngle + aimAngle * m_swingAimFactor;
-      else
-        return -std::numbers::pi / 2;
+    if (!ready()) {
+        if (coolingDown()) {
+            if (m_coolingDownAngle)
+                return *m_coolingDownAngle + aimAngle * m_swingAimFactor;
+            else
+                return -std::numbers::pi / 2;
+        }
+
+        if (m_timeFiring < windupTime())
+            return m_swingStart + (m_swingFinish - m_swingStart) * m_timeFiring / windupTime() +
+                   aimAngle * m_swingAimFactor;
+
+        return m_swingFinish +
+               (m_swingStart - m_swingFinish) * fireTimer() / (cooldown_time() + windupTime()) +
+               aimAngle * m_swingAimFactor;
     }
 
-    if (m_timeFiring < windupTime())
-      return m_swingStart + (m_swingFinish - m_swingStart) * m_timeFiring / windupTime() + aimAngle * m_swingAimFactor;
-
-    return m_swingFinish + (m_swingStart - m_swingFinish) * fireTimer() / (cooldown_time() + windupTime()) + aimAngle * m_swingAimFactor;
-  }
-
-  return -std::numbers::pi / 2;
+    return -std::numbers::pi / 2;
 }
 
 std::expected<float, StarException> SwingableItem::getItemAngle(float aimAngle) {
-  return getAngle(aimAngle);
+    return getAngle(aimAngle);
 }
 
 String SwingableItem::getArmFrame() {
-  return "rotation";
+    return "rotation";
 }
 
-}
+}  // namespace Star

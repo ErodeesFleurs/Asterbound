@@ -16,11 +16,11 @@ import star.ref_ptr;
 import star.renderer;
 
 namespace Star {
-  int runMainApplication(std::unique_ptr<Application> application, StringList cmdLineArgs);
+int runMainApplication(std::unique_ptr<Application> application, StringList cmdLineArgs);
 }
 
 export module star.main_application;
 
 export namespace Star {
-  using ::Star::runMainApplication;
+using ::Star::runMainApplication;
 }
