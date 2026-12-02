@@ -572,7 +572,7 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
     ASSERT_NO_FATAL_FAILURE(expectCatalog("functionDatabase", root.function_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("treasureDatabase", root.treasureDatabase()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("dungeonDefinitions", root.dungeon_definitions()));
-    ASSERT_NO_FATAL_FAILURE(expectCatalog("emoteProcessor", root.emoteProcessor()));
+    ASSERT_NO_FATAL_FAILURE(expectCatalog("emote_processor", root.emote_processor()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("species_database", root.species_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("image_metadata_database", root.image_metadata_database()));
     ASSERT_NO_FATAL_FAILURE(expectCatalog("versioningDatabase", root.versioningDatabase()));

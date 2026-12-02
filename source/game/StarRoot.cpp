@@ -339,7 +339,7 @@ std::expected<void, StarException> Root::reload_resources(std::optional<StringLi
       m_liquids_database, m_material_database,
       m_damage_database, m_effect_source_database, m_status_effect_database, m_treasure_database,
       m_codex_database, m_behavior_database, m_tech_database, m_ai_database, m_quest_template_database,
-      m_emote_processor, m_terrain_database, m_particle_database, m_versioning_database, m_function_database,
+      emote_processor_, m_terrain_database, m_particle_database, m_versioning_database, m_function_database,
       m_image_metadata_database, m_tenant_database, m_name_generator, m_dance_database,
       m_spawn_type_database, m_radio_message_database, m_collection_database,
       m_configuration, m_assets);
@@ -382,7 +382,7 @@ std::expected<void, StarException> Root::fully_load() {
     add(&Root::tech_database),
     add(&Root::ai_database),
     add(&Root::quest_template_database),
-    add(&Root::emoteProcessor),
+    add(&Root::emote_processor),
     add(&Root::terrainDatabase),
     add(&Root::particle_database),
     add(&Root::versioningDatabase),
@@ -742,10 +742,10 @@ std::expected<std::shared_ptr<StatisticsDatabase const>, StarException> Root::st
   return load_resource(m_statistics_database, "StatisticsDatabase");
 }
 
-std::expected<std::shared_ptr<EmoteProcessor const>, StarException> Root::emoteProcessor() {
-  return load_resource(m_emote_processor, "EmoteProcessor", [this] {
+std::expected<std::shared_ptr<EmoteProcessor const>, StarException> Root::emote_processor() {
+  return load_resource(emote_processor_, "EmoteProcessor", [this] {
     return assets().and_then([](std::shared_ptr<Assets const> const& source) {
-      return EmoteProcessor::create(source);
+      return EmoteProcessor::create(*source);
     });
   });
 }

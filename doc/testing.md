@@ -669,8 +669,12 @@ capability casts, tile spaces and world wrapping.
 
 Run `game_tests --gtest_filter='*Emote*'` with real assets. Matching ranks the
 first occurrence of each binding by codepoint position and binding length;
-equal scores retain configuration iteration order. The animation tests cover
-wire names and ordinals, frame boundaries, and retry after a rejected transition.
+equal scores retain configuration iteration order. A message must be valid UTF-8
+even after the last match. A malformed binding reports an error only if the
+search reaches its invalid bytes. Measure catalog construction separately from
+ASCII, mixed-text misses and mixed-text hits on an already loaded processor.
+The animation tests cover wire names and ordinals, frame boundaries, and retry
+after a rejected transition.
 
 ### Effect delivery and status lifecycle
 

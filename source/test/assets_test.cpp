@@ -4323,27 +4323,39 @@ const GameTestRegistration emote_matcher_differential(
     ASSERT_TRUE(directory);
     auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
+    Logger logger;
+    Assets::Settings settings{};
+    settings.worker_pool_size = 1;
     std::string long_binding(160, 'x');
     long_binding.front() = 'y'; // Its 1.60 length bonus beats "x" one codepoint later.
+    // The later "x" is at codepoint 1 but byte 3 in both messages.
+    // The first fixture exposes byte offsets; the second exposes byte lengths.
+    std::string multibyte_offset_binding = "界" + std::string(159, 'x');
+    std::string multibyte_length_binding = "界x";
+    for (int i = 0; i != 60; ++i)
+      multibyte_length_binding += "界";
+    std::optional<HumanoidEmote> first_tie;
     for (bool with_empty : {false, true}) {
+      // The extra empty groups change the hash layout so "碰杯" ties in opposite orders.
       String config(std::string(R"json({"emoteBindings":{"notAnEmote":[],"Happy":[":)",":o","共享",")json")
-          + long_binding + R"("],"Oh":[":O",":D","共享","中","x"])"
-          + (with_empty ? R"(,"Sad":[""])" : "") + "}}");
+          + long_binding + "\",\"" + multibyte_offset_binding + "\",\"" + multibyte_length_binding
+          + R"("],"Oh":[":O",":D","共享","中","x","碰杯"],"Idle":["碰杯"])"
+          + (with_empty ? R"(,"Sad":[""],"alsoNotAnEmote":[])" : "") + "}}");
       ASSERT_TRUE(File::write_file(config, File::relative_to(*directory, "emotes.config")));
-      Logger logger;
-      Assets::Settings settings{};
-      settings.worker_pool_size = 1;
       auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(), settings, {*directory});
       ASSERT_TRUE(assets);
-      auto processor = EmoteProcessor::create(*assets);
+      auto processor = EmoteProcessor::create(**assets);
       ASSERT_TRUE(processor);
       auto json = (*assets)->json("/emotes.config");
       ASSERT_TRUE(json);
+      // The legacy constructor iterated a copy, so ties use the copied object's order.
       auto groups = json->get_object("emoteBindings");
       ASSERT_TRUE(groups);
-      for (String const& message : List<String>{"", "ABC", "Aa", "好ABC啊", "中:) :D :)", ":) :D :)",
-               ":O", ":o", "共享", String(long_binding), String(std::string("a\0:D", 4)),
+      for (String const& message : List<String>{"", "ABC", "Aa", "aAB", "ABabc", "好ABC啊", "界aABàé", "界AbÉÖ",
+               "中:) :D :)", ":) :D :)", ":O", ":o", "共享", "碰杯", String(long_binding),
+               String(multibyte_offset_binding), String(multibyte_length_binding), String(std::string("a\0:D", 4)),
                String(std::string(":)\xff")), String(std::string("\xe4\xb8"))}) {
+        SCOPED_TRACE(message.utf8());
         auto result = (*processor)->detect_emotes(message);
         auto begin = message.begin();
         if (!begin) {
@@ -4382,8 +4394,59 @@ const GameTestRegistration emote_matcher_differential(
         }
         ASSERT_TRUE(result);
         EXPECT_EQ(*result, expected);
+        if (message == "碰杯") {
+          if (first_tie)
+            EXPECT_NE(*first_tie, expected);
+          else
+            first_tie = expected;
+        }
       }
     }
+
+    // JSON source parsing rejects malformed UTF-8. The Lua asset patch injects
+    // the raw binding into the in-memory JSON value after validation of the file.
+    ASSERT_TRUE(File::write_file(String(R"({"emoteBindings":{"Happy":["za"],"Oh":["x"]}})"),
+                                 File::relative_to(*directory, "emotes.config")));
+    ASSERT_TRUE(File::write_file(String(R"lua(
+      function patch(asset)
+        asset.emoteBindings.Happy[1] = "za" .. string.char(255)
+        return asset
+      end
+    )lua"), File::relative_to(*directory, "emotes.config.patch.lua")));
+    auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(), settings, {*directory});
+    ASSERT_TRUE(assets);
+    auto binding = (*assets)->json("/emotes.config:emoteBindings.Happy[0]").and_then(
+        [](Json const& value) { return value.to_string(); });
+    ASSERT_TRUE(binding);
+    EXPECT_EQ(*binding, String(std::string("za\xff")));
+    auto processor = EmoteProcessor::create(**assets);
+    ASSERT_TRUE(processor);
+    for (auto const& [message, expected] : std::array{
+        std::pair{String(""), HumanoidEmote::Idle},
+        std::pair{String("x"), HumanoidEmote::Oh},
+        std::pair{String("界x"), HumanoidEmote::Oh},
+        std::pair{String("zb"), HumanoidEmote::Blabbering},
+        std::pair{String("za"), HumanoidEmote::Blabbering}}) {
+      SCOPED_TRACE(message.utf8());
+      auto result = (*processor)->detect_emotes(message);
+      ASSERT_TRUE(result);
+      EXPECT_EQ(*result, expected);
+    }
+    auto binding_failure = String("zab").find(*binding);
+    ASSERT_FALSE(binding_failure);
+    for (String const& message : List<String>{"zab", "界zab"}) {
+      SCOPED_TRACE(message.utf8());
+      auto result = (*processor)->detect_emotes(message);
+      ASSERT_FALSE(result);
+      EXPECT_EQ(result.error().what(), binding_failure.error().what());
+    }
+    String invalid_message(std::string("za\xe4\xb8"));
+    auto message_failure = invalid_message.begin();
+    ASSERT_FALSE(message_failure);
+    EXPECT_NE(message_failure.error().what(), binding_failure.error().what());
+    auto result = (*processor)->detect_emotes(invalid_message);
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().what(), message_failure.error().what());
   });
 
 #pragma float_control(precise, on, push)

@@ -204,7 +204,7 @@ public:
   [[nodiscard]] std::expected<std::shared_ptr<DungeonDefinitions const>, StarException> dungeon_definitions();
   [[nodiscard]] std::expected<std::shared_ptr<TilesetDatabase const>, StarException> tileset_database();
   [[nodiscard]] std::expected<std::shared_ptr<StatisticsDatabase const>, StarException> statistics_database();
-  [[nodiscard]] std::expected<std::shared_ptr<EmoteProcessor const>, StarException> emoteProcessor();
+  [[nodiscard]] std::expected<std::shared_ptr<EmoteProcessor const>, StarException> emote_processor();
   [[nodiscard]] std::expected<std::shared_ptr<SpeciesDatabase const>, StarException> species_database();
   [[nodiscard]] std::expected<std::shared_ptr<ImageMetadataDatabase const>, StarException> image_metadata_database();
   [[nodiscard]] std::expected<std::shared_ptr<VersioningDatabase const>, StarException> versioningDatabase();
@@ -338,7 +338,7 @@ private:
   ResourceSlot<DungeonDefinitions> dungeon_definitions_;
   ResourceSlot<TilesetDatabase> tileset_database_;
   ResourceSlot<StatisticsDatabase> m_statistics_database;
-  ResourceSlot<EmoteProcessor> m_emote_processor;
+  ResourceSlot<EmoteProcessor> emote_processor_;
   ResourceSlot<SpeciesDatabase> m_species_database;
   ResourceSlot<ImageMetadataDatabase> m_image_metadata_database;
   ResourceSlot<VersioningDatabase> m_versioning_database;
