@@ -1339,12 +1339,8 @@ std::expected<void, StarException> UniverseServer::shutdown_() {
         worldsJoined &= world->is_joined();
     }
     for (auto const& system : systemWorlds_) {
-        system.second->stop();
-        record(system.second->join());
-        bool joined = system.second->is_joined();
-        worldsJoined &= joined;
-        if (joined)
-            record(system.second->store());
+        record(system.second->close());
+        worldsJoined &= system.second->is_joined();
     }
     if (!worldsJoined) {
         if (!error)
@@ -1535,8 +1531,12 @@ std::expected<void, StarException> UniverseServer::update_teams_() {
 }
 
 std::expected<void, StarException> UniverseServer::update_ships_() {
-    using ShipWork =
-        std::pair<std::shared_ptr<ServerClientContext>, std::shared_ptr<WorldServerThread>>;
+    struct ShipWork {
+        std::shared_ptr<ServerClientContext> client;
+        std::shared_ptr<WorldServerThread> ship;
+        std::shared_ptr<SystemWorldServerThread> system;
+        std::optional<SystemWorldServerThread::ClientRegistration> registration;
+    };
     struct ShipStructureUpdate {
         ShipUpgrades upgrades;
         WorldChunks chunks;
@@ -1553,10 +1553,14 @@ std::expected<void, StarException> UniverseServer::update_ships_() {
             auto ship = get_world_(ClientShipWorldId(client->player_uuid()));
             if (!ship)
                 return std::unexpected(std::move(ship.error()));
-            clients.emplace_back(client, std::move(*ship));
+            auto system = client->system_world();
+            // Capture the registration before releasing the locks for ship-world work.
+            // The same system and connection ID can have a different ship by then.
+            auto registration = system ? system->client_registration(id) : std::nullopt;
+            clients.emplace_back(client, std::move(*ship), std::move(system), registration);
         }
     }
-    for (auto const& [client, ship] : clients) {
+    for (auto const& [client, ship, system, registration] : clients) {
         auto clientId = client->client_id();
         if (ship) {
             auto seed = client->ship_upgrade_seed();
@@ -1634,21 +1638,9 @@ std::expected<void, StarException> UniverseServer::update_ships_() {
                 client->update_ship_chunks(std::move(structureUpdate->chunks));
             }
         }
-        if (auto system = client->system_world()) {
-            auto action =
-                system->execute_client_ship_action(clientId,
-                                                   [speed = client->ship_speed()](
-                                                       std::optional<
-                                                           std::reference_wrapper<SystemClientShip>>
-                                                           ship)
-                                                       -> std::expected<void, StarException> {
-                                                       if (ship)
-                                                           ship->get().set_speed(speed);
-                                                       return {};
-                                                   });
-            if (!action)
-                return std::unexpected(std::move(action.error()));
-        }
+        if (registration)
+            static_cast<void>(
+                system->set_client_ship_speed(clientId, *registration, client->ship_speed()));
     }
     return {};
 }
@@ -2239,7 +2231,7 @@ std::expected<void, StarException> UniverseServer::fly_ships_() {
                 // changing systems
                 if (auto removed = clientSystem->remove_client(clientId); !removed)
                     return std::unexpected(std::move(removed.error()));
-                clientContext->set_system_world({});
+                clientContext->clear_system_world();
 
                 if (!std::holds_alternative<std::monostate>(location))
                     queuedFlights_.set(clientId, {std::make_tuple(system, location, settings), {}});
@@ -2887,18 +2879,15 @@ std::expected<void, StarException> UniverseServer::shutdown_inactive_worlds_() {
         }
     }
     for (auto it = systemWorlds_.begin(); it != systemWorlds_.end();) {
-        if (!it->second->clients().empty()) {
+        if (!it->second->no_clients()) {
             ++it;
             continue;
         }
-        auto system = it->second;
-        system->stop();
-        auto joined = system->join();
-        if (!joined)
-            return std::unexpected(std::move(joined.error()));
-        if (auto stored = system->store(); !stored)
-            return std::unexpected(std::move(stored.error()));
-        it = systemWorlds_.erase(it);
+        auto closed = it->second->close();
+        if (closed || (it->second->is_joined() && !it->second->has_pending_final_store()))
+            it = systemWorlds_.erase(it);
+        if (!closed)
+            return std::unexpected(std::move(closed.error()));
     }
     return {};
 }
@@ -4388,8 +4377,13 @@ UniverseServer::accept_connection_(UniverseConnection connection,
         if (auto joined = chatProcessor_.connect_client(clientId, connect->playerName); !joined)
             return std::unexpected(std::move(joined.error()));
         clientsLocker.unlock();
-        if (auto pvp = set_pvp(clientId, false); !pvp)
-            return std::unexpected(std::move(pvp.error()));
+        lock_with_diagnostics(mainLocker);
+        {
+            std::shared_lock clientsReadGuard(clientsLock_);
+            if (clients_.value(clientId) != client || disconnectingClients_.contains(clientId))
+                return {};
+            client->set_team(EntityDamageTeam(TeamType::Friendly));
+        }
         auto location = client->ship_coordinate().location();
         if (location != Vec3I()) {
             auto placed = [&]() -> std::expected<void, StarException> {
@@ -4426,6 +4420,7 @@ UniverseServer::accept_connection_(UniverseConnection connection,
                 client->set_ship_coordinate({});
             }
         }
+        mainLocker.unlock();
         auto intro = assets->json("/universe_server.config:introInstance");
         if (!intro)
             return std::unexpected(std::move(intro.error()));
@@ -5812,6 +5807,7 @@ UniverseServer::create_system_world_(Vec3I const& location) {
                 return std::unexpected(std::move(persistent.error()));
         }
         auto thread = std::make_shared<SystemWorldServerThread>(location, world, path);
+        thread->set_pause(pause_);
         thread->set_update_action([&universe = *this](SystemWorldServerThread& thread) {
             return universe.system_world_updated_(thread);
         });

@@ -3,8 +3,11 @@ import star.algorithm;
 import star.byte_array;
 import star.casting;
 import star.celestial_coordinate;
+import star.celestial_database;
 import star.celestial_lua_bindings;
 import star.client_context;
+import star.data_stream;
+import star.data_stream_devices;
 import star.damage_types;
 import star.file;
 import star.format;
@@ -85,9 +88,9 @@ struct UniverseServerPersistenceTestAccess {
 using namespace Star;
 
 namespace {
-auto create_context(GameTest& fixture) {
+auto create_context(GameTest& fixture, Uuid const& uuid = Uuid::nil()) {
     return ServerClientContext::create(fixture.root(), 1, {}, NetCompatibilityRules(15u),
-                                       Uuid::nil(), "player", "human", true, {}, {}, {});
+                                       uuid, "player", "human", true, {}, {}, {});
 }
 
 struct LocalContextPeer {
@@ -339,6 +342,106 @@ const GameTestRegistration SYSTEM_ENUMERATION(
         EXPECT_TRUE(removed) << removed.error().what();
         auto closed = (*universe)->close();
         EXPECT_TRUE(closed) << closed.error().what();
+    });
+
+const GameTestRegistration PAUSED_SYSTEM_PACKETS(
+    "UniverseServerTest", "PausedSystemPublishesPacketsWithoutSimulating", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto universe = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(server.close()); });
+
+        auto master = as<CelestialMasterDatabase>(server.celestial_database());
+        ASSERT_TRUE(master);
+        auto planet = master->find_random_world(10, 50, {}, 1);
+        ASSERT_TRUE(planet) << planet.error().what();
+        ASSERT_TRUE(*planet);
+        CelestialCoordinate const system{(**planet).location()};
+        Uuid const player{root.random()};
+        auto context = create_context(fixture, player);
+        ASSERT_TRUE(context) << context.error().what();
+        (*context)->set_ship_coordinate(system);
+        SystemLocation const position{Vec2F{0, 0}};
+        (*context)->set_ship_location(position);
+        auto data = (*context)->store_server_data();
+        ASSERT_TRUE(data) << data.error().what();
+        auto versioning = root.versioning_database();
+        ASSERT_TRUE(versioning) << versioning.error().what();
+        auto save = (*versioning)->make_current_versioned_json("ClientContext", *data);
+        ASSERT_TRUE(save) << save.error().what();
+        auto written = VersionedJson::write_file(
+            *save, File::relative_to(*directory, player.hex() + ".clientcontext"));
+        ASSERT_TRUE(written) << written.error().what();
+
+        // Login loads a new system thread through the real connection accept path.
+        auto paused = server.set_pause(true);
+        ASSERT_TRUE(paused) << paused.error().what();
+        auto peer = connect_local_peer(server, player);
+        ASSERT_TRUE(peer) << peer.error().what();
+        auto receiveUntil = [&](auto match, bool expectPaused)
+            -> std::expected<void, StarException> {
+            using namespace std::chrono;
+            auto deadline = steady_clock::now() + seconds(2);
+            while (true) {
+                auto remaining = ceil<milliseconds>(deadline - steady_clock::now()).count();
+                if (remaining <= 0)
+                    break;
+                auto received = peer->connection.receive_any(static_cast<unsigned>(remaining));
+                if (!received)
+                    return std::unexpected(std::move(received.error()));
+                if (!*received)
+                    break;
+                auto packets = peer->connection.pull();
+                if (!packets)
+                    return std::unexpected(std::move(packets.error()));
+                bool matched = false;
+                for (auto const& packet : *packets) {
+                    if (expectPaused && is<SystemWorldUpdatePacket>(packet))
+                        return std::unexpected(StarException("System simulated while paused"));
+                    matched |= match(packet);
+                }
+                if (matched)
+                    return {};
+            }
+            return std::unexpected(StarException("Timed out waiting for the system packet"));
+        };
+        auto started = receiveUntil([&](auto const& packet) {
+            auto start = as<SystemWorldStartPacket>(packet);
+            if (!start)
+                return false;
+            EXPECT_EQ(start->location, system.location());
+            EXPECT_EQ(start->clientShip.first, player);
+            EXPECT_EQ(start->clientShip.second, position);
+            return true;
+        }, true);
+        ASSERT_TRUE(started) << started.error().what();
+
+        // An incoming spawn and its outgoing create packet still cross the queues paused.
+        Uuid const station{root.random()};
+        auto queued = peer->connection.push_single(std::make_shared<SystemObjectSpawnPacket>(
+            "playerstation", station, std::nullopt, JsonObject{}));
+        ASSERT_TRUE(queued) << queued.error().what();
+        auto sent = peer->connection.send_all(2000);
+        ASSERT_TRUE(sent) << sent.error().what();
+        ASSERT_TRUE(*sent);
+        auto created = receiveUntil([&](auto const& packet) {
+            auto object = as<SystemObjectCreatePacket>(packet);
+            if (!object)
+                return false;
+            DataStreamReader reader(object->objectStore.span());
+            return reader.read<Uuid>() == station;
+        }, true);
+        ASSERT_TRUE(created) << created.error().what();
+
+        auto resumed = server.set_pause(false);
+        ASSERT_TRUE(resumed) << resumed.error().what();
+        auto updated = receiveUntil(
+            [](auto const& packet) { return is<SystemWorldUpdatePacket>(packet); }, false);
+        EXPECT_TRUE(updated) << updated.error().what();
     });
 
 const GameTestRegistration

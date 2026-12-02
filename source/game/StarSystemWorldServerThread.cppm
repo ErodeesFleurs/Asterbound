@@ -39,33 +39,43 @@ namespace Star {
 
 struct Packet;
 
-using ClientShipAction = std::function<std::expected<void, StarException>(
-    std::optional<std::reference_wrapper<SystemClientShip>>)>;
-
 class SystemWorldServerThread : public Thread {
 public:
+    class ClientRegistration {
+    public:
+        bool operator==(ClientRegistration const&) const = default;
+
+    private:
+        friend class SystemWorldServerThread;
+        explicit ClientRegistration(std::uint64_t generation) : generation_(generation) {}
+
+        std::uint64_t generation_;
+    };
+
     SystemWorldServerThread(Vec3I const& location, std::shared_ptr<SystemWorldServer> systemWorld,
                             String storageFile);
     ~SystemWorldServerThread() override;
 
     Vec3I location() const;
 
-    List<ConnectionId> clients();
+    List<ConnectionId> clients() const;
+    bool no_clients() const;
     [[nodiscard]] std::expected<void, StarException> add_client(ConnectionId clientId,
                                                                 Uuid const& uuid, float shipSpeed,
                                                                 SystemLocation const& location);
     [[nodiscard]] std::expected<void, StarException> remove_client(ConnectionId clientId);
 
+    // Configure before starting the worker.
     void set_pause(std::shared_ptr<const std::atomic<bool>> pause);
     [[nodiscard]] std::expected<bool, StarException> start();
-    [[nodiscard]] std::expected<void, StarException> run() override;
-    void stop();
+    [[nodiscard]] std::expected<void, StarException> close();
+    bool has_pending_final_store() const;
 
     [[nodiscard]] std::expected<void, StarException> update();
 
     void set_client_destination(ConnectionId clientId, SystemLocation const& location);
-    [[nodiscard]] std::expected<void, StarException>
-    execute_client_ship_action(ConnectionId clientId, ClientShipAction action);
+    std::optional<ClientRegistration> client_registration(ConnectionId clientId) const;
+    bool set_client_ship_speed(ConnectionId clientId, ClientRegistration registration, float speed);
 
     [[nodiscard]] std::expected<SystemLocation, StarException>
     client_ship_location(ConnectionId clientId);
@@ -75,20 +85,34 @@ public:
 
     List<InstanceWorldId> active_instance_worlds() const;
 
-    // callback to be run after update in the server thread
+    // Configure before starting the worker; called after update with the queue unlocked.
     void set_update_action(
         std::function<std::expected<void, StarException>(SystemWorldServerThread&)> updateAction);
     void push_incoming_packet(ConnectionId clientId, std::shared_ptr<Packet> packet);
     List<std::shared_ptr<Packet>> pull_outgoing_packets(ConnectionId clientId);
 
-    [[nodiscard]] std::expected<void, StarException> store();
 private:
+    using Thread::join;
+    [[nodiscard]] std::expected<void, StarException> run() override;
+    [[nodiscard]] std::expected<void, StarException> run_();
+    [[nodiscard]] std::expected<bool, StarException> update_(bool readStorageTrigger);
+    [[nodiscard]] std::expected<void, StarException> store_();
+
+    struct ClientOutbox {
+        List<std::shared_ptr<Packet>> packets;
+        std::optional<ClientRegistration> registration;
+    };
+
+    enum class RunState { Unstarted, Started, Closing, Closed };
+
     Vec3I systemLocation_;
     std::shared_ptr<SystemWorldServer> systemWorld_;
 
+    std::mutex lifecycleMutex_;
     std::stop_source stopSource_{std::nostopstate};
-    float periodicStorage_{300.0f};
-    bool triggerStorage_{false};
+    std::atomic<RunState> runState_{RunState::Unstarted};
+    // Written by the worker, then owned by close() after native join.
+    std::optional<StarException> workerError_;
     String storageFile_;
 
     std::shared_ptr<const std::atomic<bool>> pause_;
@@ -101,9 +125,9 @@ private:
     HashMap<ConnectionId, SystemLocation> clientShipDestinations_;
     HashMap<ConnectionId, std::pair<SystemLocation, SkyParameters>> clientShipLocations_;
     HashMap<ConnectionId, std::pair<WarpAction, WarpMode>> clientWarpActions_;
-    List<std::pair<ConnectionId, ClientShipAction>> clientShipActions_;
+    List<std::pair<ConnectionId, float>> clientShipSpeeds_;
     List<InstanceWorldId> activeInstanceWorlds_;
-    Map<ConnectionId, List<std::shared_ptr<Packet>>> outgoingPacketQueue_;
+    Map<ConnectionId, ClientOutbox> clientOutboxes_;
     List<std::pair<ConnectionId, std::shared_ptr<Packet>>> incomingPacketQueue_;
 };
 
@@ -112,6 +136,5 @@ private:
 export module star.system_world_server_thread;
 
 export namespace Star {
-using ::Star::ClientShipAction;
 using ::Star::SystemWorldServerThread;
 }  // namespace Star

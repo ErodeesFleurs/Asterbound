@@ -18,6 +18,7 @@ import star.game_test;
 import star.json;
 import star.list;
 import star.map;
+import star.net_packet_socket;
 import star.net_packets;
 import star.player_universe_map;
 import star.rect;
@@ -30,8 +31,10 @@ import star.system_world_client;
 import star.system_world_server;
 import star.system_world_server_thread;
 import star.time;
+import star.universe_connection;
 import star.uuid;
 import star.vector;
+import star.versioning_database;
 import star.warping;
 
 #include "gtest/gtest.h"
@@ -194,6 +197,249 @@ std::expected<ByteArray, StarException> packet_bytes(Packet const& packet) {
     DataStreamBuffer stream;
     return packet.write(stream).transform([&] { return stream.take_data(); });
 }
+
+const GameTestRegistration THREAD_OUTBOXES(
+    "SystemWorld", "ThreadOutboxesKeepOrderedBatchesAcrossIndependentSendFailure",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        std::shared_ptr<SystemWorldServer> world;
+        ASSERT_NO_FATAL_FAILURE(load_system_fixture(root, world));
+        auto pause = std::make_shared<std::atomic<bool>>(true);
+        SystemWorldServerThread thread{world->location(), world, {}};
+        thread.set_pause(pause);
+        constexpr auto FIRST = MIN_CLIENT_CONNECTION_ID;
+        constexpr std::array<ConnectionId, 4> CLIENTS{FIRST, FIRST + 1, FIRST + 2, FIRST + 3};
+        std::array const ships{Uuid{root.random()}, Uuid{root.random()}, Uuid{root.random()},
+                               Uuid{root.random()}};
+        for (std::size_t index = 0; index < CLIENTS.size(); ++index)
+            ASSERT_TRUE(thread.add_client(CLIENTS[index], ships[index], 1.0f,
+                                          Vec2F{100.0f + float(index), 20.0f}));
+        EXPECT_TRUE(std::ranges::is_permutation(thread.clients(), CLIENTS));
+        ASSERT_TRUE(thread.update());
+        for (std::size_t index = 0; index < CLIENTS.size(); ++index) {
+            auto packets = thread.pull_outgoing_packets(CLIENTS[index]);
+            ASSERT_EQ(packets.size(), CLIENTS.size() - index);
+            auto start = as<SystemWorldStartPacket>(packets.front());
+            ASSERT_TRUE(start);
+            EXPECT_EQ(start->clientShip.first, ships[index]);
+            for (std::size_t packet = 1; packet < packets.size(); ++packet)
+                ASSERT_TRUE(as<SystemShipCreatePacket>(packets[packet]));
+        }
+
+        constexpr std::size_t TICKS = 16;
+        // Empty-outbox sample: paused updates and destructive pulls for all four clients.
+        for (std::size_t tick = 0; tick < TICKS; ++tick) {
+            ASSERT_TRUE(thread.update());
+            for (auto client : CLIENTS)
+                EXPECT_TRUE(thread.pull_outgoing_packets(client).empty());
+        }
+
+        pause->store(false);
+        // Accumulating-outbox sample: unpaused updates with no pulls or membership changes.
+        for (std::size_t tick = 0; tick < TICKS; ++tick)
+            ASSERT_TRUE(thread.update());
+
+        ASSERT_TRUE(thread.remove_client(CLIENTS.back()));
+        EXPECT_TRUE(thread.pull_outgoing_packets(CLIENTS.back()).empty());
+        ASSERT_TRUE(thread.update());
+        auto members = thread.clients();
+        ASSERT_TRUE(std::ranges::is_permutation(members, CLIENTS | std::views::take(3)));
+
+        auto transport = UniverseConnectionServer::create(
+            root.logger(),
+            [](UniverseConnectionServer&, ConnectionId, List<std::shared_ptr<Packet>>)
+                -> std::expected<void, StarException> {
+                return std::unexpected(StarException("Unexpected inbound system test packet"));
+            },
+            1);
+        ASSERT_TRUE(transport) << transport.error().what();
+        // A failed send consumes the pulled batch, not the outboxes of other clients.
+        auto const missing = members.front();
+        auto rejected = thread.pull_outgoing_packets(missing);
+        ASSERT_EQ(rejected.size(), TICKS + 2);
+        EXPECT_FALSE((*transport)->send_packets(missing, std::move(rejected)));
+        EXPECT_TRUE(thread.pull_outgoing_packets(missing).empty());
+        for (auto client : members | std::views::drop(1)) {
+            SCOPED_TRACE(client);
+            auto [serverSocket, clientSocket] = LocalPacketSocket::open_pair();
+            ASSERT_TRUE((*transport)->add_connection(client, UniverseConnection(std::move(serverSocket))));
+            ASSERT_TRUE((*transport)->send_packets(client, thread.pull_outgoing_packets(client)));
+            auto delivered = clientSocket->receive_packets();
+            ASSERT_TRUE(delivered) << delivered.error().what();
+            ASSERT_EQ(delivered->size(), TICKS + 2);
+            for (std::size_t tick = 0; tick <= TICKS; ++tick) {
+                auto update = as<SystemWorldUpdatePacket>((*delivered)[tick]);
+                ASSERT_TRUE(update);
+                EXPECT_TRUE(update->objectUpdates.empty());
+                ASSERT_EQ(update->shipUpdates.size(), tick == 0 ? ships.size() : 0u);
+                if (tick == 0) {
+                    for (auto const& ship : ships) {
+                        auto state = update->shipUpdates.find_ref(ship);
+                        ASSERT_TRUE(state);
+                        expect_state_kind(state->get(), true);
+                    }
+                }
+            }
+            auto destroyed = as<SystemShipDestroyPacket>(delivered->back());
+            ASSERT_TRUE(destroyed);
+            EXPECT_EQ(destroyed->shipUuid, ships.back());
+            EXPECT_TRUE(thread.pull_outgoing_packets(client).empty());
+        }
+        ASSERT_TRUE((*transport)->close());
+    });
+
+const GameTestRegistration REGISTERED_SHIP_SPEED(
+    "SystemWorld", "SameUuidRejoinRejectsDeferredAndLateSpeedCommands", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        std::shared_ptr<SystemWorldServer> world;
+        ASSERT_NO_FATAL_FAILURE(load_system_fixture(root, world));
+        auto assets = root.assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto delayValue = (*assets)->json("/systemworld.config:clientShip.spaceDepartTime");
+        ASSERT_TRUE(delayValue) << delayValue.error().what();
+        auto delay = delayValue->to_float();
+        ASSERT_TRUE(delay) << delay.error().what();
+        float const departureStep = std::max(1.0f, *delay);
+
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        Uuid const uuid{root.random()};
+        SystemWorldServerThread thread{world->location(), world, {}};
+        thread.set_pause(std::make_shared<std::atomic<bool>>(true));
+        ASSERT_TRUE(thread.add_client(CLIENT, uuid, 2.0f, Vec2F{10, 20}));
+        auto original = thread.client_registration(CLIENT);
+        ASSERT_TRUE(original);
+        ASSERT_TRUE(thread.set_client_ship_speed(CLIENT, *original, 100.0f));
+        ASSERT_TRUE(thread.remove_client(CLIENT));
+        EXPECT_TRUE(thread.no_clients());
+        EXPECT_FALSE(thread.client_registration(CLIENT));
+        ASSERT_TRUE(thread.add_client(CLIENT, uuid, 3.0f, Vec2F{0, 0}));
+        EXPECT_FALSE(thread.no_clients());
+        auto current = thread.client_registration(CLIENT);
+        ASSERT_TRUE(current);
+        thread.set_client_destination(CLIENT, Vec2F{1000.0f * departureStep, 0});
+        ASSERT_TRUE(thread.update());
+        auto ship = world->client_ship(CLIENT);
+        ASSERT_TRUE(ship);
+        ASSERT_EQ(ship->uuid(), uuid);
+        ASSERT_TRUE(ship->server_update(*world, departureStep));
+        EXPECT_FLOAT_EQ(ship->position().x(), 3.0f * departureStep);
+
+        EXPECT_FALSE(thread.set_client_ship_speed(CLIENT, *original, 200.0f));
+        ASSERT_TRUE(thread.update());
+        ASSERT_TRUE(ship->server_update(*world, 1.0f));
+        EXPECT_FLOAT_EQ(ship->position().x(), 3.0f * departureStep + 3.0f);
+
+        ASSERT_TRUE(thread.set_client_ship_speed(CLIENT, *current, 7.0f));
+        ASSERT_TRUE(thread.update());
+        ASSERT_TRUE(ship->server_update(*world, 1.0f));
+        EXPECT_FLOAT_EQ(ship->position().x(), 3.0f * departureStep + 10.0f);
+    });
+
+void expect_system_save(SystemWorldServer& world, String const& path) {
+    auto expected = world.disk_store();
+    ASSERT_TRUE(expected) << expected.error().what();
+    auto saved = VersionedJson::read_file(path);
+    ASSERT_TRUE(saved) << saved.error().what();
+    EXPECT_EQ(saved->identifier, "System");
+    EXPECT_EQ(saved->content, *expected);
+}
+
+const GameTestRegistration FAILED_THREAD_CLOSE(
+    "SystemWorld", "CloseSavesAfterWorkerFailureAndRetriesFailedFinalWrite", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        constexpr char WORKER_ERROR[] = "system fixture worker failure";
+        for (bool blocked : {false, true}) {
+            SCOPED_TRACE(blocked);
+            std::shared_ptr<SystemWorldServer> world;
+            ASSERT_NO_FATAL_FAILURE(load_system_fixture(root, world));
+            auto folder = File::relative_to(*directory, blocked ? String("blocked") : String("writable"));
+            auto path = File::relative_to(folder, "final.system");
+            if (blocked)
+                ASSERT_TRUE(File::write_file(String("this is a file, not a directory"), folder));
+            else
+                ASSERT_TRUE(File::create_directory(folder));
+
+            SystemWorldServerThread thread{world->location(), world, path};
+            thread.set_pause(std::make_shared<std::atomic<bool>>(true));
+            thread.set_update_action(
+                [&](SystemWorldServerThread&) -> std::expected<void, StarException> {
+                    return std::unexpected(StarException(WORKER_ERROR));
+                });
+            auto started = thread.start();
+            ASSERT_TRUE(started && *started);
+            while (thread.is_running())
+                std::this_thread::yield();
+
+            auto closed = thread.close();
+            ASSERT_FALSE(closed);
+            EXPECT_TRUE(thread.is_joined());
+            auto diagnostic = std::string_view(closed.error().what());
+            EXPECT_TRUE(diagnostic.contains(WORKER_ERROR)) << diagnostic;
+            EXPECT_EQ(diagnostic.contains("final.system"), blocked) << diagnostic;
+            if (blocked) {
+                ASSERT_TRUE(File::remove(folder));
+                ASSERT_TRUE(File::create_directory(folder));
+                auto retried = thread.close();
+                ASSERT_FALSE(retried);
+                auto retryDiagnostic = std::string_view(retried.error().what());
+                EXPECT_TRUE(retryDiagnostic.contains(WORKER_ERROR)) << retryDiagnostic;
+                EXPECT_FALSE(retryDiagnostic.contains("final.system")) << retryDiagnostic;
+            }
+            ASSERT_NO_FATAL_FAILURE(expect_system_save(*world, path));
+            ASSERT_TRUE(thread.close());
+        }
+    });
+
+const GameTestRegistration NORMAL_THREAD_CLOSE(
+    "SystemWorld", "FirstWorkerTickCheckpointsAndNormalCloseSavesOnlyOnce", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        std::shared_ptr<SystemWorldServer> world;
+        ASSERT_NO_FATAL_FAILURE(load_system_fixture(root, world));
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto path = File::relative_to(*directory, "checkpoint.system");
+        std::optional<std::expected<VersionedJson, StarException>> checkpoint;
+        std::atomic<bool> sampled{false};
+        unsigned updates = 0;
+        SystemWorldServerThread thread{world->location(), world, path};
+        thread.set_pause(std::make_shared<std::atomic<bool>>(true));
+        thread.set_update_action([&](SystemWorldServerThread&) -> std::expected<void, StarException> {
+            if (++updates == 2) {
+                checkpoint = VersionedJson::read_file(path);
+                // Make the independent final write observable even after a successful checkpoint.
+                if (*checkpoint) {
+                    auto removed = File::remove(path);
+                    if (!removed)
+                        return std::unexpected(std::move(removed.error()));
+                }
+                sampled.store(true, std::memory_order_release);
+            }
+            return {};
+        });
+        auto started = thread.start();
+        ASSERT_TRUE(started && *started);
+        while (!sampled.load(std::memory_order_acquire) && thread.is_running())
+            std::this_thread::yield();
+        auto closed = thread.close();
+        ASSERT_TRUE(closed) << closed.error().what();
+        EXPECT_TRUE(thread.is_joined());
+        ASSERT_TRUE(checkpoint);
+        ASSERT_TRUE(*checkpoint) << checkpoint->error().what();
+        EXPECT_EQ((*checkpoint)->identifier, "System");
+        ASSERT_NO_FATAL_FAILURE(expect_system_save(*world, path));
+
+        // The owner may reuse the path once the final write has settled.
+        String const sentinel("already closed");
+        ASSERT_TRUE(File::write_file(sentinel, path));
+        ASSERT_TRUE(thread.close());
+        auto preserved = File::read_file(path);
+        ASSERT_TRUE(preserved) << preserved.error().what();
+        EXPECT_EQ(*preserved, ByteArray::from_string(sentinel.utf8()));
+    });
 
 const GameTestRegistration MULTIPLAYER_REPLICATION(
     "SystemWorld", "MultiplayerReplicationKeepsPacketOrderAndBytes", [](GameTest& fixture) {
