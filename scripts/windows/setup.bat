@@ -9,7 +9,6 @@ if not defined XCLANG_ROOT (
 )
 set "PATH=%XCLANG_ROOT%\bin;%PATH%"
 if not exist dist mkdir dist
-copy /Y lib\windows\*.dll dist\
 copy /Y scripts\windows\sbinit.config dist\
 pushd source
 cmake --preset windows-release

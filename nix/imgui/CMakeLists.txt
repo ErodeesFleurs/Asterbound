@@ -27,7 +27,7 @@ target_include_directories(imgui PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-target_link_libraries(imgui PUBLIC Freetype::Freetype)
+target_link_libraries(imgui PRIVATE Freetype::Freetype)
 if(IMGUI_BUILD_GUI_BACKENDS)
     add_library(imgui_backends STATIC
         backends/imgui_impl_sdl3.cpp

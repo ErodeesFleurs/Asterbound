@@ -13,8 +13,8 @@ endif ()
 add_executable (starbound WIN32
   $<TARGET_OBJECTS:star_extern> $<TARGET_OBJECTS:star_core> $<TARGET_OBJECTS:star_game>
   ${star_client_SOURCES} ${star_client_RESOURCES})
-if (STAR_ENABLE_DISCORD_INTEGRATION)
-  target_sources (starbound PRIVATE $<TARGET_OBJECTS:star_application>)
+if (STAR_ENABLE_STEAM_INTEGRATION)
+  target_compile_definitions (starbound PRIVATE STAR_ENABLE_STEAM_INTEGRATION)
 endif ()
 target_include_directories (starbound PRIVATE
     ${STAR_EXTERN_INCLUDES}

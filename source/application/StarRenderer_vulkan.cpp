@@ -4,6 +4,10 @@
 #include <SDL3/SDL_vulkan.h>
 #include "imgui.h"
 #include "imgui_impl_vulkan.h"
+
+#define VMA_IMPLEMENTATION
+#include <vk_mem_alloc.h>
+
 import std;
 import star.renderer_vulkan;
 import star.vulkan_output_shader;
@@ -71,7 +75,7 @@ struct Device {
     VkQueue queue = VK_NULL_HANDLE;
     std::uint32_t family = 0;
     VkPhysicalDeviceProperties properties{};
-    VkPhysicalDeviceMemoryProperties memory{};
+    VmaAllocator allocator = VK_NULL_HANDLE;
     bool sampleShading = false;
     bool portability = false;
     bool swapchainColorspace = false;
@@ -79,6 +83,8 @@ struct Device {
     ~Device() {
         if (logical) {
             vkDeviceWaitIdle(logical);
+            if (allocator)
+                vmaDestroyAllocator(allocator);
             vkDestroyDevice(logical, nullptr);
         }
         if (surface)
@@ -86,27 +92,19 @@ struct Device {
         if (instance)
             vkDestroyInstance(instance, nullptr);
     }
-    Result<std::uint32_t> memory_type(std::uint32_t mask, VkMemoryPropertyFlags flags) const {
-        for (std::uint32_t i = 0; i < memory.memoryTypeCount; ++i)
-            if ((mask & (1u << i)) && (memory.memoryTypes[i].propertyFlags & flags) == flags)
-                return i;
-        return std::unexpected(RendererException("Vulkan has no compatible memory type"));
-    }
 };
 struct Buffer {
     std::shared_ptr<Device> device;
     VkBuffer handle = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE;
     VkDeviceSize size = 0;
     // Mapped memory is an unavoidable Vulkan C ABI boundary, never a borrowed API.
     void* mapped = nullptr;
     ~Buffer() {
         if (mapped)
-            vkUnmapMemory(device->logical, memory);
-        if (handle)
-            vkDestroyBuffer(device->logical, handle, nullptr);
-        if (memory)
-            vkFreeMemory(device->logical, memory, nullptr);
+            vmaUnmapMemory(device->allocator, allocation);
+        if (allocation)
+            vmaDestroyBuffer(device->allocator, handle, allocation);
     }
 };
 Result<std::shared_ptr<Buffer>> make_buffer(std::shared_ptr<Device> const& device,
@@ -119,21 +117,17 @@ Result<std::shared_ptr<Buffer>> make_buffer(std::shared_ptr<Device> const& devic
     info.size = buffer->size;
     info.usage = usage;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    VK_REQUIRE(vkCreateBuffer(device->logical, &info, nullptr, &buffer->handle));
-    VkMemoryRequirements requirements;
-    vkGetBufferMemoryRequirements(device->logical, buffer->handle, &requirements);
-    auto type =
-        device->memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                                             VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    if (!type)
-        return std::unexpected(std::move(type.error()));
-    VkMemoryAllocateInfo allocation{};
-    allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocation.allocationSize = requirements.size;
-    allocation.memoryTypeIndex = *type;
-    VK_REQUIRE(vkAllocateMemory(device->logical, &allocation, nullptr, &buffer->memory));
-    VK_REQUIRE(vkBindBufferMemory(device->logical, buffer->handle, buffer->memory, 0));
-    VK_REQUIRE(vkMapMemory(device->logical, buffer->memory, 0, buffer->size, 0, &buffer->mapped));
+    VmaAllocationCreateInfo allocation{};
+    allocation.usage = VMA_MEMORY_USAGE_AUTO;
+    allocation.flags = (usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+                           ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
+                           : VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+    // The upload and readback paths rely on coherent memory and existing synchronization.
+    allocation.requiredFlags =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    VK_REQUIRE(vmaCreateBuffer(device->allocator, &info, &allocation, &buffer->handle,
+                               &buffer->allocation, nullptr));
+    VK_REQUIRE(vmaMapMemory(device->allocator, buffer->allocation, &buffer->mapped));
     return buffer;
 }
 struct Upload {
@@ -144,7 +138,7 @@ struct Upload {
 struct GpuImage {
     std::shared_ptr<Device> device;
     VkImage handle = VK_NULL_HANDLE;
-    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
     VkImageView sampledView = VK_NULL_HANDLE;
     VkImageView srgbView = VK_NULL_HANDLE;
@@ -166,10 +160,8 @@ struct GpuImage {
             vkDestroyImageView(device->logical, srgbView, nullptr);
         if (view)
             vkDestroyImageView(device->logical, view, nullptr);
-        if (handle)
-            vkDestroyImage(device->logical, handle, nullptr);
-        if (memory)
-            vkFreeMemory(device->logical, memory, nullptr);
+        if (allocation)
+            vmaDestroyImage(device->allocator, handle, allocation);
     }
 };
 Result<std::shared_ptr<GpuImage>> make_image(std::shared_ptr<Device> const& device, Vec2U size,
@@ -221,19 +213,11 @@ Result<std::shared_ptr<GpuImage>> make_image(std::shared_ptr<Device> const& devi
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
     info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                  VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    VK_REQUIRE(vkCreateImage(device->logical, &info, nullptr, &image->handle));
-    VkMemoryRequirements requirements;
-    vkGetImageMemoryRequirements(device->logical, image->handle, &requirements);
-    auto type =
-        device->memory_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (!type)
-        return std::unexpected(std::move(type.error()));
-    VkMemoryAllocateInfo allocation{};
-    allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocation.allocationSize = requirements.size;
-    allocation.memoryTypeIndex = *type;
-    VK_REQUIRE(vkAllocateMemory(device->logical, &allocation, nullptr, &image->memory));
-    VK_REQUIRE(vkBindImageMemory(device->logical, image->handle, image->memory, 0));
+    VmaAllocationCreateInfo allocation{};
+    allocation.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    allocation.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    VK_REQUIRE(vmaCreateImage(device->allocator, &info, &allocation, &image->handle,
+                              &image->allocation, nullptr));
     VkImageViewCreateInfo view{};
     view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     view.image = image->handle;
@@ -1055,7 +1039,12 @@ Result<void> VulkanRenderer::State::initialize() {
     logical.pEnabledFeatures = &enabled;
     VK_REQUIRE(vkCreateDevice(device->physical, &logical, nullptr, &device->logical));
     vkGetDeviceQueue(device->logical, device->family, 0, &device->queue);
-    vkGetPhysicalDeviceMemoryProperties(device->physical, &device->memory);
+    VmaAllocatorCreateInfo allocator{};
+    allocator.instance = device->instance;
+    allocator.physicalDevice = device->physical;
+    allocator.device = device->logical;
+    allocator.vulkanApiVersion = application.apiVersion;
+    VK_REQUIRE(vmaCreateAllocator(&allocator, &device->allocator));
     RENDER_REQUIRE(logger.info("Vulkan device: '{}' API {}.{}.{}", device->properties.deviceName,
                                VK_API_VERSION_MAJOR(device->properties.apiVersion),
                                VK_API_VERSION_MINOR(device->properties.apiVersion),

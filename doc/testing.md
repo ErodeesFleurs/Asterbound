@@ -119,6 +119,12 @@ Exercise atlas cell reuse and repeated ping-pong passes with native pixel
 readback and synchronization validation. Use integer byte tolerances under
 fast-math, and check validation output through teardown.
 
+For allocator changes, compare successful `vkAllocateMemory` calls and peak
+live bytes on the same driver and scene. These measure backing allocations,
+not resident VRAM or frame rate. The renderer suite also checks production
+RGBA readback and forces device allocation failure before VMA has any blocks
+to reuse; recovery must render a valid frame once allocations are allowed.
+
 ### Vulkan rendered-session checks
 
 Use a private HOME/XDG/D-Bus and storage fixture; do not share writable saves

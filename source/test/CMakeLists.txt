@@ -102,7 +102,6 @@ add_dependencies(core_tests star_dynamic_lib_fixture)
 target_compile_definitions(core_tests PRIVATE STAR_DYNAMIC_LIB_FIXTURE="$<TARGET_FILE:star_dynamic_lib_fixture>")
 set_property(SOURCE font_bitmap_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS
   "STAR_BUNDLED_FONTS=\"${PROJECT_SOURCE_DIR}/../assets/asterbound\"")
-target_include_directories(core_tests SYSTEM PRIVATE ${FREETYPE_INCLUDE_DIRS})
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_dependencies(core_tests btree_repacker)
   target_sources(core_tests PRIVATE btree_repacker_test.cpp)
@@ -117,8 +116,13 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif ()
 if (STAR_ENABLE_STEAM_INTEGRATION)
   target_sources (core_tests PRIVATE steam_dispatch_test.cpp)
-  target_include_directories (core_tests SYSTEM PRIVATE ${STEAM_API_INCLUDE_DIR})
-  target_link_libraries (core_tests PRIVATE star_steam_dispatch_modules)
+  # Build the real dispatch against the in-process fixture, not DLL imports.
+  target_sources (core_tests PRIVATE FILE_SET steam_dispatch TYPE CXX_MODULES
+    BASE_DIRS ${PROJECT_SOURCE_DIR}/application
+    FILES ${PROJECT_SOURCE_DIR}/application/StarSteamDispatch.cppm)
+  set_property(SOURCE ${PROJECT_SOURCE_DIR}/application/StarSteamDispatch.cppm
+    APPEND PROPERTY COMPILE_DEFINITIONS STEAM_API_EXPORTS)
+  target_link_libraries (core_tests PRIVATE SteamApi::Headers)
 endif ()
 target_include_directories (core_tests PRIVATE
     ${STAR_EXTERN_INCLUDES}
@@ -132,6 +136,7 @@ target_include_directories (core_tests PRIVATE
 # requirements, so the module target has to be linked in explicitly wherever a
 # source imports it.
 target_link_libraries (core_tests PRIVATE GTest::gtest star_base_modules star_build_config star_vorbis_dependencies star_lua zlib-ng::zlib
+  Freetype::Freetype
   $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
 set_target_properties (core_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
 add_test (NAME core_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:core_tests> COMMAND core_tests)
@@ -176,7 +181,7 @@ if(STAR_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_options(renderer_regression_tests PRIVATE
     "LINKER:--wrap=vkCreateInstance" "LINKER:--wrap=vkDestroyInstance"
     "LINKER:--wrap=vkCreateDevice" "LINKER:--wrap=vkDestroyDevice"
-    "LINKER:--wrap=vkCmdBlitImage")
+    "LINKER:--wrap=vkAllocateMemory" "LINKER:--wrap=vkCmdBlitImage")
   set_target_properties(renderer_regression_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
   add_test(NAME renderer_regression_tests
     WORKING_DIRECTORY $<TARGET_FILE_DIR:renderer_regression_tests>
@@ -191,7 +196,6 @@ if (STAR_BUILD_GUI AND STAR_ENABLE_DISCORD_INTEGRATION)
   # C-ABI fixture instead. Do not link the production PC module providers here.
   add_executable (discord_lobby_tests
     $<TARGET_OBJECTS:star_extern> $<TARGET_OBJECTS:star_core>
-    $<TARGET_OBJECTS:star_application>
     core_tests_main.cpp discord_lobby_test.cpp
     ${PROJECT_SOURCE_DIR}/application/StarP2PNetworkingService_pc.cpp
     ${PROJECT_SOURCE_DIR}/application/StarPlatformServices_pc.cpp)
@@ -202,18 +206,15 @@ if (STAR_BUILD_GUI AND STAR_ENABLE_DISCORD_INTEGRATION)
     ${PROJECT_SOURCE_DIR}/application/StarPlatformServices_pc.cppm)
   target_include_directories (discord_lobby_tests PRIVATE
     ${STAR_EXTERN_INCLUDES} ${STAR_CORE_INCLUDES} ${STAR_BASE_INCLUDES}
-    ${STAR_PLATFORM_INCLUDES} ${PROJECT_SOURCE_DIR}/application
+    ${STAR_PLATFORM_INCLUDES}
     ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries (discord_lobby_tests PRIVATE
     GTest::gtest star_base_modules star_platform_modules star_build_config
+    star_discord_sdk_wrapper DiscordApi::Headers
     star_vorbis_dependencies star_lua
     $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
-  # Apply to the whole executable, including all three module interfaces.
-  if (MSVC)
-    target_compile_options (discord_lobby_tests PRIVATE /USTAR_ENABLE_STEAM_INTEGRATION)
-  else ()
-    target_compile_options (discord_lobby_tests PRIVATE -USTAR_ENABLE_STEAM_INTEGRATION)
-  endif ()
+  target_compile_definitions (discord_lobby_tests PRIVATE STAR_ENABLE_DISCORD_INTEGRATION
+    "STAR_DISCORD_APPLICATION_ID=${STAR_DISCORD_APPLICATION_ID}ULL")
   set_target_properties (discord_lobby_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
   add_test (NAME discord_lobby_tests
     WORKING_DIRECTORY $<TARGET_FILE_DIR:discord_lobby_tests>
@@ -358,9 +359,6 @@ if(STAR_BUILD_GUI)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(frontend_tests PRIVATE ${STAR_SDL_TARGET})
     target_link_options(frontend_tests PRIVATE "LINKER:--wrap=SDL_ShowSimpleMessageBox")
-    if(STAR_ENABLE_DISCORD_INTEGRATION)
-      target_sources(frontend_tests PRIVATE $<TARGET_OBJECTS:star_application>)
-    endif()
   endif()
   set_target_properties(frontend_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
   star_add_asset_test(frontend_tests)

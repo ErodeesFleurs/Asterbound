@@ -152,6 +152,8 @@ struct VulkanCapture {
     std::atomic<unsigned> errors{0};
     bool captured = false;
     std::string failure;
+    bool failDeviceAllocations = false;
+    unsigned failedDeviceAllocations = 0;
 
     bool allocate() {
         VkBufferCreateInfo info{};
@@ -215,6 +217,9 @@ VKAPI_ATTR void VKAPI_CALL __real_vkDestroyInstance(VkInstance, VkAllocationCall
 VKAPI_ATTR VkResult VKAPI_CALL __real_vkCreateDevice(VkPhysicalDevice, VkDeviceCreateInfo const*,
                                                      VkAllocationCallbacks const*, VkDevice*);
 VKAPI_ATTR void VKAPI_CALL __real_vkDestroyDevice(VkDevice, VkAllocationCallbacks const*);
+VKAPI_ATTR VkResult VKAPI_CALL __real_vkAllocateMemory(VkDevice, VkMemoryAllocateInfo const*,
+                                                       VkAllocationCallbacks const*,
+                                                       VkDeviceMemory*);
 VKAPI_ATTR void VKAPI_CALL __real_vkCmdBlitImage(VkCommandBuffer, VkImage, VkImageLayout, VkImage,
                                                  VkImageLayout, uint32_t, VkImageBlit const*,
                                                  VkFilter);
@@ -301,6 +306,17 @@ VKAPI_ATTR void VKAPI_CALL __wrap_vkDestroyDevice(VkDevice device,
         gCapture->device = VK_NULL_HANDLE;
     }
     __real_vkDestroyDevice(device, allocator);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL __wrap_vkAllocateMemory(VkDevice device,
+                                                       VkMemoryAllocateInfo const* info,
+                                                       VkAllocationCallbacks const* allocator,
+                                                       VkDeviceMemory* memory) {
+    if (gCapture && gCapture->device == device && gCapture->failDeviceAllocations) {
+        ++gCapture->failedDeviceAllocations;
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
+    return __real_vkAllocateMemory(device, info, allocator, memory);
 }
 
 VKAPI_ATTR void VKAPI_CALL __wrap_vkCmdBlitImage(VkCommandBuffer command, VkImage source,
@@ -1243,6 +1259,44 @@ TEST_F(VulkanRendererRegression, OutputChangeInsideFrameIsNotAPreferenceRejectio
     EXPECT_TRUE(prefs.outputNotice.empty());
     quad(WIDTH, HEIGHT, {255, 0, 0, 255});
     expect_pixel(pixels(), WIDTH, 2, 2, {255, 0, 0, 255});
+}
+
+TEST_F(VulkanRendererRegression, NativeAllocationFailureCleansUpAndAllowsRecreation) {
+    renderer.reset();
+    // A fresh allocator cannot satisfy the first image with an existing block.
+    // Fail every native attempt, including VMA's smaller-block and memory-type fallbacks.
+    vk.failDeviceAllocations = true;
+    auto failed = VulkanRenderer::create(logger, *window, false);
+    vk.failDeviceAllocations = false;
+    ASSERT_GT(vk.failedDeviceAllocations, 0u);
+    ASSERT_FALSE(failed);
+    EXPECT_TRUE(failed.error().is<RendererException>());
+    EXPECT_TRUE(std::string_view(failed.error().what()).starts_with("(VulkanAllocationFailure)"))
+        << failed.error().what();
+    EXPECT_EQ(vk.device, VK_NULL_HANDLE);
+    EXPECT_EQ(vk.messenger, VK_NULL_HANDLE);
+
+    renderer = checked(VulkanRenderer::create(logger, *window, false));
+    checked(renderer->set_screen_size({WIDTH, HEIGHT}));
+    checked(renderer->start_frame());
+    quad(WIDTH, HEIGHT, {255, 0, 0, 255});
+    expect_pixel(pixels(), WIDTH, 2, 2, {255, 0, 0, 255});
+}
+
+TEST_F(VulkanRendererRegression, NativeReadbackReturnsCoherentRgbaPixels) {
+    checked(renderer->load_config(json(R"({})")));
+    solid("window", R"({"includeVBTextures":false})");
+    checked(renderer->start_frame());
+    select("window");
+    pattern(WIDTH, HEIGHT);
+    checked(renderer->finish_frame());
+    ImDrawData empty;
+    auto& native = static_cast<VulkanRenderer&>(*renderer);
+    auto image = checked(native.capture_frame(empty, {WIDTH, HEIGHT}));
+    ASSERT_EQ(image.size(), Vec2U(WIDTH, HEIGHT));
+    EXPECT_EQ(image.get32(WIDTH / 4, HEIGHT / 4), Vec4B(255, 0, 0, 255));
+    EXPECT_EQ(image.get32(WIDTH * 3 / 4, HEIGHT / 4), Vec4B(0, 255, 0, 255));
+    EXPECT_EQ(image.get32(WIDTH * 3 / 4, HEIGHT * 3 / 4), Vec4B(0, 0, 255, 255));
 }
 
 TEST_F(VulkanRendererRegression, RepeatedPingPongPassesSamplePreviousResult) {

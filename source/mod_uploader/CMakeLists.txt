@@ -17,7 +17,7 @@ target_include_directories (mod_uploader PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}
   )
 target_link_libraries (mod_uploader PRIVATE star_base_modules star_steam_dispatch_modules
-  star_build_config star_steam_dependencies
+  star_build_config SteamApi::SteamApi
   $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>
   Qt6::Core Qt6::Gui Qt6::Widgets)
 star_import_qt_plugins(mod_uploader)

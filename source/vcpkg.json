@@ -19,6 +19,7 @@
       "description": "SDL3 client, Vulkan renderer and runtime GLSL compiler",
       "dependencies": [
         "vulkan",
+        "vulkan-memory-allocator",
         "shaderc",
         { "name": "sdl3", "default-features": false, "features": ["wayland", "x11", "alsa", "ibus", "dbus"], "platform": "linux" },
         { "name": "sdl3", "features": ["vulkan"] },

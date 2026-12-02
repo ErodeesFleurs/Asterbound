@@ -80,13 +80,9 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 # STAR_SOURCE_IDENTIFIER may be set to any string value
 if(NOT DEFINED STAR_SOURCE_IDENTIFIER)
-  include(GetGitRevisionDescription)
-  get_git_head_revision(STAR_GIT_REFSPEC STAR_GIT_HASHVAR)
-  if(STAR_GIT_HASHVAR AND NOT STAR_GIT_HASHVAR MATCHES "-NOTFOUND$")
-    set(STAR_SOURCE_IDENTIFIER "${STAR_GIT_HASHVAR}")
-  else()
-    set(STAR_SOURCE_IDENTIFIER "unknown")
-  endif()
+  include(StarSourceIdentifier)
+  cmake_path(GET PROJECT_SOURCE_DIR PARENT_PATH star_source_root)
+  star_source_identifier("${star_source_root}" STAR_SOURCE_IDENTIFIER)
 endif()
 
 # Architecture identifier, like i386, x86_64 or ppc
@@ -151,6 +147,10 @@ set(STAR_COMPILER "clang")
 if(STAR_BUILD_GUI)
   option(STAR_ENABLE_STEAM_INTEGRATION "Use Steam platform services" OFF)
   option(STAR_ENABLE_DISCORD_INTEGRATION "Use Discord platform services" OFF)
+else()
+  # Ignore SDK options inherited from a GUI preset in a headless build.
+  set(STAR_ENABLE_STEAM_INTEGRATION OFF)
+  set(STAR_ENABLE_DISCORD_INTEGRATION OFF)
 endif()
 
 set(STAR_DISCORD_APPLICATION_ID "" CACHE STRING "Your registered Discord application ID")
@@ -180,10 +180,6 @@ endif()
 add_library(star_build_config INTERFACE)
 target_compile_definitions(star_build_config INTERFACE "$<$<PLATFORM_ID:Windows>:NOMINMAX>")
 target_include_directories(star_build_config INTERFACE "${PROJECT_BINARY_DIR}")
-if(STAR_ENABLE_DISCORD_INTEGRATION)
-  target_compile_definitions(star_build_config INTERFACE
-    "STAR_DISCORD_APPLICATION_ID=${STAR_DISCORD_APPLICATION_ID}ULL")
-endif()
 add_library(star_core_dependencies INTERFACE)
 add_library(star_module_dependencies INTERFACE)
 add_library(star_extern_dependencies INTERFACE)
@@ -267,16 +263,6 @@ elseif(STAR_SYSTEM_FAMILY_UNIX)
   target_compile_definitions(star_build_config INTERFACE LUA_USE_POSIX)
 endif()
 
-if(STAR_ENABLE_STEAM_INTEGRATION)
-  target_compile_definitions(star_build_config INTERFACE STAR_ENABLE_STEAM_INTEGRATION)
-endif()
-
-if(STAR_ENABLE_DISCORD_INTEGRATION)
-  target_compile_definitions(star_build_config INTERFACE STAR_ENABLE_DISCORD_INTEGRATION)
-endif()
-
-
-
 # Compiler/configuration defaults belong only to in-tree compiled targets.
 include(StarBuildOptions)
 if(STAR_SYSTEM_LINUX)
@@ -335,7 +321,11 @@ else()
   pkg_check_modules(STAR_SPNG REQUIRED IMPORTED_TARGET spng>=0.7.4)
   set(STAR_SPNG_TARGET PkgConfig::STAR_SPNG)
 endif()
-find_package(Freetype REQUIRED)
+find_package(Freetype MODULE REQUIRED)
+# vcpkg resolves its config package and exports this target under the upstream name.
+if(TARGET freetype AND NOT TARGET Freetype::Freetype)
+  add_library(Freetype::Freetype ALIAS freetype)
+endif()
 find_package(CURL 8.8 REQUIRED)
 find_package(Vorbis CONFIG QUIET)
 if(TARGET Vorbis::vorbisfile)
@@ -364,10 +354,8 @@ endif()
 target_link_libraries(star_core_dependencies INTERFACE ${STAR_SODIUM_TARGET})
 target_link_libraries(star_module_dependencies INTERFACE ${STAR_SODIUM_TARGET})
 
-target_include_directories(star_core_dependencies SYSTEM INTERFACE ${FREETYPE_INCLUDE_DIRS})
 target_link_libraries(star_core_dependencies INTERFACE
   ${STAR_SPNG_TARGET}
-  $<IF:$<TARGET_EXISTS:Freetype::Freetype>,Freetype::Freetype,freetype>
   star_vorbis_dependencies
   $<IF:$<TARGET_EXISTS:zstd::libzstd_shared>,zstd::libzstd_shared,zstd::libzstd_static>
   $<IF:$<TARGET_EXISTS:re2::re2>,re2::re2,re2>)
@@ -409,6 +397,7 @@ if(STAR_BUILD_GUI)
   endif()
 
   find_package(Vulkan 1.3 REQUIRED)
+  find_package(VulkanMemoryAllocator 3.3 CONFIG REQUIRED)
   add_library(star_shaderc_dependencies INTERFACE)
   find_package(unofficial-shaderc CONFIG QUIET)
   if(TARGET unofficial::shaderc::shaderc)
@@ -429,10 +418,8 @@ if(STAR_BUILD_GUI)
     ${STAR_SDL_TARGET} Vulkan::Vulkan star_shaderc_dependencies
     $<IF:$<TARGET_EXISTS:imgui::imgui_backends>,imgui::imgui_backends,imgui::imgui>)
   target_link_libraries(star_voice_dependencies INTERFACE ${STAR_SDL_TARGET} ${STAR_OPUS_TARGET})
-  target_include_directories(star_client_dependencies SYSTEM INTERFACE ${FREETYPE_INCLUDE_DIRS})
   target_link_libraries(star_client_dependencies INTERFACE
     imgui::imgui
-    $<IF:$<TARGET_EXISTS:Freetype::Freetype>,Freetype::Freetype,freetype>
     $<TARGET_NAME_IF_EXISTS:SDL3::SDL3main>)
 
   if(STAR_SYSTEM_MACOS)
@@ -441,15 +428,10 @@ if(STAR_BUILD_GUI)
 
   if(STAR_ENABLE_STEAM_INTEGRATION)
     find_package(SteamApi REQUIRED)
-    add_library(star_steam_dependencies INTERFACE)
-    target_include_directories(star_steam_dependencies SYSTEM INTERFACE ${STEAM_API_INCLUDE_DIR})
-    target_link_libraries(star_steam_dependencies INTERFACE ${STEAM_API_LIBRARY})
-    target_link_libraries(star_application_dependencies INTERFACE star_steam_dependencies)
   endif()
 
   if(STAR_ENABLE_DISCORD_INTEGRATION)
     find_package(DiscordApi REQUIRED)
-    target_link_libraries(star_application_dependencies INTERFACE ${DISCORD_API_LIBRARY})
   endif()
 endif()
 
@@ -470,11 +452,21 @@ endforeach(OUTPUTCONFIG CMAKE_CONFIGURATION_TYPES)
 configure_file("${PROJECT_SOURCE_DIR}/../doc/OPENSOURCE.md"
   "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/OPENSOURCE.md" COPYONLY)
 
+if(WIN32 OR APPLE)
+  # Build-tree executables share this directory, including Steam's @loader_path
+  # on macOS and Windows DLL lookup.
+  foreach(sdk SteamApi::SteamApi DiscordApi::DiscordApi)
+    if(TARGET ${sdk})
+      get_target_property(sdk_runtime ${sdk} IMPORTED_LOCATION)
+      configure_file("${sdk_runtime}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/" COPYONLY)
+    endif()
+  endforeach()
+endif()
+
 if(STAR_SYSTEM_WINDOWS AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
   # vcpkg's Windows app-local helper requires a Windows PowerShell host.
   file(GLOB STAR_WINDOWS_RUNTIME_DLLS
-    "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/*.dll"
-    "${PROJECT_SOURCE_DIR}/../lib/windows/*.dll")
+    "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/*.dll")
   file(MAKE_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
   foreach(runtime_dll IN LISTS STAR_WINDOWS_RUNTIME_DLLS)
     get_filename_component(runtime_dll_name "${runtime_dll}" NAME)

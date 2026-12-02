@@ -6,7 +6,7 @@ dist\asset_unpacker.exe
 dist\asset_packer.exe
 dist\asterbound.exe
 dist\asterbound.pdb
-dist\*.dll
 lib\windows\discord_game_sdk.dll
 lib\windows\steam_api64.dll
+dist\*.dll
 scripts\ci\windows\sbinit.config

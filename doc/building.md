@@ -49,12 +49,13 @@ to select C++23 and disable exceptions and RTTI. The Nix development shell
 provides that build. `BUILD_TESTING=OFF` does not require GoogleTest.
 
 Desktop GUI builds use Vulkan. They need headers/loader
-version 1.3 or later, shaderc's C compiler API, SDL's Vulkan window support, and
-ImGui 1.92.8's Vulkan backend. Nix and the native vcpkg presets provide these
-dependencies; the GUI manifest feature explicitly enables `sdl3[vulkan]`.
+version 1.3 or later, Vulkan Memory Allocator (VMA) 3.3 or newer, shaderc's C
+compiler API, SDL's Vulkan window support, and ImGui 1.92.8's Vulkan backend.
+VMA is compiled into the renderer; it has no separate runtime library. Nix and
+the native vcpkg presets provide these dependencies through the GUI feature.
 Installing the Vulkan loader alone does not enable Vulkan in an SDL build.
 When updating an existing Windows installation, replace the rebuilt `SDL3.dll`
-alongside the executable. `-DSTAR_BUILD_GUI=OFF` keeps Vulkan/shaderc out of a
+alongside the executable. `-DSTAR_BUILD_GUI=OFF` keeps Vulkan, VMA and shaderc out of a
 headless build's dependency selection. Nix also rebuilds shaderc, glslang and
 SPIRV-Tools with the same private xclang/libc++ closure as the engine; do not
 substitute a distro shaderc or C++ archive linked against libstdc++.
@@ -420,6 +421,9 @@ A product-version change alone does not require a wire or asset-version change. 
 Each product component is decimal, in `0..65535`, without leading zeros except
 for `0` itself. `STAR_SOURCE_IDENTIFIER` overrides the Git revision; an archive
 without either reports `unknown`. The source ID is display metadata, not a wire version.
+In a checkout, an incremental build tracks the active Git revision, including
+linked worktrees and packed refs. `STAR_ARCHITECTURE` overrides the target
+architecture; otherwise cross-builds report the toolchain target, not the host.
 
 Edit `assetVersion` only in `version.json`, then synchronize both checked-in `_metadata` files:
 
@@ -546,6 +550,8 @@ A local two-executable ThinLTO fixture also compared link concurrency. These wal
 | Discord | [Game SDK 3.2.1](https://dl-game-sdk.discordapp.net/3.2.1/discord_game_sdk.zip), with local portability fixes | Disabled; requires your own application registration |
 
 Valve's [official SDK download](https://partner.steamgames.com/doc/sdk) requires a Steamworks account; the mirror normalizes text line endings. All three desktop platforms use matching headers/libraries. Steam statistics use the preloaded cache; SDK 1.61 removed `RequestCurrentStats`.
+Enable an SDK only when its build headers and matching native library are
+available. A disabled integration does not require its SDK to configure.
 
 Keep Steam running and use an account owning Starbound. The Nix client launcher defaults `SteamAppId` to Starbound's `211820` without overriding a nonempty supplied value or changing the working directory. Do not invent a new Steam ID for a product rename.
 

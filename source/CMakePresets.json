@@ -42,8 +42,11 @@
         "XCLANG_TARGET": "x86_64-w64-mingw32",
         "VCPKG_TARGET_TRIPLET": "x64-windows",
         "VCPKG_HOST_TRIPLET": "x64-windows",
-        "CMAKE_INCLUDE_PATH": "${sourceParentDir}/lib/windows/include",
-        "CMAKE_LIBRARY_PATH": "${sourceParentDir}/lib/windows"
+        "STEAM_API_INCLUDE_DIR": "${sourceParentDir}/lib/windows/include",
+        "STEAM_API_LIBRARY": "${sourceParentDir}/lib/windows/steam_api64.lib",
+        "STEAM_API_RUNTIME": "${sourceParentDir}/lib/windows/steam_api64.dll",
+        "DISCORD_API_LIBRARY": "${sourceParentDir}/lib/windows/discord_game_sdk.lib",
+        "DISCORD_API_RUNTIME": "${sourceParentDir}/lib/windows/discord_game_sdk.dll"
       }
     },
     {
@@ -59,7 +62,6 @@
       },
       "cacheVariables": {
         "VCPKG_HOST_TRIPLET": "x64-linux",
-        "CMAKE_FIND_ROOT_PATH": "${sourceParentDir}/lib/windows",
         "VCPKG_APPLOCAL_DEPS": false,
         "STAR_BUILD_DEV_TOOLS": true
       }
@@ -73,12 +75,13 @@
         "XCLANG_TARGET": "x86_64-unknown-linux-gnu",
         "VCPKG_TARGET_TRIPLET": "x64-linux",
         "VCPKG_HOST_TRIPLET": "x64-linux",
-        "CMAKE_INCLUDE_PATH": "${sourceParentDir}/lib/linux/include",
-        "CMAKE_LIBRARY_PATH": "${sourceParentDir}/lib/linux"
+        "STEAM_API_INCLUDE_DIR": "${sourceParentDir}/lib/linux/include",
+        "STEAM_API_LIBRARY": "${sourceParentDir}/lib/linux/libsteam_api.so",
+        "DISCORD_API_LIBRARY": "${sourceParentDir}/lib/linux/libdiscord_game_sdk.so"
       }
     },
     {
-      "inherits": "linux-release",
+      "inherits": "base",
       "name": "linux-arm-release",
       "displayName": "Linux ARM64 (xclang 23.1.5.2, libc++)",
       "binaryDir": "${sourceParentDir}/build/linux-arm-release",
@@ -100,8 +103,9 @@
         "XCLANG_TARGET": "aarch64-apple-darwin",
         "VCPKG_TARGET_TRIPLET": "arm64-osx",
         "VCPKG_HOST_TRIPLET": "arm64-osx",
-        "CMAKE_INCLUDE_PATH": "${sourceParentDir}/lib/osx/include",
-        "CMAKE_LIBRARY_PATH": "${sourceParentDir}/lib/osx/arm64;${sourceParentDir}/lib/osx",
+        "STEAM_API_INCLUDE_DIR": "${sourceParentDir}/lib/osx/include",
+        "STEAM_API_LIBRARY": "${sourceParentDir}/lib/osx/libsteam_api.dylib",
+        "DISCORD_API_LIBRARY": "${sourceParentDir}/lib/osx/arm64/discord_game_sdk.dylib",
         "STAR_ENABLE_DISCORD_INTEGRATION": false
       }
     }

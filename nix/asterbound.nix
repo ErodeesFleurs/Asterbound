@@ -26,6 +26,7 @@
   sdl3,
   vulkan-headers,
   vulkan-loader,
+  vulkan-memory-allocator,
   # This repository's source tree; the CMake layout expects the repository root
   # (source/CMakeLists.txt is configured through `cmakeDir`).
   src,
@@ -314,6 +315,7 @@ stdenv.mkDerivation {
   ++ lib.optionals guiSupport [
     vulkan-headers
     vulkan-loader
+    vulkan-memory-allocator
     (lib.getDev dependencies.shaderc)
     (lib.getOutput "static" dependencies.shaderc)
     dependencies.glslang
