@@ -16,9 +16,9 @@ namespace Star {
 class Root;
 
 struct PlaceDungeonFlagAction {
-    String dungeon_id;
-    String target_instance;
-    Vec2I target_position;
+    String dungeonId;
+    String targetInstance;
+    Vec2I targetPosition;
 };
 
 using UniverseFlagAction = std::variant<std::monostate, PlaceDungeonFlagAction>;
@@ -33,28 +33,29 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<UniverseSettings>, StarException>
     create(Root& root, Json const& json);
 
-    Json toJson() const;
+    Json to_json() const;
 
     Uuid uuid() const;
     StringSet flags() const;
-    [[nodiscard]] std::expected<void, StarException> setFlag(String const& flag);
-    std::optional<List<UniverseFlagAction>> pullPendingFlagActions();
-    List<UniverseFlagAction> currentFlagActions() const;
-    List<UniverseFlagAction> currentFlagActionsForInstanceWorld(String const& instanceName) const;
-    void resetFlags();
+    [[nodiscard]] std::expected<void, StarException> set_flag(String const& flag);
+    std::optional<List<UniverseFlagAction>> pull_pending_flag_actions();
+    List<UniverseFlagAction> current_flag_actions() const;
+    List<UniverseFlagAction>
+    current_flag_actions_for_instance_world(String const& instanceName) const;
+    void reset_flags();
 private:
     explicit UniverseSettings(Root& root);
-    [[nodiscard]] std::expected<void, StarException> loadFlagActions();
+    [[nodiscard]] std::expected<void, StarException> load_flag_actions_();
 
-    Root& m_root;
+    Root& root_;
 
-    mutable std::mutex m_lock;
+    mutable std::mutex lock_;
 
-    Uuid m_uuid;
-    StringSet m_flags;
+    Uuid uuid_;
+    StringSet flags_;
 
-    StringMap<List<UniverseFlagAction>> m_flagActions;
-    List<UniverseFlagAction> m_pendingFlagActions;
+    StringMap<List<UniverseFlagAction>> flagActions_;
+    List<UniverseFlagAction> pendingFlagActions_;
 };
 
 }  // namespace Star

@@ -51,60 +51,60 @@ public:
     Vec3I location() const;
 
     List<ConnectionId> clients();
-    [[nodiscard]] std::expected<void, StarException> addClient(ConnectionId clientId,
-                                                               Uuid const& uuid, float shipSpeed,
-                                                               SystemLocation const& location);
-    [[nodiscard]] std::expected<void, StarException> removeClient(ConnectionId clientId);
+    [[nodiscard]] std::expected<void, StarException> add_client(ConnectionId clientId,
+                                                                Uuid const& uuid, float shipSpeed,
+                                                                SystemLocation const& location);
+    [[nodiscard]] std::expected<void, StarException> remove_client(ConnectionId clientId);
 
-    void setPause(std::shared_ptr<const std::atomic<bool>> pause);
+    void set_pause(std::shared_ptr<const std::atomic<bool>> pause);
     [[nodiscard]] std::expected<bool, StarException> start();
     [[nodiscard]] std::expected<void, StarException> run() override;
     void stop();
 
     [[nodiscard]] std::expected<void, StarException> update();
 
-    void setClientDestination(ConnectionId clientId, SystemLocation const& location);
+    void set_client_destination(ConnectionId clientId, SystemLocation const& location);
     [[nodiscard]] std::expected<void, StarException>
-    executeClientShipAction(ConnectionId clientId, ClientShipAction action);
+    execute_client_ship_action(ConnectionId clientId, ClientShipAction action);
 
     [[nodiscard]] std::expected<SystemLocation, StarException>
-    clientShipLocation(ConnectionId clientId);
-    std::optional<std::pair<WarpAction, WarpMode>> clientWarpAction(ConnectionId clientId);
+    client_ship_location(ConnectionId clientId);
+    std::optional<std::pair<WarpAction, WarpMode>> client_warp_action(ConnectionId clientId);
     [[nodiscard]] std::expected<SkyParameters, StarException>
-    clientSkyParameters(ConnectionId clientId);
+    client_sky_parameters(ConnectionId clientId);
 
-    List<InstanceWorldId> activeInstanceWorlds() const;
+    List<InstanceWorldId> active_instance_worlds() const;
 
     // callback to be run after update in the server thread
-    void setUpdateAction(
+    void set_update_action(
         std::function<std::expected<void, StarException>(SystemWorldServerThread&)> updateAction);
-    void pushIncomingPacket(ConnectionId clientId, std::shared_ptr<Packet> packet);
-    List<std::shared_ptr<Packet>> pullOutgoingPackets(ConnectionId clientId);
+    void push_incoming_packet(ConnectionId clientId, std::shared_ptr<Packet> packet);
+    List<std::shared_ptr<Packet>> pull_outgoing_packets(ConnectionId clientId);
 
     [[nodiscard]] std::expected<void, StarException> store();
 private:
-    Vec3I m_systemLocation;
-    std::shared_ptr<SystemWorldServer> m_systemWorld;
+    Vec3I systemLocation_;
+    std::shared_ptr<SystemWorldServer> systemWorld_;
 
-    std::stop_source m_stopSource{std::nostopstate};
-    float m_periodicStorage{300.0f};
-    bool m_triggerStorage{false};
-    String m_storageFile;
+    std::stop_source stopSource_{std::nostopstate};
+    float periodicStorage_{300.0f};
+    bool triggerStorage_{false};
+    String storageFile_;
 
-    std::shared_ptr<const std::atomic<bool>> m_pause;
-    std::function<std::expected<void, StarException>(SystemWorldServerThread&)> m_updateAction;
+    std::shared_ptr<const std::atomic<bool>> pause_;
+    std::function<std::expected<void, StarException>(SystemWorldServerThread&)> updateAction_;
 
-    ReadersWriterMutex m_mutex;
-    ReadersWriterMutex m_queueMutex;
+    ReadersWriterMutex mutex_;
+    ReadersWriterMutex queueMutex_;
 
-    HashSet<ConnectionId> m_clients;
-    HashMap<ConnectionId, SystemLocation> m_clientShipDestinations;
-    HashMap<ConnectionId, std::pair<SystemLocation, SkyParameters>> m_clientShipLocations;
-    HashMap<ConnectionId, std::pair<WarpAction, WarpMode>> m_clientWarpActions;
-    List<std::pair<ConnectionId, ClientShipAction>> m_clientShipActions;
-    List<InstanceWorldId> m_activeInstanceWorlds;
-    Map<ConnectionId, List<std::shared_ptr<Packet>>> m_outgoingPacketQueue;
-    List<std::pair<ConnectionId, std::shared_ptr<Packet>>> m_incomingPacketQueue;
+    HashSet<ConnectionId> clients_;
+    HashMap<ConnectionId, SystemLocation> clientShipDestinations_;
+    HashMap<ConnectionId, std::pair<SystemLocation, SkyParameters>> clientShipLocations_;
+    HashMap<ConnectionId, std::pair<WarpAction, WarpMode>> clientWarpActions_;
+    List<std::pair<ConnectionId, ClientShipAction>> clientShipActions_;
+    List<InstanceWorldId> activeInstanceWorlds_;
+    Map<ConnectionId, List<std::shared_ptr<Packet>>> outgoingPacketQueue_;
+    List<std::pair<ConnectionId, std::shared_ptr<Packet>>> incomingPacketQueue_;
 };
 
 }  // namespace Star

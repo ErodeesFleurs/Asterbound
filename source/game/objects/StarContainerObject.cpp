@@ -117,7 +117,7 @@ bool is_container_recipe(ItemRecipe const& recipe) {
     if (recipe.output.is_empty())
         return false;
     // A container has no wallet. Zero-valued entries require no payment.
-    for (auto const& [name, amount] : recipe.currency_inputs) {
+    for (auto const& [name, amount] : recipe.currencyInputs) {
         if (amount)
             return false;
     }
@@ -129,13 +129,13 @@ bool is_container_recipe(ItemRecipe const& recipe) {
 ContainerObject::ContainerObject(ConstructionKey, Root& root)
     : Entity(root),
       Object(root),
-      m_initialized(false),
-      m_count(0),
-      m_currentState(0),
-      m_animationFrameCooldown(0),
-      m_autoCloseCooldown(0),
-      m_itemsUpdated(true),
-      m_runUpdatedCallback(true) {}
+      initialized_(false),
+      count_(0),
+      currentState_(0),
+      animationFrameCooldown_(0),
+      autoCloseCooldown_(0),
+      itemsUpdated_(true),
+      runUpdatedCallback_(true) {}
 
 std::expected<std::shared_ptr<ContainerObject>, StarException>
 ContainerObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> config,
@@ -144,9 +144,9 @@ ContainerObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> c
     auto operation1 = object->initialize(std::move(config), parameters);
     if (!operation1)
         return std::unexpected(std::move(operation1.error()));
-    object->m_opened.set(0);
-    object->m_crafting.set(false);
-    object->m_crafting_progress.set(0);
+    object->opened_.set(0);
+    object->crafting_.set(false);
+    object->craftingProgress_.set(0);
     auto slotConfigResult = object->config_value("slotCount");
     if (!slotConfigResult)
         return std::unexpected(std::move(slotConfigResult.error()));
@@ -155,34 +155,34 @@ ContainerObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> c
     if (!slotsResult)
         return std::unexpected(std::move(slotsResult.error()));
     auto slots = std::move(*slotsResult);
-    object->m_items = std::make_shared<ItemBag>(rootContext, slots);
-    auto operation2 = object->m_net_group.add_net_element(object->m_opened);
+    object->items_ = std::make_shared<ItemBag>(rootContext, slots);
+    auto operation2 = object->netGroup.add_net_element(object->opened_);
     if (!operation2)
         return std::unexpected(std::move(operation2.error()));
-    auto operation3 = object->m_net_group.add_net_element(object->m_crafting);
+    auto operation3 = object->netGroup.add_net_element(object->crafting_);
     if (!operation3)
         return std::unexpected(std::move(operation3.error()));
-    auto operation4 = object->m_net_group.add_net_element(object->m_crafting_progress);
+    auto operation4 = object->netGroup.add_net_element(object->craftingProgress_);
     if (!operation4)
         return std::unexpected(std::move(operation4.error()));
-    auto operation5 = object->m_net_group.add_net_element(object->m_itemsNetState);
+    auto operation5 = object->netGroup.add_net_element(object->itemsNetState_);
     if (!operation5)
         return std::unexpected(std::move(operation5.error()));
-    object->m_crafting_progress.set_interpolator(lerp<float, float>);
+    object->craftingProgress_.set_interpolator(lerp<float, float>);
     return object;
 }
 
 std::expected<void, StarException> ContainerObject::init(World& world, EntityId entityId,
                                                          EntityMode mode) {
     if (mode == EntityMode::Master)
-        m_interactive.set(true);
+        interactive.set(true);
     auto operation1 = Object::init(world, entityId, mode);
     if (!operation1)
         return std::unexpected(std::move(operation1.error()));
     auto initialized = [&]() -> std::expected<void, StarException> {
-        if (mode == EntityMode::Master && !m_initialized) {
-            m_initialized = true;
-            auto levelResult = world.threatLevel();
+        if (mode == EntityMode::Master && !initialized_) {
+            initialized_ = true;
+            auto levelResult = world.threat_level();
             if (!levelResult)
                 return std::unexpected(std::move(levelResult.error()));
             auto level = std::move(*levelResult);
@@ -226,7 +226,7 @@ std::expected<void, StarException> ContainerObject::init(World& world, EntityId 
                     return std::unexpected(std::move(itemsResult.error()));
                 auto items = std::move(*itemsResult);
                 for (auto const& spec : items) {
-                    auto itemDatabaseResult = root().itemDatabase();
+                    auto itemDatabaseResult = root().item_database();
                     if (!itemDatabaseResult)
                         return std::unexpected(std::move(itemDatabaseResult.error()));
                     auto itemDatabase = std::move(*itemDatabaseResult);
@@ -238,7 +238,7 @@ std::expected<void, StarException> ContainerObject::init(World& world, EntityId 
                     if (!itemResult)
                         return std::unexpected(std::move(itemResult.error()));
                     auto item = std::move(*itemResult);
-                    auto operation2 = m_items->add_items(std::move(item));
+                    auto operation2 = items_->add_items(std::move(item));
                     if (!operation2)
                         return std::unexpected(std::move(operation2.error()));
                 }
@@ -264,15 +264,15 @@ std::expected<void, StarException> ContainerObject::init(World& world, EntityId 
                 if (!poolResult)
                     return std::unexpected(std::move(poolResult.error()));
                 auto pool = std::move(*poolResult);
-                auto treasureResult = root().treasureDatabase();
+                auto treasureResult = root().treasure_database();
                 if (!treasureResult)
                     return std::unexpected(std::move(treasureResult.error()));
                 auto treasure = std::move(*treasureResult);
-                auto operation3 = treasure->fillWithTreasure(m_items, pool, level, ++seed);
+                auto operation3 = treasure->fill_with_treasure(items_, pool, level, ++seed);
                 if (!operation3)
                     return std::unexpected(std::move(operation3.error()));
             }
-            itemsUpdated();
+            items_updated_();
         }
         return {};
     }();
@@ -291,31 +291,31 @@ std::expected<void, StarException> ContainerObject::update(float dt, std::uint64
     auto operation1 = Object::update(dt, currentStep);
     if (!operation1)
         return std::unexpected(std::move(operation1.error()));
-    if (isMaster()) {
+    if (is_master()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
             return std::unexpected(std::move(currentWorldResult.error()));
         auto currentWorld = std::move(*currentWorldResult);
-        for (auto const& item : std::exchange(m_lostItems, {})) {
-            auto drop_result = ItemDrop::create_randomized_drop(root(), item, position());
-            if (!drop_result)
-                return std::unexpected(std::move(drop_result.error()));
-            auto drop = std::move(*drop_result);
-            auto operation2 = currentWorld.get().addEntity(drop);
+        for (auto const& item : std::exchange(lostItems_, {})) {
+            auto dropResult = ItemDrop::create_randomized_drop(root(), item, position());
+            if (!dropResult)
+                return std::unexpected(std::move(dropResult.error()));
+            auto drop = std::move(*dropResult);
+            auto operation2 = currentWorld.get().add_entity(drop);
             if (!operation2)
                 return std::unexpected(std::move(operation2.error()));
         }
-        if (m_crafting.get()) {
-            if (auto ticked = tick_crafting(dt); !ticked)
+        if (crafting_.get()) {
+            if (auto ticked = tick_crafting_(dt); !ticked)
                 return std::unexpected(std::move(ticked.error()));
         }
-        if (m_autoCloseCooldown > 0) {
-            m_autoCloseCooldown -= 1;
-            if (m_autoCloseCooldown <= 0) {
-                --m_count;
-                if (m_count <= 0) {
-                    m_count = 0;
-                    m_opened.set(0);
+        if (autoCloseCooldown_ > 0) {
+            autoCloseCooldown_ -= 1;
+            if (autoCloseCooldown_ <= 0) {
+                --count_;
+                if (count_ <= 0) {
+                    count_ = 0;
+                    opened_.set(0);
                 } else {
                     auto cooldownConfigResult = config_value("autoCloseCooldown");
                     if (!cooldownConfigResult)
@@ -325,26 +325,26 @@ std::expected<void, StarException> ContainerObject::update(float dt, std::uint64
                     if (!cooldownResult)
                         return std::unexpected(std::move(cooldownResult.error()));
                     auto cooldown = std::move(*cooldownResult);
-                    m_autoCloseCooldown = cooldown;
+                    autoCloseCooldown_ = cooldown;
                 }
             }
         }
-        m_age_items_timer.update(currentWorld.get().epochTime());
+        ageItemsTimer_.update(currentWorld.get().epoch_time());
         auto interval = config_value("ageItemsEvery", 10).and_then([](Json const& value) {
             return value.to_double();
         });
         if (!interval)
             return std::unexpected(std::move(interval.error()));
-        if (m_age_items_timer.elapsed_time() > *interval) {
+        if (ageItemsTimer_.elapsed_time() > *interval) {
             auto multiplier =
                 config_value("itemAgeMultiplier", 1.0f).and_then([](Json const& value) {
                     return value.to_double();
                 });
             if (!multiplier)
                 return std::unexpected(std::move(multiplier.error()));
-            double elapsed = m_age_items_timer.elapsed_time() * *multiplier;
-            for (auto& item : m_items->items()) {
-                auto databaseResult = root().itemDatabase();
+            double elapsed = ageItemsTimer_.elapsed_time() * *multiplier;
+            for (auto& item : items_->items()) {
+                auto databaseResult = root().item_database();
                 if (!databaseResult)
                     return std::unexpected(std::move(databaseResult.error()));
                 auto database = std::move(*databaseResult);
@@ -353,33 +353,32 @@ std::expected<void, StarException> ContainerObject::update(float dt, std::uint64
                     return std::unexpected(std::move(agedResult.error()));
                 auto aged = std::move(*agedResult);
                 if (aged)
-                    itemsUpdated();
+                    items_updated_();
             }
-            m_age_items_timer.set_elapsed_time(0.0);
+            ageItemsTimer_.set_elapsed_time(0.0);
         }
-        if (std::exchange(m_runUpdatedCallback, false)) {
-            auto operation4 =
-                recover_lua_script_error(m_script_component.invoke("containerCallback"));
+        if (std::exchange(runUpdatedCallback_, false)) {
+            auto operation4 = recover_lua_script_error(scriptComponent.invoke("containerCallback"));
             if (!operation4)
                 return std::unexpected(std::move(operation4.error()));
         }
     } else {
-        set_image_key("key", Star::to_string(m_currentState));
-        set_image_key("state", m_crafting.get() ? String("crafting") : String("idle"));
-        m_animationFrameCooldown -= 1;
+        set_image_key("key", Star::to_string(currentState_));
+        set_image_key("state", crafting_.get() ? String("crafting") : String("idle"));
+        animationFrameCooldown_ -= 1;
     }
     return {};
 }
 
 std::expected<void, StarException>
-ContainerObject::collect_render_events(RenderCallback& render_callback) {
+ContainerObject::collect_render_events(RenderCallback& renderCallback) {
     auto assetsResult = root().assets();
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
     auto assets = std::move(*assetsResult);
-    if (m_animationFrameCooldown <= 0) {
-        if (m_opened.get() != m_currentState) {
-            if (m_currentState == 0) {
+    if (animationFrameCooldown_ <= 0) {
+        if (opened_.get() != currentState_) {
+            if (currentState_ == 0) {
                 auto openConfigResult = config_value("openSounds");
                 if (!openConfigResult)
                     return std::unexpected(std::move(openConfigResult.error()));
@@ -410,8 +409,8 @@ ContainerObject::collect_render_events(RenderCallback& render_callback) {
                         return std::unexpected(std::move(instanceResult.error()));
                     auto instance = std::move(*instanceResult);
                     instance->set_position(position());
-                    instance->set_range_multiplier(config()->sound_effect_range_multiplier);
-                    auto operation1 = render_callback.add_audio(std::move(instance));
+                    instance->set_range_multiplier(config()->soundEffectRangeMultiplier);
+                    auto operation1 = renderCallback.add_audio(std::move(instance));
                     if (!operation1)
                         return std::unexpected(std::move(operation1.error()));
                 }
@@ -424,7 +423,7 @@ ContainerObject::collect_render_events(RenderCallback& render_callback) {
             if (!openFrameResult)
                 return std::unexpected(std::move(openFrameResult.error()));
             auto openFrame = std::move(*openFrameResult);
-            if (m_currentState == openFrame) {
+            if (currentState_ == openFrame) {
                 auto closeConfigResult = config_value("closeSounds");
                 if (!closeConfigResult)
                     return std::unexpected(std::move(closeConfigResult.error()));
@@ -455,16 +454,16 @@ ContainerObject::collect_render_events(RenderCallback& render_callback) {
                         return std::unexpected(std::move(instanceResult.error()));
                     auto instance = std::move(*instanceResult);
                     instance->set_position(position());
-                    instance->set_range_multiplier(config()->sound_effect_range_multiplier);
-                    auto operation2 = render_callback.add_audio(std::move(instance));
+                    instance->set_range_multiplier(config()->soundEffectRangeMultiplier);
+                    auto operation2 = renderCallback.add_audio(std::move(instance));
                     if (!operation2)
                         return std::unexpected(std::move(operation2.error()));
                 }
             }
-            if (m_opened.get() < m_currentState)
-                m_currentState -= 1;
+            if (opened_.get() < currentState_)
+                currentState_ -= 1;
             else
-                m_currentState += 1;
+                currentState_ += 1;
             auto frameConfigResult = config_value("frameCooldown");
             if (!frameConfigResult)
                 return std::unexpected(std::move(frameConfigResult.error()));
@@ -473,30 +472,30 @@ ContainerObject::collect_render_events(RenderCallback& render_callback) {
             if (!cooldownResult)
                 return std::unexpected(std::move(cooldownResult.error()));
             auto cooldown = std::move(*cooldownResult);
-            m_animationFrameCooldown = cooldown;
+            animationFrameCooldown_ = cooldown;
         } else {
-            m_animationFrameCooldown = 0;
+            animationFrameCooldown_ = 0;
         }
     }
-    return Object::collect_render_events(render_callback);
+    return Object::collect_render_events(renderCallback);
 }
 
 std::expected<void, StarException>
-ContainerObject::destroy(std::optional<std::reference_wrapper<RenderCallback>> render_callback) {
-    auto operation1 = Object::destroy(render_callback);
+ContainerObject::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCallback) {
+    auto operation1 = Object::destroy(renderCallback);
     if (!operation1)
         return std::unexpected(std::move(operation1.error()));
-    if (isMaster()) {
+    if (is_master()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
             return std::unexpected(std::move(currentWorldResult.error()));
         auto currentWorld = std::move(*currentWorldResult);
-        for (auto const& item : m_items->items()) {
-            auto drop_result = ItemDrop::create_randomized_drop(root(), item, position());
-            if (!drop_result)
-                return std::unexpected(std::move(drop_result.error()));
-            auto drop = std::move(*drop_result);
-            auto operation2 = currentWorld.get().addEntity(drop);
+        for (auto const& item : items_->items()) {
+            auto dropResult = ItemDrop::create_randomized_drop(root(), item, position());
+            if (!dropResult)
+                return std::unexpected(std::move(dropResult.error()));
+            auto drop = std::move(*dropResult);
+            auto operation2 = currentWorld.get().add_entity(drop);
             if (!operation2)
                 return std::unexpected(std::move(operation2.error()));
         }
@@ -504,10 +503,10 @@ ContainerObject::destroy(std::optional<std::reference_wrapper<RenderCallback>> r
     return {};
 }
 
-MessageResponseResult ContainerObject::receive_message(ConnectionId sending_connection,
+MessageResponseResult ContainerObject::receive_message(ConnectionId sendingConnection,
                                                        String const& message,
                                                        JsonArray const& args) {
-    auto databaseResult = root().itemDatabase();
+    auto databaseResult = root().item_database();
     if (!databaseResult)
         return std::unexpected(std::move(databaseResult.error()));
     auto database = std::move(*databaseResult);
@@ -532,7 +531,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sending_conn
         return std::unexpected(std::move(matches2Result.error()));
     auto matches2 = std::move(*matches2Result);
     if (matches2) {
-        auto operation3 = burnContainerContents();
+        auto operation3 = burn_container_contents();
         if (!operation3)
             return std::unexpected(std::move(operation3.error()));
         return ChainableJsonMessageResponse(Json());
@@ -550,7 +549,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sending_conn
         if (!itemResult)
             return std::unexpected(std::move(itemResult.error()));
         auto item = std::move(*itemResult);
-        auto resultResult = doAddItems(item);
+        auto resultResult = do_add_items_(item);
         if (!resultResult)
             return std::unexpected(std::move(resultResult.error()));
         auto result = std::move(*resultResult);
@@ -577,7 +576,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sending_conn
         if (!itemResult)
             return std::unexpected(std::move(itemResult.error()));
         auto item = std::move(*itemResult);
-        auto resultResult = doPutItems(slot, item);
+        auto resultResult = do_put_items_(slot, item);
         if (!resultResult)
             return std::unexpected(std::move(resultResult.error()));
         auto result = std::move(*resultResult);
@@ -604,7 +603,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sending_conn
         if (!countResult)
             return std::unexpected(std::move(countResult.error()));
         auto count = std::move(*countResult);
-        auto resultResult = doTakeItems(slot, count);
+        auto resultResult = do_take_items_(slot, count);
         if (!resultResult)
             return std::unexpected(std::move(resultResult.error()));
         auto result = std::move(*resultResult);
@@ -636,7 +635,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sending_conn
         if (!combineResult)
             return std::unexpected(std::move(combineResult.error()));
         auto combine = std::move(*combineResult);
-        auto resultResult = doSwapItems(slot, item, combine.value_or(true));
+        auto resultResult = do_swap_items_(slot, item, combine.value_or(true));
         if (!resultResult)
             return std::unexpected(std::move(resultResult.error()));
         auto result = std::move(*resultResult);
@@ -663,7 +662,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sending_conn
         if (!itemResult)
             return std::unexpected(std::move(itemResult.error()));
         auto item = std::move(*itemResult);
-        auto resultResult = doApplyAugment(slot, item);
+        auto resultResult = do_apply_augment_(slot, item);
         if (!resultResult)
             return std::unexpected(std::move(resultResult.error()));
         auto result = std::move(*resultResult);
@@ -682,7 +681,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sending_conn
         if (!descriptorResult)
             return std::unexpected(std::move(descriptorResult.error()));
         auto descriptor = std::move(*descriptorResult);
-        auto resultResult = doConsumeItems(descriptor);
+        auto resultResult = do_consume_items_(descriptor);
         if (!resultResult)
             return std::unexpected(std::move(resultResult.error()));
         auto result = std::move(*resultResult);
@@ -709,7 +708,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sending_conn
         if (!countResult)
             return std::unexpected(std::move(countResult.error()));
         auto count = std::move(*countResult);
-        auto resultResult = doConsumeItems(slot, count);
+        auto resultResult = do_consume_items_(slot, count);
         if (!resultResult)
             return std::unexpected(std::move(resultResult.error()));
         auto result = std::move(*resultResult);
@@ -720,7 +719,7 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sending_conn
         return std::unexpected(std::move(matches10Result.error()));
     auto matches10 = std::move(*matches10Result);
     if (matches10) {
-        auto itemsResult = doClearContainer();
+        auto itemsResult = do_clear_container_();
         if (!itemsResult)
             return std::unexpected(std::move(itemsResult.error()));
         auto items = std::move(*itemsResult);
@@ -729,14 +728,14 @@ MessageResponseResult ContainerObject::receive_message(ConnectionId sending_conn
             result.push_back(item_safe_descriptor(item).to_json());
         return ChainableJsonMessageResponse(std::move(result));
     }
-    return Object::receive_message(sending_connection, message, args);
+    return Object::receive_message(sendingConnection, message, args);
 }
 
 std::expected<InteractAction, StarException> ContainerObject::interact(InteractRequest const&) {
-    return InteractAction(InteractActionType::OpenContainer, entityId(), Json());
+    return InteractAction(InteractActionType::OpenContainer, entity_id(), Json());
 }
 
-std::expected<Json, StarException> ContainerObject::containerGuiConfig() const {
+std::expected<Json, StarException> ContainerObject::container_gui_config() const {
     auto assetsResult = root().assets();
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
@@ -749,18 +748,18 @@ std::expected<Json, StarException> ContainerObject::containerGuiConfig() const {
     if (!pathResult)
         return std::unexpected(std::move(pathResult.error()));
     auto path = std::move(*pathResult);
-    auto resolvedResult = path.replace("<slots>", Star::to_string(m_items->size()));
+    auto resolvedResult = path.replace("<slots>", Star::to_string(items_->size()));
     if (!resolvedResult)
         return std::unexpected(std::move(resolvedResult.error()));
     auto resolved = std::move(*resolvedResult);
     return assets->json(resolved);
 }
 
-std::expected<String, StarException> ContainerObject::containerDescription() const {
+std::expected<String, StarException> ContainerObject::container_description() const {
     return Object::short_description();
 }
 
-std::expected<String, StarException> ContainerObject::containerSubTitle() const {
+std::expected<String, StarException> ContainerObject::container_sub_title() const {
     auto assetsResult = root().assets();
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
@@ -772,7 +771,7 @@ std::expected<String, StarException> ContainerObject::containerSubTitle() const 
     return categories.get_string(Object::category(), Object::category());
 }
 
-std::expected<ItemDescriptor, StarException> ContainerObject::iconItem() const {
+std::expected<ItemDescriptor, StarException> ContainerObject::icon_item() const {
     auto configResult = config_value("hasWindowIcon", true);
     if (!configResult)
         return std::unexpected(std::move(configResult.error()));
@@ -791,11 +790,11 @@ std::expected<ItemDescriptor, StarException> ContainerObject::iconItem() const {
     return ItemDescriptor();
 }
 
-std::shared_ptr<ItemBag const> ContainerObject::itemBag() const {
-    return m_items;
+std::shared_ptr<ItemBag const> ContainerObject::item_bag() const {
+    return items_;
 }
 
-std::expected<void, StarException> ContainerObject::containerOpen() {
+std::expected<void, StarException> ContainerObject::container_open() {
     auto frameConfigResult = config_value("openFrameIndex", 2);
     if (!frameConfigResult)
         return std::unexpected(std::move(frameConfigResult.error()));
@@ -804,8 +803,8 @@ std::expected<void, StarException> ContainerObject::containerOpen() {
     if (!frameResult)
         return std::unexpected(std::move(frameResult.error()));
     auto frame = std::move(*frameResult);
-    m_opened.set(frame);
-    m_count++;
+    opened_.set(frame);
+    count_++;
     auto cooldownConfigResult = config_value("autoCloseCooldown");
     if (!cooldownConfigResult)
         return std::unexpected(std::move(cooldownConfigResult.error()));
@@ -814,35 +813,35 @@ std::expected<void, StarException> ContainerObject::containerOpen() {
     if (!cooldownResult)
         return std::unexpected(std::move(cooldownResult.error()));
     auto cooldown = std::move(*cooldownResult);
-    m_autoCloseCooldown = cooldown;
+    autoCloseCooldown_ = cooldown;
     return {};
 }
 
-std::expected<void, StarException> ContainerObject::containerClose() {
-    --m_count;
-    if (m_count <= 0) {
-        m_count = 0;
-        m_opened.set(0);
+std::expected<void, StarException> ContainerObject::container_close() {
+    --count_;
+    if (count_ <= 0) {
+        count_ = 0;
+        opened_.set(0);
     }
     return {};
 }
 
 std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
-ContainerObject::addItems(std::shared_ptr<Item> const& items) {
-    if (isSlave()) {
+ContainerObject::add_items(std::shared_ptr<Item> const& items) {
+    if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
             return std::unexpected(std::move(currentWorldResult.error()));
         auto currentWorld = std::move(*currentWorldResult);
         auto promiseResult =
-            currentWorld.get().send_entity_message(entityId(), "addItems",
+            currentWorld.get().send_entity_message(entity_id(), "addItems",
                                                    {item_safe_descriptor(items).to_json()});
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
         auto promise = std::move(*promiseResult);
         return promise.wrap([owner = std::ref(root())](
                                 Json res) -> std::expected<std::shared_ptr<Item>, StarException> {
-            auto databaseResult = owner.get().itemDatabase();
+            auto databaseResult = owner.get().item_database();
             if (!databaseResult)
                 return std::unexpected(std::move(databaseResult.error()));
             auto database = std::move(*databaseResult);
@@ -853,7 +852,7 @@ ContainerObject::addItems(std::shared_ptr<Item> const& items) {
             return database->item(descriptor);
         });
     }
-    auto resultResult = doAddItems(items);
+    auto resultResult = do_add_items_(items);
     if (!resultResult)
         return std::unexpected(std::move(resultResult.error()));
     auto result = std::move(*resultResult);
@@ -861,21 +860,21 @@ ContainerObject::addItems(std::shared_ptr<Item> const& items) {
 }
 
 std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
-ContainerObject::putItems(std::size_t pos, std::shared_ptr<Item> const& items) {
-    if (isSlave()) {
+ContainerObject::put_items(std::size_t pos, std::shared_ptr<Item> const& items) {
+    if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
             return std::unexpected(std::move(currentWorldResult.error()));
         auto currentWorld = std::move(*currentWorldResult);
         auto promiseResult =
-            currentWorld.get().send_entity_message(entityId(), "putItems",
+            currentWorld.get().send_entity_message(entity_id(), "putItems",
                                                    {item_safe_descriptor(items).to_json()});
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
         auto promise = std::move(*promiseResult);
         return promise.wrap([owner = std::ref(root())](
                                 Json res) -> std::expected<std::shared_ptr<Item>, StarException> {
-            auto databaseResult = owner.get().itemDatabase();
+            auto databaseResult = owner.get().item_database();
             if (!databaseResult)
                 return std::unexpected(std::move(databaseResult.error()));
             auto database = std::move(*databaseResult);
@@ -886,7 +885,7 @@ ContainerObject::putItems(std::size_t pos, std::shared_ptr<Item> const& items) {
             return database->item(descriptor);
         });
     }
-    auto resultResult = doPutItems(pos, items);
+    auto resultResult = do_put_items_(pos, items);
     if (!resultResult)
         return std::unexpected(std::move(resultResult.error()));
     auto result = std::move(*resultResult);
@@ -894,20 +893,20 @@ ContainerObject::putItems(std::size_t pos, std::shared_ptr<Item> const& items) {
 }
 
 std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
-ContainerObject::takeItems(std::size_t slot, std::size_t count) {
-    if (isSlave()) {
+ContainerObject::take_items(std::size_t slot, std::size_t count) {
+    if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
             return std::unexpected(std::move(currentWorldResult.error()));
         auto currentWorld = std::move(*currentWorldResult);
         auto promiseResult =
-            currentWorld.get().send_entity_message(entityId(), "takeItems", {slot, count});
+            currentWorld.get().send_entity_message(entity_id(), "takeItems", {slot, count});
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
         auto promise = std::move(*promiseResult);
         return promise.wrap([owner = std::ref(root())](
                                 Json res) -> std::expected<std::shared_ptr<Item>, StarException> {
-            auto databaseResult = owner.get().itemDatabase();
+            auto databaseResult = owner.get().item_database();
             if (!databaseResult)
                 return std::unexpected(std::move(databaseResult.error()));
             auto database = std::move(*databaseResult);
@@ -918,7 +917,7 @@ ContainerObject::takeItems(std::size_t slot, std::size_t count) {
             return database->item(descriptor);
         });
     }
-    auto resultResult = doTakeItems(slot, count);
+    auto resultResult = do_take_items_(slot, count);
     if (!resultResult)
         return std::unexpected(std::move(resultResult.error()));
     auto result = std::move(*resultResult);
@@ -926,14 +925,14 @@ ContainerObject::takeItems(std::size_t slot, std::size_t count) {
 }
 
 std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
-ContainerObject::swapItems(std::size_t slot, std::shared_ptr<Item> const& items, bool tryCombine) {
-    if (isSlave()) {
+ContainerObject::swap_items(std::size_t slot, std::shared_ptr<Item> const& items, bool tryCombine) {
+    if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
             return std::unexpected(std::move(currentWorldResult.error()));
         auto currentWorld = std::move(*currentWorldResult);
         auto promiseResult =
-            currentWorld.get().send_entity_message(entityId(), "swapItems",
+            currentWorld.get().send_entity_message(entity_id(), "swapItems",
                                                    {slot, item_safe_descriptor(items).to_json(),
                                                     tryCombine});
         if (!promiseResult)
@@ -941,7 +940,7 @@ ContainerObject::swapItems(std::size_t slot, std::shared_ptr<Item> const& items,
         auto promise = std::move(*promiseResult);
         return promise.wrap([owner = std::ref(root())](
                                 Json res) -> std::expected<std::shared_ptr<Item>, StarException> {
-            auto databaseResult = owner.get().itemDatabase();
+            auto databaseResult = owner.get().item_database();
             if (!databaseResult)
                 return std::unexpected(std::move(databaseResult.error()));
             auto database = std::move(*databaseResult);
@@ -952,7 +951,7 @@ ContainerObject::swapItems(std::size_t slot, std::shared_ptr<Item> const& items,
             return database->item(descriptor);
         });
     }
-    auto resultResult = doSwapItems(slot, items, tryCombine);
+    auto resultResult = do_swap_items_(slot, items, tryCombine);
     if (!resultResult)
         return std::unexpected(std::move(resultResult.error()));
     auto result = std::move(*resultResult);
@@ -960,21 +959,21 @@ ContainerObject::swapItems(std::size_t slot, std::shared_ptr<Item> const& items,
 }
 
 std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
-ContainerObject::applyAugment(std::size_t slot, std::shared_ptr<Item> const& augment) {
-    if (isSlave()) {
+ContainerObject::apply_augment(std::size_t slot, std::shared_ptr<Item> const& augment) {
+    if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
             return std::unexpected(std::move(currentWorldResult.error()));
         auto currentWorld = std::move(*currentWorldResult);
         auto promiseResult =
-            currentWorld.get().send_entity_message(entityId(), "applyAugment",
+            currentWorld.get().send_entity_message(entity_id(), "applyAugment",
                                                    {slot, item_safe_descriptor(augment).to_json()});
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
         auto promise = std::move(*promiseResult);
         return promise.wrap([owner = std::ref(root())](
                                 Json res) -> std::expected<std::shared_ptr<Item>, StarException> {
-            auto databaseResult = owner.get().itemDatabase();
+            auto databaseResult = owner.get().item_database();
             if (!databaseResult)
                 return std::unexpected(std::move(databaseResult.error()));
             auto database = std::move(*databaseResult);
@@ -985,7 +984,7 @@ ContainerObject::applyAugment(std::size_t slot, std::shared_ptr<Item> const& aug
             return database->item(descriptor);
         });
     }
-    auto resultResult = doApplyAugment(slot, augment);
+    auto resultResult = do_apply_augment_(slot, augment);
     if (!resultResult)
         return std::unexpected(std::move(resultResult.error()));
     auto result = std::move(*resultResult);
@@ -993,41 +992,41 @@ ContainerObject::applyAugment(std::size_t slot, std::shared_ptr<Item> const& aug
 }
 
 std::expected<RpcPromise<bool>, StarException>
-ContainerObject::consumeItems(ItemDescriptor const& descriptor) {
-    if (isSlave()) {
+ContainerObject::consume_items(ItemDescriptor const& descriptor) {
+    if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
             return std::unexpected(std::move(currentWorldResult.error()));
         auto currentWorld = std::move(*currentWorldResult);
-        auto promiseResult = currentWorld.get().send_entity_message(entityId(), "consumeItems",
+        auto promiseResult = currentWorld.get().send_entity_message(entity_id(), "consumeItems",
                                                                     {descriptor.to_json()});
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
         auto promise = std::move(*promiseResult);
         return promise.wrap([](Json res) { return res.to_bool(); });
     }
-    auto resultResult = doConsumeItems(descriptor);
+    auto resultResult = do_consume_items_(descriptor);
     if (!resultResult)
         return std::unexpected(std::move(resultResult.error()));
     auto result = std::move(*resultResult);
     return RpcPromise<bool>::make_fulfilled(result);
 }
 
-std::expected<RpcPromise<bool>, StarException> ContainerObject::consumeItems(std::size_t pos,
-                                                                             std::size_t count) {
-    if (isSlave()) {
+std::expected<RpcPromise<bool>, StarException> ContainerObject::consume_items(std::size_t pos,
+                                                                              std::size_t count) {
+    if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
             return std::unexpected(std::move(currentWorldResult.error()));
         auto currentWorld = std::move(*currentWorldResult);
         auto promiseResult =
-            currentWorld.get().send_entity_message(entityId(), "consumeItemsAt", {pos, count});
+            currentWorld.get().send_entity_message(entity_id(), "consumeItemsAt", {pos, count});
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
         auto promise = std::move(*promiseResult);
         return promise.wrap([](Json res) { return res.to_bool(); });
     }
-    auto resultResult = doConsumeItems(pos, count);
+    auto resultResult = do_consume_items_(pos, count);
     if (!resultResult)
         return std::unexpected(std::move(resultResult.error()));
     auto result = std::move(*resultResult);
@@ -1035,20 +1034,20 @@ std::expected<RpcPromise<bool>, StarException> ContainerObject::consumeItems(std
 }
 
 std::expected<RpcPromise<List<std::shared_ptr<Item>>>, StarException>
-ContainerObject::clearContainer() {
-    if (isSlave()) {
+ContainerObject::clear_container() {
+    if (is_slave()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
             return std::unexpected(std::move(currentWorldResult.error()));
         auto currentWorld = std::move(*currentWorldResult);
         auto promiseResult =
-            currentWorld.get().send_entity_message(entityId(), "clearContainer", {});
+            currentWorld.get().send_entity_message(entity_id(), "clearContainer", {});
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
         auto promise = std::move(*promiseResult);
         return promise.wrap([owner = std::ref(root())](Json res)
                                 -> std::expected<List<std::shared_ptr<Item>>, StarException> {
-            auto databaseResult = owner.get().itemDatabase();
+            auto databaseResult = owner.get().item_database();
             if (!databaseResult)
                 return std::unexpected(std::move(databaseResult.error()));
             auto database = std::move(*databaseResult);
@@ -1071,7 +1070,7 @@ ContainerObject::clearContainer() {
             return items;
         });
     }
-    auto resultResult = doClearContainer();
+    auto resultResult = do_clear_container_();
     if (!resultResult)
         return std::unexpected(std::move(resultResult.error()));
     auto result = std::move(*resultResult);
@@ -1079,52 +1078,52 @@ ContainerObject::clearContainer() {
 }
 
 bool ContainerObject::is_crafting() const {
-    return m_crafting.get();
+    return crafting_.get();
 }
 
 std::expected<void, StarException> ContainerObject::start_crafting() {
-    if (isSlave()) {
-        auto current_world = world();
-        if (!current_world)
-            return std::unexpected(std::move(current_world.error()));
-        if (auto sent = current_world->get().send_entity_message(entityId(), "startCrafting");
+    if (is_slave()) {
+        auto currentWorld = world();
+        if (!currentWorld)
+            return std::unexpected(std::move(currentWorld.error()));
+        if (auto sent = currentWorld->get().send_entity_message(entity_id(), "startCrafting");
             !sent)
             return std::unexpected(std::move(sent.error()));
         return {};
     }
-    if (is_crafting() || m_craft_resolution != CraftResolution::Idle || !m_items->size())
+    if (is_crafting() || craftResolution_ != CraftResolution::Idle || !items_->size())
         return {};
 
-    m_craft_resolution = CraftResolution::Resolving;
-    auto reset_resolution = make_scope_exit([this] { m_craft_resolution = CraftResolution::Idle; });
-    auto recipe = recipe_for_materials();
+    craftResolution_ = CraftResolution::Resolving;
+    auto resetResolution = make_scope_exit([this] { craftResolution_ = CraftResolution::Idle; });
+    auto recipe = recipe_for_materials_();
     if (!recipe)
         return std::unexpected(std::move(recipe.error()));
-    if (m_craft_resolution == CraftResolution::Cancelled || !is_container_recipe(*recipe))
+    if (craftResolution_ == CraftResolution::Cancelled || !is_container_recipe(*recipe))
         return {};
 
-    m_goal_recipe = std::move(*recipe);
-    m_crafting.set(true);
-    itemsUpdated();
+    goalRecipe_ = std::move(*recipe);
+    crafting_.set(true);
+    items_updated_();
     return {};
 }
 
 std::expected<void, StarException> ContainerObject::stop_crafting() {
-    if (isSlave()) {
-        auto current_world = world();
-        if (!current_world)
-            return std::unexpected(std::move(current_world.error()));
-        if (auto sent = current_world->get().send_entity_message(entityId(), "stopCrafting"); !sent)
+    if (is_slave()) {
+        auto currentWorld = world();
+        if (!currentWorld)
+            return std::unexpected(std::move(currentWorld.error()));
+        if (auto sent = currentWorld->get().send_entity_message(entity_id(), "stopCrafting"); !sent)
             return std::unexpected(std::move(sent.error()));
         return {};
     }
 
-    if (m_craft_resolution == CraftResolution::Resolving)
-        m_craft_resolution = CraftResolution::Cancelled;
+    if (craftResolution_ == CraftResolution::Resolving)
+        craftResolution_ = CraftResolution::Cancelled;
     if (is_crafting()) {
-        m_crafting.set(false);
-        m_crafting_progress.set(0);
-        m_goal_recipe = ItemRecipe{};
+        crafting_.set(false);
+        craftingProgress_.set(0);
+        goalRecipe_ = ItemRecipe{};
     }
     return {};
 }
@@ -1132,23 +1131,23 @@ std::expected<void, StarException> ContainerObject::stop_crafting() {
 float ContainerObject::crafting_progress() const {
     if (!is_crafting())
         return 1;
-    return std::clamp(m_crafting_progress.get(), 0.0f, 1.0f);
+    return std::clamp(craftingProgress_.get(), 0.0f, 1.0f);
 }
 
-std::expected<void, StarException> ContainerObject::burnContainerContents() {
+std::expected<void, StarException> ContainerObject::burn_container_contents() {
     auto currentWorldResult = world();
     if (!currentWorldResult)
         return std::unexpected(std::move(currentWorldResult.error()));
     auto currentWorld = std::move(*currentWorldResult);
-    if (isSlave()) {
+    if (is_slave()) {
         auto operation1 =
-            currentWorld.get().send_entity_message(entityId(), "burnContainerContents");
+            currentWorld.get().send_entity_message(entity_id(), "burnContainerContents");
         if (!operation1)
             return std::unexpected(std::move(operation1.error()));
     } else {
         if (auto stopped = stop_crafting(); !stopped)
             return std::unexpected(std::move(stopped.error()));
-        auto fuelConfigResult = currentWorld.get().getProperty("ship.fuel", 0);
+        auto fuelConfigResult = currentWorld.get().get_property("ship.fuel", 0);
         if (!fuelConfigResult)
             return std::unexpected(std::move(fuelConfigResult.error()));
         auto fuelConfig = std::move(*fuelConfigResult);
@@ -1156,7 +1155,7 @@ std::expected<void, StarException> ContainerObject::burnContainerContents() {
         if (!levelResult)
             return std::unexpected(std::move(levelResult.error()));
         auto level = std::move(*levelResult);
-        auto maxConfigResult = currentWorld.get().getProperty("ship.maxFuel", 0);
+        auto maxConfigResult = currentWorld.get().get_property("ship.maxFuel", 0);
         if (!maxConfigResult)
             return std::unexpected(std::move(maxConfigResult.error()));
         auto maxConfig = std::move(*maxConfigResult);
@@ -1164,7 +1163,7 @@ std::expected<void, StarException> ContainerObject::burnContainerContents() {
         if (!maxLevelResult)
             return std::unexpected(std::move(maxLevelResult.error()));
         auto maxLevel = std::move(*maxLevelResult);
-        for (auto& item : m_items->items()) {
+        for (auto& item : items_->items()) {
             if (level > maxLevel)
                 level = maxLevel;
             if (maxLevel == level)
@@ -1191,8 +1190,8 @@ std::expected<void, StarException> ContainerObject::burnContainerContents() {
                 }
             }
         }
-        itemsUpdated();
-        auto operation3 = currentWorld.get().setProperty("ship.fuel", level);
+        items_updated_();
+        auto operation3 = currentWorld.get().set_property("ship.fuel", level);
         if (!operation3)
             return std::unexpected(std::move(operation3.error()));
     }
@@ -1203,12 +1202,12 @@ std::expected<void, StarException> ContainerObject::get_net_states(bool initial)
     auto operation1 = Object::get_net_states(initial);
     if (!operation1)
         return std::unexpected(std::move(operation1.error()));
-    if (m_itemsNetState.pull_updated()) {
-        DataStreamReader ds(m_itemsNetState.get().span());
-        auto operation2 = m_items->read(ds);
+    if (itemsNetState_.pull_updated()) {
+        DataStreamReader ds(itemsNetState_.get().span());
+        auto operation2 = items_->read(ds);
         if (!operation2)
             return std::unexpected(std::move(operation2.error()));
-        itemsUpdated();
+        items_updated_();
     }
     return {};
 }
@@ -1217,12 +1216,12 @@ std::expected<void, StarException> ContainerObject::set_net_states() {
     auto operation1 = Object::set_net_states();
     if (!operation1)
         return std::unexpected(std::move(operation1.error()));
-    if (std::exchange(m_itemsUpdated, false)) {
+    if (std::exchange(itemsUpdated_, false)) {
         DataStreamBuffer ds;
-        auto operation2 = m_items->write(ds);
+        auto operation2 = items_->write(ds);
         if (!operation2)
             return std::unexpected(std::move(operation2.error()));
-        m_itemsNetState.set(ds.take_data());
+        itemsNetState_.set(ds.take_data());
     }
     return {};
 }
@@ -1235,25 +1234,25 @@ std::expected<void, StarException> ContainerObject::read_stored_data(Json const&
     if (!openedResult)
         return std::unexpected(std::move(openedResult.error()));
     auto opened = std::move(*openedResult);
-    m_opened.set(opened);
+    opened_.set(opened);
     auto currentStateResult = diskStore.get_int("currentState");
     if (!currentStateResult)
         return std::unexpected(std::move(currentStateResult.error()));
     auto currentState = std::move(*currentStateResult);
-    m_currentState = currentState;
+    currentState_ = currentState;
     auto crafting = diskStore.get_bool("crafting");
     if (!crafting)
         return std::unexpected(std::move(crafting.error()));
-    m_crafting.set(*crafting);
+    crafting_.set(*crafting);
     auto progress = diskStore.get_float("craftingProgress");
     if (!progress)
         return std::unexpected(std::move(progress.error()));
-    m_crafting_progress.set(*progress);
+    craftingProgress_.set(*progress);
     auto initializedResult = diskStore.get_bool("initialized");
     if (!initializedResult)
         return std::unexpected(std::move(initializedResult.error()));
     auto initialized = std::move(*initializedResult);
-    m_initialized = initialized;
+    initialized_ = initialized;
     auto itemsConfigResult = diskStore.get("items");
     if (!itemsConfigResult)
         return std::unexpected(std::move(itemsConfigResult.error()));
@@ -1262,11 +1261,11 @@ std::expected<void, StarException> ContainerObject::read_stored_data(Json const&
     if (!itemsResult)
         return std::unexpected(std::move(itemsResult.error()));
     auto items = std::move(*itemsResult);
-    m_items = std::make_shared<ItemBag>(std::move(items));
+    items_ = std::make_shared<ItemBag>(std::move(items));
     auto timer = diskStore.get("ageItemsTimer").and_then(EpochTimer::from_json);
     if (!timer)
         return std::unexpected(std::move(timer.error()));
-    m_age_items_timer = *timer;
+    ageItemsTimer_ = *timer;
     auto slotsConfigResult = config_value("slotCount");
     if (!slotsConfigResult)
         return std::unexpected(std::move(slotsConfigResult.error()));
@@ -1275,11 +1274,11 @@ std::expected<void, StarException> ContainerObject::read_stored_data(Json const&
     if (!slotsResult)
         return std::unexpected(std::move(slotsResult.error()));
     auto slots = std::move(*slotsResult);
-    auto overflowResult = m_items->resize(slots);
+    auto overflowResult = items_->resize(slots);
     if (!overflowResult)
         return std::unexpected(std::move(overflowResult.error()));
     auto overflow = std::move(*overflowResult);
-    m_lostItems.append_range(std::move(overflow));
+    lostItems_.append_range(std::move(overflow));
     return {};
 }
 
@@ -1288,40 +1287,40 @@ std::expected<Json, StarException> ContainerObject::write_stored_data() const {
     if (!storedResult)
         return std::unexpected(std::move(storedResult.error()));
     auto stored = std::move(*storedResult);
-    auto itemsResult = m_items->disk_store();
+    auto itemsResult = items_->disk_store();
     if (!itemsResult)
         return std::unexpected(std::move(itemsResult.error()));
     auto items = std::move(*itemsResult);
-    return stored.set_all({{"opened", m_opened.get()},
-                           {"currentState", m_currentState},
-                           {"crafting", m_crafting.get()},
-                           {"craftingProgress", m_crafting_progress.get()},
-                           {"initialized", m_initialized},
+    return stored.set_all({{"opened", opened_.get()},
+                           {"currentState", currentState_},
+                           {"crafting", crafting_.get()},
+                           {"craftingProgress", craftingProgress_.get()},
+                           {"initialized", initialized_},
                            {"items", std::move(items)},
-                           {"ageItemsTimer", m_age_items_timer.to_json()}});
+                           {"ageItemsTimer", ageItemsTimer_.to_json()}});
 }
 
-std::expected<ItemRecipe, StarException> ContainerObject::recipe_for_materials() {
-    auto database = root().itemDatabase();
+std::expected<ItemRecipe, StarException> ContainerObject::recipe_for_materials_() {
+    auto database = root().item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto recipe_group = config_value("recipeGroup");
-    if (!recipe_group)
-        return std::unexpected(std::move(recipe_group.error()));
-    auto input_slots = [this] {
-        auto slots = m_items->item_slots();
+    auto recipeGroup = config_value("recipeGroup");
+    if (!recipeGroup)
+        return std::unexpected(std::move(recipeGroup.error()));
+    auto inputSlots = [this] {
+        auto slots = items_->item_slots();
         return slots.empty() ? slots : slots.first(slots.size() - 1);
     };
-    if (!recipe_group->is_null()) {
-        auto group = recipe_group->to_string();
+    if (!recipeGroup->is_null()) {
+        auto group = recipeGroup->to_string();
         if (!group)
             return std::unexpected(std::move(group.error()));
-        return (*database)->get_precise_recipe_for_materials(*group, input_slots(), {});
+        return (*database)->get_precise_recipe_for_materials(*group, inputSlots(), {});
     }
 
     JsonArray materials;
     {
-        auto inputs = input_slots();
+        auto inputs = inputSlots();
         materials.reserve(inputs.size());
         for (auto const& item : inputs) {
             if (item && !item->empty())
@@ -1329,7 +1328,7 @@ std::expected<ItemRecipe, StarException> ContainerObject::recipe_for_materials()
         }
     }
     auto result =
-        recover_lua_script_error(m_script_component.invoke<Json>("craftingRecipe", materials));
+        recover_lua_script_error(scriptComponent.invoke<Json>("craftingRecipe", materials));
     if (!result)
         return std::unexpected(std::move(result.error()));
     if (!*result || (*result)->is_null())
@@ -1337,8 +1336,8 @@ std::expected<ItemRecipe, StarException> ContainerObject::recipe_for_materials()
     return (*database)->parse_recipe(**result);
 }
 
-bool ContainerObject::output_slot_accepts(ItemDescriptor const& output) const {
-    auto slots = m_items->item_slots();
+bool ContainerObject::output_slot_accepts_(ItemDescriptor const& output) const {
+    auto slots = items_->item_slots();
     if (slots.empty())
         return false;
     auto const& target = slots.back();
@@ -1352,102 +1351,102 @@ bool ContainerObject::output_slot_accepts(ItemDescriptor const& output) const {
     return std::ranges::find(inputs, target) == inputs.end();
 }
 
-std::expected<void, StarException> ContainerObject::tick_crafting(float dt) {
-    if (!is_crafting() || m_craft_resolution != CraftResolution::Idle)
+std::expected<void, StarException> ContainerObject::tick_crafting_(float dt) {
+    if (!is_crafting() || craftResolution_ != CraftResolution::Idle)
         return {};
 
-    m_craft_resolution = CraftResolution::Resolving;
-    auto reset_resolution = make_scope_exit([this] { m_craft_resolution = CraftResolution::Idle; });
-    auto recipe = recipe_for_materials();
+    craftResolution_ = CraftResolution::Resolving;
+    auto resetResolution = make_scope_exit([this] { craftResolution_ = CraftResolution::Idle; });
+    auto recipe = recipe_for_materials_();
     if (!recipe)
         return std::unexpected(std::move(recipe.error()));
-    if (m_craft_resolution == CraftResolution::Cancelled)
+    if (craftResolution_ == CraftResolution::Cancelled)
         return {};
-    if (!is_container_recipe(*recipe) || m_goal_recipe != *recipe ||
-        !output_slot_accepts(recipe->output))
+    if (!is_container_recipe(*recipe) || goalRecipe_ != *recipe ||
+        !output_slot_accepts_(recipe->output))
         return stop_crafting();
 
     auto progress =
-        m_goal_recipe.duration > 0 ? m_crafting_progress.get() + dt / m_goal_recipe.duration : 1.0f;
+        goalRecipe_.duration > 0 ? craftingProgress_.get() + dt / goalRecipe_.duration : 1.0f;
     if (!(progress >= 1.0f)) {
-        m_crafting_progress.set(progress);
+        craftingProgress_.set(progress);
         return {};
     }
 
-    auto database = root().itemDatabase();
+    auto database = root().item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto output = (*database)->item(recipe->output);
     if (!output)
         return std::unexpected(std::move(output.error()));
-    if (m_craft_resolution == CraftResolution::Cancelled)
+    if (craftResolution_ == CraftResolution::Cancelled)
         return {};
-    if (!*output || (*output)->empty() || !output_slot_accepts(recipe->output))
+    if (!*output || (*output)->empty() || !output_slot_accepts_(recipe->output))
         return stop_crafting();
 
     // A recipe callback or the output builder may have changed the slots.
     // Plan and commit against the current inputs only, after both calls return.
-    auto output_slot = m_items->size() - 1;
-    if (!m_items->consume_items(recipe->inputs, output_slot, recipe->match_input_parameters))
+    auto outputSlot = items_->size() - 1;
+    if (!items_->consume_items(recipe->inputs, outputSlot, recipe->matchInputParameters))
         return stop_crafting();
 
-    auto overflow = m_items->put_items(output_slot, std::move(*output));
+    auto overflow = items_->put_items(outputSlot, std::move(*output));
     if (!overflow)
         return std::unexpected(std::move(overflow.error()));
-    m_crafting_progress.set(0);
-    itemsUpdated();
+    craftingProgress_.set(0);
+    items_updated_();
     if (*overflow) {
-        auto current_world = world();
-        if (!current_world)
-            return std::unexpected(std::move(current_world.error()));
+        auto currentWorld = world();
+        if (!currentWorld)
+            return std::unexpected(std::move(currentWorld.error()));
         auto drop = ItemDrop::create_randomized_drop(root(), *overflow, position());
         if (!drop)
             return std::unexpected(std::move(drop.error()));
-        if (auto added = current_world->get().addEntity(*drop); !added)
+        if (auto added = currentWorld->get().add_entity(*drop); !added)
             return std::unexpected(std::move(added.error()));
     }
     return {};
 }
 
 std::expected<std::shared_ptr<Item>, StarException>
-ContainerObject::doAddItems(std::shared_ptr<Item> const& items) {
-    itemsUpdated();
-    return m_items->add_items(items);
+ContainerObject::do_add_items_(std::shared_ptr<Item> const& items) {
+    items_updated_();
+    return items_->add_items(items);
 }
 
 std::expected<std::shared_ptr<Item>, StarException>
-ContainerObject::doPutItems(std::size_t slot, std::shared_ptr<Item> const& items) {
-    itemsUpdated();
-    return m_items->put_items(slot, items);
+ContainerObject::do_put_items_(std::size_t slot, std::shared_ptr<Item> const& items) {
+    items_updated_();
+    return items_->put_items(slot, items);
 }
 
 std::expected<std::shared_ptr<Item>, StarException>
-ContainerObject::doTakeItems(std::size_t slot, std::size_t count) {
-    itemsUpdated();
-    return m_items->take_items(slot, count);
+ContainerObject::do_take_items_(std::size_t slot, std::size_t count) {
+    items_updated_();
+    return items_->take_items(slot, count);
 }
 
 std::expected<std::shared_ptr<Item>, StarException>
-ContainerObject::doSwapItems(std::size_t slot, std::shared_ptr<Item> const& items,
-                             bool tryCombine) {
-    itemsUpdated();
-    return m_items->swap_items(slot, items, tryCombine);
+ContainerObject::do_swap_items_(std::size_t slot, std::shared_ptr<Item> const& items,
+                                bool tryCombine) {
+    items_updated_();
+    return items_->swap_items(slot, items, tryCombine);
 }
 
 std::expected<std::shared_ptr<Item>, StarException>
-ContainerObject::doApplyAugment(std::size_t slot, std::shared_ptr<Item> const& item) {
-    itemsUpdated();
+ContainerObject::do_apply_augment_(std::size_t slot, std::shared_ptr<Item> const& item) {
+    items_updated_();
     if (auto augment = item ? as_ref<AugmentItem>(*item) : std::nullopt) {
-        auto slotItemResult = m_items->at(slot);
+        auto slotItemResult = items_->at(slot);
         if (!slotItemResult)
             return std::unexpected(std::move(slotItemResult.error()));
         auto slotItem = std::move(*slotItemResult);
         if (slotItem.get()) {
-            auto resultResult = augment->get().applyTo(slotItem.get());
+            auto resultResult = augment->get().apply_to(slotItem.get());
             if (!resultResult)
                 return std::unexpected(std::move(resultResult.error()));
             auto result = std::move(*resultResult);
-            auto operation1 = m_items->set_item(slot, std::move(result));
+            auto operation1 = items_->set_item(slot, std::move(result));
             if (!operation1)
                 return std::unexpected(std::move(operation1.error()));
         }
@@ -1456,39 +1455,39 @@ ContainerObject::doApplyAugment(std::size_t slot, std::shared_ptr<Item> const& i
 }
 
 std::expected<bool, StarException>
-ContainerObject::doConsumeItems(ItemDescriptor const& descriptor) {
-    if (m_items->consume_items(descriptor)) {
-        itemsUpdated();
+ContainerObject::do_consume_items_(ItemDescriptor const& descriptor) {
+    if (items_->consume_items(descriptor)) {
+        items_updated_();
         return true;
     }
     return false;
 }
 
-std::expected<bool, StarException> ContainerObject::doConsumeItems(std::size_t slot,
-                                                                   std::size_t count) {
-    auto consumedResult = m_items->consume_items(slot, count);
+std::expected<bool, StarException> ContainerObject::do_consume_items_(std::size_t slot,
+                                                                      std::size_t count) {
+    auto consumedResult = items_->consume_items(slot, count);
     if (!consumedResult)
         return std::unexpected(std::move(consumedResult.error()));
     auto consumed = std::move(*consumedResult);
     if (consumed) {
-        itemsUpdated();
+        items_updated_();
         return true;
     }
     return false;
 }
 
-std::expected<List<std::shared_ptr<Item>>, StarException> ContainerObject::doClearContainer() {
+std::expected<List<std::shared_ptr<Item>>, StarException> ContainerObject::do_clear_container_() {
     if (auto stopped = stop_crafting(); !stopped)
         return std::unexpected(std::move(stopped.error()));
-    auto result = m_items->take_all();
-    m_items->clear_items();
-    itemsUpdated();
+    auto result = items_->take_all();
+    items_->clear_items();
+    items_updated_();
     return result;
 }
 
-void ContainerObject::itemsUpdated() {
-    m_itemsUpdated = true;
-    m_runUpdatedCallback = true;
+void ContainerObject::items_updated_() {
+    itemsUpdated_ = true;
+    runUpdatedCallback_ = true;
 }
 
 }  // namespace Star

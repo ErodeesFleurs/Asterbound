@@ -39,15 +39,14 @@ class ServerClientContext {
     };
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<ServerClientContext>, StarException>
-    create(Root& root, ConnectionId client_id, std::optional<HostAddress> remote_address,
-           NetCompatibilityRules net_rules, Uuid player_uuid, String player_name,
-           String ship_species, bool can_become_admin, WorldChunks initial_ship_chunks,
-           StringSet valid_ship_species, String account);
-    ServerClientContext(ConstructionToken, Root& root, ConnectionId client_id,
-                        std::optional<HostAddress> remote_address, NetCompatibilityRules net_rules,
-                        Uuid player_uuid, String player_name, String ship_species,
-                        bool can_become_admin, WorldChunks initial_ship_chunks,
-                        StringSet valid_ship_species, String account);
+    create(Root& root, ConnectionId clientId, std::optional<HostAddress> remoteAddress,
+           NetCompatibilityRules netRules, Uuid playerUuid, String playerName, String shipSpecies,
+           bool canBecomeAdmin, WorldChunks initialShipChunks, StringSet validShipSpecies,
+           String account);
+    ServerClientContext(ConstructionToken, Root& root, ConnectionId clientId,
+                        std::optional<HostAddress> remoteAddress, NetCompatibilityRules netRules,
+                        Uuid playerUuid, String playerName, String shipSpecies, bool canBecomeAdmin,
+                        WorldChunks initialShipChunks, StringSet validShipSpecies, String account);
 
     ConnectionId client_id() const;
     std::optional<HostAddress> const& remote_address() const;
@@ -61,7 +60,7 @@ public:
 
     // Register additional rpc methods from other server side services.
     [[nodiscard]] std::expected<void, StarException>
-    register_rpc_handlers(JsonRpcHandlers const& rpc_handlers);
+    register_rpc_handlers(JsonRpcHandlers const& rpcHandlers);
 
     // The coordinate for the world which the *player's* ship is currently
     // orbiting, if it is currently orbiting a world.
@@ -74,13 +73,13 @@ public:
     // Warp action and warp mode to the planet the player is currently orbiting
     // valid when the player is on any ship world orbiting a location
     std::optional<std::pair<WarpAction, WarpMode>> orbit_warp_action() const;
-    void set_orbit_warp_action(std::optional<std::pair<WarpAction, WarpMode>> warp_action);
+    void set_orbit_warp_action(std::optional<std::pair<WarpAction, WarpMode>> warpAction);
 
     bool is_admin() const;
     void set_admin(bool admin);
 
     bool server_debug() const;
-    void set_server_debug(bool server_debug);
+    void set_server_debug(bool serverDebug);
 
     EntityDamageTeam team() const;
     void set_team(EntityDamageTeam team);
@@ -94,43 +93,42 @@ public:
     void set_ship_species(String species);
 
     WorldChunks ship_chunks() const;
-    void update_ship_chunks(WorldChunks new_ship_chunks);
+    void update_ship_chunks(WorldChunks newShipChunks);
 
     [[nodiscard]] std::expected<void, StarException> read_update(ByteArray const& data);
     // Synchronous local enqueue. The sink must not reenter send_update; failure
     // means the queue did not accept the packet, not that socket I/O failed.
     template <context_update_sink Sink>
     [[nodiscard]] std::expected<void, StarException> send_update(Sink&& enqueue) {
-        std::lock_guard lock(m_send_mutex);
+        std::lock_guard lock(sendMutex_);
         auto flush = [&]() -> std::expected<void, StarException> {
-            if (m_staged_update) {
-                if (auto sent = std::invoke(enqueue, std::as_const(m_staged_update)); !sent)
+            if (stagedUpdate_) {
+                if (auto sent = std::invoke(enqueue, std::as_const(stagedUpdate_)); !sent)
                     return sent;
-                m_staged_update.reset();
+                stagedUpdate_.reset();
             }
             return {};
         };
         if (auto retried = flush(); !retried)
             return retried;
         // A final send must include changes accumulated since the failed enqueue.
-        if (auto staged = stage_update(); !staged)
+        if (auto staged = stage_update_(); !staged)
             return staged;
         return flush();
     }
 
-    void set_player_world(std::shared_ptr<WorldServerThread> world_thread);
+    void set_player_world(std::shared_ptr<WorldServerThread> worldThread);
     std::shared_ptr<WorldServerThread> player_world() const;
     WorldId player_world_id() const;
     void clear_player_world();
 
-    void set_sub_world(ClientSubWorldId sub_world_id,
-                       std::shared_ptr<WorldServerThread> world_thread);
-    std::shared_ptr<WorldServerThread> sub_world(ClientSubWorldId sub_world_id) const;
-    bool has_sub_world(ClientSubWorldId sub_world_id) const;
-    void clear_sub_world(ClientSubWorldId sub_world_id);
+    void set_sub_world(ClientSubWorldId subWorldId, std::shared_ptr<WorldServerThread> worldThread);
+    std::shared_ptr<WorldServerThread> sub_world(ClientSubWorldId subWorldId) const;
+    bool has_sub_world(ClientSubWorldId subWorldId) const;
+    void clear_sub_world(ClientSubWorldId subWorldId);
     List<ClientSubWorldId> sub_worlds() const;
 
-    void set_system_world(std::shared_ptr<SystemWorldServerThread> system_world_thread);
+    void set_system_world(std::shared_ptr<SystemWorldServerThread> systemWorldThread);
     std::shared_ptr<SystemWorldServerThread> system_world() const;
     void clear_system_world();
 
@@ -151,16 +149,16 @@ public:
     [[nodiscard]] std::expected<CustomWorldSource, StarException>
     custom_world_requested(String const& name);
     [[nodiscard]] std::expected<void, StarException>
-    fail_world_request(String const& name, std::uint64_t request_id, String reason);
+    fail_world_request(String const& name, std::uint64_t requestId, String reason);
     [[nodiscard]] std::expected<void, StarException> custom_world_received(String name,
                                                                            WorldChunks chunks);
     [[nodiscard]] std::expected<void, StarException> fail_world_requests();
 
     WorldChunksSnapshot custom_world_chunks(String const& name) const;
-    void update_custom_world_chunks(String name, WorldChunks new_world_chunks,
+    void update_custom_world_chunks(String name, WorldChunks newWorldChunks,
                                     std::optional<bool> active = {});
     [[nodiscard]] std::expected<void, StarException>
-    activate_custom_world(String name, WorldChunks new_world_chunks,
+    activate_custom_world(String name, WorldChunks newWorldChunks,
                           WorldChunksSnapshot const& source);
     void set_custom_world_active(String const& name, bool active);
     List<String> custom_worlds() const;
@@ -176,13 +174,14 @@ public:
 private:
     friend class UniverseServer;
 
-    [[nodiscard]] std::expected<void, StarException> initialize();
-    [[nodiscard]] std::expected<void, StarException> stage_update();
-    // With m_mutex held. Only worlds with unpublished wire changes enter the map.
-    void accumulate_custom_world_update(String const& name, WorldChunks const& previous,
-                                        WorldChunks const& current);
-    void publish_custom_world_chunks(String name, WorldChunksSnapshot& snapshot,
-                                     std::optional<bool> active, WorldChunksSnapshot const& source);
+    [[nodiscard]] std::expected<void, StarException> initialize_();
+    [[nodiscard]] std::expected<void, StarException> stage_update_();
+    // With mutex_ held. Only worlds with unpublished wire changes enter the map.
+    void accumulate_custom_world_update_(String const& name, WorldChunks const& previous,
+                                         WorldChunks const& current);
+    void publish_custom_world_chunks_(String name, WorldChunksSnapshot& snapshot,
+                                      std::optional<bool> active,
+                                      WorldChunksSnapshot const& source);
 
     struct CustomWorld {
         WorldChunksSnapshot chunks;
@@ -194,46 +193,46 @@ private:
         RpcPromiseKeeper<WorldChunksSnapshot> keeper;
     };
 
-    Root& m_root;
-    ConnectionId const m_client_id;
-    std::optional<HostAddress> const m_remote_address;
-    NetCompatibilityRules const m_net_rules;
-    Uuid const m_player_uuid;
-    String const m_player_name;
-    String const m_account;
-    String m_ship_species;
-    StringSet const m_valid_ship_species;
-    bool const m_can_become_admin;
-    bool m_server_debug = false;
+    Root& root_;
+    ConnectionId const clientId_;
+    std::optional<HostAddress> const remoteAddress_;
+    NetCompatibilityRules const netRules_;
+    Uuid const playerUuid_;
+    String const playerName_;
+    String const account_;
+    String shipSpecies_;
+    StringSet const validShipSpecies_;
+    bool const canBecomeAdmin_;
+    bool serverDebug_ = false;
 
-    mutable std::mutex m_mutex;
-    std::mutex m_storage_mutex;
-    WorldChunks m_ship_chunks;
-    WorldChunks m_ship_chunks_update;
-    SystemLocation m_ship_system_location;
+    mutable std::mutex mutex_;
+    std::mutex storageMutex_;
+    WorldChunks shipChunks_;
+    WorldChunks shipChunksUpdate_;
+    SystemLocation shipSystemLocation_;
 
-    std::recursive_mutex m_rpc_mutex;
-    JsonRpc m_rpc;
-    std::mutex m_send_mutex;
-    ByteArray m_pending_rpc;
-    std::shared_ptr<ClientContextUpdatePacket> m_staged_update;
+    std::recursive_mutex rpcMutex_;
+    JsonRpc rpc_;
+    std::mutex sendMutex_;
+    ByteArray pendingRpc_;
+    std::shared_ptr<ClientContextUpdatePacket> stagedUpdate_;
 
-    std::shared_ptr<WorldServerThread> m_world_thread;
-    WarpToWorld m_return_warp;
-    WarpToWorld m_revive_warp;
-    HashMap<ClientSubWorldId, std::shared_ptr<WorldServerThread>> m_sub_world_threads;
-    std::shared_ptr<SystemWorldServerThread> m_system_world_thread;
+    std::shared_ptr<WorldServerThread> worldThread_;
+    WarpToWorld returnWarp_;
+    WarpToWorld reviveWarp_;
+    HashMap<ClientSubWorldId, std::shared_ptr<WorldServerThread>> subWorldThreads_;
+    std::shared_ptr<SystemWorldServerThread> systemWorldThread_;
 
-    ContextNetState m_net_state;
-    std::uint64_t m_net_version = 0;
+    ContextNetState netState_;
+    std::uint64_t netVersion_ = 0;
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> const
-        m_creation_time = std::chrono::time_point_cast<std::chrono::milliseconds>(
+        creationTime_ = std::chrono::time_point_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() + std::chrono::microseconds(500));
-    std::uint64_t m_next_world_request_id = 0;
-    bool m_world_requests_retired = false;
-    StringMap<PendingWorldRequest> m_world_requests;
-    StringMap<CustomWorld> m_custom_worlds;
-    StringMap<WorldChunks> m_custom_chunks_update;
+    std::uint64_t nextWorldRequestId_ = 0;
+    bool worldRequestsRetired_ = false;
+    StringMap<PendingWorldRequest> worldRequests_;
+    StringMap<CustomWorld> customWorlds_;
+    StringMap<WorldChunks> customChunksUpdate_;
 };
 
 }  // namespace Star

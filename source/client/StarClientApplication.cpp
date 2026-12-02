@@ -530,7 +530,7 @@ ClientApplication::applicationInit(std::shared_ptr<ApplicationController> appCon
     } else {
         appController->setNormalWindow(*windowed_size);
     }
-    float update_rate = 1.0f / m_root->timing().time_step;
+    float update_rate = 1.0f / m_root->timing().timeStep;
     auto configured_rate = settings.get("updateRate", {});
     if (!configured_rate)
         return std::unexpected(std::move(configured_rate.error()));
@@ -541,7 +541,7 @@ ClientApplication::applicationInit(std::shared_ptr<ApplicationController> appCon
         if (!is_finite(*rate) || *rate <= 0.0f)
             return std::unexpected(StarException("updateRate must be finite and positive"));
         update_rate = *rate;
-        m_root->timing().time_step = 1.0f / update_rate;
+        m_root->timing().timeStep = 1.0f / update_rate;
     }
     auto server_rate = settings.get("serverUpdateRate", {});
     if (!server_rate)
@@ -552,7 +552,7 @@ ClientApplication::applicationInit(std::shared_ptr<ApplicationController> appCon
             return std::unexpected(std::move(rate.error()));
         if (!is_finite(*rate) || *rate <= 0.0f)
             return std::unexpected(StarException("serverUpdateRate must be finite and positive"));
-        m_root->timing().server_time_step = 1.0f / *rate;
+        m_root->timing().serverTimeStep = 1.0f / *rate;
     }
     appController->setTargetUpdateRate(update_rate);
     // Must precede anything that can load assets.
@@ -575,7 +575,7 @@ ClientApplication::applicationInit(std::shared_ptr<ApplicationController> appCon
         return std::unexpected(std::move(applied.error()));
     auto const& preferences = m_guiContext->renderPreferences();
     appController->setCursorHardware(preferences.hardwareCursor);
-    m_worldPainter->camera().setPixelRatio(preferences.zoomLevel);
+    m_worldPainter->camera().set_pixel_ratio(preferences.zoomLevel);
     auto input = Input::create(*m_root);
     if (!input)
         return std::unexpected(std::move(input.error()));
@@ -843,14 +843,14 @@ std::expected<void, StarException> ClientApplication::update() {
     auto displayCamera = make_scope_exit([this] {
         // A handoff may have invalidated the snapshot during this update.
         if (m_inputCamera)
-            m_worldPainter->camera().restoreRenderTransform(m_inputCamera->camera);
+            m_worldPainter->camera().restore_render_transform(m_inputCamera->camera);
     });
     auto configuration = m_root->configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
     if (auto applied = apply_render_settings((*configuration)->current_configuration()); !applied)
         return std::unexpected(std::move(applied.error()));
-    float dt = m_root->timing().time_step * m_root->timing().time_scale;
+    float dt = m_root->timing().timeStep * m_root->timing().timeScale;
     auto& app = appController();
     if (m_state >= MainAppState::Title) {
         if (auto service = app->p2pNetworkingService()) {
@@ -1072,7 +1072,7 @@ std::expected<void, StarException> ClientApplication::render() {
 
     } else if (m_state == MainAppState::Title) {
         auto title = m_titleScreen->render(
-            m_root->timing().time_scale == 0.0f ? 1.0f : appController()->renderInterpolation());
+            m_root->timing().timeScale == 0.0f ? 1.0f : appController()->renderInterpolation());
         if (!title)
             return std::unexpected(std::move(title.error()));
         auto cinematic = m_cinematicOverlay->render();
@@ -1080,9 +1080,9 @@ std::expected<void, StarException> ClientApplication::render() {
             return std::unexpected(std::move(cinematic.error()));
 
     } else if (m_state > MainAppState::Title) {
-        std::shared_ptr<WorldClient> worldClient = m_universeClient->worldClient();
+        std::shared_ptr<WorldClient> worldClient = m_universeClient->world_client();
         PresentationContext const presentation(m_universeClient->paused() ||
-                                                       m_root->timing().time_scale == 0.0f
+                                                       m_root->timing().timeScale == 0.0f
                                                    ? 1.0f
                                                    : appController()->renderInterpolation(),
                                                appController()->renderEpoch());
@@ -1092,15 +1092,15 @@ std::expected<void, StarException> ClientApplication::render() {
             auto renderEpoch = presentation.epoch();
             if (m_presentedWorld.lock() != worldClient || m_presentedPlayer.lock() != m_player ||
                 m_presentedPlayerEpoch != playerEpoch || m_presentedRenderEpoch != renderEpoch) {
-                worldClient->resetPresentation();
-                camera.resetPresentation();
+                worldClient->reset_presentation();
+                camera.reset_presentation();
                 m_presentedWorld = worldClient;
                 m_presentedPlayer = m_player;
                 m_presentedPlayerEpoch = playerEpoch;
                 m_presentedRenderEpoch = renderEpoch;
             }
-            camera.setScreenSize(renderer->screenSize());
-            camera.setRenderInterpolation(presentation.interpolation());
+            camera.set_screen_size(renderer->screenSize());
+            camera.set_render_interpolation(presentation.interpolation());
             auto totalStart = std::chrono::time_point_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
             auto worldEffect = renderer->switchEffectConfig("world");
@@ -1111,7 +1111,7 @@ std::expected<void, StarException> ClientApplication::render() {
                                                 m_worldPainter->tileDrawer(), presentation);
             if (!rendered)
                 return std::unexpected(std::move(rendered.error()));
-            m_root->logMap()
+            m_root->log_map()
                 .set("client_render_world_client",
                      Star::format("{:05d}\u00b5s",
                                   (std::chrono::time_point_cast<std::chrono::microseconds>(
@@ -1124,11 +1124,11 @@ std::expected<void, StarException> ClientApplication::render() {
                 std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
             auto painted =
                 m_worldPainter->render(m_renderData, [&]() -> std::expected<bool, StarException> {
-                    return worldClient->waitForLighting(std::ref(m_renderData));
+                    return worldClient->wait_for_lighting(std::ref(m_renderData));
                 });
             if (!painted)
                 return std::unexpected(std::move(painted.error()));
-            m_root->logMap()
+            m_root->log_map()
                 .set("client_render_world_painter",
                      Star::format("{:05d}\u00b5s",
                                   (std::chrono::time_point_cast<std::chrono::microseconds>(
@@ -1136,7 +1136,7 @@ std::expected<void, StarException> ClientApplication::render() {
                                        std::chrono::nanoseconds(500)) -
                                    paintStart)
                                       .count()));
-            m_root->logMap()
+            m_root->log_map()
                 .set("client_render_world_total",
                      Star::format("{:05d}\u00b5s",
                                   (std::chrono::time_point_cast<std::chrono::microseconds>(
@@ -1176,13 +1176,13 @@ std::expected<void, StarException> ClientApplication::render() {
         auto cinematic = m_cinematicOverlay->render();
         if (!cinematic)
             return std::unexpected(std::move(cinematic.error()));
-        m_root->logMap().set("client_render_interface",
-                             Star::format("{:05d}\u00b5s",
-                                          (std::chrono::time_point_cast<std::chrono::microseconds>(
-                                               std::chrono::steady_clock::now() +
-                                               std::chrono::nanoseconds(500)) -
-                                           start)
-                                              .count()));
+        m_root->log_map().set("client_render_interface",
+                              Star::format("{:05d}\u00b5s",
+                                           (std::chrono::time_point_cast<std::chrono::microseconds>(
+                                                std::chrono::steady_clock::now() +
+                                                std::chrono::nanoseconds(500)) -
+                                            start)
+                                               .count()));
     }
 
     if (!m_errorScreen->accepted())
@@ -1193,16 +1193,16 @@ std::expected<void, StarException> ClientApplication::render() {
 void ClientApplication::restorePresentedCamera() {
     if (!m_inputCamera || !m_worldPainter)
         return;
-    auto world = m_universeClient ? m_universeClient->worldClient() : nullptr;
+    auto world = m_universeClient ? m_universeClient->world_client() : nullptr;
     if (m_state <= MainAppState::Title || !world || m_inputCamera->world.lock() != world ||
         m_inputCamera->player.lock() != m_player ||
         m_inputCamera->playerEpoch != (m_player ? m_player->presentation_epoch() : 0) ||
         m_inputCamera->renderEpoch != appController()->renderEpoch()) {
         m_inputCamera.reset();
-        m_worldPainter->camera().resetPresentation();
+        m_worldPainter->camera().reset_presentation();
         return;
     }
-    m_worldPainter->camera().restoreRenderTransform(m_inputCamera->camera);
+    m_worldPainter->camera().restore_render_transform(m_inputCamera->camera);
 }
 
 std::expected<void, StarException> ClientApplication::framePresented() {
@@ -1581,7 +1581,7 @@ ClientApplication::installLuaCallbacks(String const& name,
                                        std::expected<LuaCallbacks, StarException> callbacks) {
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
-    return m_universeClient->setLuaCallbacks(name, std::move(*callbacks));
+    return m_universeClient->set_lua_callbacks(name, std::move(*callbacks));
 }
 
 std::expected<void, StarException> ClientApplication::prepareTitleServices() {
@@ -1592,25 +1592,25 @@ std::expected<void, StarException> ClientApplication::prepareTitleServices() {
             return std::unexpected(std::move(loaded.error()));
     }
     m_cinematicOverlay->stop();
-    auto storage = PlayerStorage::create(*m_root, m_root->toStoragePath("player"));
+    auto storage = PlayerStorage::create(*m_root, m_root->to_storage_path("player"));
     if (!storage)
         return std::unexpected(std::move(storage.error()));
     m_player_storage = std::move(*storage);
     auto statistics =
-        Statistics::create(*m_root, m_root->toStoragePath("player"), app->statisticsService());
+        Statistics::create(*m_root, m_root->to_storage_path("player"), app->statisticsService());
     if (!statistics)
         return std::unexpected(std::move(statistics.error()));
     m_statistics = std::move(*statistics);
     auto client = UniverseClient::create(*m_root, m_player_storage, m_statistics,
-                                         m_root->toStoragePath("universeclient"));
+                                         m_root->to_storage_path("universeclient"));
     if (!client)
         return std::unexpected(std::move(client.error()));
     m_universeClient = std::move(*client);
     http_session = std::make_shared<LuaHttpSession>(*m_root);
     if (auto installed =
             installLuaCallbacks("universe",
-                                lua_bindings::makeUniverseClientCallbacks(*m_root,
-                                                                          *m_universeClient));
+                                lua_bindings::make_universe_client_callbacks(*m_root,
+                                                                             *m_universeClient));
         !installed)
         return installed;
     if (auto installed = installLuaCallbacks("input", lua_bindings::make_input_callbacks(*m_input));
@@ -1621,8 +1621,8 @@ std::expected<void, StarException> ClientApplication::prepareTitleServices() {
         return installed;
     if (auto installed =
             installLuaCallbacks("camera",
-                                lua_bindings::makeCameraCallbacks(*m_root,
-                                                                  m_worldPainter->camera()));
+                                lua_bindings::make_camera_callbacks(*m_root,
+                                                                    m_worldPainter->camera()));
         !installed)
         return installed;
     if (auto installed =
@@ -1675,7 +1675,7 @@ std::expected<void, StarException> ClientApplication::prepareTitleServices() {
 }
 
 void ClientApplication::installPlayerReloadCallbacks() {
-    m_universeClient->playerReloadPreCallback() =
+    m_universeClient->player_reload_pre_callback() =
         [this](bool reset_interfaces) -> std::expected<void, StarException> {
         if (!reset_interfaces || !m_mainInterface)
             return {};
@@ -1690,13 +1690,13 @@ void ClientApplication::installPlayerReloadCallbacks() {
         m_guiContext->setShiftHeld(false);
         return {};
     };
-    m_universeClient->playerReloadCallback() =
+    m_universeClient->player_reload_callback() =
         [this](bool reset_interfaces) -> std::expected<void, StarException> {
         if (!m_mainInterface)
             return {};
         bool player_replaced = false;
         if (reset_interfaces) {
-            auto player = m_universeClient->mainPlayer();
+            auto player = m_universeClient->main_player();
             player_replaced = player != m_player;
             if (player_replaced) {
                 // This also releases the rejected target when UniverseClient restores
@@ -1724,10 +1724,10 @@ void ClientApplication::reset_player_camera() {
     m_cameraZoomDirection = 0;
     m_cameraPositionSmoother = m_player->position();
     m_cameraSmoothDelta = {};
-    if (auto world = m_universeClient->worldClient();
-        world && world->inWorld() && !m_mainInterface->fixedCamera())
+    if (auto world = m_universeClient->world_client();
+        world && world->in_world() && !m_mainInterface->fixedCamera())
         m_worldPainter->setCameraPosition(world->geometry(), m_cameraPositionSmoother);
-    m_worldPainter->camera().resetPresentation();
+    m_worldPainter->camera().reset_presentation();
 }
 
 std::expected<void, StarException> ClientApplication::prepareTitleForm() {
@@ -1832,9 +1832,9 @@ std::expected<bool, StarException> ClientApplication::activateSessionPlayer() {
     }
     m_player->set_input(optional_ref(m_input));
     m_mainMixer->set_universe_client(m_universeClient);
-    if (auto activated = m_universeClient->setMainPlayer(m_player); !activated)
+    if (auto activated = m_universeClient->set_main_player(m_player); !activated)
         return std::unexpected(std::move(activated.error()));
-    auto active_player = m_universeClient->mainPlayer();
+    auto active_player = m_universeClient->main_player();
     if (m_player != active_player)
         m_player->set_input(std::nullopt);
     m_player = std::move(active_player);
@@ -1924,7 +1924,7 @@ std::expected<bool, StarException> ClientApplication::connectMultiPlayer() {
 
 std::expected<bool, StarException> ClientApplication::connectSinglePlayer() {
     if (!m_universeServer) {
-        auto server = UniverseServer::create(*m_root, m_root->toStoragePath("universe"), true);
+        auto server = UniverseServer::create(*m_root, m_root->to_storage_path("universe"), true);
         if (!server)
             return setError("Unable to start local server", ExceptionDiagnostic(server.error()))
                 .transform([] { return false; });
@@ -1934,7 +1934,7 @@ std::expected<bool, StarException> ClientApplication::connectSinglePlayer() {
             return setError("Unable to start local server", ExceptionDiagnostic(started.error()))
                 .transform([] { return false; });
     }
-    auto local = m_universeServer->addLocalClient();
+    auto local = m_universeServer->add_local_client();
     if (!local)
         return setError("Error connecting locally", ExceptionDiagnostic(local.error()))
             .transform([] { return false; });
@@ -1951,7 +1951,7 @@ std::expected<bool, StarException> ClientApplication::connectSinglePlayer() {
 
 std::expected<void, StarException> ClientApplication::prepareSessionInterface() {
     m_titleScreen->stop_music();
-    if (auto restarted = m_universeClient->restartLua(); !restarted)
+    if (auto restarted = m_universeClient->restart_lua(); !restarted)
         return restarted;
     auto createdInterface =
         MainInterface::create(*m_guiContext, m_universeClient, m_worldPainter, m_cinematicOverlay);
@@ -1972,19 +1972,19 @@ std::expected<void, StarException> ClientApplication::prepareSessionInterface() 
                                 lua_bindings::make_celestial_callbacks(*m_root, *m_universeClient));
         !installed)
         return installed;
-    if (auto installed = installLuaCallbacks("team", lua_bindings::makeTeamClientCallbacks(
-                                                         *m_universeClient->teamClient()));
+    if (auto installed = installLuaCallbacks("team", lua_bindings::make_team_client_callbacks(
+                                                         *m_universeClient->team_client()));
         !installed)
         return installed;
     if (auto installed =
             installLuaCallbacks("world",
-                                lua_bindings::makeWorldCallbacks(*m_root,
-                                                                 *m_universeClient->worldClient()));
+                                lua_bindings::make_world_callbacks(*m_root, *m_universeClient
+                                                                                 ->world_client()));
         !installed)
         return installed;
     if (auto available = http_session->set_approval_available(true); !available)
         return available;
-    if (auto started = m_universeClient->startLuaScripts(); !started)
+    if (auto started = m_universeClient->start_lua_scripts(); !started)
         return started;
     m_mainMixer->set_world_painter(optional_ref(m_worldPainter));
     if (auto renderer = Application::renderer()) {
@@ -2234,7 +2234,7 @@ std::expected<void, StarException> ClientApplication::updateTitle(float dt) {
         return std::unexpected(std::move(updated.error()));
     if (auto mixed = m_mainMixer->update(dt); !mixed)
         return std::unexpected(std::move(mixed.error()));
-    m_mainMixer->set_speed(m_root->timing().time_scale);
+    m_mainMixer->set_speed(m_root->timing().timeScale);
 
     auto& app = appController();
     auto active = m_titleScreen->textInputActive();
@@ -2367,7 +2367,7 @@ std::expected<void, StarException> ClientApplication::updateTitle(float dt) {
 
 std::expected<void, StarException> ClientApplication::update_running(float dt) {
     auto& app = appController();
-    auto worldClient = m_universeClient->worldClient();
+    auto worldClient = m_universeClient->world_client();
     auto p2pNetworkingService = app->p2pNetworkingService();
     auto configResult = m_root->configuration();
     if (!configResult)
@@ -2380,7 +2380,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
     bool clientIPJoinable = (*settings)->value("clientIPJoinable") == Json(true);
     bool clientP2PJoinable = (*settings)->value("clientP2PJoinable") == Json(true);
     std::optional<std::pair<std::uint16_t, std::uint16_t>> party =
-        std::make_pair(m_universeClient->players(), m_universeClient->maxPlayers());
+        std::make_pair(m_universeClient->players(), m_universeClient->max_players());
 
     if (m_state == MainAppState::MultiPlayer) {
         if (p2pNetworkingService) {
@@ -2392,11 +2392,11 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
                 return std::unexpected(std::move(join.error()));
         }
     } else {
-        m_universeServer->setListeningTcp(clientIPJoinable);
+        m_universeServer->set_listening_tcp(clientIPJoinable);
         if (p2pNetworkingService) {
             p2pNetworkingService->setAcceptingP2PConnections(clientP2PJoinable);
             if (clientP2PJoinable) {
-                if (auto join = p2pNetworkingService->setJoinLocal(m_universeServer->maxClients());
+                if (auto join = p2pNetworkingService->setJoinLocal(m_universeServer->max_clients());
                     !join)
                     return std::unexpected(std::move(join.error()));
             } else {
@@ -2436,10 +2436,10 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
                 if (std::holds_alternative<ClientShipWorldId>(
                         m_universeClient->client_context()->player_world_id()))
                     return "Player Ship";
-                auto worldTemplate = worldClient ? worldClient->currentTemplate() : nullptr;
+                auto worldTemplate = worldClient ? worldClient->current_template() : nullptr;
                 if (!worldTemplate)
                     return "Nowhere";
-                auto worldName = worldTemplate->worldName();
+                auto worldName = worldTemplate->world_name();
                 if (worldName.empty())
                     return "In World";
                 return text::strip_escape_codes(worldName);
@@ -2627,10 +2627,10 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
     bool needstoSendVoice = *voice;
 
     auto checkDisconnection = [app = std::ref(*this)]() -> std::expected<bool, StarException> {
-        if (!app.get().m_universeClient->isConnected()) {
+        if (!app.get().m_universeClient->is_connected()) {
             app.get().m_cinematicOverlay->stop();
             String errMessage;
-            if (auto disconnectReason = app.get().m_universeClient->disconnectReason())
+            if (auto disconnectReason = app.get().m_universeClient->disconnect_reason())
                 errMessage = Star::
                     format("You were disconnected from the server for the following reason:\n{}",
                            *disconnectReason);
@@ -2663,13 +2663,13 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
 
     if (worldClient) {
         m_worldPainter->update(dt);
-        auto& broadcastCallback = worldClient->broadcastCallback();
+        auto& broadcastCallback = worldClient->broadcast_callback();
         if (!broadcastCallback) {
             broadcastCallback = [&](std::shared_ptr<Player> player,
                                     StringView broadcast) -> std::expected<bool, StarException> {
                 auto view = broadcast.utf8();
                 if (view.rfind(VoiceBroadcastPrefix.utf8(), 0) != npos) {
-                    auto entityId = player->entityId();
+                    auto entityId = player->entity_id();
                     auto owner = connection_for_entity(entityId);
                     if (!owner)
                         return false;
@@ -2694,7 +2694,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
             };
         }
 
-        if (worldClient->inWorld()) {
+        if (worldClient->in_world()) {
             if (needstoSendVoice) {
                 auto signature = m_root->identity().sign(voiceData.span());
                 std::string broadcast("data\0voice\0", sizeof("data\0voice\0") - 1);
@@ -2703,13 +2703,13 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
                 broadcast.append(signature.begin(), signature.end());
                 auto voiceBytes = voiceData.span();
                 broadcast.append(voiceBytes.begin(), voiceBytes.end());
-                worldClient->sendSecretBroadcast(broadcast, true,
-                                                 false);  // Packet queueing is nonfallible.
+                worldClient->send_secret_broadcast(broadcast, true,
+                                                   false);  // Packet queueing is nonfallible.
             }
-            if (auto mainPlayer = m_universeClient->mainPlayer()) {
+            if (auto mainPlayer = m_universeClient->main_player()) {
                 auto localSpeaker = m_voice->localSpeaker();
                 localSpeaker->position = mainPlayer->position();
-                localSpeaker->entityId = mainPlayer->entityId();
+                localSpeaker->entityId = mainPlayer->entity_id();
                 auto name = mainPlayer->name();
                 if (!name)
                     return std::unexpected(std::move(name.error()));
@@ -2717,7 +2717,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
             }
             m_voice->setLocalSpeaker(worldClient->connection());
         }
-        worldClient->setInteractiveHighlightMode(isHeldActionTaken(InterfaceAction::ShowLabels));
+        worldClient->set_interactive_highlight_mode(isHeldActionTaken(InterfaceAction::ShowLabels));
     }
     if (auto camera = updateCamera(dt); !camera)
         return std::unexpected(std::move(camera.error()));
@@ -2729,7 +2729,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
             m_mainMixer->update(dt, m_cinematicOverlay->muteSfx(), m_cinematicOverlay->muteMusic());
         !mixed)
         return std::unexpected(std::move(mixed.error()));
-    m_mainMixer->set_speed(m_root->timing().time_scale);
+    m_mainMixer->set_speed(m_root->timing().timeScale);
 
     auto active = m_mainInterface->textInputActive();
     if (!active)
@@ -2765,7 +2765,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
                 if (!socket)
                     return std::unexpected(std::move(socket.error()));
                 if (auto added =
-                        m_universeServer->addClient(UniverseConnection(std::move(*socket)));
+                        m_universeServer->add_client(UniverseConnection(std::move(*socket)));
                     !added)
                     return std::unexpected(std::move(added.error()));
             }
@@ -2774,7 +2774,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
         auto paused = m_mainInterface->pauseRequested();
         if (!paused)
             return std::unexpected(std::move(paused.error()));
-        if (auto pause = m_universeServer->setPause(*paused); !pause)
+        if (auto pause = m_universeServer->set_pause(*paused); !pause)
             return std::unexpected(std::move(pause.error()));
     }
 
@@ -2783,35 +2783,36 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
         return std::unexpected(std::move(aimResult.error()));
     Vec2F aimPosition = *aimResult;
     float fps = app->renderFps();
-    m_root->logMap().set("client_render_rate", Star::format("{:4.2f} FPS ({:4.2f}ms)", fps,
-                                                            (1.0f / app->renderFps()) * 1000.0f));
-    m_root->logMap().set("client_update_rate", Star::format("{:4.2f}Hz", app->updateRate()));
+    m_root->log_map().set("client_render_rate", Star::format("{:4.2f} FPS ({:4.2f}ms)", fps,
+                                                             (1.0f / app->renderFps()) * 1000.0f));
+    m_root->log_map().set("client_update_rate", Star::format("{:4.2f}Hz", app->updateRate()));
     if (m_mainInterface->isDebugDisplayed()) {
         auto const& frame = frameTimings();
-        m_root->logMap().set("client_frame_previous",
-                             Star::format("{}us; events={}us; updates={}us/{}; throttle={}us",
-                                          frame.total, frame.events, frame.updates,
-                                          frame.updateCount, frame.throttle));
-        m_root->logMap()
+        m_root->log_map().set("client_frame_previous",
+                              Star::format("{}us; events={}us; updates={}us/{}; throttle={}us",
+                                           frame.total, frame.events, frame.updates,
+                                           frame.updateCount, frame.throttle));
+        m_root->log_map()
             .set("client_frame_submission",
                  Star::format("render={}us; finish={}us; ImGui={}us; present={}us (CPU, not GPU)",
                               frame.render, frame.finish, frame.gui, frame.present));
     }
-    m_root->logMap().set("player_pos",
-                         Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
-                                      m_player->position()[0], m_player->position()[1]));
-    m_root->logMap().set("player_vel",
-                         Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
-                                      m_player->velocity()[0], m_player->velocity()[1]));
-    m_root->logMap().set("player_aim",
-                         Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
-                                      aimPosition[0], aimPosition[1]));
-    if (auto world = m_universeClient->worldClient()) {
+    m_root->log_map().set("player_pos",
+                          Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
+                                       m_player->position()[0], m_player->position()[1]));
+    m_root->log_map().set("player_vel",
+                          Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
+                                       m_player->velocity()[0], m_player->velocity()[1]));
+    m_root->log_map().set("player_aim",
+                          Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
+                                       aimPosition[0], aimPosition[1]));
+    if (auto world = m_universeClient->world_client()) {
         auto aim = Vec2I::floor(aimPosition);
-        m_root->logMap().set("tile_liquid_level", Star::to_string(world->liquidLevel(aim).level));
-        m_root->logMap().set("tile_dungeon_id", world->isTileProtected(aim)
-                                                    ? Star::format("^red;{}", world->dungeonId(aim))
-                                                    : Star::to_string(world->dungeonId(aim)));
+        m_root->log_map().set("tile_liquid_level", Star::to_string(world->liquid_level(aim).level));
+        m_root->log_map().set("tile_dungeon_id",
+                              world->is_tile_protected(aim)
+                                  ? Star::format("^red;{}", world->dungeon_id(aim))
+                                  : Star::to_string(world->dungeon_id(aim)));
     }
 
     if (m_mainInterface->currentState() == MainInterface::ReturnToTitle)
@@ -2829,17 +2830,17 @@ bool ClientApplication::isHeldActionTaken(InterfaceAction action) const {
 }
 
 std::expected<void, StarException> ClientApplication::updateCamera(float dt) {
-    if (!m_universeClient->worldClient())
+    if (!m_universeClient->world_client())
         return {};
 
     WorldCamera& camera = m_worldPainter->camera();
-    camera.beginUpdate();
-    camera.setScreenSize(Application::renderer()->screenSize());
-    camera.setTargetPixelRatio(m_guiContext->renderPreferences().zoomLevel);
+    camera.begin_update();
+    camera.set_screen_size(Application::renderer()->screenSize());
+    camera.set_target_pixel_ratio(m_guiContext->renderPreferences().zoomLevel);
     camera.update(dt);
 
     if (m_mainInterface->fixedCamera() || dt <= 0.0f) {
-        m_universeClient->worldClient()->setClientWindow(camera.worldTileRect());
+        m_universeClient->world_client()->set_client_window(camera.world_tile_rect());
         return {};
     }
 
@@ -2862,19 +2863,19 @@ std::expected<void, StarException> ClientApplication::updateCamera(float dt) {
     if (isHeldActionTaken(InterfaceAction::CameraShift)) {
         m_snapBackCameraOffset = false;
         m_cameraOffsetDownTime += dt;
-        Vec2F aim =
-            m_universeClient->worldClient()->geometry().diff(m_mainInterface->cursorWorldPosition(),
-                                                             playerCameraPosition);
+        Vec2F aim = m_universeClient->world_client()
+                        ->geometry()
+                        .diff(m_mainInterface->cursorWorldPosition(), playerCameraPosition);
 
-        float magnitude = aim.magnitude() / (triggerRadius / camera.pixelRatio());
+        float magnitude = aim.magnitude() / (triggerRadius / camera.pixel_ratio());
         if (magnitude > deadzone) {
             float cameraXOffset = aim.x() / magnitude;
             float cameraYOffset = aim.y() / magnitude;
             magnitude = (magnitude - deadzone) / (1.0 - deadzone);
             if (magnitude > 1)
                 magnitude = 1;
-            cameraXOffset *= magnitude * 0.5f * camera.pixelRatio() * panFactor;
-            cameraYOffset *= magnitude * 0.5f * camera.pixelRatio() * panFactor;
+            cameraXOffset *= magnitude * 0.5f * camera.pixel_ratio() * panFactor;
+            cameraYOffset *= magnitude * 0.5f * camera.pixel_ratio() * panFactor;
             m_cameraXOffset =
                 (m_cameraXOffset * (cameraSpeedFactor - 1.0) + cameraXOffset) / cameraSpeedFactor;
             m_cameraYOffset =
@@ -2909,21 +2910,21 @@ std::expected<void, StarException> ClientApplication::updateCamera(float dt) {
         return std::unexpected(std::move(smoothFactor.error()));
     const float cameraSmoothFactor = *smoothFactor;
 
-    auto cameraSmoothDistance = m_universeClient->worldClient()
+    auto cameraSmoothDistance = m_universeClient->world_client()
                                     ->geometry()
                                     .diff(m_cameraPositionSmoother, newCameraPosition)
                                     .magnitude();
     if (cameraSmoothDistance > cameraSmoothRadius) {
         auto cameraDelta =
-            m_universeClient->worldClient()->geometry().diff(m_cameraPositionSmoother,
-                                                             newCameraPosition);
+            m_universeClient->world_client()->geometry().diff(m_cameraPositionSmoother,
+                                                              newCameraPosition);
         m_cameraPositionSmoother =
             newCameraPosition + cameraDelta.normalized() * cameraSmoothRadius;
         m_cameraSmoothDelta = {};
     }
 
-    auto cameraDelta = m_universeClient->worldClient()->geometry().diff(m_cameraPositionSmoother,
-                                                                        newCameraPosition);
+    auto cameraDelta = m_universeClient->world_client()->geometry().diff(m_cameraPositionSmoother,
+                                                                         newCameraPosition);
     auto deadzoneValue =
         assets->json("/interface.config:cameraSmoothDeadzone").and_then([](Json j) {
             return j.to_float();
@@ -2935,16 +2936,16 @@ std::expected<void, StarException> ClientApplication::updateCamera(float dt) {
             newCameraPosition + cameraDelta * (cameraSmoothFactor - 1.0) / cameraSmoothFactor;
     m_cameraPositionSmoother = newCameraPosition;
 
-    newCameraPosition.set_x(newCameraPosition.x() + m_cameraXOffset / camera.pixelRatio());
-    newCameraPosition.set_y(newCameraPosition.y() + m_cameraYOffset / camera.pixelRatio());
+    newCameraPosition.set_x(newCameraPosition.x() + m_cameraXOffset / camera.pixel_ratio());
+    newCameraPosition.set_y(newCameraPosition.y() + m_cameraYOffset / camera.pixel_ratio());
 
     auto smoothDelta = newCameraPosition - baseCamera;
 
-    m_worldPainter->setCameraPosition(m_universeClient->worldClient()->geometry(),
+    m_worldPainter->setCameraPosition(m_universeClient->world_client()->geometry(),
                                       baseCamera + (smoothDelta + m_cameraSmoothDelta) * 0.5f);
     m_cameraSmoothDelta = smoothDelta;
 
-    m_universeClient->worldClient()->setClientWindow(camera.worldTileRect());
+    m_universeClient->world_client()->set_client_window(camera.world_tile_rect());
     return {};
 }
 

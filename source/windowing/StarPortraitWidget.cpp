@@ -261,7 +261,7 @@ std::expected<void, StarException> PortraitWidget::updateSize() {
         auto bounds = Drawable::bound_box_all(**metadata, *portrait, false);
         if (!bounds)
             return std::unexpected(std::move(bounds.error()));
-        setSize(Vec2I((bounds->size() * tile_pixels * m_scale).ceil()));
+        setSize(Vec2I((bounds->size() * TILE_PIXELS * m_scale).ceil()));
     } else {
         auto const& image = m_iconMode || m_portraitMode == PortraitMode::Bust ||
                                     m_portraitMode == PortraitMode::Head

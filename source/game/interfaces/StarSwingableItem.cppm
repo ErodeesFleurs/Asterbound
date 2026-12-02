@@ -89,26 +89,26 @@ public:
     // These can be different
     // Default implementation is the same though
     [[nodiscard]]
-    virtual std::expected<float, StarException> getAngleDir(float aimAngle,
-                                                            Direction facingDirection);
+    virtual std::expected<float, StarException> get_angle_dir(float aimAngle,
+                                                              Direction facingDirection);
     [[nodiscard]]
-    virtual std::expected<float, StarException> getAngle(float aimAngle);
+    virtual std::expected<float, StarException> get_angle(float aimAngle);
     [[nodiscard]]
-    virtual std::expected<float, StarException> getItemAngle(float aimAngle);
-    virtual String getArmFrame();
+    virtual std::expected<float, StarException> get_item_angle(float aimAngle);
+    virtual String get_arm_frame();
 
     [[nodiscard]]
     virtual std::expected<List<Drawable>, StarException> drawables() const = 0;
 
     [[nodiscard]]
-    std::expected<void, StarException> initializeSwingable(Json const& params);
+    std::expected<void, StarException> initialize_swingable(Json const& params);
     [[nodiscard]]
-    std::expected<void, StarException> setParams(Json const& params);
+    std::expected<void, StarException> set_params(Json const& params);
 protected:
-    float m_swingStart;
-    float m_swingFinish;
-    float m_swingAimFactor;
-    std::optional<float> m_coolingDownAngle;
+    float swingStart;
+    float swingFinish;
+    float swingAimFactor;
+    std::optional<float> coolingDownAngle;
 };
 
 }  // namespace Star

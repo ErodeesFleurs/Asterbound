@@ -39,13 +39,13 @@ Particle moving_particle() {
     Particle particle;
     particle.type = Particle::Type::Ember;
     particle.position = Vec2F(99.5f, 20);
-    particle.velocity = particle.final_velocity = Vec2F(2, 0);
-    particle.size = particle.base_size = 2;
-    particle.time_to_live = 10;
-    particle.angular_velocity = 8;
+    particle.velocity = particle.finalVelocity = Vec2F(2, 0);
+    particle.size = particle.baseSize = 2;
+    particle.timeToLive = 10;
+    particle.angularVelocity = 8;
     particle.light = Color::PALETTE_WHITE;
     particle.fade = 0.2f;
-    particle.collides_foreground = particle.collides_liquid = false;
+    particle.collidesForeground = particle.collidesLiquid = false;
     return particle;
 }
 
@@ -54,7 +54,7 @@ const GameTestRegistration particle_json_names(
         auto defaults = Particle::create(fixture.root(), JsonObject{});
         ASSERT_TRUE(defaults) << defaults.error().what();
         EXPECT_EQ(defaults->type, Particle::Type::Variance);
-        EXPECT_EQ(defaults->destruction_action, Particle::DestructionAction::None);
+        EXPECT_EQ(defaults->destructionAction, Particle::DestructionAction::None);
         EXPECT_EQ(defaults->layer, Particle::Layer::Middle);
         auto default_json = defaults->to_json();
         ASSERT_TRUE(default_json) << default_json.error().what();
@@ -71,10 +71,10 @@ const GameTestRegistration particle_json_names(
                                                         {"destructionTime", 1.0}});
         ASSERT_TRUE(configured) << configured.error().what();
         EXPECT_EQ(configured->type, Particle::Type::Ember);
-        EXPECT_EQ(configured->destruction_action, Particle::DestructionAction::Shrink);
+        EXPECT_EQ(configured->destructionAction, Particle::DestructionAction::Shrink);
         EXPECT_EQ(configured->layer, Particle::Layer::Front);
-        EXPECT_FALSE(configured->collides_foreground);
-        EXPECT_TRUE(configured->collides_liquid);
+        EXPECT_FALSE(configured->collidesForeground);
+        EXPECT_TRUE(configured->collidesLiquid);
         auto stored = configured->to_json();
         ASSERT_TRUE(stored) << stored.error().what();
         EXPECT_EQ(stored->get_string("type"), String("ember"));
@@ -108,7 +108,7 @@ const GameTestRegistration particle_json_name_errors(
             if (field == 0)
                 invalid.type = static_cast<Particle::Type>(-1);
             else if (field == 1)
-                invalid.destruction_action = static_cast<Particle::DestructionAction>(-1);
+                invalid.destructionAction = static_cast<Particle::DestructionAction>(-1);
             else
                 invalid.layer = static_cast<Particle::Layer>(-1);
             auto stored = invalid.to_json();
@@ -125,13 +125,13 @@ const GameTestRegistration particle_json_defaults(
         EXPECT_EQ(variance->color, Color::PALETTE_CLEAR);
         EXPECT_EQ(variance->light, Color::PALETTE_CLEAR);
         EXPECT_EQ(variance->size, 0);
-        EXPECT_EQ(variance->base_size, 0);
+        EXPECT_EQ(variance->baseSize, 0);
         EXPECT_EQ(variance->length, 10);
         EXPECT_EQ(variance->position, Vec2F());
         EXPECT_EQ(variance->approach, Vec2F());
         EXPECT_EQ(variance->velocity, Vec2F(4, -2));
-        EXPECT_EQ(variance->final_velocity, Vec2F());
-        EXPECT_FALSE(variance->collides_liquid);
+        EXPECT_EQ(variance->finalVelocity, Vec2F());
+        EXPECT_FALSE(variance->collidesLiquid);
 
         auto textured = Particle::create(root,
                                          JsonObject{{"type", "textured"},
@@ -149,14 +149,14 @@ const GameTestRegistration particle_json_defaults(
                                          "/fx/particles.config");
         ASSERT_TRUE(textured) << textured.error().what();
         EXPECT_EQ(textured->size, 1);
-        EXPECT_EQ(textured->base_size, 1);
+        EXPECT_EQ(textured->baseSize, 1);
         EXPECT_EQ(textured->color, Color::PALETTE_WHITE);
         EXPECT_EQ(textured->velocity, Vec2F(2, -5));
-        EXPECT_EQ(textured->final_velocity, textured->velocity);
-        EXPECT_TRUE(textured->collides_foreground);
+        EXPECT_EQ(textured->finalVelocity, textured->velocity);
+        EXPECT_TRUE(textured->collidesForeground);
         EXPECT_EQ(textured->string, String("/fx/spark.png?flipx"));
         EXPECT_EQ(textured->image, AssetPath("/fx/spark.png?flipx"));
-        EXPECT_EQ(textured->destruction_image, AssetPath("/fx/blast.png?flipy"));
+        EXPECT_EQ(textured->destructionImage, AssetPath("/fx/blast.png?flipy"));
 
         auto explicit_final =
             Particle::create(root, JsonObject{{"type", "ember"},
@@ -165,7 +165,7 @@ const GameTestRegistration particle_json_defaults(
                                               {"finalVelocity", JsonArray{3, 4}}});
         ASSERT_TRUE(explicit_final) << explicit_final.error().what();
         EXPECT_EQ(explicit_final->velocity, Vec2F(1, 2));
-        EXPECT_EQ(explicit_final->final_velocity, Vec2F(3, 4));
+        EXPECT_EQ(explicit_final->finalVelocity, Vec2F(3, 4));
 
         for (String const& key :
              {String("color"), String("light"), String("position"), String("velocity"),
@@ -216,8 +216,8 @@ const GameTestRegistration legacy_particle_wire(
                                     identity);
         decoded.string = "/old.png";
         decoded.animation.emplace(std::move(*animation));
-        decoded.destruction_set = decoded.trail = true;
-        decoded.base_size = 91;
+        decoded.destructionSet = decoded.trail = true;
+        decoded.baseSize = 91;
         auto before = DataStreamBuffer::serialize(decoded);
         ASSERT_TRUE(before) << before.error().what();
 
@@ -227,8 +227,8 @@ const GameTestRegistration legacy_particle_wire(
             EXPECT_EQ(DataStreamBuffer::serialize(decoded), *before);
             EXPECT_EQ(decoded.image, source.image);
             EXPECT_EQ(decoded.directives, source.directives);
-            EXPECT_TRUE(decoded.fullbright && decoded.trail && decoded.destruction_set);
-            EXPECT_EQ(decoded.base_size, 91);
+            EXPECT_TRUE(decoded.fullbright && decoded.trail && decoded.destructionSet);
+            EXPECT_EQ(decoded.baseSize, 91);
             ASSERT_TRUE(decoded.animation);
             EXPECT_FLOAT_EQ(decoded.animation->playback_state().timer, 0.25f);
         }
@@ -239,13 +239,13 @@ const GameTestRegistration legacy_particle_wire(
         EXPECT_EQ(decoded.string, String("/rendering/sprites/error.png?flipx"));
         EXPECT_EQ(decoded.position, Vec2F(8, 12));
         EXPECT_EQ(decoded.velocity, Vec2F(1, -2));
-        EXPECT_EQ(decoded.final_velocity, Vec2F(3, -4));
+        EXPECT_EQ(decoded.finalVelocity, Vec2F(3, -4));
         EXPECT_EQ(decoded.layer, Particle::Layer::Front);
-        EXPECT_EQ(decoded.destruction_action, Particle::DestructionAction::Shrink);
-        EXPECT_EQ(decoded.destruction_image, AssetPath("/after.png"));
+        EXPECT_EQ(decoded.destructionAction, Particle::DestructionAction::Shrink);
+        EXPECT_EQ(decoded.destructionImage, AssetPath("/after.png"));
         EXPECT_FALSE(decoded.animation || decoded.fullbright || decoded.trail ||
-                     decoded.destruction_set || decoded.directives);
-        EXPECT_FLOAT_EQ(decoded.base_size, 3.0f);
+                     decoded.destructionSet || decoded.directives);
+        EXPECT_FLOAT_EQ(decoded.baseSize, 3.0f);
 
         auto metadata = root.image_metadata_database();
         ASSERT_TRUE(metadata) << metadata.error().what();
@@ -258,7 +258,7 @@ const GameTestRegistration legacy_particle_wire(
         auto texture = (*assets)->image(drawable->image_part().image);
         ASSERT_TRUE(texture) << texture.error().what();
         ASSERT_TRUE(decoded.update(root, 0.75f));
-        EXPECT_FLOAT_EQ(decoded.time_to_live, -0.5f);
+        EXPECT_FLOAT_EQ(decoded.timeToLive, -0.5f);
         EXPECT_FLOAT_EQ(decoded.size, 2.25f);
 
         decoded.sample_presentation(source, source.presentation_state(), WorldGeometry(), 1, 0,
@@ -291,7 +291,7 @@ const GameTestRegistration
                           ASSERT_EQ(manager.count(), 1u);
                           auto logical_position = manager.particles()[0].position;
                           auto logical_rotation = manager.particles()[0].rotation;
-                          auto logical_lifetime = manager.particles()[0].time_to_live;
+                          auto logical_lifetime = manager.particles()[0].timeToLive;
                           auto logical_light = manager.particles()[0].light;
                           auto* allocation = samples.data();
                           auto capacity = samples.capacity();
@@ -306,7 +306,7 @@ const GameTestRegistration
                               EXPECT_EQ(samples.capacity(), capacity);
                               EXPECT_EQ(manager.particles()[0].position, logical_position);
                               EXPECT_EQ(manager.particles()[0].rotation, logical_rotation);
-                              EXPECT_EQ(manager.particles()[0].time_to_live, logical_lifetime);
+                              EXPECT_EQ(manager.particles()[0].timeToLive, logical_lifetime);
                               EXPECT_EQ(manager.particles()[0].light, logical_light);
                               EXPECT_EQ(manager.count(), 1u);
                           }
@@ -336,9 +336,9 @@ const GameTestRegistration wrapped_particle_sampling(
         for (auto action :
              {Particle::DestructionAction::Shrink, Particle::DestructionAction::Fade}) {
             current = moving_particle();
-            current.time_to_live = 0.25f;
-            current.destruction_action = action;
-            current.destruction_time = 1;
+            current.timeToLive = 0.25f;
+            current.destructionAction = action;
+            current.destructionTime = 1;
             previous = current.presentation_state();
             ASSERT_TRUE(current.update(fixture.root(), 0.5f));
             sample.sample_presentation(current, previous, WorldGeometry(), 0.25f, 0.5f, 2);
@@ -356,10 +356,10 @@ const GameTestRegistration wrapped_particle_sampling(
         current = moving_particle();
         current.type = Particle::Type::Textured;
         current.image = AssetPath("/before.png");
-        current.destruction_action = Particle::DestructionAction::Image;
-        current.destruction_image = AssetPath("/after.png");
-        current.destruction_time = 1;
-        current.time_to_live = 0.25f;
+        current.destructionAction = Particle::DestructionAction::Image;
+        current.destructionImage = AssetPath("/after.png");
+        current.destructionTime = 1;
+        current.timeToLive = 0.25f;
         previous = current.presentation_state();
         sample.sample_presentation(current, previous, WorldGeometry(), 1, 0, 3);
         EXPECT_EQ(sample.image, AssetPath("/before.png"));
@@ -380,11 +380,11 @@ const GameTestRegistration particle_lifetime_sampling(
         auto particle = moving_particle();
         particle.type = Particle::Type::Text;
         particle.string = "first";
-        particle.time_to_live = 0.1f;
+        particle.timeToLive = 0.1f;
         manager.add(particle);
         particle.string = "second";
         particle.position = Vec2F(10, 20);
-        particle.time_to_live = 10;
+        particle.timeToLive = 10;
         manager.add(particle);
         manager.sample_particles(1, samples);
         ASSERT_EQ(samples.size(), 2u);
@@ -478,8 +478,8 @@ const GameTestRegistration particle_move_ownership(
         source.string = "/source.animation";
         source.image = AssetPath("/source.animation?flipx");
         source.directives = source.image.directives;
-        source.destruction_image = AssetPath("/after.png");
-        source.fullbright = source.trail = source.destruction_set = true;
+        source.destructionImage = AssetPath("/after.png");
+        source.fullbright = source.trail = source.destructionSet = true;
         auto animation = Animation::create(fixture.root(), JsonObject{{"frames", "/sheet.png"},
                                                                       {"frameNumber", 8},
                                                                       {"animationCycle", 1.0},
@@ -515,8 +515,8 @@ const GameTestRegistration particle_move_ownership(
         EXPECT_EQ(assigned.to_json(), *payload);
         EXPECT_EQ(assigned.image, image);
         EXPECT_EQ(assigned.directives, directives);
-        EXPECT_FLOAT_EQ(assigned.base_size, 2.0f);
-        EXPECT_TRUE(assigned.trail && assigned.destruction_set);
+        EXPECT_FLOAT_EQ(assigned.baseSize, 2.0f);
+        EXPECT_TRUE(assigned.trail && assigned.destructionSet);
     });
 
 const GameTestRegistration particle_tick_retries(
@@ -539,7 +539,7 @@ const GameTestRegistration particle_tick_retries(
         settings.assetDirectories.clear();
         settings.assetSources = {overlay};
         settings.includeUGC = false;
-        settings.mix_random_entropy = false;
+        settings.mixRandomEntropy = false;
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
         settings.logDirectory = {};
@@ -574,7 +574,7 @@ const GameTestRegistration particle_tick_retries(
         EXPECT_EQ(standalone.position, lazy.position);
         EXPECT_EQ(standalone.light, lazy.light);
         EXPECT_FLOAT_EQ(standalone.rotation, lazy.rotation);
-        EXPECT_FLOAT_EQ(standalone.time_to_live, lazy.time_to_live);
+        EXPECT_FLOAT_EQ(standalone.timeToLive, lazy.timeToLive);
 
         manager.add(std::move(lazy));
         List<Particle> display;
@@ -594,15 +594,15 @@ const GameTestRegistration particle_tick_retries(
         ASSERT_EQ(manager.count(), 4u);
         auto const& unchanged = manager.particles();
         EXPECT_EQ(unchanged[0].position, Vec2F(10.5f, 20));
-        EXPECT_FLOAT_EQ(unchanged[0].time_to_live, 0);
+        EXPECT_FLOAT_EQ(unchanged[0].timeToLive, 0);
         EXPECT_EQ(unchanged[1].position, Vec2F(10.5f, 20));
-        EXPECT_FLOAT_EQ(unchanged[1].time_to_live, 9.75f);
+        EXPECT_FLOAT_EQ(unchanged[1].timeToLive, 9.75f);
         EXPECT_EQ(unchanged[1].string, String("trail source"));
         EXPECT_TRUE(unchanged[1].trail);
         EXPECT_EQ(unchanged[2].position, Vec2F(20, 20));
         EXPECT_EQ(unchanged[3].position, Vec2F(30, 20));
         for (auto index : {2u, 3u}) {
-            EXPECT_FLOAT_EQ(unchanged[index].time_to_live, 10);
+            EXPECT_FLOAT_EQ(unchanged[index].timeToLive, 10);
             EXPECT_FALSE(unchanged[index].animation);
         }
         manager.sample_particles(0.5f, display);
@@ -622,10 +622,10 @@ const GameTestRegistration particle_tick_retries(
         EXPECT_FALSE(committed[0].trail);
         EXPECT_EQ(committed[0].string, String("trail source"));
         EXPECT_EQ(committed[0].position, Vec2F(11.5f, 20));
-        EXPECT_FLOAT_EQ(committed[0].time_to_live, 0);
+        EXPECT_FLOAT_EQ(committed[0].timeToLive, 0);
         EXPECT_TRUE(committed[1].trail);
         EXPECT_EQ(committed[1].position, committed[0].position);
-        EXPECT_FLOAT_EQ(committed[1].time_to_live, 9.25f);
+        EXPECT_FLOAT_EQ(committed[1].timeToLive, 9.25f);
         EXPECT_EQ(committed[2].position, Vec2F(21, 20));
         EXPECT_EQ(committed[3].position, Vec2F(31, 20));
         manager.sample_particles(0.5f, display);
@@ -633,7 +633,7 @@ const GameTestRegistration particle_tick_retries(
         EXPECT_EQ(display[0].position, committed[0].position);
         EXPECT_EQ(display[1].position, Vec2F(11, 20));
         for (auto index : {2u, 3u}) {
-            EXPECT_FLOAT_EQ(committed[index].time_to_live, 9.5f);
+            EXPECT_FLOAT_EQ(committed[index].timeToLive, 9.5f);
             ASSERT_TRUE(committed[index].animation);
             EXPECT_FLOAT_EQ(committed[index].animation->playback_state().timer, 0.5f);
             ASSERT_TRUE(display[index].animation);
@@ -666,16 +666,16 @@ const GameTestRegistration particle_tick_skips_obsolete_assets(
         manager.add(lazy);
 
         lazy.position = {10.25f, 20.25f};
-        lazy.time_to_live = 0.25f;
-        lazy.destruction_action = Particle::DestructionAction::Image;
-        lazy.destruction_image = AssetPath("/natural-destruction.png");
-        lazy.destruction_time = 1;
+        lazy.timeToLive = 0.25f;
+        lazy.destructionAction = Particle::DestructionAction::Image;
+        lazy.destructionImage = AssetPath("/natural-destruction.png");
+        lazy.destructionTime = 1;
         manager.add(lazy);
 
         lazy.position = {40.25f, 20.25f};
-        lazy.time_to_live = 10;
-        lazy.destruction_image = AssetPath("/collision-destruction.png");
-        lazy.collides_foreground = lazy.collides_liquid = true;
+        lazy.timeToLive = 10;
+        lazy.destructionImage = AssetPath("/collision-destruction.png");
+        lazy.collidesForeground = lazy.collidesLiquid = true;
         manager.add(lazy);
 
         lazy.position = {42.25f, 20.25f};
@@ -690,11 +690,11 @@ const GameTestRegistration particle_tick_skips_obsolete_assets(
         auto const& particles = manager.particles();
         ASSERT_EQ(particles[0].type, Particle::Type::Textured);
         EXPECT_EQ(particles[0].image, AssetPath("/natural-destruction.png"));
-        EXPECT_FLOAT_EQ(particles[0].time_to_live, -0.25f);
+        EXPECT_FLOAT_EQ(particles[0].timeToLive, -0.25f);
         EXPECT_FALSE(particles[0].animation);
         ASSERT_EQ(particles[1].type, Particle::Type::Textured);
         EXPECT_EQ(particles[1].image, AssetPath("/collision-destruction.png"));
-        EXPECT_FLOAT_EQ(particles[1].time_to_live, 0);
+        EXPECT_FLOAT_EQ(particles[1].timeToLive, 0);
         EXPECT_EQ(particles[1].velocity, Vec2F());
         EXPECT_FALSE(particles[1].animation);
         EXPECT_EQ(particles[2].type, Particle::Type::Ember);
@@ -922,24 +922,24 @@ const GameTestRegistration particle_variance_draw_order(
         for (auto mode : {Mode::Mixed, Mode::Self, Mode::Zero}) {
             Particle particle;
             particle.size = 7;
-            particle.base_size = 9;
+            particle.baseSize = 9;
             particle.position = {1, 2};
             particle.velocity = {3, -4};
-            particle.final_velocity = {5, 6};
+            particle.finalVelocity = {5, 6};
             particle.rotation = 0.25f;
-            particle.angular_velocity = -0.75f;
+            particle.angularVelocity = -0.75f;
             particle.length = 10;
-            particle.time_to_live = 20;
+            particle.timeToLive = 20;
             particle.approach = {11, 12};
             Particle variance;
             variance.size = 0.5f;
             variance.position = {1, 2};
             variance.velocity = {3, 0};
-            variance.final_velocity = {0, 0};
+            variance.finalVelocity = {0, 0};
             variance.rotation = 0.125f;
-            variance.angular_velocity = 0.25f;
+            variance.angularVelocity = 0.25f;
             variance.length = 2;
-            variance.time_to_live = 3;
+            variance.timeToLive = 3;
             if (mode == Mode::Zero)
                 variance = Particle();
             auto original = particle;
@@ -955,29 +955,29 @@ const GameTestRegistration particle_variance_draw_order(
                                        deviations.position[1] * (draws[2] * 2 - 1));
             expected.velocity += Vec2F(deviations.velocity[0] * (draws[3] * 2 - 1),
                                        deviations.velocity[1] * (draws[4] * 2 - 1));
-            expected.final_velocity += Vec2F(deviations.final_velocity[0] * (draws[5] * 2 - 1),
-                                             deviations.final_velocity[1] * (draws[6] * 2 - 1));
+            expected.finalVelocity += Vec2F(deviations.finalVelocity[0] * (draws[5] * 2 - 1),
+                                            deviations.finalVelocity[1] * (draws[6] * 2 - 1));
             expected.rotation += deviations.rotation * (draws[7] * 2 - 1);
-            expected.angular_velocity += deviations.angular_velocity * (draws[8] * 2 - 1);
+            expected.angularVelocity += deviations.angularVelocity * (draws[8] * 2 - 1);
             expected.length += deviations.length * (draws[9] * 2 - 1);
-            expected.time_to_live += deviations.time_to_live * (draws[10] * 2 - 1);
+            expected.timeToLive += deviations.timeToLive * (draws[10] * 2 - 1);
             root.random().seed(73);
-            root.presentationRandom().seed(29);
+            root.presentation_random().seed(29);
             particle.apply_variance(root, mode == Mode::Self ? particle : variance);
             EXPECT_FLOAT_EQ(particle.size, expected.size);
             for (unsigned axis = 0; axis != 2; ++axis) {
                 EXPECT_FLOAT_EQ(particle.position[axis], expected.position[axis]);
                 EXPECT_FLOAT_EQ(particle.velocity[axis], expected.velocity[axis]);
-                EXPECT_FLOAT_EQ(particle.final_velocity[axis], expected.final_velocity[axis]);
+                EXPECT_FLOAT_EQ(particle.finalVelocity[axis], expected.finalVelocity[axis]);
             }
             EXPECT_FLOAT_EQ(particle.rotation, expected.rotation);
-            EXPECT_FLOAT_EQ(particle.angular_velocity, expected.angular_velocity);
+            EXPECT_FLOAT_EQ(particle.angularVelocity, expected.angularVelocity);
             EXPECT_FLOAT_EQ(particle.length, expected.length);
-            EXPECT_FLOAT_EQ(particle.time_to_live, expected.time_to_live);
-            EXPECT_EQ(particle.base_size, original.base_size);
+            EXPECT_FLOAT_EQ(particle.timeToLive, expected.timeToLive);
+            EXPECT_EQ(particle.baseSize, original.baseSize);
             EXPECT_EQ(particle.approach, original.approach);
             EXPECT_EQ(root.random().next_u64(), oracle.next_u64());
-            EXPECT_EQ(root.presentationRandom().next_u64(), presentation_oracle.next_u64());
+            EXPECT_EQ(root.presentation_random().next_u64(), presentation_oracle.next_u64());
         }
     });
 

@@ -263,9 +263,9 @@ NameplatePainter::update(float dt, std::shared_ptr<WorldClient> const& world,
         m_nametags.clear();
         m_world = world;
     }
-    if (m_pixelRatio != camera.pixelRatio()) {
+    if (m_pixelRatio != camera.pixel_ratio()) {
         m_nametags.reset_presentation();
-        m_pixelRatio = camera.pixelRatio();
+        m_pixelRatio = camera.pixel_ratio();
     }
     m_entitiesWithNametags.clear();
     m_nametags.filter([&](BubbleState<Nametag> const&, Nametag const& nametag) {
@@ -277,18 +277,18 @@ NameplatePainter::update(float dt, std::shared_ptr<WorldClient> const& world,
     });
     auto& foundEntities = m_foundEntities;
     foundEntities.clear();
-    auto entities = world->query<NametagEntity>(camera.worldScreenRect());
+    auto entities = world->query<NametagEntity>(camera.world_screen_rect());
     if (!entities)
         return std::unexpected(std::move(entities.error()));
     for (auto const& entity : *entities) {
-        if ((entity->isMaster() && !m_showMasterNames) || !entity->display_nametag())
+        if ((entity->is_master() && !m_showMasterNames) || !entity->display_nametag())
             continue;
         if (auto player = as<Player>(entity)) {
             if (player->is_teleporting())
                 continue;
         }
-        foundEntities.insert(entity->entityId());
-        if (!m_entitiesWithNametags.contains(entity->entityId())) {
+        foundEntities.insert(entity->entity_id());
+        if (!m_entitiesWithNametags.contains(entity->entity_id())) {
             auto name = entity->nametag();
             if (!name)
                 return std::unexpected(std::move(name.error()));
@@ -299,7 +299,7 @@ NameplatePainter::update(float dt, std::shared_ptr<WorldClient> const& world,
                                .statusText = entity->status_text(),
                                .color = *color,
                                .opacity = 1.0f,
-                               .entityId = entity->entityId(),
+                               .entityId = entity->entity_id(),
                                .origin = {},
                                .instance = entity,
                                .presentation_epoch = entity->presentation_epoch()};
@@ -326,7 +326,7 @@ NameplatePainter::update(float dt, std::shared_ptr<WorldClient> const& world,
                     return std::unexpected(std::move(origin.error()));
                 nametag.origin = *origin;
                 bubble_state.ideal_destination =
-                    camera.worldToScreen(*origin) + m_offset * camera.pixelRatio();
+                    camera.world_to_screen(*origin) + m_offset * camera.pixel_ratio();
                 auto bounds = determineBoundBox(bubble_state.ideal_destination, nametag);
                 if (!bounds)
                     return std::unexpected(std::move(bounds.error()));
@@ -341,7 +341,7 @@ NameplatePainter::update(float dt, std::shared_ptr<WorldClient> const& world,
                     return std::unexpected(std::move(color.error()));
                 nametag.color = *color;
                 auto fullyOnScreen =
-                    world->geometry().rect_contains(camera.worldScreenRect(), entity->position());
+                    world->geometry().rect_contains(camera.world_screen_rect(), entity->position());
                 if (!fullyOnScreen)
                     return std::unexpected(std::move(fullyOnScreen.error()));
                 if (inspectionMode)
@@ -381,7 +381,7 @@ std::expected<void, StarException> NameplatePainter::render(WorldClient const& w
                 return {};
             auto origin = nametag.origin + world.sample_entity(*entity, presentation).offset;
             auto position =
-                camera.worldToScreen(origin) + m_offset * camera.pixelRatio() +
+                camera.world_to_screen(origin) + m_offset * camera.pixel_ratio() +
                 bubble.sample_offset(nametag.presentation_epoch == entity->presentation_epoch()
                                          ? presentation.interpolation()
                                          : 1.0f);

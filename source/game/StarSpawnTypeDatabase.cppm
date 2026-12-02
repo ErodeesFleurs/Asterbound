@@ -25,43 +25,43 @@ struct SpawnParameters {
 
     enum class Time : std::uint8_t { All, Day, Night };
 
-    static constexpr auto area_names = sorted_enum_names(
+    static constexpr auto AREA_NAMES = sorted_enum_names(
         std::to_array<std::pair<Area, std::string_view>>({{Area::Surface, "surface"},
                                                           {Area::Ceiling, "ceiling"},
                                                           {Area::Air, "air"},
                                                           {Area::Liquid, "liquid"},
                                                           {Area::Solid, "solid"}}));
-    static constexpr auto region_names =
+    static constexpr auto REGION_NAMES =
         sorted_enum_names(std::to_array<std::pair<Region, std::string_view>>(
             {{Region::All, "all"}, {Region::Enclosed, "enclosed"}, {Region::Exposed, "exposed"}}));
-    static constexpr auto time_names =
+    static constexpr auto TIME_NAMES =
         sorted_enum_names(std::to_array<std::pair<Time, std::string_view>>(
             {{Time::All, "all"}, {Time::Day, "day"}, {Time::Night, "night"}}));
 
     class AreaMask {
     public:
         constexpr void insert(Area area) {
-            m_bits |= bit(area);
+            bits_ |= bit_(area);
         }
         constexpr bool contains(Area area) const {
-            return (m_bits & bit(area)) != 0;
+            return (bits_ & bit_(area)) != 0;
         }
         constexpr bool empty() const {
-            return m_bits == 0;
+            return bits_ == 0;
         }
         constexpr bool intersects(AreaMask other) const {
-            return (m_bits & other.m_bits) != 0;
+            return (bits_ & other.bits_) != 0;
         }
     private:
-        static_assert(std::to_underlying(area_names.back().first) + 1u == area_names.size());
-        static_assert(area_names.size() <= std::numeric_limits<std::uint8_t>::digits);
+        static_assert(std::to_underlying(AREA_NAMES.back().first) + 1u == AREA_NAMES.size());
+        static_assert(AREA_NAMES.size() <= std::numeric_limits<std::uint8_t>::digits);
 
-        static constexpr std::uint8_t bit(Area area) {
+        static constexpr std::uint8_t bit_(Area area) {
             auto const index = std::to_underlying(area);
-            return index < area_names.size() ? static_cast<std::uint8_t>(1u << index) : 0;
+            return index < AREA_NAMES.size() ? static_cast<std::uint8_t>(1u << index) : 0;
         }
 
-        std::uint8_t m_bits = 0;
+        std::uint8_t bits_ = 0;
     };
 
     // Null config uses the default: all areas, regions, and times.
@@ -80,30 +80,30 @@ struct SpawnParameters {
                (time == Time::All || parameters.time == Time::All || time == parameters.time);
     }
 
-    AreaMask areas = all_areas();
+    AreaMask areas = all_areas_();
     Region region = Region::All;
     Time time = Time::All;
 private:
-    static constexpr AreaMask all_areas() {
+    static constexpr AreaMask all_areas_() {
         AreaMask result;
-        for (auto const& entry : area_names)
+        for (auto const& entry : AREA_NAMES)
             result.insert(entry.first);
         return result;
     }
 };
 
 struct SpawnType {
-    Vec2F day_level_adjustment;
-    Vec2F night_level_adjustment;
+    Vec2F dayLevelAdjustment;
+    Vec2F nightLevelAdjustment;
 
-    std::variant<String, WeightedPool<String>> monster_type;
-    Json monster_parameters;
+    std::variant<String, WeightedPool<String>> monsterType;
+    Json monsterParameters;
 
-    Vec2I group_size;
-    float spawn_chance;
+    Vec2I groupSize;
+    float spawnChance;
 
-    SpawnParameters spawn_parameters;
-    std::uint64_t seed_mix;
+    SpawnParameters spawnParameters;
+    std::uint64_t seedMix;
 };
 
 struct SpawnProfile {
@@ -112,8 +112,8 @@ struct SpawnProfile {
 
     Json to_json() const;
 
-    StringSet spawn_types;
-    Json monster_parameters;
+    StringSet spawnTypes;
+    Json monsterParameters;
 };
 
 class SpawnProfileCache;
@@ -130,8 +130,8 @@ class SpawnProfileCache {
                             SpawnProfileCache const&);
 
     struct Generation;
-    mutable std::mutex m_mutex;
-    mutable std::shared_ptr<Generation> m_generation;
+    mutable std::mutex mutex_;
+    mutable std::shared_ptr<Generation> generation_;
 };
 
 class SpawnTypeDatabase {
@@ -148,11 +148,11 @@ public:
     // The reference remains valid while the caller retains this database generation.
     [[nodiscard]]
     std::expected<std::reference_wrapper<SpawnType const>, StarException>
-    spawn_type(String const& type_name) const&;
+    spawn_type(String const& typeName) const&;
     std::expected<std::reference_wrapper<SpawnType const>, StarException>
     spawn_type(String const&) const&& = delete;
 private:
-    StringMap<SpawnType> m_spawn_types;
+    StringMap<SpawnType> spawnTypes_;
 };
 
 }  // namespace Star

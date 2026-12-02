@@ -25,18 +25,18 @@ import star.status_controller_lua_bindings;
 namespace Star {
 
 PlayerDeployment::PlayerDeployment(Root& root, DeploymentConfig const& config)
-    : m_config(config),
-      m_script_component(root) {}
+    : config_(config),
+      scriptComponent_(root) {}
 
-std::expected<void, StarException> PlayerDeployment::disk_load(Json const& disk_store) {
-    auto storage = disk_store.get_object("scriptStorage", JsonObject{});
+std::expected<void, StarException> PlayerDeployment::disk_load(Json const& diskStore) {
+    auto storage = diskStore.get_object("scriptStorage", JsonObject{});
     if (!storage)
         return std::unexpected(std::move(storage.error()));
-    return m_script_component.set_script_storage(std::move(*storage));
+    return scriptComponent_.set_script_storage(std::move(*storage));
 }
 
 std::expected<Json, StarException> PlayerDeployment::disk_store() const {
-    auto storage = m_script_component.get_script_storage();
+    auto storage = scriptComponent_.get_script_storage();
     if (!storage)
         return std::unexpected(std::move(storage.error()));
     return JsonObject{{"scriptStorage", std::move(*storage)}};
@@ -44,46 +44,45 @@ std::expected<Json, StarException> PlayerDeployment::disk_store() const {
 
 std::expected<void, StarException> PlayerDeployment::init(Player& player, World& world) {
     // Lua init observes the destination state through player.isDeployed().
-    auto const previously_deployed = m_deployed;
-    auto const previously_deploying = std::exchange(m_deploying, false);
-    m_deployed = previously_deploying;
+    auto const previouslyDeployed = deployed_;
+    auto const previouslyDeploying = std::exchange(deploying_, false);
+    deployed_ = previouslyDeploying;
     auto setup = [&]() -> std::expected<void, StarException> {
-        auto const& scripts = m_config.scripts();
-        if (!scripts.empty() && m_script_component.scripts().empty()) {
-            if (auto installed = m_script_component.set_scripts(scripts); !installed)
+        auto const& scripts = config_.scripts();
+        if (!scripts.empty() && scriptComponent_.scripts().empty()) {
+            if (auto installed = scriptComponent_.set_scripts(scripts); !installed)
                 return installed;
         }
         // Lua can change the runtime period; every world starts at the configured one.
-        m_script_component.set_update_delta(m_config.update_delta());
+        scriptComponent_.set_update_delta(config_.update_delta());
         auto add = [&](String name, std::expected<LuaCallbacks, StarException> callbacks)
             -> std::expected<void, StarException> {
             if (!callbacks)
                 return std::unexpected(std::move(callbacks.error()));
-            return m_script_component.add_callbacks(std::move(name), std::move(*callbacks));
+            return scriptComponent_.add_callbacks(std::move(name), std::move(*callbacks));
         };
-        if (auto result = add("entity", lua_bindings::makeEntityCallbacks(player)); !result)
+        if (auto result = add("entity", lua_bindings::make_entity_callbacks(player)); !result)
             return std::unexpected(std::move(result.error()));
         if (auto result =
-                add("player",
-                    lua_bindings::make_player_callbacks(m_script_component.root(), player));
+                add("player", lua_bindings::make_player_callbacks(scriptComponent_.root(), player));
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result = add("status", lua_bindings::make_status_controller_callbacks(
                                             player.status_controller()));
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = add("config", lua_bindings::makeConfigCallbacks(
-                                            [this](String const& name, Json const& default_value) {
-                                                return m_config.raw_config().query(name,
-                                                                                   default_value);
+        if (auto result = add("config", lua_bindings::make_config_callbacks(
+                                            [this](String const& name, Json const& defaultValue) {
+                                                return config_.raw_config().query(name,
+                                                                                  defaultValue);
                                             }));
             !result)
             return std::unexpected(std::move(result.error()));
-        return recover_lua_script_error(m_script_component.init(world));
+        return recover_lua_script_error(scriptComponent_.init(world));
     }();
     if (!setup) {
-        m_deploying = previously_deploying;
-        m_deployed = previously_deployed;
+        deploying_ = previouslyDeploying;
+        deployed_ = previouslyDeployed;
         if (auto cleanup = uninit(); !cleanup)
             return std::unexpected(
                 std::move(setup.error())
@@ -93,22 +92,22 @@ std::expected<void, StarException> PlayerDeployment::init(Player& player, World&
 }
 
 std::expected<bool, StarException> PlayerDeployment::can_deploy() {
-    auto result = recover_lua_script_error(m_script_component.invoke<bool>("canDeploy"));
+    auto result = recover_lua_script_error(scriptComponent_.invoke<bool>("canDeploy"));
     if (!result)
         return std::unexpected(std::move(result.error()));
     return result->value_or(false);
 }
 
 void PlayerDeployment::set_deploying(bool deploying) {
-    m_deploying = deploying;
+    deploying_ = deploying;
 }
 
 bool PlayerDeployment::is_deploying() const {
-    return m_deploying;
+    return deploying_;
 }
 
 bool PlayerDeployment::is_deployed() const {
-    return m_deployed;
+    return deployed_;
 }
 
 std::expected<void, StarException> PlayerDeployment::uninit() {
@@ -123,46 +122,45 @@ std::expected<void, StarException> PlayerDeployment::uninit() {
                 error = std::move(result.error());
         }
     };
-    remember(recover_lua_script_error(m_script_component.uninit()));
+    remember(recover_lua_script_error(scriptComponent_.uninit()));
     for (auto const name : std::array<std::string_view, 4>{"entity", "player", "status", "config"})
-        remember(m_script_component.remove_callbacks(name));
+        remember(scriptComponent_.remove_callbacks(name));
     if (error)
         return std::unexpected(std::move(*error));
     return {};
 }
 
 std::expected<void, StarException> PlayerDeployment::teleport_out() {
-    auto result = recover_lua_script_error(m_script_component.invoke("teleportOut"));
+    auto result = recover_lua_script_error(scriptComponent_.invoke("teleportOut"));
     if (!result)
         return std::unexpected(std::move(result.error()));
     return {};
 }
 
-MessageResponseResult PlayerDeployment::receive_message(String const& message, bool local_message,
+MessageResponseResult PlayerDeployment::receive_message(String const& message, bool localMessage,
                                                         JsonArray const& args) {
-    return recover_lua_script_error(
-        m_script_component.handle_message(message, local_message, args));
+    return recover_lua_script_error(scriptComponent_.handle_message(message, localMessage, args));
 }
 
 std::expected<void, StarException> PlayerDeployment::update(float dt) {
-    auto updated = recover_lua_script_error(m_script_component.update(dt));
+    auto updated = recover_lua_script_error(scriptComponent_.update(dt));
     if (!updated)
         return std::unexpected(std::move(updated.error()));
     return {};
 }
 
 std::expected<void, StarException>
-PlayerDeployment::collect_render_events(RenderCallback& render_callback, Vec2F const& position) {
-    return m_script_component.collect_render_events(render_callback, position);
+PlayerDeployment::collect_render_events(RenderCallback& renderCallback, Vec2F const& position) {
+    return scriptComponent_.collect_render_events(renderCallback, position);
 }
 
-std::expected<void, StarException> PlayerDeployment::render(RenderCallback& render_callback,
+std::expected<void, StarException> PlayerDeployment::render(RenderCallback& renderCallback,
                                                             Vec2F const& position) {
-    for (auto const& [drawable, layer] : m_script_component.drawables()) {
+    for (auto const& [drawable, layer] : scriptComponent_.drawables()) {
         auto translated = drawable;
         translated.translate(position);
-        auto added = render_callback.add_drawable(std::move(translated),
-                                                  layer.value_or(render_layer_player));
+        auto added =
+            renderCallback.add_drawable(std::move(translated), layer.value_or(RENDER_LAYER_PLAYER));
         if (!added)
             return std::unexpected(std::move(added.error()));
     }
@@ -170,8 +168,8 @@ std::expected<void, StarException> PlayerDeployment::render(RenderCallback& rend
 }
 
 std::expected<void, StarException>
-PlayerDeployment::render_light_sources(RenderCallback& render_callback) {
-    return render_callback.add_light_sources(m_script_component.light_sources());
+PlayerDeployment::render_light_sources(RenderCallback& renderCallback) {
+    return renderCallback.add_light_sources(scriptComponent_.light_sources());
 }
 
 }  // namespace Star

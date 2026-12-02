@@ -156,41 +156,41 @@ public:
         Crouch,
         Lounge
     };
-    static std::expected<EnumMap<State>, StarException> const state_names;
+    static std::expected<EnumMap<State>, StarException> const STATE_NAMES;
 
     [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException>
     create(Root& root, std::shared_ptr<PlayerConfig const> config,
-           std::optional<std::reference_wrapper<StringMap<String> const>> script_contexts = {});
+           std::optional<std::reference_wrapper<StringMap<String> const>> scriptContexts = {});
     [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException>
     create(Root& root, std::shared_ptr<PlayerConfig const> config, Uuid uuid,
-           std::optional<std::reference_wrapper<StringMap<String> const>> script_contexts = {});
+           std::optional<std::reference_wrapper<StringMap<String> const>> scriptContexts = {});
     [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException>
-    create(Root& root, std::shared_ptr<PlayerConfig const> config, ByteArray const& net_store,
+    create(Root& root, std::shared_ptr<PlayerConfig const> config, ByteArray const& netStore,
            NetCompatibilityRules rules = {});
     [[nodiscard]] static std::expected<std::shared_ptr<Player>, StarException>
-    create(Root& root, std::shared_ptr<PlayerConfig const> config, Json const& disk_store);
+    create(Root& root, std::shared_ptr<PlayerConfig const> config, Json const& diskStore);
 
-    [[nodiscard]] std::expected<void, StarException> disk_load(Json const& disk_store);
+    [[nodiscard]] std::expected<void, StarException> disk_load(Json const& diskStore);
 
     std::optional<std::reference_wrapper<Input>> input() const override {
-        return m_input;
+        return input_;
     }
     void set_input(std::optional<std::reference_wrapper<Input>> input) {
-        m_input = input;
+        input_ = input;
     }
 
     std::shared_ptr<ClientContext> client_context() const;
-    void set_client_context(std::shared_ptr<ClientContext> client_context);
+    void set_client_context(std::shared_ptr<ClientContext> clientContext);
 
     std::shared_ptr<Statistics> statistics() const;
     void set_statistics(std::shared_ptr<Statistics> statistics);
 
-    void set_universe_client(std::optional<std::reference_wrapper<UniverseClient>> universe_client);
+    void set_universe_client(std::optional<std::reference_wrapper<UniverseClient>> universeClient);
     std::optional<std::reference_wrapper<UniverseClient>> universe_client() const;
 
     // Session-only ownership; neither disk nor wire data can assign this flag.
     bool is_temporary() const noexcept {
-        return m_temporary;
+        return temporary_;
     }
 
     std::shared_ptr<QuestManager> quest_manager() const;
@@ -202,7 +202,7 @@ public:
     EntityType entity_type() const override;
     ClientEntityMode client_entity_mode() const override;
 
-    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entity_id,
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId,
                                                           EntityMode mode) override;
     [[nodiscard]] std::expected<void, StarException> uninit() override;
 
@@ -211,9 +211,9 @@ public:
 
     [[nodiscard]] std::expected<Vec2F, StarException> mouth_position() const override;
     [[nodiscard]] std::expected<Vec2F, StarException>
-    mouth_position(bool ignore_adjustments) const override;
+    mouth_position(bool ignoreAdjustments) const override;
     [[nodiscard]] std::expected<Vec2F, StarException>
-    mouth_offset(bool ignore_adjustments = true) const;
+    mouth_offset(bool ignoreAdjustments = true) const;
     [[nodiscard]] std::expected<Vec2F, StarException> feet_offset() const;
     [[nodiscard]] std::expected<Vec2F, StarException> head_armor_offset() const;
     [[nodiscard]] std::expected<Vec2F, StarException> chest_armor_offset() const;
@@ -227,13 +227,13 @@ public:
     RectF collision_area() const override;
 
     [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
-    write_net_state(std::uint64_t from_version = 0, NetCompatibilityRules rules = {}) override;
+    write_net_state(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {}) override;
     [[nodiscard]] std::expected<void, StarException>
-    read_net_state(ByteArray const& data, float interpolation_time = 0.0f,
+    read_net_state(ByteArray const& data, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {}) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    enable_interpolation(float extrapolation_hint = 0.0f) override;
+    enable_interpolation(float extrapolationHint = 0.0f) override;
     [[nodiscard]] std::expected<void, StarException> disable_interpolation() override;
 
     [[nodiscard]] std::expected<std::optional<HitType>, StarException>
@@ -246,7 +246,7 @@ public:
     self_damage_notifications() override;
 
     [[nodiscard]] std::expected<void, StarException>
-    hit_other(EntityId target_entity_id, DamageRequest const& damage_request) override;
+    hit_other(EntityId targetEntityId, DamageRequest const& damageRequest) override;
     [[nodiscard]] std::expected<void, StarException>
     damaged_other(DamageNotification const& damage) override;
 
@@ -254,14 +254,14 @@ public:
 
     [[nodiscard]] std::expected<bool, StarException> should_destroy() const override;
     [[nodiscard]] std::expected<void, StarException>
-    destroy(std::optional<std::reference_wrapper<RenderCallback>> render_callback) override;
+    destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCallback) override;
 
     std::optional<EntityAnchorState> lounging_in() const override;
-    [[nodiscard]] std::expected<bool, StarException> lounge(EntityId loungeable_entity_id,
-                                                            std::size_t anchor_index);
+    [[nodiscard]] std::expected<bool, StarException> lounge(EntityId loungeableEntityId,
+                                                            std::size_t anchorIndex);
     [[nodiscard]] std::expected<void, StarException> stop_lounging();
 
-    [[nodiscard]] std::expected<void, StarException> revive(Vec2F const& foot_position);
+    [[nodiscard]] std::expected<void, StarException> revive(Vec2F const& footPosition);
 
     [[nodiscard]] std::expected<List<Drawable>, StarException>
     portrait(PortraitMode mode) const override;
@@ -269,7 +269,7 @@ public:
 
     bool shifting() const;
     void set_shifting(bool shifting);
-    [[nodiscard]] std::expected<void, StarException> special(int special_key);
+    [[nodiscard]] std::expected<void, StarException> special(int specialKey);
 
     void set_move_vector(Vec2F const& vec);
     void move_left();
@@ -286,13 +286,13 @@ public:
 
     [[nodiscard]] std::expected<float, StarException> tool_radius() const;
     [[nodiscard]] std::expected<float, StarException> interact_radius() const override;
-    void set_interact_radius(float interact_radius);
+    void set_interact_radius(float interactRadius);
     void queue_interact_action(RpcPromise<InteractAction> action);
     [[nodiscard]] std::expected<List<InteractAction>, StarException> pull_interact_actions();
     // Drain gameplay actions for an in-world secondary without opening the controlled player's UI.
     [[nodiscard]] std::expected<void, StarException> process_secondary_interactions();
 
-    std::uint64_t currency(String const& currency_type) const;
+    std::uint64_t currency(String const& currencyType) const;
 
     float health() const override;
     [[nodiscard]] std::expected<float, StarException> max_health() const override;
@@ -326,28 +326,28 @@ public:
     Direction walking_direction() const override;
     Direction facing_direction() const override;
 
-    [[nodiscard]] MessageResponseResult receive_message(ConnectionId sending_connection,
+    [[nodiscard]] MessageResponseResult receive_message(ConnectionId sendingConnection,
                                                         String const& message,
                                                         JsonArray const& args = {}) override;
 
     [[nodiscard]] std::expected<void, StarException> update(float dt,
-                                                            std::uint64_t current_step) override;
+                                                            std::uint64_t currentStep) override;
 
     std::uint64_t presentation_epoch() const override;
 
     [[nodiscard]] std::expected<void, StarException>
-    collect_render_events(RenderCallback& render_callback) override;
+    collect_render_events(RenderCallback& renderCallback) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    render(RenderCallback& render_callback) override;
+    render(RenderCallback& renderCallback) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    render_light_sources(RenderCallback& render_callback) override;
+    render_light_sources(RenderCallback& renderCallback) override;
 
     [[nodiscard]] std::expected<void, StarException>
     set_render_layer(std::optional<EntityRenderLayer> layer);
 
-    Json get_generic_property(String const& name, Json const& default_value = Json()) const;
+    Json get_generic_property(String const& name, Json const& defaultValue = Json()) const;
     void set_generic_property(String const& name, Json const& value);
 
     std::shared_ptr<PlayerInventory> inventory() const;
@@ -366,15 +366,15 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     trigger_pickup_events(std::shared_ptr<Item> const& item);
 
-    std::shared_ptr<Item> essential_item(EssentialItem essential_item) const;
-    bool has_item(ItemDescriptor const& descriptor, bool exact_match = false) const;
+    std::shared_ptr<Item> essential_item(EssentialItem essentialItem) const;
+    bool has_item(ItemDescriptor const& descriptor, bool exactMatch = false) const;
     std::uint64_t has_count_of_item(ItemDescriptor const& descriptor,
-                                    bool exact_match = false) const;
+                                    bool exactMatch = false) const;
     // altough multiple entries may match, they might have different
     // serializations
     [[nodiscard]] std::expected<ItemDescriptor, StarException>
-    take_item(ItemDescriptor const& descriptor, bool consume_partial = false,
-              bool exact_match = false);
+    take_item(ItemDescriptor const& descriptor, bool consumePartial = false,
+              bool exactMatch = false);
     [[nodiscard]] std::expected<void, StarException> give_item(ItemDescriptor const& descriptor);
 
     // Clear the item swap slot.
@@ -388,11 +388,11 @@ public:
 
     std::shared_ptr<PlayerBlueprints> blueprints() const;
     [[nodiscard]] std::expected<bool, StarException> add_blueprint(ItemDescriptor const& descriptor,
-                                                                   bool show_failure = false);
+                                                                   bool showFailure = false);
     bool blueprint_known(ItemDescriptor const& descriptor) const;
 
-    [[nodiscard]] std::expected<bool, StarException>
-    add_collectable(String const& collection_name, String const& collectable_name);
+    [[nodiscard]] std::expected<bool, StarException> add_collectable(String const& collectionName,
+                                                                     String const& collectableName);
 
     std::shared_ptr<PlayerUniverseMap> universe_map() const;
 
@@ -403,7 +403,7 @@ public:
     PlayerTech const& techs() const&;
     PlayerTech const& techs() const&& = delete;
     [[nodiscard]] std::expected<void, StarException>
-    override_tech(std::optional<StringList> const& tech_modules);
+    override_tech(std::optional<StringList> const& techModules);
     bool tech_overridden() const;
 
     std::shared_ptr<PlayerCompanions> companions() const;
@@ -413,25 +413,25 @@ public:
     PlayerLog const& log() const&& = delete;
 
     [[nodiscard]] std::expected<std::shared_ptr<InteractiveEntity>, StarException>
-    best_interaction_entity(bool include_nearby);
+    best_interaction_entity(bool includeNearby);
 
     // Aim this player's target at the given world position.
     void aim(Vec2F const& position);
     [[nodiscard]] std::expected<Vec2F, StarException> aim_position() const override;
 
     [[nodiscard]] std::expected<Vec2F, StarException>
-    arm_position(ToolHand hand, Direction facing_direction, float arm_angle,
+    arm_position(ToolHand hand, Direction facingDirection, float armAngle,
                  Vec2F offset = {}) const override;
     [[nodiscard]] std::expected<Vec2F, StarException>
-    hand_offset(ToolHand hand, Direction facing_direction) const override;
+    hand_offset(ToolHand hand, Direction facingDirection) const override;
 
     [[nodiscard]] std::expected<Vec2F, StarException>
-    hand_position(ToolHand hand, Vec2F const& hand_offset = {}) const override;
+    hand_position(ToolHand hand, Vec2F const& handOffset = {}) const override;
     std::shared_ptr<Item> hand_item(ToolHand hand) const override;
 
     [[nodiscard]] std::expected<Vec2F, StarException> arm_adjustment() const override;
 
-    void set_camera_focus_entity(std::optional<EntityId> const& camera_focus_entity) override;
+    void set_camera_focus_entity(std::optional<EntityId> const& cameraFocusEntity) override;
 
     [[nodiscard]] std::expected<void, StarException> play_emote(HumanoidEmote emote) override;
 
@@ -465,7 +465,7 @@ public:
     PlayerModeConfig const& mode_config() const&& = delete;
 
     ShipUpgrades const& ship_upgrades() const&;
-    void set_ship_upgrades(ShipUpgrades const& ship_upgrades);
+    void set_ship_upgrades(ShipUpgrades const& shipUpgrades);
     [[nodiscard]] std::expected<void, StarException> apply_ship_upgrades(Json upgrades);
     void set_ship_species(String species);
     String ship_species() const;
@@ -520,7 +520,7 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     set_personality(Personality const& personality);
     [[nodiscard]] std::expected<void, StarException>
-    set_image_path(std::optional<String> const& image_path);
+    set_image_path(std::optional<String> const& imagePath);
 
     std::shared_ptr<Humanoid> humanoid();
     std::shared_ptr<Humanoid> humanoid() const;
@@ -528,14 +528,14 @@ public:
 
     [[nodiscard]] std::expected<void, StarException> set_identity(HumanoidIdentity identity);
 
-    void set_admin(bool is_admin);
+    void set_admin(bool isAdmin);
     bool is_admin() const override;
 
     [[nodiscard]] std::expected<bool, StarException> in_tool_range() const override;
     [[nodiscard]] std::expected<bool, StarException>
-    in_tool_range(Vec2F const& aim_pos) const override;
+    in_tool_range(Vec2F const& aimPos) const override;
     [[nodiscard]] std::expected<bool, StarException> in_interaction_range() const;
-    [[nodiscard]] std::expected<bool, StarException> in_interaction_range(Vec2F aim_pos) const;
+    [[nodiscard]] std::expected<bool, StarException> in_interaction_range(Vec2F aimPos) const;
 
     [[nodiscard]] std::expected<void, StarException>
     add_particles(List<Particle> const& particles) override;
@@ -544,10 +544,10 @@ public:
 
     bool wire_tool_in_use() const;
     void
-    set_wire_connector(std::optional<std::reference_wrapper<WireConnector>> wire_connector) const;
+    set_wire_connector(std::optional<std::reference_wrapper<WireConnector>> wireConnector) const;
 
     [[nodiscard]] std::expected<void, StarException>
-    add_ephemeral_status_effects(List<EphemeralStatusEffect> const& status_effects) override;
+    add_ephemeral_status_effects(List<EphemeralStatusEffect> const& statusEffects) override;
     [[nodiscard]] std::expected<ActiveUniqueStatusEffectSummary, StarException>
     active_unique_status_effect_summary() const override;
 
@@ -562,21 +562,21 @@ public:
     // Starts the teleport animation sequence, locking player movement and
     // preventing some update code
     [[nodiscard]] std::expected<void, StarException>
-    teleport_out(String const& animation_type = "default", bool deploy = false);
+    teleport_out(String const& animationType = "default", bool deploy = false);
     [[nodiscard]] std::expected<void, StarException> teleport_in();
     [[nodiscard]] std::expected<void, StarException> teleport_abort();
 
     bool is_teleporting() const;
     bool is_teleporting_out() const;
     [[nodiscard]] std::expected<bool, StarException> can_deploy();
-    void deploy_abort(String const& animation_type = "default");
+    void deploy_abort(String const& animationType = "default");
     bool is_deploying() const;
     bool is_deployed() const;
 
-    [[nodiscard]] std::expected<void, StarException> set_busy_state(PlayerBusyState busy_state);
+    [[nodiscard]] std::expected<void, StarException> set_busy_state(PlayerBusyState busyState);
 
     // A hard move to a specified location
-    [[nodiscard]] std::expected<void, StarException> move_to(Vec2F const& foot_position);
+    [[nodiscard]] std::expected<void, StarException> move_to(Vec2F const& footPosition);
 
     List<String> pull_queued_messages();
     List<std::shared_ptr<Item>> pull_queued_item_drops();
@@ -587,9 +587,9 @@ public:
 
     [[nodiscard]] std::expected<void, StarException> add_chat_message(String const& message,
                                                                       Json const& config = {});
-    void add_emote(HumanoidEmote const& emote, std::optional<float> emote_cooldown = {});
+    void add_emote(HumanoidEmote const& emote, std::optional<float> emoteCooldown = {});
     [[nodiscard]] std::expected<void, StarException>
-    set_dance(std::optional<String> const& dance_name);
+    set_dance(std::optional<String> const& danceName);
     std::pair<HumanoidEmote, float> current_emote() const;
 
     State current_state() const;
@@ -605,7 +605,7 @@ public:
 
     [[nodiscard]] std::expected<bool, StarException> instrument_playing() override;
     [[nodiscard]] std::expected<void, StarException>
-    instrument_equipped(String const& instrument_kind) override;
+    instrument_equipped(String const& instrumentKind) override;
     [[nodiscard]] std::expected<void, StarException> interact(InteractAction action) override;
     [[nodiscard]] std::expected<void, StarException>
     add_effect_emitters(StringSet const& emitters) override;
@@ -644,7 +644,7 @@ public:
     bool interrupt_radio_message();
     [[nodiscard]] std::expected<std::optional<RadioMessage>, StarException>
     pull_pending_radio_message();
-    [[nodiscard]] std::expected<void, StarException> queue_radio_message(Json const& message_config,
+    [[nodiscard]] std::expected<void, StarException> queue_radio_message(Json const& messageConfig,
                                                                          float delay = 0);
 
     // If a cinematic should play, returns it and clears it.  May stop cinematics
@@ -653,7 +653,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_pending_cinematic(Json const& cinematic,
                                                                            bool unique = false);
 
-    [[nodiscard]] std::expected<void, StarException> set_in_cinematic(bool in_cinematic);
+    [[nodiscard]] std::expected<void, StarException> set_in_cinematic(bool inCinematic);
 
     enum class PresentationMessage { Cinematic, PlayMusic, StopMusic };
     static std::optional<PresentationMessage> presentation_message(String const& message);
@@ -665,7 +665,7 @@ public:
 
     struct AltMusicRequest {
         std::optional<StringList> tracks;  // A disengaged list requests a stop.
-        float fade_time = 0;
+        float fadeTime = 0;
         int loops = -1;
     };
     std::optional<AltMusicRequest> pull_pending_alt_music();
@@ -677,8 +677,7 @@ public:
     [[nodiscard]] std::expected<std::optional<std::pair<Json, RpcPromiseKeeper<Json>>>,
                                 StarException>
     pull_pending_confirmation();
-    void queue_confirmation(Json const& dialog_config,
-                            RpcPromiseKeeper<Json> const& result_promise);
+    void queue_confirmation(Json const& dialogConfig, RpcPromiseKeeper<Json> const& resultPromise);
 
     AiState const& ai_state() const;
     AiState& ai_state();
@@ -689,11 +688,11 @@ public:
 
     // Will return the highlight effect to give an inspectable entity when inspecting
     [[nodiscard]] std::expected<EntityHighlightEffect, StarException>
-    inspection_highlight(std::shared_ptr<InspectableEntity> const& inspectable_entity) const;
+    inspection_highlight(std::shared_ptr<InspectableEntity> const& inspectableEntity) const;
 
     [[nodiscard]] std::expected<Vec2F, StarException> camera_position();
 
-    using Entity::setTeam;
+    using Entity::set_team;
 
     std::shared_ptr<NetworkedAnimator> effects_animator();
 
@@ -716,7 +715,7 @@ public:
     get_secret_property_ref(String const& name) const;
     // Gets a secret Json property. It will be de-serialized.
     [[nodiscard]] std::expected<Json, StarException>
-    get_secret_property(String const& name, Json default_value = Json()) const;
+    get_secret_property(String const& name, Json defaultValue = Json()) const;
     // Sets a secret Json property. It will be serialized.
     [[nodiscard]] std::expected<void, StarException> set_secret_property(String const& name,
                                                                          Json const& value);
@@ -727,192 +726,192 @@ private:
     friend class UniverseClient;
     friend class Quest;
     [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
-    pickup_items_impl(std::shared_ptr<Item> const& items, bool silent,
-                      std::optional<std::reference_wrapper<bool>> effects_started);
-    [[nodiscard]] std::expected<void, StarException> drop_item(ItemDescriptor const& item);
+    pickup_items_impl_(std::shared_ptr<Item> const& items, bool silent,
+                       std::optional<std::reference_wrapper<bool>> effectsStarted);
+    [[nodiscard]] std::expected<void, StarException> drop_item_(ItemDescriptor const& item);
     explicit Player(Root& root);
     [[nodiscard]] std::expected<std::optional<String>, StarException>
-    process_radio_message(Json const& config, float delay);
-    void enqueue_radio_message(RadioMessage&& message);
+    process_radio_message_(Json const& config, float delay);
+    void enqueue_radio_message_(RadioMessage&& message);
     [[nodiscard]] std::expected<void, StarException>
-    initialize(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
-               std::optional<std::reference_wrapper<StringMap<String> const>> script_contexts);
-    [[nodiscard]] std::expected<void, StarException> net_load(ByteArray const& store,
-                                                              NetCompatibilityRules rules);
-    [[nodiscard]] std::expected<void, StarException> install_humanoid();
+    initialize_(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
+                std::optional<std::reference_wrapper<StringMap<String> const>> scriptContexts);
+    [[nodiscard]] std::expected<void, StarException> net_load_(ByteArray const& store,
+                                                               NetCompatibilityRules rules);
+    [[nodiscard]] std::expected<void, StarException> install_humanoid_();
     [[nodiscard]] std::expected<ActorMovementParameters, StarException>
-    decode_humanoid_movement_parameters() const;
-    [[nodiscard]] std::expected<void, StarException> reset_humanoid_movement_parameters() const;
+    decode_humanoid_movement_parameters_() const;
+    [[nodiscard]] std::expected<void, StarException> reset_humanoid_movement_parameters_() const;
     using GenericScriptComponent = LuaActorScript;
 
     // handle input and other events (master only) that happen BEFORE movement/tech controller updates
-    [[nodiscard]] std::expected<void, StarException> process_controls();
+    [[nodiscard]] std::expected<void, StarException> process_controls_();
     [[nodiscard]] std::expected<void, StarException>
-    dispatch_use_interaction(std::shared_ptr<InteractiveEntity> const& entity);
+    dispatch_use_interaction_(std::shared_ptr<InteractiveEntity> const& entity);
 
     // state changes and effect animations (master and slave) that happen AFTER movement/tech controller updates
-    [[nodiscard]] std::expected<void, StarException> process_state_changes(float dt);
-    void update_movement_animation_state();
+    [[nodiscard]] std::expected<void, StarException> process_state_changes_(float dt);
+    void update_movement_animation_state_();
 
-    [[nodiscard]] std::expected<void, StarException> get_net_states(bool initial);
-    [[nodiscard]] std::expected<void, StarException> set_net_states();
-    [[nodiscard]] std::expected<void, StarException> apply_net_armor_secrets();
+    [[nodiscard]] std::expected<void, StarException> get_net_states_(bool initial);
+    [[nodiscard]] std::expected<void, StarException> set_net_states_();
+    [[nodiscard]] std::expected<void, StarException> apply_net_armor_secrets_();
     [[nodiscard]] std::expected<void, StarException>
-    set_net_armor_secret(EquipmentSlot slot, std::shared_ptr<ArmorItem> const& armor,
-                         bool visible = true);
+    set_net_armor_secret_(EquipmentSlot slot, std::shared_ptr<ArmorItem> const& armor,
+                          bool visible = true);
     [[nodiscard]] std::expected<void, StarException>
-    set_net_armor_secrets(bool include_empty = false);
+    set_net_armor_secrets_(bool includeEmpty = false);
 
     [[nodiscard]] std::expected<List<Drawable>, StarException>
-    drawables(float interpolation = 1.0f) const;
+    drawables_(float interpolation = 1.0f) const;
     [[nodiscard]] std::expected<List<LightSource>, StarException>
-    presentation_light_sources(float interpolation) const;
-    [[nodiscard]] std::expected<void, StarException> update_humanoid_directives();
-    [[nodiscard]] std::expected<List<Particle>, StarException> particles();
+    presentation_light_sources_(float interpolation) const;
+    [[nodiscard]] std::expected<void, StarException> update_humanoid_directives_();
+    [[nodiscard]] std::expected<List<Particle>, StarException> particles_();
     [[nodiscard]] std::expected<String, StarException>
-    get_footstep_sound(Vec2I const& sensor) const;
+    get_footstep_sound_(Vec2I const& sensor) const;
 
-    NetElementDynamicGroup<NetHumanoid> m_net_humanoid;
-    std::shared_ptr<NetHumanoid> m_current_net_humanoid;
-    NetElementData<std::optional<String>> m_death_particle_burst;
-    LuaAnimationScript m_scripted_animator;
-    NetElementHashMap<String, Json> m_scripted_animation_parameters;
-    NetworkedAnimator::DynamicTarget m_humanoid_dynamic_target;
+    NetElementDynamicGroup<NetHumanoid> netHumanoid_;
+    std::shared_ptr<NetHumanoid> currentNetHumanoid_;
+    NetElementData<std::optional<String>> deathParticleBurst_;
+    LuaAnimationScript scriptedAnimator_;
+    NetElementHashMap<String, Json> scriptedAnimationParameters_;
+    NetworkedAnimator::DynamicTarget humanoidDynamicTarget_;
 
-    std::optional<std::reference_wrapper<Input>> m_input;
-    std::shared_ptr<PlayerConfig const> m_config;
+    std::optional<std::reference_wrapper<Input>> input_;
+    std::shared_ptr<PlayerConfig const> config_;
 
-    NetElementTopGroup m_net_group;
+    NetElementTopGroup netGroup_;
 
-    std::shared_ptr<ClientContext> m_client_context;
-    std::shared_ptr<Statistics> m_statistics;
-    std::shared_ptr<QuestManager> m_quest_manager;
+    std::shared_ptr<ClientContext> clientContext_;
+    std::shared_ptr<Statistics> statistics_;
+    std::shared_ptr<QuestManager> questManager_;
 
-    std::shared_ptr<PlayerInventory> m_inventory;
-    std::shared_ptr<PlayerBlueprints> m_blueprints;
-    std::shared_ptr<PlayerUniverseMap> m_universe_map;
-    std::shared_ptr<PlayerCodexes> m_codexes;
-    PlayerTech m_techs;
-    std::shared_ptr<PlayerCompanions> m_companions;
-    std::unique_ptr<PlayerDeployment> m_deployment;
-    PlayerLog m_log;
+    std::shared_ptr<PlayerInventory> inventory_;
+    std::shared_ptr<PlayerBlueprints> blueprints_;
+    std::shared_ptr<PlayerUniverseMap> universeMap_;
+    std::shared_ptr<PlayerCodexes> codexes_;
+    PlayerTech techs_;
+    std::shared_ptr<PlayerCompanions> companions_;
+    std::unique_ptr<PlayerDeployment> deployment_;
+    PlayerLog log_;
 
     std::optional<std::reference_wrapper<UniverseClient>>
-        m_client;  // local client services for player scripts
-    bool m_temporary = false;
-    StringMap<std::shared_ptr<Player::GenericScriptComponent>> m_generic_script_contexts;
-    JsonObject m_generic_properties;
+        client_;  // local client services for player scripts
+    bool temporary_ = false;
+    StringMap<std::shared_ptr<Player::GenericScriptComponent>> genericScriptContexts_;
+    JsonObject genericProperties_;
 
-    State m_state;
-    HumanoidEmote m_emote_state;
-    std::optional<Humanoid::State> m_control_movement_state;
-    std::optional<Humanoid::State> m_movement_animation_state;
+    State state_;
+    HumanoidEmote emoteState_;
+    std::optional<Humanoid::State> controlMovementState_;
+    std::optional<Humanoid::State> movementAnimationState_;
 
-    TimedDance m_dance;
+    TimedDance dance_;
 
-    float m_footstep_timer;
-    float m_teleport_timer;
-    GameTimer m_emote_cooldown_timer;
-    GameTimer m_blink_cooldown_timer;
-    float m_last_damaged_other_timer;
-    EntityId m_last_damaged_target;
-    GameTimer m_age_items_timer;
+    float footstepTimer_;
+    float teleportTimer_;
+    GameTimer emoteCooldownTimer_;
+    GameTimer blinkCooldownTimer_;
+    float lastDamagedOtherTimer_;
+    EntityId lastDamagedTarget_;
+    GameTimer ageItemsTimer_;
 
-    float m_footstep_volume_variance;
-    float m_landing_volume;
-    bool m_landing_noise_pending;
-    bool m_footstep_pending;
+    float footstepVolumeVariance_;
+    float landingVolume_;
+    bool landingNoisePending_;
+    bool footstepPending_;
 
-    String m_teleport_animation_type;
-    std::shared_ptr<NetworkedAnimator> m_effects_animator;
-    NetworkedAnimator::DynamicTarget m_effects_animator_dynamic_target;
+    String teleportAnimationType_;
+    std::shared_ptr<NetworkedAnimator> effectsAnimator_;
+    NetworkedAnimator::DynamicTarget effectsAnimatorDynamicTarget_;
 
-    std::uint8_t m_pending_moves = 0;
-    HashSet<MoveControlType> m_tick_moves;  // consumed input still needed by tools this tick
-    Vec2F m_move_vector;
-    bool m_shifting;
+    std::uint8_t pendingMoves_ = 0;
+    HashSet<MoveControlType> tickMoves_;  // consumed input still needed by tools this tick
+    Vec2F moveVector_;
+    bool shifting_;
 
-    List<DamageSource> m_damage_sources;
+    List<DamageSource> damageSources_;
 
-    String m_description;
+    String description_;
 
-    PlayerMode m_mode_type;
-    PlayerModeConfig m_mode_config;
-    ShipUpgrades m_ship_upgrades;
-    String m_ship_species;
+    PlayerMode modeType_;
+    PlayerModeConfig modeConfig_;
+    ShipUpgrades shipUpgrades_;
+    String shipSpecies_;
 
-    std::shared_ptr<ToolUser> m_tools;
-    std::shared_ptr<ArmorWearer> m_armor;
-    HashMap<EquipmentSlot, std::uint64_t> m_armor_secret_net_versions;
+    std::shared_ptr<ToolUser> tools_;
+    std::shared_ptr<ArmorWearer> armor_;
+    HashMap<EquipmentSlot, std::uint64_t> armorSecretNetVersions_;
 
-    bool m_use_down = false;
-    bool m_use_edge_pending = false;
-    bool m_use_edge_ready = false;
+    bool useDown_ = false;
+    bool useEdgePending_ = false;
+    bool useEdgeReady_ = false;
 
-    Vec2F m_aim_position;
+    Vec2F aimPosition_;
 
-    std::optional<EntityId> m_camera_focus_entity;
+    std::optional<EntityId> cameraFocusEntity_;
 
-    std::shared_ptr<ActorMovementController> m_movement_controller;
-    std::shared_ptr<TechController> m_tech_controller;
-    std::shared_ptr<StatusController> m_status_controller;
+    std::shared_ptr<ActorMovementController> movementController_;
+    std::shared_ptr<TechController> techController_;
+    std::shared_ptr<StatusController> statusController_;
 
-    HumanoidIdentity m_identity;
-    bool m_identity_updated;
+    HumanoidIdentity identity_;
+    bool identityUpdated_;
 
-    bool m_is_admin;
-    float m_interact_radius;  // hand interact radius
-    List<RpcPromise<InteractAction>> m_pending_interact_actions;
+    bool isAdmin_;
+    float interactRadius_;  // hand interact radius
+    List<RpcPromise<InteractAction>> pendingInteractActions_;
 
-    List<Particle> m_callback_particles;
-    List<std::tuple<String, float, float>> m_callback_sounds;
-    List<std::shared_ptr<AudioInstance>> m_hidden_loop_audios;
-    List<OverheadBar> m_presentation_bars;
-    DirectivesGroup m_presentation_humanoid_directives;
+    List<Particle> callbackParticles_;
+    List<std::tuple<String, float, float>> callbackSounds_;
+    List<std::shared_ptr<AudioInstance>> hiddenLoopAudios_;
+    List<OverheadBar> presentationBars_;
+    DirectivesGroup presentationHumanoidDirectives_;
 
-    List<String> m_queued_messages;
-    List<std::shared_ptr<Item>> m_queued_item_pickups;
+    List<String> queuedMessages_;
+    List<std::shared_ptr<Item>> queuedItemPickups_;
 
-    List<ChatAction> m_pending_chat_actions;
+    List<ChatAction> pendingChatActions_;
 
-    StringSet m_mission_radio_messages;
-    bool m_interrupt_radio_message;
-    List<std::pair<GameTimer, RadioMessage>> m_delayed_radio_messages;
-    Deque<RadioMessage> m_pending_radio_messages;
-    std::optional<Json> m_pending_cinematic;
-    std::optional<AltMusicRequest> m_pending_alt_music;
-    std::optional<PlayerWarpRequest> m_pending_warp;
-    Deque<std::pair<Json, RpcPromiseKeeper<Json>>> m_pending_confirmations;
+    StringSet missionRadioMessages_;
+    bool interruptRadioMessage_;
+    List<std::pair<GameTimer, RadioMessage>> delayedRadioMessages_;
+    Deque<RadioMessage> pendingRadioMessages_;
+    std::optional<Json> pendingCinematic_;
+    std::optional<AltMusicRequest> pendingAltMusic_;
+    std::optional<PlayerWarpRequest> pendingWarp_;
+    Deque<std::pair<Json, RpcPromiseKeeper<Json>>> pendingConfirmations_;
 
-    AiState m_ai_state;
+    AiState aiState_;
 
-    String m_chat_message;
-    bool m_chat_message_changed;
-    bool m_chat_message_updated;
+    String chatMessage_;
+    bool chatMessageChanged_;
+    bool chatMessageUpdated_;
 
-    std::shared_ptr<EffectEmitter> m_effect_emitter;
+    std::shared_ptr<EffectEmitter> effectEmitter_;
 
-    std::shared_ptr<Songbook> m_songbook;
+    std::shared_ptr<Songbook> songbook_;
 
-    int m_hit_damage_notification_limiter;
-    int m_hit_damage_notification_limit;
+    int hitDamageNotificationLimiter_;
+    int hitDamageNotificationLimit_;
 
-    StringSet m_interesting_objects;
-    InspectionDelivery m_inspection_delivery;
+    StringSet interestingObjects_;
+    InspectionDelivery inspectionDelivery_;
 
-    NetElementUInt m_state_net_state;
-    NetElementBool m_shifting_net_state;
-    NetElementFloat m_x_aim_position_net_state;
-    NetElementFloat m_y_aim_position_net_state;
-    NetElementData<HumanoidIdentity> m_identity_net_state;
-    NetElementEvent m_refreshed_humanoid_parameters;
-    JsonObject m_humanoid_parameters = JsonObject();
-    NetElementData<EntityDamageTeam> m_team_net_state;
-    NetElementEvent m_landed_net_state;
-    NetElementString m_chat_message_net_state;
-    NetElementEvent m_new_chat_message_net_state;
-    NetElementString m_emote_net_state;
-    NetElementData<std::optional<String>> m_humanoid_dance_net_state;
+    NetElementUInt stateNetState_;
+    NetElementBool shiftingNetState_;
+    NetElementFloat xAimPositionNetState_;
+    NetElementFloat yAimPositionNetState_;
+    NetElementData<HumanoidIdentity> identityNetState_;
+    NetElementEvent refreshedHumanoidParameters_;
+    JsonObject humanoidParameters_ = JsonObject();
+    NetElementData<EntityDamageTeam> teamNetState_;
+    NetElementEvent landedNetState_;
+    NetElementString chatMessageNetState_;
+    NetElementEvent newChatMessageNetState_;
+    NetElementString emoteNetState_;
+    NetElementData<std::optional<String>> humanoidDanceNetState_;
 };
 
 }  // namespace Star

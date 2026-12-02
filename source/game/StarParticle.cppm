@@ -36,7 +36,7 @@ struct ParticleFields {
         Streak,
         Text
     };
-    inline static constexpr auto type_names = sorted_enum_names(
+    inline static constexpr auto TYPE_NAMES = sorted_enum_names(
         std::to_array<std::pair<Type, std::string_view>>({{Type::Variance, "variance"},
                                                           {Type::Ember, "ember"},
                                                           {Type::Textured, "textured"},
@@ -45,7 +45,7 @@ struct ParticleFields {
                                                           {Type::Text, "text"}}));
 
     enum class DestructionAction { None, Image, Fade, Shrink };
-    inline static constexpr auto destruction_action_names =
+    inline static constexpr auto DESTRUCTION_ACTION_NAMES =
         sorted_enum_names(std::to_array<std::pair<DestructionAction, std::string_view>>(
             {{DestructionAction::None, "none"},
              {DestructionAction::Image, "image"},
@@ -53,13 +53,13 @@ struct ParticleFields {
              {DestructionAction::Shrink, "shrink"}}));
 
     enum class Layer { Back, Middle, Front };
-    inline static constexpr auto layer_names =
+    inline static constexpr auto LAYER_NAMES =
         sorted_enum_names(std::to_array<std::pair<Layer, std::string_view>>(
             {{Layer::Back, "back"}, {Layer::Middle, "middle"}, {Layer::Front, "front"}}));
 
     Type type = Type::Variance;
     float size = 0.0f;
-    float base_size = 0.0f;  // original size for shrink destruction
+    float baseSize = 0.0f;  // original size for shrink destruction
 
     // Used differently depending on the type of the particle.
     String string;
@@ -73,26 +73,26 @@ struct ParticleFields {
 
     Vec2F position;
     Vec2F velocity;
-    Vec2F final_velocity;
+    Vec2F finalVelocity;
     Vec2F approach;
 
     bool flippable = true;
     bool flip = false;
     float rotation = 0.0f;
-    float angular_velocity = 0.0f;
+    float angularVelocity = 0.0f;
     float length = 0.0f;
 
-    DestructionAction destruction_action = DestructionAction::None;
-    AssetPath destruction_image;
-    float destruction_time = 0.0f;
-    bool destruction_set = false;
+    DestructionAction destructionAction = DestructionAction::None;
+    AssetPath destructionImage;
+    float destructionTime = 0.0f;
+    bool destructionSet = false;
 
-    float time_to_live = 0.0f;
+    float timeToLive = 0.0f;
     Layer layer = Layer::Middle;
-    bool collides_foreground = true;
-    bool collides_liquid = true;
-    bool underwater_only = false;
-    bool ignore_wind = true;
+    bool collidesForeground = true;
+    bool collidesLiquid = true;
+    bool underwaterOnly = false;
+    bool ignoreWind = true;
     bool trail = false;
 
     std::optional<Animation> animation;
@@ -107,7 +107,7 @@ struct Particle : ParticleFields {
     Particle() = default;
     // Textured and animated asset names are relative to the source path.
     [[nodiscard]] static std::expected<Particle, StarException>
-    create(Root& root, Json const& config, String const& assets_path = "/");
+    create(Root& root, Json const& config, String const& assetsPath = "/");
     Particle(Particle const&) = default;
     Particle& operator=(Particle const&) = default;
     Particle(Particle&& other) noexcept(std::is_nothrow_move_constructible_v<ParticleFields>);
@@ -131,9 +131,9 @@ struct Particle : ParticleFields {
         float size;
         Color color;
         Color light;
-        float time_to_live;
+        float timeToLive;
         Type type;
-        bool destruction_set;
+        bool destructionSet;
         std::optional<Animation::PlaybackState> animation;
     };
 
@@ -149,31 +149,31 @@ struct Particle : ParticleFields {
     void apply_variance(Root& root, Particle const& variance);
 
     // Stops particle and sets time to live to 0.0 (triggering destruction)
-    void collide(Vec2F const& collision_position);
+    void collide(Vec2F const& collisionPosition);
     // Immediately triggers destruction of particle with / without destruction
     // action
-    void destroy(bool with_destruction);
+    void destroy(bool withDestruction);
 private:
     friend class ParticleManager;
 
     struct Motion {
         Vec2F velocity;
         Vec2F position;
-        float time_to_live;
+        float timeToLive;
     };
     using PreparedAnimation = Animation::Preparation;
 
-    Motion next_motion(float dt, Vec2F const& wind) const;
-    void advance(float dt, Motion const& motion);
-    bool will_use_destruction_image(float lifetime, bool foreground_collision) const;
+    Motion next_motion_(float dt, Vec2F const& wind) const;
+    void advance_(float dt, Motion const& motion);
+    bool will_use_destruction_image_(float lifetime, bool foregroundCollision) const;
     [[nodiscard]] std::expected<PreparedAnimation, StarException>
-    prepare_animation(Root& root) const;
-    void activate_animation(PreparedAnimation&& prepared);
-    [[nodiscard]] std::expected<void, StarException> initialize_animation(Root& root);
+    prepare_animation_(Root& root) const;
+    void activate_animation_(PreparedAnimation&& prepared);
+    [[nodiscard]] std::expected<void, StarException> initialize_animation_(Root& root);
 
-    void destruction_update();
-    void rebuild_payload();
-    std::uint64_t presentation_identity = 0;
+    void destruction_update_();
+    void rebuild_payload_();
+    std::uint64_t presentationIdentity_ = 0;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>

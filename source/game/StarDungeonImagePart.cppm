@@ -14,7 +14,7 @@ import star.vector;
 
 export module star.dungeon_image_part;
 
-export namespace Star::Dungeon {
+export namespace Star::dungeon {
 
 class ImageTileset;
 
@@ -55,9 +55,9 @@ private:
     Map<std::uint32_t, Tile> tiles_;
 };
 
-}  // namespace Star::Dungeon
+}  // namespace Star::dungeon
 
-namespace Star::Dungeon {
+namespace Star::dungeon {
 
 namespace {
 
@@ -104,8 +104,8 @@ std::expected<bool, StarException> visit_pixel(String const& path, Image const& 
     auto image = (*assets)->image(asset);
     if (!image)
         return std::unexpected(std::move(image.error()));
-    constexpr auto max_size = static_cast<std::size_t>(std::numeric_limits<int>::max()) + 1;
-    if ((*image)->width() > max_size || (*image)->height() > max_size)
+    constexpr auto MAX_IMAGE_EXTENT = static_cast<std::size_t>(std::numeric_limits<int>::max()) + 1;
+    if ((*image)->width() > MAX_IMAGE_EXTENT || (*image)->height() > MAX_IMAGE_EXTENT)
         return std::unexpected(
             DungeonException("Dungeon image tiles are outside the coordinate range"));
     images_.emplace_back(asset, std::move(*image));
@@ -190,18 +190,18 @@ std::expected<Tile, StarException> read_tile(Root& root, JsonObject const& tile,
             return std::unexpected(std::move(rules.error()));
         result.rules = std::move(*rules);
     }
-    if (auto connector_def = tile.find_ref("connector")) {
-        auto enabled = connector_def->get().to_bool();
+    if (auto connectorDef = tile.find_ref("connector")) {
+        auto enabled = connectorDef->get().to_bool();
         if (!enabled)
             return std::unexpected(std::move(enabled.error()));
         if (*enabled) {
             TileConnector connector;
-            connector.forward_only = false;
+            connector.forwardOnly = false;
             if (auto forward = tile.find_ref("connectForwardOnly")) {
                 auto value = forward->get().to_bool();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
-                connector.forward_only = *value;
+                connector.forwardOnly = *value;
             }
             if (auto custom = tile.find_ref("connector-value")) {
                 if (custom->get().is_type(Json::Type::String)) {
@@ -210,10 +210,10 @@ std::expected<Tile, StarException> read_tile(Root& root, JsonObject const& tile,
                         return std::unexpected(std::move(text.error()));
                     connector.value = std::move(*text);
                 } else {
-                    auto custom_color = read_color(custom->get(), "connector-value");
-                    if (!custom_color)
-                        return std::unexpected(std::move(custom_color.error()));
-                    connector.value = connector_color_value(*custom_color);
+                    auto customColor = read_color(custom->get(), "connector-value");
+                    if (!customColor)
+                        return std::unexpected(std::move(customColor.error()));
+                    connector.value = connector_color_value(*customColor);
                 }
             } else {
                 connector.value = connector_color_value(color);
@@ -222,7 +222,7 @@ std::expected<Tile, StarException> read_tile(Root& root, JsonObject const& tile,
                 auto text = direction->get().string_ref();
                 if (!text)
                     return std::unexpected(std::move(text.error()));
-                auto parsed = enum_value<dungeon_direction_names>(text->get());
+                auto parsed = enum_value<DUNGEON_DIRECTION_NAMES>(text->get());
                 if (!parsed)
                     return std::unexpected(std::move(parsed.error()));
                 connector.direction = *parsed;
@@ -265,4 +265,4 @@ ImageTileset::create(Root& root, Json const& tileset) {
 std::optional<std::reference_wrapper<Tile const>> ImageTileset::find_tile(Vec4B color) const {
     return color[3] == 255 ? tiles_.find_ref(rgb_key(color)) : std::nullopt;
 }
-}  // namespace Star::Dungeon
+}  // namespace Star::dungeon

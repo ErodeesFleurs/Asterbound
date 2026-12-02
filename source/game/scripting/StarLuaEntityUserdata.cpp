@@ -140,7 +140,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     if (auto registration = methods.register_method("exists",
                                                     [&](std::shared_ptr<Entity> const& entity)
                                                         -> std::expected<bool, StarException> {
-                                                        return entity->inWorld();
+                                                        return entity->in_world();
                                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));
@@ -148,7 +148,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     if (auto registration = methods.register_method("id",
                                                     [&](std::shared_ptr<Entity> const& entity)
                                                         -> std::expected<EntityId, StarException> {
-                                                        return entity->entityId();
+                                                        return entity->entity_id();
                                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));
@@ -158,15 +158,15 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity,
                                         EntityId const& otherId)
                                         -> std::expected<bool, StarException> {
-                                        if (!entity->inWorld())
+                                        if (!entity->in_world())
                                             return false;
                                         auto world = entity->world();
                                         if (!world)
                                             return std::unexpected(std::move(world.error()));
                                         auto other = world->get().entity(otherId);
                                         return other &&
-                                               entity->getTeam().can_damage(other->getTeam(),
-                                                                            false);
+                                               entity->get_team().can_damage(other->get_team(),
+                                                                             false);
                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));
@@ -174,7 +174,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     if (auto registration = methods.register_method("damageTeam",
                                                     [&](std::shared_ptr<Entity> const& entity)
                                                         -> std::expected<Json, StarException> {
-                                                        return entity->getTeam().to_json();
+                                                        return entity->get_team().to_json();
                                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));
@@ -195,10 +195,10 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
             methods.register_method("type",
                                     [&](std::shared_ptr<Entity> const& entity, LuaEngine& engine)
                                         -> std::expected<LuaString, StarException> {
-                                        if (!EntityTypeNames)
-                                            return std::unexpected(EntityTypeNames.error());
+                                        if (!ENTITY_TYPE_NAMES)
+                                            return std::unexpected(ENTITY_TYPE_NAMES.error());
                                         auto name =
-                                            EntityTypeNames->get_right(entity->entity_type());
+                                            ENTITY_TYPE_NAMES->get_right(entity->entity_type());
                                         if (!name)
                                             return std::unexpected(std::move(name.error()));
                                         return engine.create_string(name->get());
@@ -285,7 +285,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     if (auto registration =
             methods.register_method("uniqueId",
                                     [&](std::shared_ptr<Entity> const& entity)
-                                        -> std::optional<String> { return entity->uniqueId(); });
+                                        -> std::optional<String> { return entity->unique_id(); });
         !registration)
         return std::unexpected(std::move(registration.error()));
 
@@ -321,12 +321,12 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity,
                                         String const& message, LuaVariadic<Json> args)
                                         -> std::expected<RpcPromise<Json>, StarException> {
-                                        if (entity->inWorld()) {
+                                        if (entity->in_world()) {
                                             auto world = entity->world();
                                             if (!world)
                                                 return std::unexpected(std::move(world.error()));
                                             return world->get()
-                                                .send_entity_message(entity->entityId(), message,
+                                                .send_entity_message(entity->entity_id(), message,
                                                                      JsonArray::from(
                                                                          std::move(args)));
                                         }
@@ -342,13 +342,13 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                         String const& function, LuaVariadic<LuaValue> const& args)
                                         -> std::expected<std::optional<LuaValue>, StarException> {
                                         auto scrEntity = as_ref<ScriptedEntity>(*entity);
-                                        if (!scrEntity || !scrEntity->get().isMaster() ||
-                                            !entity->inWorld())
+                                        if (!scrEntity || !scrEntity->get().is_master() ||
+                                            !entity->in_world())
                                             return std::unexpected(
                                                 StarException::
                                                     format("Entity {} does not exist or is not a "
                                                            "local master scripted entity",
-                                                           entity->entityId()));
+                                                           entity->entity_id()));
                                         return scrEntity->get().call_script(function, args);
                                     });
         !registration)
@@ -400,7 +400,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                                          StarException> {
                                         if (auto portrait = as_ref<PortraitEntity>(*entity)) {
                                             auto mode =
-                                                enum_value<portrait_mode_names>(portraitMode);
+                                                enum_value<PORTRAIT_MODE_NAMES>(portraitMode);
                                             if (!mode)
                                                 return std::unexpected(std::move(mode.error()));
                                             auto drawables = portrait->get().portrait(*mode);
@@ -1067,7 +1067,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                             gender = npc->get().gender();
                                         if (!gender)
                                             return {};
-                                        auto name = enum_name<gender_names>(*gender);
+                                        auto name = enum_name<GENDER_NAMES>(*gender);
                                         if (!name)
                                             return std::unexpected(std::move(name.error()));
                                         return String(*name);
@@ -1116,10 +1116,10 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                         std::optional<std::size_t> anchorIndex)
                                         -> std::expected<std::optional<List<EntityId>>,
                                                          StarException> {
-                                        if (!entity->inWorld())
+                                        if (!entity->in_world())
                                             return {};
                                         if (auto loungeable = as_ref<LoungeableEntity>(*entity)) {
-                                            auto entities = loungeable->get().entitiesLoungingIn(
+                                            auto entities = loungeable->get().entities_lounging_in(
                                                 anchorIndex.value_or(std::size_t{}));
                                             if (!entities)
                                                 return std::unexpected(std::move(entities.error()));
@@ -1135,14 +1135,14 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity,
                                         std::optional<std::size_t> anchorIndex)
                                         -> std::expected<std::optional<bool>, StarException> {
-                                        if (!entity->inWorld())
+                                        if (!entity->in_world())
                                             return {};
                                         auto loungeable = as_ref<LoungeableEntity>(*entity);
                                         std::size_t anchor = anchorIndex.value_or(std::size_t{});
                                         if (loungeable &&
-                                            loungeable->get().anchorCount() > anchor) {
+                                            loungeable->get().anchor_count() > anchor) {
                                             auto entities =
-                                                loungeable->get().entitiesLoungingIn(anchor);
+                                                loungeable->get().entities_lounging_in(anchor);
                                             if (!entities)
                                                 return std::unexpected(std::move(entities.error()));
                                             return !entities->empty();
@@ -1157,10 +1157,10 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                 .register_method("loungeableAnchorCount",
                                  [&](std::shared_ptr<Entity> const& entity)
                                      -> std::expected<std::optional<std::size_t>, StarException> {
-                                     if (!entity->inWorld())
+                                     if (!entity->in_world())
                                          return {};
                                      if (auto loungeable = as_ref<LoungeableEntity>(*entity))
-                                         return loungeable->get().anchorCount();
+                                         return loungeable->get().anchor_count();
                                      return {};
                                  });
         !registration)
@@ -1198,7 +1198,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<int>, StarException> {
                                         if (auto container = as_ref<ContainerObject>(*entity))
-                                            return container->get().containerSize();
+                                            return container->get().container_size();
 
                                         return {};
                                     });
@@ -1210,7 +1210,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<bool, StarException> {
                                         if (auto container = as_ref<ContainerObject>(*entity)) {
-                                            auto result = container->get().containerClose();
+                                            auto result = container->get().container_close();
                                             if (!result)
                                                 return std::unexpected(std::move(result.error()));
                                             return true;
@@ -1225,7 +1225,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<bool, StarException> {
                                         if (auto container = as_ref<ContainerObject>(*entity)) {
-                                            auto result = container->get().containerOpen();
+                                            auto result = container->get().container_open();
                                             if (!result)
                                                 return std::unexpected(std::move(result.error()));
                                             return true;
@@ -1240,12 +1240,12 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<Json, StarException> {
                                         if (auto container = as_ref<ContainerObject>(*entity)) {
-                                            auto itemDb = entity->root().itemDatabase();
+                                            auto itemDb = entity->root().item_database();
                                             if (!itemDb)
                                                 return std::unexpected(std::move(itemDb.error()));
                                             JsonArray result;
                                             for (auto const& item :
-                                                 container->get().itemBag()->items())
+                                                 container->get().item_bag()->items())
                                                 result.push_back((*itemDb)->to_json(item));
                                             return result;
                                         }
@@ -1259,10 +1259,11 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity,
                                         std::size_t offset) -> std::expected<Json, StarException> {
                                         if (auto container = as_ref<ContainerObject>(*entity)) {
-                                            auto itemDb = entity->root().itemDatabase();
+                                            auto itemDb = entity->root().item_database();
                                             if (!itemDb)
                                                 return std::unexpected(std::move(itemDb.error()));
-                                            auto const& items = container->get().itemBag()->items();
+                                            auto const& items =
+                                                container->get().item_bag()->items();
                                             if (offset < items.size())
                                                 return (*itemDb)->to_json(items[offset]);
                                         }
@@ -1281,7 +1282,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                                 return std::unexpected(
                                                     std::move(descriptor.error()));
                                             auto promise =
-                                                container->get().consumeItems(*descriptor);
+                                                container->get().consume_items(*descriptor);
                                             if (!promise)
                                                 return std::unexpected(std::move(promise.error()));
                                             return promise->result();
@@ -1297,9 +1298,9 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                         int count)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto container = as_ref<ContainerObject>(*entity)) {
-                                            if (offset < container->get().containerSize()) {
+                                            if (offset < container->get().container_size()) {
                                                 auto promise =
-                                                    container->get().consumeItems(offset, count);
+                                                    container->get().consume_items(offset, count);
                                                 if (!promise)
                                                     return std::unexpected(
                                                         std::move(promise.error()));
@@ -1320,7 +1321,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                          auto descriptor = ItemDescriptor::create(items);
                                          if (!descriptor)
                                              return std::unexpected(std::move(descriptor.error()));
-                                         return container->get().itemBag()->available(*descriptor);
+                                         return container->get().item_bag()->available(*descriptor);
                                      }
                                      return {};
                                  });
@@ -1331,11 +1332,11 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
             methods.register_method("containerTakeAll",
                                     [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<Json, StarException> {
-                                        auto itemDb = entity->root().itemDatabase();
+                                        auto itemDb = entity->root().item_database();
                                         if (!itemDb)
                                             return std::unexpected(std::move(itemDb.error()));
                                         if (auto container = as_ref<ContainerObject>(*entity)) {
-                                            auto promise = container->get().clearContainer();
+                                            auto promise = container->get().clear_container();
                                             if (!promise)
                                                 return std::unexpected(std::move(promise.error()));
                                             auto items = promise->result();
@@ -1358,11 +1359,11 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity,
                                         std::size_t offset) -> std::expected<Json, StarException> {
                                         if (auto container = as_ref<ContainerObject>(*entity)) {
-                                            auto itemDb = entity->root().itemDatabase();
+                                            auto itemDb = entity->root().item_database();
                                             if (!itemDb)
                                                 return std::unexpected(std::move(itemDb.error()));
-                                            if (offset < container->get().containerSize()) {
-                                                auto promise = container->get().takeItems(offset);
+                                            if (offset < container->get().container_size()) {
+                                                auto promise = container->get().take_items(offset);
                                                 if (!promise)
                                                     return std::unexpected(
                                                         std::move(promise.error()));
@@ -1383,12 +1384,12 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity, std::size_t offset,
                                         int const& count) -> std::expected<Json, StarException> {
                                         if (auto container = as_ref<ContainerObject>(*entity)) {
-                                            auto itemDb = entity->root().itemDatabase();
+                                            auto itemDb = entity->root().item_database();
                                             if (!itemDb)
                                                 return std::unexpected(std::move(itemDb.error()));
-                                            if (offset < container->get().containerSize()) {
+                                            if (offset < container->get().container_size()) {
                                                 auto promise =
-                                                    container->get().takeItems(offset, count);
+                                                    container->get().take_items(offset, count);
                                                 if (!promise)
                                                     return std::unexpected(
                                                         std::move(promise.error()));
@@ -1410,13 +1411,13 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                  [&](std::shared_ptr<Entity> const& entity, Json const& items)
                                      -> std::expected<std::optional<std::size_t>, StarException> {
                                      if (auto container = as_ref<ContainerObject>(*entity)) {
-                                         auto itemDb = entity->root().itemDatabase();
+                                         auto itemDb = entity->root().item_database();
                                          if (!itemDb)
                                              return std::unexpected(std::move(itemDb.error()));
                                          auto item = (*itemDb)->from_json(items);
                                          if (!item)
                                              return std::unexpected(std::move(item.error()));
-                                         return container->get().itemBag()->items_can_fit(
+                                         return container->get().item_bag()->items_can_fit(
                                              optional_ref(*item));
                                      }
                                      return {};
@@ -1429,14 +1430,14 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity,
                                         Json const& items) -> std::expected<Json, StarException> {
                                         if (auto container = as_ref<ContainerObject>(*entity)) {
-                                            auto itemDb = entity->root().itemDatabase();
+                                            auto itemDb = entity->root().item_database();
                                             if (!itemDb)
                                                 return std::unexpected(std::move(itemDb.error()));
                                             auto item = (*itemDb)->from_json(items);
                                             if (!item)
                                                 return std::unexpected(std::move(item.error()));
                                             auto result =
-                                                container->get().itemBag()->items_fit_where(
+                                                container->get().item_bag()->items_fit_where(
                                                     optional_ref(*item));
                                             auto slots = json_from_list<std::size_t>(result.slots);
                                             if (!slots)
@@ -1454,13 +1455,13 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity,
                                         Json const& items) -> std::expected<Json, StarException> {
                                         if (auto container = as_ref<ContainerObject>(*entity)) {
-                                            auto itemDb = entity->root().itemDatabase();
+                                            auto itemDb = entity->root().item_database();
                                             if (!itemDb)
                                                 return std::unexpected(std::move(itemDb.error()));
                                             auto item = (*itemDb)->from_json(items);
                                             if (!item)
                                                 return std::unexpected(std::move(item.error()));
-                                            auto promise = container->get().addItems(*item);
+                                            auto promise = container->get().add_items(*item);
                                             if (!promise)
                                                 return std::unexpected(std::move(promise.error()));
                                             auto result = promise->result();
@@ -1479,13 +1480,13 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity,
                                         Json const& items) -> std::expected<Json, StarException> {
                                         if (auto container = as_ref<ContainerObject>(*entity)) {
-                                            auto itemDb = entity->root().itemDatabase();
+                                            auto itemDb = entity->root().item_database();
                                             if (!itemDb)
                                                 return std::unexpected(std::move(itemDb.error()));
                                             auto item = (*itemDb)->from_json(items);
                                             if (!item)
                                                 return std::unexpected(std::move(item.error()));
-                                            auto promise = container->get().addItems(*item);
+                                            auto promise = container->get().add_items(*item);
                                             if (!promise)
                                                 return std::unexpected(std::move(promise.error()));
                                             auto result = promise->result();
@@ -1504,15 +1505,15 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity, Json const& items,
                                         std::size_t offset) -> std::expected<Json, StarException> {
                                         if (auto container = as_ref<ContainerObject>(*entity)) {
-                                            auto itemDb = entity->root().itemDatabase();
+                                            auto itemDb = entity->root().item_database();
                                             if (!itemDb)
                                                 return std::unexpected(std::move(itemDb.error()));
                                             auto item = (*itemDb)->from_json(items);
                                             if (!item)
                                                 return std::unexpected(std::move(item.error()));
-                                            if (offset < container->get().containerSize()) {
+                                            if (offset < container->get().container_size()) {
                                                 auto promise =
-                                                    container->get().putItems(offset, *item);
+                                                    container->get().put_items(offset, *item);
                                                 if (!promise)
                                                     return std::unexpected(
                                                         std::move(promise.error()));
@@ -1535,16 +1536,16 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                         std::size_t offset,
                                         bool noCombine) -> std::expected<Json, StarException> {
                                         if (auto container = as_ref<ContainerObject>(*entity)) {
-                                            auto itemDb = entity->root().itemDatabase();
+                                            auto itemDb = entity->root().item_database();
                                             if (!itemDb)
                                                 return std::unexpected(std::move(itemDb.error()));
                                             auto item = (*itemDb)->from_json(items);
                                             if (!item)
                                                 return std::unexpected(std::move(item.error()));
-                                            if (offset < container->get().containerSize()) {
+                                            if (offset < container->get().container_size()) {
                                                 auto promise =
-                                                    container->get().swapItems(offset, *item,
-                                                                               !noCombine);
+                                                    container->get().swap_items(offset, *item,
+                                                                                !noCombine);
                                                 if (!promise)
                                                     return std::unexpected(
                                                         std::move(promise.error()));
@@ -1566,15 +1567,15 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity, Json const& items,
                                         std::size_t offset) -> std::expected<Json, StarException> {
                                         if (auto container = as_ref<ContainerObject>(*entity)) {
-                                            auto itemDb = entity->root().itemDatabase();
+                                            auto itemDb = entity->root().item_database();
                                             if (!itemDb)
                                                 return std::unexpected(std::move(itemDb.error()));
                                             auto item = (*itemDb)->from_json(items);
                                             if (!item)
                                                 return std::unexpected(std::move(item.error()));
-                                            if (offset < container->get().containerSize()) {
+                                            if (offset < container->get().container_size()) {
                                                 auto promise =
-                                                    container->get().applyAugment(offset, *item);
+                                                    container->get().apply_augment(offset, *item);
                                                 if (!promise)
                                                     return std::unexpected(
                                                         std::move(promise.error()));

@@ -25,31 +25,31 @@ public:
     create(Root& root);
 
     [[nodiscard]] std::expected<String, StarException>
-    generate_name(String const& rules_asset) const;
-    [[nodiscard]] std::expected<String, StarException> generate_name(String const& rules_asset,
+    generate_name(String const& rulesAsset) const;
+    [[nodiscard]] std::expected<String, StarException> generate_name(String const& rulesAsset,
                                                                      std::uint64_t seed) const;
-    [[nodiscard]] std::expected<String, StarException> generate_name(String const& rules_asset,
+    [[nodiscard]] std::expected<String, StarException> generate_name(String const& rulesAsset,
                                                                      RandomSource& random) const;
 private:
     struct MarkovSource {
-        std::size_t prefix_size;
-        std::size_t end_size;
+        std::size_t prefixSize;
+        std::size_t endSize;
         StringList starts;
         StringMap<StringList> chains;
         StringSet ends;
     };
 
-    [[nodiscard]] std::expected<String, StarException> process_rule(JsonArray const& rule,
-                                                                    RandomSource& random) const;
+    [[nodiscard]] std::expected<String, StarException> process_rule_(JsonArray const& rule,
+                                                                     RandomSource& random) const;
 
-    [[nodiscard]] std::expected<bool, StarException> is_profane(String const& name) const;
+    [[nodiscard]] std::expected<bool, StarException> is_profane_(String const& name) const;
 
     [[nodiscard]] static std::expected<MarkovSource, StarException>
-    make_markov_source(std::size_t prefix_size, std::size_t end_size, StringList source_names);
+    make_markov_source_(std::size_t prefixSize, std::size_t endSize, StringList sourceNames);
 
-    Root& m_root;
-    StringMap<MarkovSource> m_markov_sources;
-    std::vector<std::string> m_profanity_filter;
+    Root& root_;
+    StringMap<MarkovSource> markovSources_;
+    std::vector<std::string> profanityFilter_;
 };
 
 }  // namespace Star

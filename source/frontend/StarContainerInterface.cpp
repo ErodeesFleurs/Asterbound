@@ -229,7 +229,7 @@ ContainerPane::initialize(std::shared_ptr<WorldClient> worldClient, std::shared_
         return std::unexpected(
             StarException("Tried to instantiate a ContainerPane with no opened container!"));
 
-    auto containerGuiConfigResult226 = container->containerGuiConfig();
+    auto containerGuiConfigResult226 = container->container_gui_config();
     if (!containerGuiConfigResult226)
         return std::unexpected(std::move(containerGuiConfigResult226.error()));
     auto guiConfig = std::move(*containerGuiConfigResult226);
@@ -256,7 +256,7 @@ ContainerPane::initialize(std::shared_ptr<WorldClient> worldClient, std::shared_
             m_script->add_callbacks("widget", std::move(*makeWidgetCallbacksResult230));
         if (!addCallbacksResult231)
             return std::unexpected(std::move(addCallbacksResult231.error()));
-        auto makeConfigCallbacksResult233 = lua_bindings::makeConfigCallbacks(
+        auto makeConfigCallbacksResult233 = lua_bindings::make_config_callbacks(
             [guiConfig](String const& name, Json const& def) -> std::expected<Json, StarException> {
                 auto queryResult232 = guiConfig.query(name, def);
                 if (!queryResult232)
@@ -296,7 +296,7 @@ ContainerPane::initialize(std::shared_ptr<WorldClient> worldClient, std::shared_
             return std::unexpected(std::move(registerCallbackResult239.error()));
         auto registerCallbackResult240 =
             containerPaneCallbacks.register_callback("playerEntityId",
-                                                     [this]() { return m_player->entityId(); });
+                                                     [this]() { return m_player->entity_id(); });
         if (!registerCallbackResult240)
             return std::unexpected(std::move(registerCallbackResult240.error()));
         auto registerCallbackResult241 =
@@ -333,7 +333,7 @@ ContainerPane::initialize(std::shared_ptr<WorldClient> worldClient, std::shared_
         }
 
         {
-            auto atResult245 = callbackContainer->itemBag()->at(index);
+            auto atResult245 = callbackContainer->item_bag()->at(index);
             if (!atResult245)
                 return std::unexpected(std::move(atResult245.error()));
             if (std::shared_ptr<Item> slotItem = std::move(*atResult245)) {
@@ -520,7 +520,8 @@ ContainerPane::initialize(std::shared_ptr<WorldClient> worldClient, std::shared_
             return std::unexpected(std::move(fetchChildResult263.error()));
         if (auto countWidget = std::move(*fetchChildResult263)) {
             auto replaceResult264 =
-                countWidget->text().replace("<slots>", Star::to_string(container->containerSize()));
+                countWidget->text().replace("<slots>",
+                                            Star::to_string(container->container_size()));
             if (!replaceResult264)
                 return std::unexpected(std::move(replaceResult264.error()));
             auto setTextResult265 = countWidget->setText(std::move(*replaceResult264));
@@ -529,8 +530,8 @@ ContainerPane::initialize(std::shared_ptr<WorldClient> worldClient, std::shared_
         }
     }
 
-    m_itemBag = std::make_shared<ItemBag>(context().root(), container->containerSize());
-    auto items = container->containerItems();
+    m_itemBag = std::make_shared<ItemBag>(context().root(), container->container_size());
+    auto items = container->container_items();
 
     auto fetchChildResult266 = fetchChild<ItemGridWidget>("itemGrid");
     if (!fetchChildResult266)
@@ -566,15 +567,15 @@ ContainerPane::initialize(std::shared_ptr<WorldClient> worldClient, std::shared_
     }
 
     {
-        auto iconItemResult274 = container->iconItem();
+        auto iconItemResult274 = container->icon_item();
         if (!iconItemResult274)
             return std::unexpected(std::move(iconItemResult274.error()));
         if (std::move(*iconItemResult274)) {
-            auto itemDatabaseResult275 = context().root().itemDatabase();
+            auto itemDatabaseResult275 = context().root().item_database();
             if (!itemDatabaseResult275)
                 return std::unexpected(std::move(itemDatabaseResult275.error()));
             auto itemDatabase = std::move(*itemDatabaseResult275);
-            auto iconItemResult276 = container->iconItem();
+            auto iconItemResult276 = container->icon_item();
             if (!iconItemResult276)
                 return std::unexpected(std::move(iconItemResult276.error()));
             auto item_shared_result277 = itemDatabase->item_shared(std::move(*iconItemResult276));
@@ -589,10 +590,10 @@ ContainerPane::initialize(std::shared_ptr<WorldClient> worldClient, std::shared_
             icon->showDurability(false);
             icon->showRarity(false);
             icon->setBackingImageAffinity(true, true);
-            auto containerDescriptionResult279 = container->containerDescription();
+            auto containerDescriptionResult279 = container->container_description();
             if (!containerDescriptionResult279)
                 return std::unexpected(std::move(containerDescriptionResult279.error()));
-            auto containerSubTitleResult280 = container->containerSubTitle();
+            auto containerSubTitleResult280 = container->container_sub_title();
             if (!containerSubTitleResult280)
                 return std::unexpected(std::move(containerSubTitleResult280.error()));
             auto setTitleResult281 = setTitle(icon, std::move(*containerDescriptionResult279),
@@ -634,7 +635,7 @@ std::expected<void, StarException> ContainerPane::displayed() {
     m_expectingSwap = ExpectingSwap::None;
 
     if (m_script) {
-        if (m_worldClient && m_worldClient->inWorld()) {
+        if (m_worldClient && m_worldClient->in_world()) {
             auto initResult287 = recover_lua_script_error(m_script->init(*m_worldClient));
             if (!initResult287)
                 return std::unexpected(std::move(initResult287.error()));
@@ -814,7 +815,7 @@ std::expected<void, StarException> ContainerPane::update(float dt) {
     auto container = m_containerInteractor->openContainer();
 
     for (std::size_t i = 0; i < m_itemBag->size(); ++i) {
-        auto putItemsResult317 = m_itemBag->put_items(i, container->containerItems()[i]);
+        auto putItemsResult317 = m_itemBag->put_items(i, container->container_items()[i]);
         if (!putItemsResult317)
             return std::unexpected(std::move(putItemsResult317.error()));
     }
@@ -852,14 +853,14 @@ std::expected<void, StarException> ContainerPane::update(float dt) {
             if (!fetchChildResult324)
                 return std::unexpected(std::move(fetchChildResult324.error()));
             if (auto fuelGauge = std::move(*fetchChildResult324)) {
-                auto getPropertyResult325 = m_worldClient->getProperty("ship.fuel", 0);
+                auto getPropertyResult325 = m_worldClient->get_property("ship.fuel", 0);
                 if (!getPropertyResult325)
                     return std::unexpected(std::move(getPropertyResult325.error()));
                 auto toUIntResult326 = std::move(*getPropertyResult325).to_uint();
                 if (!toUIntResult326)
                     return std::unexpected(std::move(toUIntResult326.error()));
                 fuelGauge->setCurrentFuelLevel(std::move(*toUIntResult326));
-                auto getPropertyResult327 = m_worldClient->getProperty("ship.maxFuel", 0);
+                auto getPropertyResult327 = m_worldClient->get_property("ship.maxFuel", 0);
                 if (!getPropertyResult327)
                     return std::unexpected(std::move(getPropertyResult327.error()));
                 auto toUIntResult328 = std::move(*getPropertyResult327).to_uint();
@@ -867,7 +868,7 @@ std::expected<void, StarException> ContainerPane::update(float dt) {
                     return std::unexpected(std::move(toUIntResult328.error()));
                 fuelGauge->setMaxFuelLevel(std::move(*toUIntResult328));
                 float totalFuelAmount = 0;
-                for (auto& item : container->containerItems()) {
+                for (auto& item : container->container_items()) {
                     if (item) {
                         auto instanceValueResult329 = item->instance_value("fuelAmount", 0);
                         if (!instanceValueResult329)

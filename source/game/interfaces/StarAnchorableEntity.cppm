@@ -64,7 +64,7 @@ public:
         return Star::type_name<AnchorableEntity>();
     }
 
-    virtual std::size_t anchorCount() const = 0;
+    virtual std::size_t anchor_count() const = 0;
     [[nodiscard]] virtual std::expected<std::shared_ptr<EntityAnchor const>, StarException>
     anchor(std::size_t anchorPositionIndex) const = 0;
 };

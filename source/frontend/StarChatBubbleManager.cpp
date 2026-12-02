@@ -356,11 +356,11 @@ std::expected<void, StarException> ChatBubbleManager::initialize() {
 }
 
 std::expected<void, StarException> ChatBubbleManager::set_camera(WorldCamera const& camera) {
-    float old_pixel_ratio = m_camera.pixelRatio();
+    float old_pixel_ratio = m_camera.pixel_ratio();
     float old_interface_scale = m_cached_interface_scale;
     m_camera = camera;
     m_cached_interface_scale = m_gui_context.get().interfaceScale();
-    if (m_camera.pixelRatio() != old_pixel_ratio ||
+    if (m_camera.pixel_ratio() != old_pixel_ratio ||
         m_cached_interface_scale != old_interface_scale) {
         List<ChatAction> actions;
         auto collected = m_bubbles.for_each(
@@ -405,8 +405,8 @@ ChatBubbleManager::update(float dt, std::shared_ptr<WorldClient> const& world) {
                     bubble_state.reset_presentation();
                     bubble.presentation_epoch = entity->presentation_epoch();
                 }
-                auto onscreen = m_camera.worldGeometry()
-                                    .rect_intersects_rect(m_camera.worldScreenRect(),
+                auto onscreen = m_camera.world_geometry()
+                                    .rect_intersects_rect(m_camera.world_screen_rect(),
                                                           entity->meta_bound_box().translated(
                                                               entity->position()));
                 if (!onscreen)
@@ -415,7 +415,7 @@ ChatBubbleManager::update(float dt, std::shared_ptr<WorldClient> const& world) {
                 auto mouth = entity->mouth_position();
                 if (!mouth)
                     return std::unexpected(std::move(mouth.error()));
-                bubble_state.ideal_destination = m_camera.worldToScreen(*mouth + m_bubble_offset);
+                bubble_state.ideal_destination = m_camera.world_to_screen(*mouth + m_bubble_offset);
             }
             return {};
         });
@@ -430,9 +430,9 @@ ChatBubbleManager::update(float dt, std::shared_ptr<WorldClient> const& world) {
             if (!portrait_bubble.instance)
                 portrait_bubble.instance = entity;
             auto onscreen =
-                m_camera.worldGeometry().rect_intersects_rect(m_camera.worldScreenRect(),
-                                                              entity->meta_bound_box().translated(
-                                                                  entity->position()));
+                m_camera.world_geometry().rect_intersects_rect(m_camera.world_screen_rect(),
+                                                               entity->meta_bound_box().translated(
+                                                                   entity->position()));
             if (!onscreen)
                 return std::unexpected(std::move(onscreen.error()));
             portrait_bubble.onscreen = *onscreen;
@@ -475,7 +475,7 @@ ChatBubbleManager::calc_distance_fade_alpha(Vec2F bubble_screen_position,
                                             WorldCamera const& camera) const {
     // first calculate bubble position as a factor, distance from center to edge
     // of screen (0.0-1.0)
-    float half_screen_width = camera.screenSize()[0] * 0.5f;
+    float half_screen_width = camera.screen_size()[0] * 0.5f;
     float distance_factor =
         (std::fabsf(bubble_screen_position[0] - half_screen_width)) / half_screen_width;
 
@@ -521,10 +521,10 @@ std::expected<void, StarException> ChatBubbleManager::render(WorldClient const& 
                 auto entity = world.entity(bubble.entity);
                 if (!entity || !bubble.instance || bubble.instance->lock() != entity)
                     return {};
-                auto origin = m_camera.screenToWorld(state.ideal_destination);
+                auto origin = m_camera.screen_to_world(state.ideal_destination);
                 origin += world.sample_entity(*entity, presentation).offset;
                 auto screen_position =
-                    camera.worldToScreen(origin) +
+                    camera.world_to_screen(origin) +
                     state.sample_offset(bubble.presentation_epoch == entity->presentation_epoch()
                                             ? presentation.interpolation()
                                             : 1.0f);
@@ -560,7 +560,7 @@ std::expected<void, StarException> ChatBubbleManager::render(WorldClient const& 
         if (portrait_bubble.onscreen) {
             auto position = portrait_bubble.position;
             position += world.sample_entity(*entity, presentation).offset;
-            Vec2F screen_pos = camera.worldToScreen(position + m_bubble_offset);
+            Vec2F screen_pos = camera.world_to_screen(position + m_bubble_offset);
             int frame = 0;
             if (portrait_bubble.age <= m_portrait_chatter_duration)
                 frame =
@@ -719,7 +719,7 @@ ChatBubbleManager::add_chat_actions(List<ChatAction> chat_actions, bool silent) 
             for (auto& bubble_text : bubble_texts)
                 std::get<3>(bubble_text) += Vec2F(-horizontal_center, part_size);
 
-            auto pos = m_camera.worldToScreen(say_action.position + m_bubble_offset);
+            auto pos = m_camera.world_to_screen(say_action.position + m_bubble_offset);
             RectF bound_box = RectF::null();
             for (auto const& image : background_images) {
                 auto bounds = bubble_image_rect(pos, image, pixel_ratio);

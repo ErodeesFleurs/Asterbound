@@ -26,10 +26,10 @@ import star.byte_array;
 import star.data_stream_devices;
 
 import std;
-using ZSTD_CCtx = struct ZSTD_CCtx_s;
-using ZSTD_DCtx = struct ZSTD_DCtx_s;
-using ZSTD_DStream = ZSTD_DCtx;
-using ZSTD_CStream = ZSTD_CCtx;
+using ZstdCCtx = struct ZSTD_CCtx_s;
+using ZstdDCtx = struct ZSTD_DCtx_s;
+using ZstdDStream = ZstdDCtx;
+using ZstdCStream = ZstdCCtx;
 import star.zstd_compression;
 import star.net_compatibility;
 import std;
@@ -154,9 +154,9 @@ lua_bindings::make_client_character_callbacks(UniverseClient& universe, std::sto
                 .register_callback("createCharacter",
                                    [&universe, lifetime](LuaEngine& engine, Json const& options)
                                        -> std::expected<RpcPromise<Json>, StarException> {
-                                       auto const& script_lifetime = engine.promise_lifetime();
+                                       auto const& scriptLifetime = engine.promise_lifetime();
                                        if (lifetime.stop_requested() ||
-                                           script_lifetime.stop_requested())
+                                           scriptLifetime.stop_requested())
                                            return std::unexpected(LuaException(
                                                "Client character bindings are detached"));
                                        auto identity = options.get("identity");
@@ -174,7 +174,7 @@ lua_bindings::make_client_character_callbacks(UniverseClient& universe, std::sto
                                                return std::unexpected(LuaException(
                                                    "Expected a character properties object"));
                                        }
-                                       std::optional<StringMap<String>> script_contexts;
+                                       std::optional<StringMap<String>> scriptContexts;
                                        if (auto provided = options.find("scriptContexts");
                                            !provided) {
                                            return std::unexpected(std::move(provided.error()));
@@ -182,43 +182,43 @@ lua_bindings::make_client_character_callbacks(UniverseClient& universe, std::sto
                                            auto contexts = (*provided)->get().object_ptr();
                                            if (!contexts)
                                                return std::unexpected(std::move(contexts.error()));
-                                           script_contexts.emplace();
+                                           scriptContexts.emplace();
                                            for (auto const& [name, path] : **contexts) {
                                                auto script = path.to_string();
                                                if (!script)
                                                    return std::unexpected(
                                                        std::move(script.error()));
-                                               script_contexts->set(name, std::move(*script));
+                                               scriptContexts->set(name, std::move(*script));
                                            }
                                        }
                                        return universe
                                            .request_create_character(std::move(*identity),
                                                                      std::move(properties),
-                                                                     std::move(script_contexts),
-                                                                     script_lifetime.stop_possible()
-                                                                         ? script_lifetime
+                                                                     std::move(scriptContexts),
+                                                                     scriptLifetime.stop_possible()
+                                                                         ? scriptLifetime
                                                                          : lifetime);
                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
 
     using Operation = UniverseClient::CharacterOperation;
-    constexpr std::pair<std::string_view, Operation> operations[] = {
+    constexpr std::pair<std::string_view, Operation> OPERATIONS[] = {
         {"addCharacter", Operation::Add},
         {"controlCharacter", Operation::Control},
         {"removeCharacter", Operation::Remove},
         {"replaceCharacter", Operation::Replace},
     };
-    for (auto const& [name, operation] : operations) {
+    for (auto const& [name, operation] : OPERATIONS) {
         if (auto registered =
                 callbacks
                     .register_callback(String(name),
                                        [&universe, lifetime, operation](LuaEngine& engine,
                                                                         String const& uuid)
                                            -> std::expected<RpcPromise<Json>, StarException> {
-                                           auto const& script_lifetime = engine.promise_lifetime();
+                                           auto const& scriptLifetime = engine.promise_lifetime();
                                            if (lifetime.stop_requested() ||
-                                               script_lifetime.stop_requested())
+                                               scriptLifetime.stop_requested())
                                                return std::unexpected(LuaException(
                                                    "Client character bindings are detached"));
 
@@ -239,8 +239,8 @@ lua_bindings::make_client_character_callbacks(UniverseClient& universe, std::sto
                                            // Requests belong to the invoking script, not the UI service owner.
                                            return universe
                                                .request_character(operation, *parsed,
-                                                                  script_lifetime.stop_possible()
-                                                                      ? script_lifetime
+                                                                  scriptLifetime.stop_possible()
+                                                                      ? scriptLifetime
                                                                       : lifetime);
                                        });
             !registered)
@@ -250,7 +250,7 @@ lua_bindings::make_client_character_callbacks(UniverseClient& universe, std::sto
 }
 
 std::expected<LuaCallbacks, StarException>
-lua_bindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& universe) {
+lua_bindings::make_universe_client_thread_callbacks(Root& root, UniverseClient& universe) {
     LuaCallbacks callbacks;
 
     if (auto registration =
@@ -258,7 +258,7 @@ lua_bindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& univ
                                         [&universe](String const& message, LuaVariadic<Json> args)
                                             -> std::expected<RpcPromise<Json>, StarException> {
                                             auto pair = RpcPromise<Json>::make_pair();
-                                            auto passed = universe.passMessage(
+                                            auto passed = universe.pass_message(
                                                 {.message = message,
                                                  .args = JsonArray::from(std::move(args)),
                                                  .keeper = pair.second});
@@ -273,10 +273,11 @@ lua_bindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& univ
                                         [&universe](ConnectionId const& connection,
                                                     String const& message, LuaVariadic<Json> args)
                                             -> std::expected<RpcPromise<Json>, StarException> {
-                                            return universe.sendUniverseMessage(connection, message,
-                                                                                JsonArray::from(
-                                                                                    std::move(
-                                                                                        args)));
+                                            return universe.send_universe_message(connection,
+                                                                                  message,
+                                                                                  JsonArray::from(
+                                                                                      std::move(
+                                                                                          args)));
                                         });
         !registration)
         return std::unexpected(std::move(registration.error()));
@@ -285,9 +286,10 @@ lua_bindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& univ
                                         [&universe](String const& message, LuaVariadic<Json> args)
                                             -> std::expected<RpcPromise<Json>, StarException> {
                                             return universe
-                                                .sendUniverseMessage(server_connection_id, message,
-                                                                     JsonArray::from(
-                                                                         std::move(args)));
+                                                .send_universe_message(SERVER_CONNECTION_ID,
+                                                                       message,
+                                                                       JsonArray::from(
+                                                                           std::move(args)));
                                         });
         !registration)
         return std::unexpected(std::move(registration.error()));
@@ -296,9 +298,9 @@ lua_bindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& univ
             callbacks.register_callback("createClientCustomWorld",
                                         [&universe](String name, Json templateData)
                                             -> std::expected<void, StarException> {
-                                            return universe.createCustomWorld(name,
-                                                                              std::move(
-                                                                                  templateData));
+                                            return universe.create_custom_world(name,
+                                                                                std::move(
+                                                                                    templateData));
                                         });
         !registration)
         return std::unexpected(std::move(registration.error()));
@@ -334,22 +336,22 @@ lua_bindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& univ
                     auto planetSize = worldConfig.get_string("planetSize");
                     if (!planetSize)
                         return std::unexpected(std::move(planetSize.error()));
-                    worldParameters = generateTerrestrialWorldParameters(root, *planetType,
-                                                                         *planetSize, worldSeed);
+                    worldParameters = generate_terrestrial_world_parameters(root, *planetType,
+                                                                            *planetSize, worldSeed);
                 } else if (auto asteroidMatch = worldType->equals_ignore_case("Asteroids");
                            !asteroidMatch) {
                     return std::unexpected(std::move(asteroidMatch.error()));
                 } else if (*asteroidMatch) {
-                    worldParameters = generateAsteroidsWorldParameters(root, worldSeed);
+                    worldParameters = generate_asteroids_world_parameters(root, worldSeed);
                 } else if (auto dungeonMatch = worldType->equals_ignore_case("FloatingDungeon");
                            !dungeonMatch) {
                     return std::unexpected(std::move(dungeonMatch.error()));
                 } else if (*dungeonMatch) {
-                    auto dungeon_world = worldConfig.get_string("dungeonWorld");
-                    if (!dungeon_world)
-                        return std::unexpected(std::move(dungeon_world.error()));
+                    auto dungeonWorld = worldConfig.get_string("dungeonWorld");
+                    if (!dungeonWorld)
+                        return std::unexpected(std::move(dungeonWorld.error()));
                     worldParameters =
-                        generate_floating_dungeon_world_parameters(root, *dungeon_world);
+                        generate_floating_dungeon_world_parameters(root, *dungeonWorld);
                 } else {
                     return std::unexpected(
                         StarException::format("Unknown world type: '{}'\n", *worldType));
@@ -365,9 +367,9 @@ lua_bindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& univ
                 if (!beamUpRule)
                     return std::unexpected(std::move(beamUpRule.error()));
                 if (*beamUpRule) {
-                    if (!BeamUpRuleNames)
-                        return std::unexpected(BeamUpRuleNames.error());
-                    auto rule = BeamUpRuleNames->get_left(**beamUpRule);
+                    if (!BEAM_UP_RULE_NAMES)
+                        return std::unexpected(BEAM_UP_RULE_NAMES.error());
+                    auto rule = BEAM_UP_RULE_NAMES->get_left(**beamUpRule);
                     if (!rule)
                         return std::unexpected(std::move(rule.error()));
                     (*worldParameters)->beamUpRule = rule->get();
@@ -389,7 +391,7 @@ lua_bindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& univ
                 auto storedTemplate = (*worldTemplate)->store();
                 if (!storedTemplate)
                     return std::unexpected(std::move(storedTemplate.error()));
-                return universe.createCustomWorld(name, std::move(*storedTemplate));
+                return universe.create_custom_world(name, std::move(*storedTemplate));
             });
         !registration)
         return std::unexpected(std::move(registration.error()));
@@ -398,7 +400,7 @@ lua_bindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& univ
             callbacks.register_callback("connectionId",
                                         [&universe]()
                                             -> std::expected<ConnectionId, StarException> {
-                                            if (!universe.isConnected())
+                                            if (!universe.is_connected())
                                                 return std::unexpected(
                                                     StarException("Universe is not connected"));
                                             return universe.client_context()->connection_id();
@@ -409,7 +411,7 @@ lua_bindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& univ
     if (auto registration =
             callbacks.register_callback("clientUuid",
                                         [&universe]() -> std::expected<String, StarException> {
-                                            if (!universe.isConnected())
+                                            if (!universe.is_connected())
                                                 return std::unexpected(
                                                     StarException("Universe is not connected"));
                                             return universe.client_context()->player_uuid().hex();
@@ -419,16 +421,16 @@ lua_bindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& univ
 
     if (auto registration =
             callbacks.register_callback("serverOpenProtocolVersion",
-                                        [&universe]() { return universe.connectionVersion(); });
+                                        [&universe]() { return universe.connection_version(); });
         !registration)
         return std::unexpected(std::move(registration.error()));
 
     if (auto registration = callbacks.register_callback("playerCount",
                                                         [&universe]() -> Vec2U {
-                                                            if (!universe.isConnected())
+                                                            if (!universe.is_connected())
                                                                 return Vec2U();
                                                             return Vec2U(universe.players(),
-                                                                         universe.maxPlayers());
+                                                                         universe.max_players());
                                                         });
         !registration)
         return std::unexpected(std::move(registration.error()));
@@ -437,8 +439,8 @@ lua_bindings::makeUniverseClientThreadCallbacks(Root& root, UniverseClient& univ
 }
 
 std::expected<LuaCallbacks, StarException>
-lua_bindings::makeUniverseClientCallbacks(Root& root, UniverseClient& universe) {
-    auto createdCallbacks = makeUniverseClientThreadCallbacks(root, universe);
+lua_bindings::make_universe_client_callbacks(Root& root, UniverseClient& universe) {
+    auto createdCallbacks = make_universe_client_thread_callbacks(root, universe);
     if (!createdCallbacks)
         return std::unexpected(std::move(createdCallbacks.error()));
     LuaCallbacks callbacks = std::move(*createdCallbacks);
@@ -447,10 +449,10 @@ lua_bindings::makeUniverseClientCallbacks(Root& root, UniverseClient& universe) 
             callbacks.register_callback("subWorldActive",
                                         [&universe](String const& worldId)
                                             -> std::expected<bool, StarException> {
-                                            auto id = parseWorldId(worldId);
+                                            auto id = parse_world_id(worldId);
                                             if (!id)
                                                 return std::unexpected(std::move(id.error()));
-                                            return universe.subWorldExistsOnWorld(*id);
+                                            return universe.sub_world_exists_on_world(*id);
                                         });
         !registration)
         return std::unexpected(std::move(registration.error()));
@@ -459,10 +461,10 @@ lua_bindings::makeUniverseClientCallbacks(Root& root, UniverseClient& universe) 
             callbacks.register_callback("loadSubWorld",
                                         [&universe](String const& worldId)
                                             -> std::expected<void, StarException> {
-                                            auto id = parseWorldId(worldId);
+                                            auto id = parse_world_id(worldId);
                                             if (!id)
                                                 return std::unexpected(std::move(id.error()));
-                                            auto result = universe.getSubWorldOnWorld(*id);
+                                            auto result = universe.get_sub_world_on_world(*id);
                                             if (!result)
                                                 return std::unexpected(std::move(result.error()));
                                             return {};
@@ -474,10 +476,10 @@ lua_bindings::makeUniverseClientCallbacks(Root& root, UniverseClient& universe) 
             callbacks.register_callback("unloadSubWorld",
                                         [&universe](String const& worldId)
                                             -> std::expected<void, StarException> {
-                                            auto id = parseWorldId(worldId);
+                                            auto id = parse_world_id(worldId);
                                             if (!id)
                                                 return std::unexpected(std::move(id.error()));
-                                            auto result = universe.destroySubWorldOnWorld(*id);
+                                            auto result = universe.destroy_sub_world_on_world(*id);
                                             if (!result)
                                                 return std::unexpected(std::move(result.error()));
                                             return {};
@@ -490,13 +492,14 @@ lua_bindings::makeUniverseClientCallbacks(Root& root, UniverseClient& universe) 
                                         [&universe](String const& worldId, String const& message,
                                                     LuaVariadic<Json> args)
                                             -> std::expected<RpcPromise<Json>, StarException> {
-                                            auto id = parseWorldId(worldId);
+                                            auto id = parse_world_id(worldId);
                                             if (!id)
                                                 return std::unexpected(std::move(id.error()));
                                             return universe
-                                                .sendSubWorldOnWorldMessage(*id, message,
-                                                                            JsonArray::from(
-                                                                                std::move(args)));
+                                                .send_sub_world_on_world_message(*id, message,
+                                                                                 JsonArray::from(
+                                                                                     std::move(
+                                                                                         args)));
                                         });
         !registration)
         return std::unexpected(std::move(registration.error()));
@@ -520,7 +523,7 @@ lua_bindings::makeUniverseClientCallbacks(Root& root, UniverseClient& universe) 
                                    [&universe](String const& contextName, String const& function,
                                                LuaVariadic<LuaValue> const& args)
                                        -> std::expected<std::optional<LuaValue>, StarException> {
-                                       auto context = universe.scriptContext(contextName);
+                                       auto context = universe.script_context(contextName);
                                        if (!context)
                                            return std::unexpected(
                                                StarException::format("Context {} does not exist",
@@ -537,13 +540,13 @@ lua_bindings::makeUniverseClientCallbacks(Root& root, UniverseClient& universe) 
                                    [&universe](String const& contextName, String const& function,
                                                LuaVariadic<LuaValue> const& args)
                                        -> std::expected<std::optional<LuaValue>, StarException> {
-                                       if (!universe.isConnected())
+                                       if (!universe.is_connected())
                                            return std::unexpected(
                                                StarException("Universe is not connected"));
-                                       auto world = universe.worldClient();
-                                       if (!world->inWorld())
+                                       auto world = universe.world_client();
+                                       if (!world->in_world())
                                            return std::unexpected(StarException("Not in a world"));
-                                       auto context = world->scriptContext(contextName);
+                                       auto context = world->script_context(contextName);
                                        if (!context)
                                            return std::unexpected(
                                                StarException::format("Context {} does not exist",

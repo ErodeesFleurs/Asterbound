@@ -24,8 +24,8 @@ EmoteProcessor::create(Assets const& assets) {
     auto bindings = groups->object_ref();
     if (!bindings)
         return std::unexpected(std::move(bindings.error()));
-    if (!humanoid_emote_names)
-        return std::unexpected(humanoid_emote_names.error());
+    if (!HUMANOID_EMOTE_NAMES)
+        return std::unexpected(HUMANOID_EMOTE_NAMES.error());
     EmoteProcessor result;
     for (auto const& [name, entries] : bindings->get()) {
         auto array = entries.array_ref();
@@ -33,7 +33,7 @@ EmoteProcessor::create(Assets const& assets) {
             return std::unexpected(std::move(array.error()));
         if (array->get().empty())
             continue;
-        auto emote = humanoid_emote_names->get_left(name);
+        auto emote = HUMANOID_EMOTE_NAMES->get_left(name);
         if (!emote)
             return std::unexpected(std::move(emote.error()));
         for (auto const& text : array->get()) {
@@ -80,7 +80,7 @@ EmoteProcessor::detect_emotes(String const& chatter) const {
     auto result = bytes.empty()      ? HumanoidEmote::Idle
                   : caps > lowercase ? HumanoidEmote::Shouting
                                      : HumanoidEmote::Blabbering;
-    float best_match = -1;
+    float bestMatch = -1;
     for (auto const& option : bindings_) {
         std::size_t position;
         if (option.encoding == BindingEncoding::Invalid) [[unlikely]] {
@@ -105,9 +105,9 @@ EmoteProcessor::detect_emotes(String const& chatter) const {
                     }));
             }
         }
-        float score = position + option.length_bonus;
-        if (score > best_match) {
-            best_match = score;
+        float score = position + option.lengthBonus;
+        if (score > bestMatch) {
+            bestMatch = score;
             result = option.emote;
         }
     }

@@ -654,15 +654,15 @@ npcRecoveryWorld(Root& root, std::optional<Json> touch_damage = std::nullopt) {
     if (!variant)
         return std::unexpected(std::move(variant.error()));
     variant->scripts.clear();
-    variant->initial_script_delta = 1;
-    variant->drop_pools.clear();
+    variant->initialScriptDelta = 1;
+    variant->dropPools.clear();
     if (touch_damage)
-        variant->touch_damage_config = std::move(*touch_damage);
+        variant->touchDamageConfig = std::move(*touch_damage);
     auto npc = (*database)->create_npc(std::move(*variant));
     if (!npc)
         return std::unexpected(std::move(npc.error()));
     (*npc)->set_position(Vec2F(1024, 1024));
-    if (auto added = (*world)->addEntity(*npc); !added)
+    if (auto added = (*world)->add_entity(*npc); !added)
         return std::unexpected(std::move(added.error()));
     return NpcRecoveryWorld{std::move(*world), std::move(*npc)};
 }
@@ -705,15 +705,15 @@ const GameTestRegistration npc_contact_damage(
                 }
                 auto expected = DamageSource::create(expected_config);
                 ASSERT_TRUE(expected) << expected.error().what();
-                if (std::holds_alternative<PolyF>(expected->damage_area))
-                    std::get<PolyF>(expected->damage_area).rotate(movement.rotation());
+                if (std::holds_alternative<PolyF>(expected->damageArea))
+                    std::get<PolyF>(expected->damageArea).rotate(movement.rotation());
                 auto power = npc.status_controller().stat("powerMultiplier");
                 EXPECT_NE(power, initial_power);
                 initial_power = power;
                 expected->damage *= power;
-                expected->team = npc.getTeam();
+                expected->team = npc.get_team();
                 EXPECT_EQ(expected->team.team, step);
-                expected->source_entity_id = npc.entityId();
+                expected->sourceEntityId = npc.entity_id();
                 auto actual = npc.damage_sources();
                 ASSERT_TRUE(actual) << actual.error().what();
                 ASSERT_FALSE(actual->empty());
@@ -759,7 +759,7 @@ const GameTestRegistration npc_ordered_drawables(
         for (std::size_t i = 0; i < expected->size(); ++i) {
             (*expected)[i].translate(npc.position());
             EXPECT_EQ(first.parts[i].first, (*expected)[i]);
-            EXPECT_EQ(first.parts[i].second, render_layer_npc);
+            EXPECT_EQ(first.parts[i].second, RENDER_LAYER_NPC);
         }
         Drawables repeated;
         ASSERT_TRUE(npc.render(repeated));
@@ -878,15 +878,15 @@ const GameTestRegistration npcUpdateRecovery(
         auto setup = npcRecoveryWorld(fixture.root());
         ASSERT_TRUE(setup) << setup.error().what();
         auto closed = make_scope_exit([&] { EXPECT_TRUE(setup->world->close()); });
-        auto id = setup->npc->entityId();
+        auto id = setup->npc->entity_id();
         ASSERT_TRUE(setup->npc->eval_script(
             "function update(dt) error('npc update recovery fault', 0) end"));
         auto updated = expectLoggedFailure(
-            [&] { return setup->world->update(fixture.root().timing().server_time_step); },
+            [&] { return setup->world->update(fixture.root().timing().serverTimeStep); },
             "npc update recovery fault");
         ASSERT_TRUE(updated) << updated.error().what();
         EXPECT_FALSE(setup->world->entity(id));
-        ASSERT_TRUE(setup->world->update(fixture.root().timing().server_time_step));
+        ASSERT_TRUE(setup->world->update(fixture.root().timing().serverTimeStep));
     });
 
 const GameTestRegistration npcMessageRecovery(
@@ -894,24 +894,26 @@ const GameTestRegistration npcMessageRecovery(
         auto setup = npcRecoveryWorld(fixture.root());
         ASSERT_TRUE(setup) << setup.error().what();
         auto closed = make_scope_exit([&] { EXPECT_TRUE(setup->world->close()); });
-        auto client = min_client_connection_id;
-        auto added = setup->world->addClient(client, SpawnTargetPosition(Vec2F(1024, 1024)), true);
+        auto client = MIN_CLIENT_CONNECTION_ID;
+        auto added = setup->world->add_client(client, SpawnTargetPosition(Vec2F(1024, 1024)), true);
         ASSERT_TRUE(added) << added.error().what();
         ASSERT_TRUE(*added);
         ASSERT_TRUE(
-            setup->world->handleIncomingPackets(client,
-                                                {std::make_shared<WorldStartAcknowledgePacket>()}));
+            setup->world
+                ->handle_incoming_packets(client,
+                                          {std::make_shared<WorldStartAcknowledgePacket>()}));
         ASSERT_TRUE(setup->npc->eval_script("message.setHandler('recoveryProbe', function() "
                                             "error('npc message recovery fault', 0) end)"));
         Uuid uuid(fixture.root().random());
-        auto packet = std::make_shared<EntityMessagePacket>(setup->npc->entityId(), "recoveryProbe",
-                                                            JsonArray{}, uuid, client);
+        auto packet =
+            std::make_shared<EntityMessagePacket>(setup->npc->entity_id(), "recoveryProbe",
+                                                  JsonArray{}, uuid, client);
         auto handled = expectLoggedFailure(
-            [&] { return setup->world->handleIncomingPackets(client, {packet}); },
+            [&] { return setup->world->handle_incoming_packets(client, {packet}); },
             "npc message recovery fault");
         ASSERT_TRUE(handled) << handled.error().what();
-        EXPECT_TRUE(setup->world->hasClient(client));
-        auto packets = setup->world->getOutgoingPackets(client);
+        EXPECT_TRUE(setup->world->has_client(client));
+        auto packets = setup->world->get_outgoing_packets(client);
         ASSERT_TRUE(packets) << packets.error().what();
         std::shared_ptr<EntityMessageResponsePacket> reply;
         for (auto const& outgoing : *packets) {
@@ -924,14 +926,14 @@ const GameTestRegistration npcMessageRecovery(
         EXPECT_EQ(reply->response.error(), "Message not handled by entity");
     });
 
-constexpr ConnectionId origin_owner = min_client_connection_id;
-constexpr ConnectionId origin_remote = min_client_connection_id + 1;
+constexpr ConnectionId origin_owner = MIN_CLIENT_CONNECTION_ID;
+constexpr ConnectionId origin_remote = MIN_CLIENT_CONNECTION_ID + 1;
 
 void close_origin_server(GameTest& fixture, WorldServer& server) {
     // Client-owned replicas must be disconnected before the persistence path.
     for (auto connection : {origin_remote, origin_owner}) {
-        if (server.hasClient(connection)) {
-            auto removed = server.removeClient(connection);
+        if (server.has_client(connection)) {
+            auto removed = server.remove_client(connection);
             if (!removed)
                 fixture.check(false, removed.error().what());
         }
@@ -950,32 +952,32 @@ bool expect_forwarded_origin(GameTest& fixture, WorldServer& server, WorldClient
     if (!fixture.check(bool(request), "sender queued an entity message"))
         return false;
     auto const original_uuid = request->uuid;
-    if (!fixture.check(bool(server.handleIncomingPackets(sender, outgoing)),
+    if (!fixture.check(bool(server.handle_incoming_packets(sender, outgoing)),
                        "server accepts the relay request"))
         return false;
-    auto forwarded = server.getOutgoingPackets(origin_owner);
+    auto forwarded = server.get_outgoing_packets(origin_owner);
     if (!fixture.check(forwarded && forwarded->size() == 1u,
                        "server forwarded one packet to the owner"))
         return false;
     auto stamped = as<EntityMessagePacket>(forwarded->front());
     if (!fixture.check(bool(stamped), "owner received the forwarded entity message"))
         return false;
-    fixture.check(stamped->from_connection == sender,
+    fixture.check(stamped->fromConnection == sender,
                   "forwarded origin is the authenticated sender");
-    if (!fixture.check(bool(owner.handleIncomingPackets(*forwarded)),
+    if (!fixture.check(bool(owner.handle_incoming_packets(*forwarded)),
                        "owner accepts the forwarded request"))
         return false;
-    auto owner_replies = owner.getOutgoingPackets();
+    auto owner_replies = owner.get_outgoing_packets();
     if (!fixture.check(owner_replies.size() == 1u, "owner queued one reply"))
         return false;
     auto owner_reply = as<EntityMessageResponsePacket>(owner_replies.front());
     if (!fixture.check(bool(owner_reply), "owner replied with an entity response"))
         return false;
     fixture.check(owner_reply->uuid == stamped->uuid, "owner replies using the transport UUID");
-    if (!fixture.check(bool(server.handleIncomingPackets(origin_owner, owner_replies)),
+    if (!fixture.check(bool(server.handle_incoming_packets(origin_owner, owner_replies)),
                        "server accepts the owner's reply"))
         return false;
-    auto replies = server.getOutgoingPackets(sender);
+    auto replies = server.get_outgoing_packets(sender);
     if (!fixture.check(replies && replies->size() == 1u,
                        "server routed one reply to the requester"))
         return false;
@@ -985,7 +987,7 @@ bool expect_forwarded_origin(GameTest& fixture, WorldServer& server, WorldClient
     fixture.check(reply->uuid == original_uuid, "requester receives its original UUID");
     fixture.check(*reply->response == Json(JsonArray{sender == origin_owner, "relay"}),
                   "Lua reports a forwarded message as local only when the sender owns the entity");
-    return !requester || fixture.check(bool(requester->get().handleIncomingPackets(*replies)),
+    return !requester || fixture.check(bool(requester->get().handle_incoming_packets(*replies)),
                                        "remote requester accepts its reply");
 }
 
@@ -1004,16 +1006,18 @@ std::optional<EntityId> install_origin_probe(GameTest& fixture, WorldServer& ser
     if (!fixture.check(bool(tile.set_tile_position(Vec2I::floor(position))),
                        "position probe object"))
         return std::nullopt;
-    if (!fixture.check(bool(owner.addEntity(*object)), "publish probe object"))
+    if (!fixture.check(bool(owner.add_entity(*object)), "publish probe object"))
         return std::nullopt;
-    if (!fixture.check((*object)->isMaster(), "probe object is authoritative on the owner"))
+    if (!fixture.check((*object)->is_master(), "probe object is authoritative on the owner"))
         return std::nullopt;
-    auto const id = (*object)->entityId();
-    if (!fixture.check(bool(server.handleIncomingPackets(origin_owner, owner.getOutgoingPackets())),
+    auto const id = (*object)->entity_id();
+    if (!fixture.check(bool(server.handle_incoming_packets(origin_owner,
+                                                           owner.get_outgoing_packets())),
                        "server accepts probe replication"))
         return std::nullopt;
     auto replica = server.entity(id);
-    if (!fixture.check(replica && replica->isSlave(), "server holds a replica of the probe object"))
+    if (!fixture.check(replica && replica->is_slave(),
+                       "server holds a replica of the probe object"))
         return std::nullopt;
 
     ScriptedEntity& scripted = **object;
@@ -1038,24 +1042,25 @@ void check_origin_messages(GameTest& fixture, WorldServer& server, WorldClient& 
         return;
     fixture.check(**direct_result == Json(JsonArray{true, "direct"}),
                   "Lua reports the direct message as local");
-    fixture.check(owner.getOutgoingPackets().empty(), "direct message did not emit a packet");
+    fixture.check(owner.get_outgoing_packets().empty(), "direct message did not emit a packet");
 
     auto from_server = server.send_entity_message(id, "originProbe", {"server"});
     if (!fixture.check(bool(from_server), "send server-originated message"))
         return;
-    auto requests = server.getOutgoingPackets(origin_owner);
+    auto requests = server.get_outgoing_packets(origin_owner);
     if (!fixture.check(requests && requests->size() == 1u,
                        "server queued one request to the owner"))
         return;
     auto request = as<EntityMessagePacket>(requests->front());
     if (!fixture.check(bool(request), "server queued an entity message"))
         return;
-    fixture.check(request->from_connection == server_connection_id,
+    fixture.check(request->fromConnection == SERVER_CONNECTION_ID,
                   "server-originated packet identifies the server");
-    if (!fixture.check(bool(owner.handleIncomingPackets(*requests)),
+    if (!fixture.check(bool(owner.handle_incoming_packets(*requests)),
                        "owner accepts server request"))
         return;
-    if (!fixture.check(bool(server.handleIncomingPackets(origin_owner, owner.getOutgoingPackets())),
+    if (!fixture.check(bool(server.handle_incoming_packets(origin_owner,
+                                                           owner.get_outgoing_packets())),
                        "server accepts owner reply"))
         return;
     auto server_result = from_server->result();
@@ -1067,14 +1072,14 @@ void check_origin_messages(GameTest& fixture, WorldServer& server, WorldClient& 
 
     auto self_request =
         std::make_shared<EntityMessagePacket>(id, "originProbe", JsonArray{"relay"},
-                                              Uuid(fixture.root().random()), server_connection_id);
+                                              Uuid(fixture.root().random()), SERVER_CONNECTION_ID);
     if (!expect_forwarded_origin(fixture, server, owner, origin_owner, {self_request},
                                  std::nullopt))
         return;
     auto sent = remote.send_entity_message(id, "originProbe", {"relay"});
     if (!fixture.check(bool(sent), "remote requester sends a message to the owner"))
         return;
-    auto outgoing = remote.getOutgoingPackets();
+    auto outgoing = remote.get_outgoing_packets();
     if (!expect_forwarded_origin(fixture, server, owner, origin_remote, outgoing, std::ref(remote)))
         return;
     auto remote_result = sent->result();
@@ -1100,12 +1105,12 @@ void expect_entity_message_origins(GameTest& fixture) {
     if (!fixture.check(bool(server), "create isolated world server"))
         return;
     auto close_server = make_scope_exit([&] { close_origin_server(fixture, **server); });
-    auto client = WorldClient::create(root, main_client_world_id, *(*universe)->client());
+    auto client = WorldClient::create(root, MAIN_CLIENT_WORLD_ID, *(*universe)->client());
     if (!fixture.check(bool(client), "create owner world client"))
         return;
     auto close_client = make_scope_exit(
         [&] { fixture.check(bool((*client)->close()), "close owner world client"); });
-    auto remote = WorldClient::create(root, main_client_world_id, *(*universe)->client());
+    auto remote = WorldClient::create(root, MAIN_CLIENT_WORLD_ID, *(*universe)->client());
     if (!fixture.check(bool(remote), "create remote world client"))
         return;
     auto close_remote = make_scope_exit(
@@ -1113,18 +1118,18 @@ void expect_entity_message_origins(GameTest& fixture) {
 
     Vec2F const position(1024, 1024);
     for (auto connection : {origin_owner, origin_remote}) {
-        auto accepted = (*server)->addClient(connection, SpawnTargetPosition(position), true);
+        auto accepted = (*server)->add_client(connection, SpawnTargetPosition(position), true);
         if (!fixture.check(accepted && *accepted, "server accepts fixture client"))
             return;
-        auto start = (*server)->getOutgoingPackets(connection);
+        auto start = (*server)->get_outgoing_packets(connection);
         if (!fixture.check(bool(start), "read world start packets"))
             return;
         auto& world = connection == origin_owner ? **client : **remote;
-        if (!fixture.check(bool(world.handleIncomingPackets(*start)),
+        if (!fixture.check(bool(world.handle_incoming_packets(*start)),
                            "client accepts world start packets"))
             return;
-        if (!fixture.check(bool((*server)->handleIncomingPackets(connection,
-                                                                 world.getOutgoingPackets())),
+        if (!fixture.check(bool((*server)->handle_incoming_packets(connection,
+                                                                   world.get_outgoing_packets())),
                            "server accepts world start acknowledgement"))
             return;
     }
@@ -1411,12 +1416,12 @@ const GameTestRegistration actorParameterCodec(
     "LuaComponentBindings", "ActorParametersRoundtripAndReachRealMovementControls",
     [](GameTest& fixture) {
         ActorMovementParameters parameters;
-        parameters.stop_on_first_bounce = true;
-        parameters.enable_surface_slope_correction = false;
-        parameters.path_explore_rate = 23.5f;
-        parameters.gravity_multiplier = 1.0f;
-        parameters.air_jump_profile.jump_speed = 2.0f;
-        parameters.air_jump_profile.jump_initial_percentage = 1.0f;
+        parameters.stopOnFirstBounce = true;
+        parameters.enableSurfaceSlopeCorrection = false;
+        parameters.pathExploreRate = 23.5f;
+        parameters.gravityMultiplier = 1.0f;
+        parameters.airJumpProfile.jumpSpeed = 2.0f;
+        parameters.airJumpProfile.jumpInitialPercentage = 1.0f;
         auto controller = ActorMovementController::create(fixture.root(), parameters);
         ASSERT_TRUE(controller) << controller.error().what();
         auto storage = File::ephemeral_file(fixture.root().random());
@@ -1435,10 +1440,10 @@ const GameTestRegistration actorParameterCodec(
         auto decoded = component.eval<ActorMovementParameters>("return roundtripInput");
         ASSERT_TRUE(decoded) << decoded.error().what();
         ASSERT_TRUE(*decoded);
-        EXPECT_EQ((**decoded).stop_on_first_bounce, parameters.stop_on_first_bounce);
-        EXPECT_EQ((**decoded).enable_surface_slope_correction,
-                  parameters.enable_surface_slope_correction);
-        EXPECT_EQ((**decoded).path_explore_rate, parameters.path_explore_rate);
+        EXPECT_EQ((**decoded).stopOnFirstBounce, parameters.stopOnFirstBounce);
+        EXPECT_EQ((**decoded).enableSurfaceSlopeCorrection,
+                  parameters.enableSurfaceSlopeCorrection);
+        EXPECT_EQ((**decoded).pathExploreRate, parameters.pathExploreRate);
         auto base = component.eval<Json>(R"LUA(
     local p = mcontroller.baseParameters()
     return {p.stopOnFirstBounce, p.enableSurfaceSlopeCorrection, p.pathExploreRate}
@@ -1466,7 +1471,7 @@ const GameTestRegistration actorParameterCodec(
     end
   )LUA"));
         ActorMovementParameters native_patch;
-        native_patch.air_jump_profile.jump_initial_percentage = 0.25f;
+        native_patch.airJumpProfile.jumpInitialPercentage = 0.25f;
         (*controller)->control_parameters(native_patch);
         ASSERT_TRUE(component.update<LuaValue>());
         ASSERT_TRUE((*controller)->tick_master(1.0f / 60.0f));
@@ -1835,7 +1840,7 @@ const GameTestRegistration luaEntityIdentifiers(
         ASSERT_TRUE(variant);
         auto npc = (*database)->create_npc(std::move(*variant));
         ASSERT_TRUE(npc);
-        ASSERT_TRUE((*world)->addEntity(*npc));
+        ASSERT_TRUE((*world)->add_entity(*npc));
         String identifier(std::string_view("\0before\0\0after\0", 15));
         (*npc)->set_unique_id(identifier);
         auto luaRoot = LuaRoot::create(fixture.root());
@@ -1846,10 +1851,10 @@ const GameTestRegistration luaEntityIdentifiers(
                 ASSERT_TRUE((*luaRoot)->restart());
             auto context = (*luaRoot)->lua_engine().create_context();
             ASSERT_TRUE(context);
-            auto callbacks = lua_bindings::makeWorldCallbacks(fixture.root(), **world);
+            auto callbacks = lua_bindings::make_world_callbacks(fixture.root(), **world);
             ASSERT_TRUE(callbacks);
             ASSERT_TRUE(context->set_callbacks("world", *callbacks));
-            ASSERT_TRUE(context->set("id", (*npc)->entityId()));
+            ASSERT_TRUE(context->set("id", (*npc)->entity_id()));
             auto identifiers =
                 context->eval<Json>("{world.entityUniqueId(id), world.entity(id):uniqueId()}");
             ASSERT_TRUE(identifiers) << identifiers.error().what();
@@ -2488,8 +2493,8 @@ const GameTestRegistration
         auto create = [&]() -> std::expected<std::shared_ptr<BehaviorDatabase>, StarException> {
             Assets::Settings settings{};
             settings.workerPoolSize = 1;
-            auto assets =
-                Assets::create(root.logger(), root.random(), root.logMap(), settings, {*directory});
+            auto assets = Assets::create(root.logger(), root.random(), root.log_map(), settings,
+                                         {*directory});
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
             return BehaviorDatabase::create(std::move(*assets));
@@ -2669,8 +2674,8 @@ const GameTestRegistration
             JsonObject{{"context", JsonObject{{"mode", "rAdIoMeSsAgE"}}}});
         ASSERT_TRUE(message);
         EXPECT_EQ(message->context.mode, MessageContext::RadioMessage);
-        EXPECT_TRUE(message->context.channel_name.empty());
-        EXPECT_EQ(message->from_connection, 0u);
+        EXPECT_TRUE(message->context.channelName.empty());
+        EXPECT_EQ(message->fromConnection, 0u);
         auto encoded = message->to_json();
         ASSERT_TRUE(encoded);
         auto context = encoded->get("context");

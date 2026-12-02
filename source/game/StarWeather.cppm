@@ -49,13 +49,13 @@ public:
     void setup(WeatherPool weatherPool, float undergroundLevel, WorldGeometry worldGeometry,
                WeatherEffectsActiveQuery weatherEffectsActiveQuery);
 
-    void setReferenceClock(std::shared_ptr<Clock const> referenceClock = {});
+    void set_reference_clock(std::shared_ptr<Clock const> referenceClock = {});
 
-    void setClientVisibleRegions(List<RectI> regions);
+    void set_client_visible_regions(List<RectI> regions);
 
     [[nodiscard]]
     std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
-    writeUpdate(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {});
+    write_update(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {});
 
     [[nodiscard]]
     std::expected<void, StarException> update(double dt);
@@ -64,65 +64,65 @@ public:
     // range, weather is cleared.  If force is true, weather will not automatically
     // change until setWeatherIndex/SetWeather is called again.
     [[nodiscard]]
-    std::expected<void, StarException> setWeatherIndex(std::size_t weatherIndex,
-                                                       bool force = false);
+    std::expected<void, StarException> set_weather_index(std::size_t weatherIndex,
+                                                         bool force = false);
     // Immediately sets the active weather type by name. If not found, weather is
     // cleared.  Behavior of |force| is the same as above.
     [[nodiscard]]
-    std::expected<void, StarException> setWeather(String const& weatherName, bool force = false);
+    std::expected<void, StarException> set_weather(String const& weatherName, bool force = false);
 
-    StringList weatherList() const;
+    StringList weather_list() const;
 
     // Set or clear forcing without changing the current weather
-    void forceWeather(bool force);
+    void force_weather(bool force);
 
     float wind() const;
-    float weatherIntensity() const;
+    float weather_intensity() const;
 
-    StringList statusEffects() const;
+    StringList status_effects() const;
 
-    List<std::shared_ptr<Projectile>> pullNewProjectiles();
+    List<std::shared_ptr<Projectile>> pull_new_projectiles();
 
     [[nodiscard]]
-    std::expected<std::optional<String>, StarException> activeWeather() const;
+    std::expected<std::optional<String>, StarException> active_weather() const;
 private:
     explicit ServerWeather(Root& root);
     [[nodiscard]]
-    std::expected<void, StarException> setNetStates();
+    std::expected<void, StarException> set_net_states_();
 
     [[nodiscard]]
-    std::expected<void, StarException> spawnWeatherProjectiles(float dt);
+    std::expected<void, StarException> spawn_weather_projectiles_(float dt);
 
-    std::reference_wrapper<Root> m_root;
-    WeatherPool m_weatherPool;
-    float m_undergroundLevel;
-    WorldGeometry m_worldGeometry;
-    WeatherEffectsActiveQuery m_weatherEffectsActiveQuery;
+    std::reference_wrapper<Root> root_;
+    WeatherPool weatherPool_;
+    float undergroundLevel_;
+    WorldGeometry worldGeometry_;
+    WeatherEffectsActiveQuery weatherEffectsActiveQuery_;
 
-    List<RectI> m_clientVisibleRegions;
+    List<RectI> clientVisibleRegions_;
 
-    std::size_t m_currentWeatherIndex;
-    std::optional<WeatherType> m_currentWeatherType;
-    float m_currentWeatherIntensity;
-    float m_currentWind;
+    std::size_t currentWeatherIndex_;
+    std::optional<WeatherType> currentWeatherType_;
+    float currentWeatherIntensity_;
+    float currentWind_;
 
-    bool m_forceWeather;
+    bool forceWeather_;
 
-    std::shared_ptr<Clock const> m_referenceClock;
-    std::optional<double> m_clockTrackingTime;
+    std::shared_ptr<Clock const> referenceClock_;
+    std::optional<double> clockTrackingTime_;
 
-    double m_currentTime;
-    double m_lastWeatherChangeTime;
-    double m_nextWeatherChangeTime;
+    double currentTime_;
+    double lastWeatherChangeTime_;
+    double nextWeatherChangeTime_;
 
-    List<std::shared_ptr<Projectile>> m_newProjectiles;
+    List<std::shared_ptr<Projectile>> newProjectiles_;
 
-    NetElementTopGroup m_netGroup;
-    NetElementBytes m_weatherPoolNetState;
-    NetElementFloat m_undergroundLevelNetState;
-    NetElementSize m_currentWeatherIndexNetState;
-    NetElementFloat m_currentWeatherIntensityNetState;
-    NetElementFloat m_currentWindNetState;
+    NetElementTopGroup netGroup_;
+    NetElementBytes weatherPoolNetState_;
+    NetElementFloat undergroundLevelNetState_;
+    NetElementSize currentWeatherIndexNetState_;
+    NetElementFloat currentWeatherIntensityNetState_;
+    NetElementFloat currentWindNetState_;
 };
 
 class ClientWeather {
@@ -133,13 +133,13 @@ public:
     void setup(WorldGeometry worldGeometry, WeatherEffectsActiveQuery weatherEffectsActiveQuery);
 
     [[nodiscard]]
-    std::expected<void, StarException> readUpdate(ByteArray const& data,
-                                                  NetCompatibilityRules rules);
+    std::expected<void, StarException> read_update(ByteArray const& data,
+                                                   NetCompatibilityRules rules);
 
     [[nodiscard]]
     std::expected<void, StarException> clear();
 
-    void setVisibleRegion(RectI visibleRegion);
+    void set_visible_region(RectI visibleRegion);
 
     [[nodiscard]]
     std::expected<void, StarException> update(double dt);
@@ -147,47 +147,47 @@ public:
     float wind() const;
     float weather_intensity() const;
 
-    StringList statusEffects() const;
+    StringList status_effects() const;
 
-    List<Particle> pullNewParticles();
+    List<Particle> pull_new_particles();
     // Borrowed until the next weather update or clear; consume synchronously.
     [[nodiscard]] std::span<String const> weather_track_options() const;
     // Borrowed until the next weather update or clear.
     [[nodiscard]] std::optional<std::reference_wrapper<String const>> weather_parallax() const;
 
     [[nodiscard]]
-    std::expected<std::optional<String>, StarException> activeWeather() const;
+    std::expected<std::optional<String>, StarException> active_weather() const;
 private:
     explicit ClientWeather(Root& root);
     [[nodiscard]]
-    std::expected<void, StarException> getNetStates();
+    std::expected<void, StarException> get_net_states_();
 
     [[nodiscard]]
-    std::expected<void, StarException> spawnWeatherParticles(RectF newClientRegion, float dt);
+    std::expected<void, StarException> spawn_weather_particles_(RectF newClientRegion, float dt);
 
-    std::reference_wrapper<Root> m_root;
-    WeatherPool m_weatherPool;
-    float m_undergroundLevel;
-    WorldGeometry m_worldGeometry;
-    WeatherEffectsActiveQuery m_weatherEffectsActiveQuery;
+    std::reference_wrapper<Root> root_;
+    WeatherPool weatherPool_;
+    float undergroundLevel_;
+    WorldGeometry worldGeometry_;
+    WeatherEffectsActiveQuery weatherEffectsActiveQuery_;
 
-    std::size_t m_currentWeatherIndex;
-    std::optional<WeatherType> m_currentWeatherType;
-    float m_currentWeatherIntensity;
-    float m_currentWind;
+    std::size_t currentWeatherIndex_;
+    std::optional<WeatherType> currentWeatherType_;
+    float currentWeatherIntensity_;
+    float currentWind_;
 
-    double m_currentTime;
-    RectI m_visibleRegion;
+    double currentTime_;
+    RectI visibleRegion_;
 
-    List<Particle> m_particles;
-    RectF m_lastParticleVisibleRegion;
+    List<Particle> particles_;
+    RectF lastParticleVisibleRegion_;
 
-    NetElementTopGroup m_netGroup;
-    NetElementBytes m_weatherPoolNetState;
-    NetElementFloat m_undergroundLevelNetState;
-    NetElementSize m_currentWeatherIndexNetState;
-    NetElementFloat m_currentWeatherIntensityNetState;
-    NetElementFloat m_currentWindNetState;
+    NetElementTopGroup netGroup_;
+    NetElementBytes weatherPoolNetState_;
+    NetElementFloat undergroundLevelNetState_;
+    NetElementSize currentWeatherIndexNetState_;
+    NetElementFloat currentWeatherIntensityNetState_;
+    NetElementFloat currentWindNetState_;
 };
 
 }  // namespace Star

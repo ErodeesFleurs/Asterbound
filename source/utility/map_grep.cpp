@@ -17,7 +17,7 @@ import star.dungeon_generator;
 import star.dungeon_tmx_part;
 
 using namespace Star;
-using namespace Star::Dungeon;
+using namespace Star::dungeon;
 
 using TileName = String;
 using TileProperty = std::pair<String, String>;
@@ -31,7 +31,7 @@ String const map_filename_suffix = ".json";
 
 [[nodiscard]]
 std::expected<std::optional<String>, StarException> match_tile(SearchParameters const& search,
-                                                               Tiled::Tile const& tile) {
+                                                               tiled::Tile const& tile) {
     auto const& properties = tile.properties;
     if (std::holds_alternative<TileName>(search.criteria)) {
         auto const& name_pattern = std::get<TileName>(search.criteria);
@@ -74,7 +74,7 @@ grep_tile_layer(SearchParameters const& search, TmxMap const& map, TmxTileLayer 
                                  [&](Vec2I pos,
                                      Tile const& tile) -> std::expected<bool, StarException> {
                                      auto name =
-                                         match_tile(search, static_cast<Tiled::Tile const&>(tile));
+                                         match_tile(search, static_cast<tiled::Tile const&>(tile));
                                      if (!name)
                                          return std::unexpected(std::move(name.error()));
                                      if (*name) {

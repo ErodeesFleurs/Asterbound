@@ -21,9 +21,9 @@ namespace {
 using VersioningDatabaseRef = std::reference_wrapper<VersioningDatabase const>;
 
 struct DiskArcTrace {
-    List<std::size_t>& default_seed_indices;
-    bool& migration_used;
-    std::size_t next_index = 0;
+    List<std::size_t>& defaultSeedIndices;
+    bool& migrationUsed;
+    std::size_t nextIndex = 0;
 };
 
 // A raw codec needs no Root service. A disk codec pins one database generation
@@ -31,35 +31,35 @@ struct DiskArcTrace {
 class QuestCodec {
 public:
     QuestCodec() = default;
-    explicit QuestCodec(Root& root) : m_disk_root(std::ref(root)) {}
-    QuestCodec(Root& root, DiskArcTrace trace) : m_disk_root(std::ref(root)), m_arc_trace(trace) {}
+    explicit QuestCodec(Root& root) : diskRoot_(std::ref(root)) {}
+    QuestCodec(Root& root, DiskArcTrace trace) : diskRoot_(std::ref(root)), arcTrace_(trace) {}
 
     bool is_disk() const {
-        return m_disk_root.has_value();
+        return diskRoot_.has_value();
     }
 
     void record_seed(bool defaulted) {
-        if (m_arc_trace) {
+        if (arcTrace_) {
             if (defaulted)
-                m_arc_trace->default_seed_indices.push_back(m_arc_trace->next_index);
-            ++m_arc_trace->next_index;
+                arcTrace_->defaultSeedIndices.push_back(arcTrace_->nextIndex);
+            ++arcTrace_->nextIndex;
         }
     }
 
     std::optional<std::reference_wrapper<bool>> migration_used() const {
-        if (m_arc_trace)
-            return std::ref(m_arc_trace->migration_used);
+        if (arcTrace_)
+            return std::ref(arcTrace_->migrationUsed);
         return std::nullopt;
     }
 
     std::expected<VersioningDatabaseRef, StarException> versioning_database() {
-        if (!m_database) {
-            auto database = m_disk_root->get().versioningDatabase();
+        if (!database_) {
+            auto database = diskRoot_->get().versioning_database();
             if (!database)
                 return std::unexpected(std::move(database.error()));
-            m_database = std::move(*database);
+            database_ = std::move(*database);
         }
-        return std::cref(*m_database);
+        return std::cref(*database_);
     }
 
     std::expected<std::optional<VersioningDatabaseRef>, StarException> item_versioning() {
@@ -71,18 +71,19 @@ public:
         return std::optional(*database);
     }
 private:
-    std::optional<std::reference_wrapper<Root>> m_disk_root;
-    std::shared_ptr<VersioningDatabase const> m_database;
-    std::optional<DiskArcTrace> m_arc_trace;
+    std::optional<std::reference_wrapper<Root>> diskRoot_;
+    std::shared_ptr<VersioningDatabase const> database_;
+    std::optional<DiskArcTrace> arcTrace_;
 };
 
 std::expected<Json, StarException> read_versioned(VersioningDatabase const& database,
                                                   String const& identifier, Json const& spec,
                                                   QuestCodec const& codec) {
-    auto versioned = VersionedJson::fromJson(spec);
+    auto versioned = VersionedJson::from_json(spec);
     if (!versioned)
         return std::unexpected(std::move(versioned.error()));
-    return database.loadVersionedJson(*versioned, identifier, std::nullopt, codec.migration_used());
+    return database.load_versioned_json(*versioned, identifier, std::nullopt,
+                                        codec.migration_used());
 }
 
 std::expected<Json, StarException> read_versioned(QuestCodec& codec, String const& identifier,
@@ -106,10 +107,10 @@ std::expected<Json, StarException> write_record(QuestCodec& codec, std::string_v
     auto content = std::invoke(std::forward<Encoder>(encode), value, codec);
     if (!content)
         return std::unexpected(std::move(content.error()));
-    auto versioned = database->get().makeCurrentVersionedJson(String(identifier), *content);
+    auto versioned = database->get().make_current_versioned_json(String(identifier), *content);
     if (!versioned)
         return std::unexpected(std::move(versioned.error()));
-    return versioned->toJson();
+    return versioned->to_json();
 }
 
 std::expected<QuestParamDetail, StarException> read_param_detail(Json const& json,
@@ -121,7 +122,7 @@ std::expected<QuestParamDetail, StarException> read_param_detail(Json const& jso
         auto versioning = codec.item_versioning();
         if (!versioning)
             return std::unexpected(std::move(versioning.error()));
-        auto read_item = [&database = *versioning, &codec](Json const& spec) {
+        auto readItem = [&database = *versioning, &codec](Json const& spec) {
             if (!database)
                 return ItemDescriptor::create(spec);
             return read_versioned(database->get(), "Item", spec, codec)
@@ -131,7 +132,7 @@ std::expected<QuestParamDetail, StarException> read_param_detail(Json const& jso
             auto spec = json.get("item");
             if (!spec)
                 return std::unexpected(std::move(spec.error()));
-            auto item = read_item(*spec);
+            auto item = readItem(*spec);
             if (!item)
                 return std::unexpected(std::move(item.error()));
             return QuestParamDetail(
@@ -141,7 +142,7 @@ std::expected<QuestParamDetail, StarException> read_param_detail(Json const& jso
         auto specs = json.get("items");
         if (!specs)
             return std::unexpected(std::move(specs.error()));
-        auto items = json_to_list<ItemDescriptor>(*specs, read_item);
+        auto items = json_to_list<ItemDescriptor>(*specs, readItem);
         if (!items)
             return std::unexpected(std::move(items.error()));
         return QuestParamDetail(std::in_place_type<QuestItemList>, std::move(*items));
@@ -162,7 +163,7 @@ std::expected<QuestParamDetail, StarException> read_param_detail(Json const& jso
             return std::unexpected(std::move(name.error()));
         std::optional<Gender> gender;
         if (*name) {
-            auto value = enum_value<gender_names>(**name);
+            auto value = enum_value<GENDER_NAMES>(**name);
             if (!value)
                 return std::unexpected(std::move(value.error()));
             gender = *value;
@@ -172,10 +173,10 @@ std::expected<QuestParamDetail, StarException> read_param_detail(Json const& jso
         auto id = json.opt_string("uniqueId");
         if (!id)
             return std::unexpected(std::move(id.error()));
-        auto region_json = json.get("region");
-        if (!region_json)
-            return std::unexpected(std::move(region_json.error()));
-        auto region = json_to_rectf(*region_json);
+        auto regionJson = json.get("region");
+        if (!regionJson)
+            return std::unexpected(std::move(regionJson.error()));
+        auto region = json_to_rectf(*regionJson);
         if (!region)
             return std::unexpected(std::move(region.error()));
         return QuestParamDetail(QuestLocation{std::move(*id), *region});
@@ -242,8 +243,8 @@ std::expected<JsonObject, StarException> write_param_detail(QuestParamDetail con
         auto versioning = codec.item_versioning();
         if (!versioning)
             return std::unexpected(std::move(versioning.error()));
-        auto write_item = [&database = *versioning](
-                              ItemDescriptor const& item) -> std::expected<Json, StarException> {
+        auto writeItem = [&database = *versioning](
+                             ItemDescriptor const& item) -> std::expected<Json, StarException> {
             if (database)
                 return item.disk_store(database->get());
             return item.to_json();
@@ -252,7 +253,7 @@ std::expected<JsonObject, StarException> write_param_detail(QuestParamDetail con
             auto descriptor = std::get<QuestItem>(detail).descriptor();
             if (!descriptor)
                 return std::unexpected(std::move(descriptor.error()));
-            auto item = write_item(*descriptor);
+            auto item = writeItem(*descriptor);
             if (!item)
                 return std::unexpected(std::move(item.error()));
             JsonObject fields{{"type", "item"}};
@@ -260,7 +261,7 @@ std::expected<JsonObject, StarException> write_param_detail(QuestParamDetail con
             return fields;
         }
 
-        auto items = json_from_list<ItemDescriptor>(std::get<QuestItemList>(detail), write_item);
+        auto items = json_from_list<ItemDescriptor>(std::get<QuestItemList>(detail), writeItem);
         if (!items)
             return std::unexpected(std::move(items.error()));
         JsonObject fields{{"type", "itemList"}};
@@ -272,30 +273,30 @@ std::expected<JsonObject, StarException> write_param_detail(QuestParamDetail con
         auto const& entity = std::get<QuestEntity>(detail);
         Json gender;
         if (entity.gender) {
-            auto name = enum_name<gender_names>(*entity.gender);
+            auto name = enum_name<GENDER_NAMES>(*entity.gender);
             if (!name)
                 return std::unexpected(std::move(name.error()));
             gender = String(*name);
         }
         return JsonObject{{"type", "entity"},
-                          {"uniqueId", json_from_optional(entity.unique_id)},
+                          {"uniqueId", json_from_optional(entity.uniqueId)},
                           {"species", json_from_optional(entity.species)},
                           {"gender", std::move(gender)}};
     } else if (std::holds_alternative<QuestLocation>(detail)) {
         auto const& location = std::get<QuestLocation>(detail);
         return JsonObject{{"type", "location"},
-                          {"uniqueId", json_from_optional(location.unique_id)},
+                          {"uniqueId", json_from_optional(location.uniqueId)},
                           {"region", json_from_rectf(location.region)}};
     } else if (std::holds_alternative<QuestMonsterType>(detail)) {
         auto const& monster = std::get<QuestMonsterType>(detail);
         return JsonObject{{"type", "monsterType"},
-                          {"typeName", monster.type_name},
+                          {"typeName", monster.typeName},
                           {"parameters", monster.parameters}};
     } else if (std::holds_alternative<QuestNpcType>(detail)) {
         auto const& npc = std::get<QuestNpcType>(detail);
         return JsonObject{{"type", "npcType"},
                           {"species", npc.species},
-                          {"typeName", npc.type_name},
+                          {"typeName", npc.typeName},
                           {"parameters", npc.parameters},
                           {"seed", json_from_optional(npc.seed)}};
     } else if (std::holds_alternative<QuestCoordinate>(detail)) {
@@ -339,9 +340,9 @@ std::expected<QuestDescriptor, StarException> read_quest_fields(Root& root, Json
     auto id = json.get_string("questId");
     if (!id)
         return std::unexpected(std::move(id.error()));
-    auto template_id = json.get_string("templateId");
-    if (!template_id)
-        return std::unexpected(std::move(template_id.error()));
+    auto templateId = json.get_string("templateId");
+    if (!templateId)
+        return std::unexpected(std::move(templateId.error()));
     auto params = json.get("parameters");
     if (!params)
         return std::unexpected(std::move(params.error()));
@@ -349,13 +350,13 @@ std::expected<QuestDescriptor, StarException> read_quest_fields(Root& root, Json
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     // An explicit seed still consumes the legacy default draw.
-    auto default_seed = root.random().next_u64();
+    auto defaultSeed = root.random().next_u64();
     auto seed = json.opt_uint("seed");
     if (!seed)
         return std::unexpected(std::move(seed.error()));
     codec.record_seed(!seed->has_value());
-    return QuestDescriptor{std::move(*id), std::move(*template_id), std::move(*parameters),
-                           seed->value_or(default_seed)};
+    return QuestDescriptor{std::move(*id), std::move(*templateId), std::move(*parameters),
+                           seed->value_or(defaultSeed)};
 }
 
 std::expected<QuestDescriptor, StarException> read_quest(Root& root, Json const& spec,
@@ -380,7 +381,7 @@ std::expected<Json, StarException> write_quest_fields(QuestDescriptor const& que
     auto params = write_params(quest.parameters, codec);
     if (!params)
         return std::unexpected(std::move(params.error()));
-    JsonObject fields{{"questId", quest.quest_id}, {"templateId", quest.template_id}};
+    JsonObject fields{{"questId", quest.questId}, {"templateId", quest.templateId}};
     fields.set("parameters", std::move(*params));
     fields.set("seed", quest.seed);
     return Json(std::move(fields));
@@ -419,14 +420,14 @@ std::expected<Json, StarException> write_arc_fields(QuestArcDescriptor const& ar
         return std::unexpected(std::move(quests.error()));
     JsonObject fields;
     fields.set("quests", std::move(*quests));
-    fields.set("stagehandUniqueId", json_from_optional(arc.stagehand_unique_id));
+    fields.set("stagehandUniqueId", json_from_optional(arc.stagehandUniqueId));
     return Json(std::move(fields));
 }
 
 }  // namespace
 
 std::expected<ItemDescriptor, StarException> QuestItem::descriptor() const {
-    return ItemDescriptor::create(item_name, 1, parameters);
+    return ItemDescriptor::create(itemName, 1, parameters);
 }
 
 std::expected<QuestParam, StarException> QuestParam::from_json(Json const& json) {
@@ -496,9 +497,9 @@ std::expected<QuestArcDescriptor, StarException> QuestArcDescriptor::disk_load(R
 }
 
 std::expected<QuestArcDescriptor, StarException>
-QuestArcDescriptor::disk_load(Root& root, Json const& spec, List<std::size_t>& default_seed_indices,
-                              bool& migration_used) {
-    QuestCodec codec(root, DiskArcTrace{default_seed_indices, migration_used});
+QuestArcDescriptor::disk_load_(Root& root, Json const& spec, List<std::size_t>& defaultSeedIndices,
+                               bool& migrationUsed) {
+    QuestCodec codec(root, DiskArcTrace{defaultSeedIndices, migrationUsed});
     return read_disk_arc(root, spec, codec);
 }
 
@@ -536,52 +537,52 @@ quest_params_disk_store(Root& root, StringMap<QuestParam> const& parameters) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
                                                                             QuestItem& item) {
-    return ds >> item.item_name >> item.parameters;
+    return ds >> item.itemName >> item.parameters;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds,
                                                                             QuestItem const& item) {
-    return ds << item.item_name << item.parameters;
+    return ds << item.itemName << item.parameters;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
                                                                             QuestEntity& entity) {
-    return ds >> entity.unique_id >> entity.species >> entity.gender;
+    return ds >> entity.uniqueId >> entity.species >> entity.gender;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, QuestEntity const& entity) {
-    return ds << entity.unique_id << entity.species << entity.gender;
+    return ds << entity.uniqueId << entity.species << entity.gender;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, QuestLocation& location) {
-    return ds >> location.unique_id >> location.region;
+    return ds >> location.uniqueId >> location.region;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, QuestLocation const& location) {
-    return ds << location.unique_id << location.region;
+    return ds << location.uniqueId << location.region;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, QuestMonsterType& monster) {
-    return ds >> monster.type_name >> monster.parameters;
+    return ds >> monster.typeName >> monster.parameters;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, QuestMonsterType const& monster) {
-    return ds << monster.type_name << monster.parameters;
+    return ds << monster.typeName << monster.parameters;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
                                                                             QuestNpcType& npc) {
-    return ds >> npc.species >> npc.type_name >> npc.parameters >> npc.seed;
+    return ds >> npc.species >> npc.typeName >> npc.parameters >> npc.seed;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, QuestNpcType const& npc) {
-    return ds << npc.species << npc.type_name << npc.parameters << npc.seed;
+    return ds << npc.species << npc.typeName << npc.parameters << npc.seed;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -606,21 +607,21 @@ operator<<(DataStream& ds, QuestParam const& param) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, QuestDescriptor& quest) {
-    return ds >> quest.quest_id >> quest.template_id >> quest.parameters >> quest.seed;
+    return ds >> quest.questId >> quest.templateId >> quest.parameters >> quest.seed;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, QuestDescriptor const& quest) {
-    return ds << quest.quest_id << quest.template_id << quest.parameters << quest.seed;
+    return ds << quest.questId << quest.templateId << quest.parameters << quest.seed;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, QuestArcDescriptor& arc) {
-    return ds >> arc.quests >> arc.stagehand_unique_id;
+    return ds >> arc.quests >> arc.stagehandUniqueId;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, QuestArcDescriptor const& arc) {
-    return ds << arc.quests << arc.stagehand_unique_id;
+    return ds << arc.quests << arc.stagehandUniqueId;
 }
 }  // namespace Star

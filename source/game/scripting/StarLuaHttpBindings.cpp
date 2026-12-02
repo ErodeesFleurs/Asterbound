@@ -22,13 +22,13 @@ struct LuaHttpProgress {
 
     [[nodiscard]] std::expected<void, StarException> poll() const {
         if (auto owner = session.lock())
-            return owner->poll(id);
+            return owner->poll_(id);
         return {};
     }
 
     [[nodiscard]] std::expected<void, StarException> cancel() const {
         if (auto owner = session.lock())
-            return owner->cancel(id);
+            return owner->cancel_(id);
         return {};
     }
 };
@@ -109,7 +109,7 @@ struct LuaHttpSession::Impl {
                 return std::unexpected(std::move(array.error()));
             snapshot = std::move(*array);
         }
-        if (snapshot != trusted_snapshot) {
+        if (snapshot != trustedSnapshot) {
             StringSet hosts;
             if (snapshot) {
                 for (auto const& entry : *snapshot) {
@@ -120,10 +120,10 @@ struct LuaHttpSession::Impl {
                         hosts.insert(std::move(*host));
                 }
             }
-            trusted_hosts = std::move(hosts);
-            trusted_snapshot = snapshot;
+            trustedHosts = std::move(hosts);
+            trustedSnapshot = snapshot;
         }
-        if (trusted_hosts.contains(domain))
+        if (trustedHosts.contains(domain))
             return true;
         if (!remember)
             return false;
@@ -158,9 +158,9 @@ struct LuaHttpSession::Impl {
                 return cancelled_promise("HTTP session stopped");
             if (lifetime.stop_requested())
                 return cancelled_promise("Lua session stopped");
-            if (next_id == 0)
+            if (nextId == 0)
                 return std::unexpected(StarException("HTTP request IDs exhausted"));
-            id = next_id++;
+            id = nextId++;
         }
         auto [promise, keeper] = HttpPromise::make_pair();
         // Installing the hook may synchronously invoke cancel(id). Nothing is
@@ -183,7 +183,7 @@ struct LuaHttpSession::Impl {
             if (*allowed) {
                 if (auto submitted = submit(pending); !submitted)
                     return std::unexpected(std::move(submitted.error()));
-            } else if (!approval_available) {
+            } else if (!approvalAvailable) {
                 if (auto failed = pending.keeper.fail(
                         Star::format("HTTP approval unavailable for domain '{}'", domain));
                     !failed)
@@ -207,14 +207,14 @@ struct LuaHttpSession::Impl {
     std::mutex mutex;
     std::list<Group> groups;
     HashMap<std::uint64_t, Active> active;
-    std::shared_ptr<JsonArray const> trusted_snapshot;
-    StringSet trusted_hosts;
-    std::uint64_t next_id = 1;
-    bool approval_available = false;
+    std::shared_ptr<JsonArray const> trustedSnapshot;
+    StringSet trustedHosts;
+    std::uint64_t nextId = 1;
+    bool approvalAvailable = false;
     bool stopped = false;
 };
 
-LuaHttpSession::LuaHttpSession(Root& root) : m_impl(std::make_unique<Impl>(root)) {}
+LuaHttpSession::LuaHttpSession(Root& root) : impl_(std::make_unique<Impl>(root)) {}
 
 LuaHttpSession::~LuaHttpSession() {
     if (auto result = stop(); !result)
@@ -225,12 +225,12 @@ LuaHttpSession::~LuaHttpSession() {
 std::expected<void, StarException> LuaHttpSession::set_approval_available(bool available) {
     std::list<Impl::Group> retired;
     std::expected<void, StarException> result;
-    std::lock_guard lock(m_impl->mutex);
-    if (m_impl->stopped)
+    std::lock_guard lock(impl_->mutex);
+    if (impl_->stopped)
         return {};
-    m_impl->approval_available = available;
+    impl_->approvalAvailable = available;
     if (!available) {
-        retired.swap(m_impl->groups);
+        retired.swap(impl_->groups);
         for (auto& group : retired) {
             auto reason =
                 Star::format("HTTP approval unavailable for domain '{}'", group.approval->domain);
@@ -244,17 +244,17 @@ std::expected<void, StarException> LuaHttpSession::set_approval_available(bool a
 }
 
 std::shared_ptr<HttpApproval const> LuaHttpSession::approval() const {
-    std::lock_guard lock(m_impl->mutex);
-    return m_impl->groups.empty() ? std::shared_ptr<HttpApproval const>{}
-                                  : m_impl->groups.front().approval;
+    std::lock_guard lock(impl_->mutex);
+    return impl_->groups.empty() ? std::shared_ptr<HttpApproval const>{}
+                                 : impl_->groups.front().approval;
 }
 
 std::expected<void, StarException> LuaHttpSession::resolve_approval(std::uint64_t id, bool allow,
                                                                     bool remember) {
     std::list<Impl::Group> retired;
     std::expected<void, StarException> result;
-    std::lock_guard lock(m_impl->mutex);
-    auto& groups = m_impl->groups;
+    std::lock_guard lock(impl_->mutex);
+    auto& groups = impl_->groups;
     if (groups.empty() || groups.front().approval->id != id)
         return {};
     retired.splice(retired.end(), groups, groups.begin());
@@ -268,14 +268,14 @@ std::expected<void, StarException> LuaHttpSession::resolve_approval(std::uint64_
     else if (remember && std::ranges::any_of(group.requests, [](Impl::Pending const& request) {
                  return !request.lifetime.stop_requested();
              })) {
-        if (auto saved = m_impl->trusted(domain, true); !saved) {
+        if (auto saved = impl_->trusted(domain, true); !saved) {
             failure = request_error(saved.error());
         }
     }
     for (auto& request : group.requests) {
         std::expected<void, StarException> settled;
         if (!failure)
-            settled = m_impl->submit(request);
+            settled = impl_->submit(request);
         else if (request.lifetime.stop_requested())
             settled = request.keeper.cancel("Lua session stopped").transform([](bool) {});
         else
@@ -286,10 +286,10 @@ std::expected<void, StarException> LuaHttpSession::resolve_approval(std::uint64_
     return result;
 }
 
-std::expected<void, StarException> LuaHttpSession::poll(std::uint64_t id) {
+std::expected<void, StarException> LuaHttpSession::poll_(std::uint64_t id) {
     std::optional<Impl::Active> retired;
-    std::lock_guard lock(m_impl->mutex);
-    auto& active = m_impl->active;
+    std::lock_guard lock(impl_->mutex);
+    auto& active = impl_->active;
     auto it = active.find(id);
     if (it == active.end() || !it->second.worker.done())
         return {};
@@ -303,8 +303,8 @@ std::expected<void, StarException> LuaHttpSession::poll() {
     // concurrent stop callback that needs the session mutex.
     std::vector<Impl::Active> retired;
     std::expected<void, StarException> result;
-    std::lock_guard lock(m_impl->mutex);
-    auto& active = m_impl->active;
+    std::lock_guard lock(impl_->mutex);
+    auto& active = impl_->active;
     if (active.empty())
         return {};
     for (auto it = active.begin(); it != active.end();) {
@@ -320,24 +320,24 @@ std::expected<void, StarException> LuaHttpSession::poll() {
     return result;
 }
 
-std::expected<void, StarException> LuaHttpSession::cancel(std::uint64_t id) {
+std::expected<void, StarException> LuaHttpSession::cancel_(std::uint64_t id) {
     std::optional<Impl::Active> active;
     std::optional<Impl::Pending> pending;
-    std::lock_guard lock(m_impl->mutex);
-    auto it = m_impl->active.find(id);
-    if (it != m_impl->active.end()) {
+    std::lock_guard lock(impl_->mutex);
+    auto it = impl_->active.find(id);
+    if (it != impl_->active.end()) {
         active.emplace(std::move(it->second));
-        m_impl->active.erase(it);
+        impl_->active.erase(it);
         return active->keeper.cancel("HTTP request cancelled").transform([](bool) {});
     }
-    for (auto group = m_impl->groups.begin(); group != m_impl->groups.end(); ++group) {
+    for (auto group = impl_->groups.begin(); group != impl_->groups.end(); ++group) {
         auto& requests = group->requests;
         auto item = std::ranges::find(requests, id, &Impl::Pending::id);
         if (item != requests.end()) {
             pending.emplace(std::move(*item));
             requests.erase(item);
             if (requests.empty())
-                m_impl->groups.erase(group);
+                impl_->groups.erase(group);
             return pending->keeper.cancel("HTTP request cancelled").transform([](bool) {});
         }
     }
@@ -349,10 +349,10 @@ std::expected<void, StarException> LuaHttpSession::stop() {
     HashMap<std::uint64_t, Impl::Active> active;
     std::expected<void, StarException> result;
     {
-        std::lock_guard lock(m_impl->mutex);
-        m_impl->stopped = true;
-        pending.swap(m_impl->groups);
-        active = std::move(m_impl->active);
+        std::lock_guard lock(impl_->mutex);
+        impl_->stopped = true;
+        pending.swap(impl_->groups);
+        active = std::move(impl_->active);
         for (auto& group : pending) {
             for (auto& request : group.requests) {
                 if (auto cancelled = request.keeper.cancel("HTTP session stopped"); !cancelled)
@@ -364,7 +364,7 @@ std::expected<void, StarException> LuaHttpSession::stop() {
                 collect_error(result, std::move(cancelled.error()));
         }
     }
-    if (auto stopped = m_impl->client.stop(); !stopped)
+    if (auto stopped = impl_->client.stop(); !stopped)
         collect_error(result, std::move(stopped.error()));
     return result;
 }
@@ -449,17 +449,17 @@ lua_bindings::make_http_callbacks(std::shared_ptr<LuaHttpSession> const& session
     if (!session)
         return std::unexpected(LuaException("HTTP callbacks require an owning LuaHttpSession"));
     LuaCallbacks callbacks;
-    std::weak_ptr<LuaHttpSession> weak_session = session;
+    std::weak_ptr<LuaHttpSession> weakSession = session;
     if (auto result = callbacks.register_callback("available", [enabled]() { return enabled; });
         !result)
         return std::unexpected(std::move(result.error()));
-    auto request = [weak_session, enabled](LuaEngine& engine,
-                                           std::expected<HttpMethod, StarException> method,
-                                           String const& url,
-                                           std::optional<LuaTable> const& options) -> HttpPromise {
+    auto request = [weakSession, enabled](LuaEngine& engine,
+                                          std::expected<HttpMethod, StarException> method,
+                                          String const& url,
+                                          std::optional<LuaTable> const& options) -> HttpPromise {
         if (!enabled)
             return HttpPromise::make_failed("luaHttp disabled by configuration");
-        auto owner = weak_session.lock();
+        auto owner = weakSession.lock();
         if (!owner)
             return cancelled_promise("HTTP session stopped");
         if (!method)
@@ -474,8 +474,8 @@ lua_bindings::make_http_callbacks(std::shared_ptr<LuaHttpSession> const& session
             if (auto parsed = apply_options(prepared, engine, *options); !parsed)
                 return HttpPromise::make_failed(request_error(parsed.error()));
         }
-        auto promise = owner->m_impl->request(std::move(prepared), std::move(target->host),
-                                              engine.promise_lifetime(), weak_session);
+        auto promise = owner->impl_->request(std::move(prepared), std::move(target->host),
+                                             engine.promise_lifetime(), weakSession);
         if (!promise)
             return HttpPromise::make_failed(request_error(promise.error()));
         return std::move(*promise);
@@ -490,12 +490,12 @@ lua_bindings::make_http_callbacks(std::shared_ptr<LuaHttpSession> const& session
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
-    constexpr std::pair<std::string_view, HttpMethod> methods[]{{"get", HttpMethod::Get},
+    constexpr std::pair<std::string_view, HttpMethod> METHODS[]{{"get", HttpMethod::Get},
                                                                 {"post", HttpMethod::Post},
                                                                 {"put", HttpMethod::Put},
                                                                 {"delete", HttpMethod::Delete},
                                                                 {"patch", HttpMethod::Patch}};
-    for (auto [name, method] : methods) {
+    for (auto [name, method] : METHODS) {
         if (auto result =
                 callbacks.register_callback(name,
                                             [request,
@@ -507,16 +507,16 @@ lua_bindings::make_http_callbacks(std::shared_ptr<LuaHttpSession> const& session
             return std::unexpected(std::move(result.error()));
     }
     if (auto result = callbacks.register_callback("isTrusted",
-                                                  [weak_session](String const& domain)
+                                                  [weakSession](String const& domain)
                                                       -> std::expected<bool, StarException> {
-                                                      auto owner = weak_session.lock();
+                                                      auto owner = weakSession.lock();
                                                       if (!owner)
                                                           return false;
                                                       auto host = normalize_http_host(domain);
                                                       if (!host)
                                                           return false;
-                                                      std::lock_guard lock(owner->m_impl->mutex);
-                                                      return owner->m_impl->trusted(*host);
+                                                      std::lock_guard lock(owner->impl_->mutex);
+                                                      return owner->impl_->trusted(*host);
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));

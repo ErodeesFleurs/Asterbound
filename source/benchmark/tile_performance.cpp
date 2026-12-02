@@ -84,7 +84,7 @@ struct TileFixture {
 
     void reset() {
         data.geometry = WorldGeometry(Vec2U{4096, 2048});
-        data.tile_min_position = FixtureMin;
+        data.tileMinPosition = FixtureMin;
         auto resized = data.tiles.set_size({FixtureSize.x(), FixtureSize.y()});
         if (!resized)
             Star::fatal_error(resized.error().what(), false);
@@ -93,19 +93,19 @@ struct TileFixture {
                 int worldX = FixtureMin.x() + x;
                 int worldY = FixtureMin.y() + y;
                 RenderTile tile{};
-                tile.foreground = worldY < 480 ? dirt : empty_material_id;
-                tile.background = worldY < 484 ? stone : empty_material_id;
-                tile.foregroundMod = worldY == 479 && worldX % 3 == 0 ? grass : no_mod_id;
-                tile.backgroundMod = no_mod_id;
+                tile.foreground = worldY < 480 ? dirt : EMPTY_MATERIAL_ID;
+                tile.background = worldY < 484 ? stone : EMPTY_MATERIAL_ID;
+                tile.foregroundMod = worldY == 479 && worldX % 3 == 0 ? grass : NO_MOD_ID;
+                tile.backgroundMod = NO_MOD_ID;
                 tile.liquidId = water;
                 tile.liquidLevel = worldY >= 480 && worldY < 484 && worldX % 32 < 16 ? 160 : 0;
                 data.tiles(x, y) = tile;
             }
         }
-        camera.setWorldGeometry(data.geometry);
-        camera.setScreenSize({640, 360});
-        camera.setPixelRatio(1.0f);
-        camera.setCenterWorldPosition(CameraCenter, true);
+        camera.set_world_geometry(data.geometry);
+        camera.set_screen_size({640, 360});
+        camera.set_pixel_ratio(1.0f);
+        camera.set_center_world_position(CameraCenter, true);
     }
 
     void change(Change change) {
@@ -113,7 +113,7 @@ struct TileFixture {
             case Change::Stable:
                 break;
             case Change::Pan:
-                camera.setCenterWorldPosition(CameraCenter + Vec2F{16, 0}, true);
+                camera.set_center_world_position(CameraCenter + Vec2F{16, 0}, true);
                 break;
             case Change::Foreground:
                 tile({480, 479}).foreground = stone;
@@ -130,7 +130,7 @@ struct TileFixture {
                 break;
             case Change::NeighborEdge:
                 // On both sides of a chunk boundary, including its padded neighbor.
-                tile({479, 479}).foreground = empty_material_id;
+                tile({479, 479}).foreground = EMPTY_MATERIAL_ID;
                 tile({480, 479}).foreground = stone;
                 break;
             case Change::Liquid:
@@ -275,7 +275,7 @@ validateFixture(Root& root, std::shared_ptr<VulkanRenderer> const& renderer) {
     // Separate consumer-visible regression: a bottom foreground edit changes the
     // geometry of the partial liquid above it, even when liquid bytes do not move.
     fixture->reset();
-    fixture->tile({480, 479}).foreground = empty_material_id;
+    fixture->tile({480, 479}).foreground = EMPTY_MATERIAL_ID;
     fixture->tile({480, 479}).liquidLevel = 0;
     fixture->tile({480, 480}).liquidLevel = 160;
     auto cached = TilePainter::create(root, renderer);
@@ -330,7 +330,7 @@ validateFixture(Root& root, std::shared_ptr<VulkanRenderer> const& renderer) {
                 auto collision = (*materials)->material_collision_kind(*id);
                 if (!collision)
                     return std::unexpected(std::move(collision.error()));
-                if (!BlockCollisionSet.contains(*collision) &&
+                if (!BLOCK_COLLISION_SET.contains(*collision) &&
                     (*materials)->material_render_profile(*id)) {
                     nonBlock = *id;
                     break;
@@ -369,7 +369,7 @@ validateFixture(Root& root, std::shared_ptr<VulkanRenderer> const& renderer) {
     auto pending = (*recovery)->setup(fixture->camera, fixture->data);
     if (!pending)
         return std::unexpected(std::move(pending.error()));
-    MaterialId missing = first_meta_material_id - 1;
+    MaterialId missing = FIRST_META_MATERIAL_ID - 1;
     while ((*materials)->material_collision_kind(missing)) {
         if (missing == 0)
             return std::unexpected(StarException("Tile fixture found no absent real material"));

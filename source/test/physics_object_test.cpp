@@ -58,11 +58,11 @@ TEST(ForceRegions, JsonPrecedenceAndFilters) {
     ASSERT_TRUE(parsed) << parsed.error().what();
     auto const& directional = std::get<DirectionalForceRegion>(*parsed);
     EXPECT_EQ(directional.bounding_box(), RectF(1, 2, 5, 6));
-    EXPECT_EQ(directional.x_target_velocity, 0);
-    EXPECT_FALSE(directional.y_target_velocity);
-    EXPECT_EQ(directional.control_force, -4);
-    EXPECT_TRUE(directional.category_filter.check({}));
-    EXPECT_TRUE(directional.category_filter.check({"actor"}));
+    EXPECT_EQ(directional.xTargetVelocity, 0);
+    EXPECT_FALSE(directional.yTargetVelocity);
+    EXPECT_EQ(directional.controlForce, -4);
+    EXPECT_TRUE(directional.categoryFilter.check({}));
+    EXPECT_TRUE(directional.categoryFilter.check({"actor"}));
 
     config["type"] = "GradientForceRegion";
     config["gradient"] = JsonArray{JsonArray{0, 0}, JsonArray{0, 1}};
@@ -74,8 +74,8 @@ TEST(ForceRegions, JsonPrecedenceAndFilters) {
     ASSERT_TRUE(parsed) << parsed.error().what();
     auto const& gradient = std::get<GradientForceRegion>(*parsed);
     EXPECT_EQ(gradient.bounding_box(), RectF(-4, -3, 0, 0));
-    EXPECT_TRUE(gradient.category_filter.check({"other", "actor"}));
-    EXPECT_FALSE(gradient.category_filter.check({}));
+    EXPECT_TRUE(gradient.categoryFilter.check({"other", "actor"}));
+    EXPECT_FALSE(gradient.categoryFilter.check({}));
     config["categoryBlacklist"] = JsonArray{"actor"};
     auto conflict = json_to_physics_force_region(config);
     ASSERT_FALSE(conflict);
@@ -184,9 +184,9 @@ TEST(ForceRegions, InvalidWireDoesNotReplaceValues) {
     EXPECT_EQ(gradient, previous);
     DataStreamBuffer bad_filter;
     ASSERT_TRUE(bad_filter << std::uint32_t{2} << StringSet{});
-    auto filter = original.category_filter;
+    auto filter = original.categoryFilter;
     EXPECT_FALSE(DataStreamBuffer::deserialize(filter, bad_filter.span()));
-    EXPECT_EQ(filter, original.category_filter);
+    EXPECT_EQ(filter, original.categoryFilter);
 }
 
 std::shared_ptr<ObjectConfig> unanchored_physics_config() {
@@ -197,8 +197,8 @@ std::shared_ptr<ObjectConfig> unanchored_physics_config() {
     config->health = 1;
     auto orientation = std::make_shared<ObjectOrientation>();
     orientation->config = JsonObject();
-    orientation->bound_box = RectI(0, 0, 0, 0);
-    orientation->meta_bound_box = RectF(-1, -1, 1, 1);
+    orientation->boundBox = RectI(0, 0, 0, 0);
+    orientation->metaBoundBox = RectF(-1, -1, 1, 1);
     config->orientations.push_back(std::move(orientation));
     return config;
 }
@@ -265,7 +265,7 @@ const GameTestRegistration
         auto config = unanchored_physics_config();
         config->orientations.front()->spaces = {Vec2I(0, 0)};
         config->orientations.front()->frames = 1;
-        config->orientations.front()->animation_cycle = 1;
+        config->orientations.front()->animationCycle = 1;
         EXPECT_FALSE(FarmableObject::create(root, config,
                                             JsonObject{{"minImmersion", 1}, {"maxImmersion", 0}}));
         for (int threshold : {0, 1}) {
@@ -357,7 +357,7 @@ const GameTestRegistration
         ObjectConfig config{};
         auto neutral = std::make_shared<ObjectOrientation>();
         auto preferred = std::make_shared<ObjectOrientation>();
-        preferred->direction_affinity = Direction::Right;
+        preferred->directionAffinity = Direction::Right;
         config.orientations = {neutral, preferred};
         Vec2I position(64, 64);
         EXPECT_EQ(ObjectConfig::find_valid_orientation(config.orientations, **world, position), 0u);
@@ -458,12 +458,12 @@ const GameTestRegistration object_orientation_numbers(
         ASSERT_TRUE(valid) << valid.error().what();
         auto const& orientation = *valid->front();
         EXPECT_EQ(orientation.frames, std::numeric_limits<int>::max());
-        EXPECT_EQ(orientation.animation_cycle, 0.125f);
-        ASSERT_EQ(orientation.particle_emitters.size(), 3u);
-        EXPECT_EQ(orientation.particle_emitters[0].particle_emission_rate, -1);
-        EXPECT_EQ(orientation.particle_emitters[1].particle_emission_rate_variance, 0.5f);
-        EXPECT_EQ(orientation.particle_emitters[2].particle_emission_rate,
-                  orientation.particle_emitters[2].particle_emission_rate_variance);
+        EXPECT_EQ(orientation.animationCycle, 0.125f);
+        ASSERT_EQ(orientation.particleEmitters.size(), 3u);
+        EXPECT_EQ(orientation.particleEmitters[0].particleEmissionRate, -1);
+        EXPECT_EQ(orientation.particleEmitters[1].particleEmissionRateVariance, 0.5f);
+        EXPECT_EQ(orientation.particleEmitters[2].particleEmissionRate,
+                  orientation.particleEmitters[2].particleEmissionRateVariance);
     });
 
 const GameTestRegistration object_animation_clock(
@@ -548,8 +548,8 @@ const GameTestRegistration local_force_bounds(
   })");
         ASSERT_TRUE(forceConfig) << forceConfig.error().what();
         RectF expected_bounds(-12, -9, 13, 8);
-        Vec2I farPosition(EntityMap::maximum_entity_bound_box + 1024,
-                          EntityMap::maximum_entity_bound_box + 2048);
+        Vec2I farPosition(EntityMap::MAXIMUM_ENTITY_BOUND_BOX + 1024,
+                          EntityMap::MAXIMUM_ENTITY_BOUND_BOX + 2048);
         ASSERT_LT(farPosition[0] + 13, static_cast<int>(worldSize[0]));
         ASSERT_LT(farPosition[1] + 6, static_cast<int>(worldSize[1]));
 
@@ -590,8 +590,8 @@ const GameTestRegistration local_force_bounds(
                     EXPECT_EQ(object->meta_bound_box(), *firstBounds);
                 else
                     firstBounds = object->meta_bound_box();
-                EXPECT_LT(object->meta_bound_box().width(), EntityMap::maximum_entity_bound_box);
-                EXPECT_LT(object->meta_bound_box().height(), EntityMap::maximum_entity_bound_box);
+                EXPECT_LT(object->meta_bound_box().width(), EntityMap::MAXIMUM_ENTITY_BOUND_BOX);
+                EXPECT_LT(object->meta_bound_box().height(), EntityMap::MAXIMUM_ENTITY_BOUND_BOX);
 
                 auto output = object->force_regions();
                 ASSERT_TRUE(output) << output.error().what();
@@ -732,7 +732,7 @@ const GameTestRegistration
         // A collision with a foreign ID must fall back into the local range.
         // The foreign entity must not consume either of its two slots.
         std::array<std::pair<EntityId, EntityId>, 3> requests{
-            {{42, 42}, {42, 7}, {null_entity_id, 8}}};
+            {{42, 42}, {42, 7}, {NULL_ENTITY_ID, 8}}};
         for (auto [request, expected_id] : requests) {
             auto id = pair.reserve_entity_id(request);
             ASSERT_TRUE(id) << id.error().what();
@@ -786,8 +786,8 @@ const GameTestRegistration entity_query_geometry(
         });
         auto add = [&](EntityId id, int x, RectF bounds, int interaction_x) {
             auto config = unanchored_physics_config();
-            config->orientations.front()->meta_bound_box = bounds;
-            config->orientations.front()->interactive_spaces = List<Vec2I>{{interaction_x, 0}};
+            config->orientations.front()->metaBoundBox = bounds;
+            config->orientations.front()->interactiveSpaces = List<Vec2I>{{interaction_x, 0}};
             auto object =
                 PhysicsObject::create(fixture.root(), config,
                                       JsonObject{{"interactAction", "OpenCraftingInterface"}});
@@ -799,13 +799,13 @@ const GameTestRegistration entity_query_geometry(
         auto expect_near = [&](float x, EntityId wanted) {
             auto found = entities.interactive_entity_near({x, 64.5f}, 4.f);
             ASSERT_TRUE(found) << found.error().what();
-            EXPECT_EQ(*found ? (*found)->entityId() : null_entity_id, wanted);
+            EXPECT_EQ(*found ? (*found)->entity_id() : NULL_ENTITY_ID, wanted);
         };
         ASSERT_NO_FATAL_FAILURE(add(1, 127, RectF(0, 0, 2, 1), 0));
         // Across the seam, the tile center is at -0.5 and its bounds end at 1.
         expect_near(3.25f, 1);
         expect_near(3.5f, 1);
-        expect_near(3.75f, null_entity_id);
+        expect_near(3.75f, NULL_ENTITY_ID);
 
         ASSERT_NO_FATAL_FAILURE(add(2, 2, RectF(-3, 0, 1, 1), -3));
         // Both objects offer the same interaction tile. Moving the cursor between
@@ -815,8 +815,8 @@ const GameTestRegistration entity_query_geometry(
         auto ordered = entities.entities_at({0.f, 64.5f});
         ASSERT_TRUE(ordered) << ordered.error().what();
         ASSERT_EQ(ordered->size(), 2u);
-        EXPECT_EQ((*ordered)[0]->entityId(), 1);
-        EXPECT_EQ((*ordered)[1]->entityId(), 2);
+        EXPECT_EQ((*ordered)[0]->entity_id(), 1);
+        EXPECT_EQ((*ordered)[1]->entity_id(), 2);
     });
 
 const GameTestRegistration moving_collision_filter(
@@ -838,12 +838,12 @@ const GameTestRegistration moving_collision_filter(
                                             JsonObject{{"physicsCollisions", *shapes}});
         ASSERT_TRUE(object) << object.error().what();
         ASSERT_TRUE((*object)->set_tile_position({0, 256}));
-        auto added = world->addEntity(*object);
+        auto added = world->add_entity(*object);
         ASSERT_TRUE(added) << added.error().what();
         auto remove = make_scope_exit(
-            [&] { EXPECT_TRUE(world->removeEntity((*object)->entityId(), false)); });
+            [&] { EXPECT_TRUE(world->remove_entity((*object)->entity_id(), false)); });
         MovementParameters parameters;
-        parameters.physics_effect_categories = StringSet{"actor"};
+        parameters.physicsEffectCategories = StringSet{"actor"};
         auto controller = MovementController::create(fixture.root(), parameters);
         ASSERT_TRUE(controller) << controller.error().what();
         (*controller)->init(*world);
@@ -857,9 +857,9 @@ const GameTestRegistration moving_collision_filter(
                                                 PolyF&& poly, RectF const& bounds)
                                                 -> std::expected<bool, StarException> {
                                                 ++visits;
-                                                EXPECT_EQ(id.physics_entity_id,
-                                                          (*object)->entityId());
-                                                EXPECT_EQ(id.collision_index, 1u);
+                                                EXPECT_EQ(id.physicsEntityId,
+                                                          (*object)->entity_id());
+                                                EXPECT_EQ(id.collisionIndex, 1u);
                                                 EXPECT_EQ(kind, CollisionKind::Platform);
                                                 EXPECT_EQ(bounds, RectF(2047, 256, 2049, 257));
                                                 retained = std::move(poly);
@@ -891,10 +891,10 @@ const GameTestRegistration moving_platform_detachment(
             return;
         auto close = make_scope_exit(
             [&] { fixture.check(bool((*world)->close()), "close platform world"); });
-        if (!fixture.check(bool((*world)->generateRegion(RectI(1008, 1008, 1040, 1040))),
+        if (!fixture.check(bool((*world)->generate_region(RectI(1008, 1008, 1040, 1040))),
                            "generate platform region"))
             return;
-        if (!fixture.check(bool((*world)->set_dungeon_gravity(no_dungeon_id, 60)),
+        if (!fixture.check(bool((*world)->set_dungeon_gravity(NO_DUNGEON_ID, 60)),
                            "set deck gravity"))
             return;
         auto shapes = Json::parse(R"({"deck":{"collision":[[-2,0],[2,0],[2,1],[-2,1]]}})");
@@ -903,25 +903,26 @@ const GameTestRegistration moving_platform_detachment(
         auto deck = PhysicsObject::create(root, unanchored_physics_config(),
                                           JsonObject{{"physicsCollisions", *shapes}});
         if (!fixture.check(bool(deck) && bool((*deck)->set_tile_position({1024, 1024})) &&
-                               bool((*world)->addEntity(*deck)),
+                               bool((*world)->add_entity(*deck)),
                            "place deck"))
             return;
         auto remove = make_scope_exit([&] {
-            fixture.check(bool((*world)->removeEntity((*deck)->entityId(), false)), "remove deck");
+            fixture.check(bool((*world)->remove_entity((*deck)->entity_id(), false)),
+                          "remove deck");
         });
 
         ForceTestController rider(root);
         MovementParameters parameters;
-        parameters.collision_poly = PolyF(RectF(-0.25f, -0.25f, 0.25f, 0.25f));
-        parameters.friction_enabled = false;
-        parameters.gravity_enabled = true;
-        parameters.gravity_multiplier = 1;
-        parameters.air_buoyancy = 1;
-        parameters.liquid_buoyancy = 1;
-        parameters.enable_surface_slope_correction = true;
-        parameters.speed_limit = 1000;
-        parameters.max_movement_per_step = 0;
-        parameters.bounce_factor = 0;
+        parameters.collisionPoly = PolyF(RectF(-0.25f, -0.25f, 0.25f, 0.25f));
+        parameters.frictionEnabled = false;
+        parameters.gravityEnabled = true;
+        parameters.gravityMultiplier = 1;
+        parameters.airBuoyancy = 1;
+        parameters.liquidBuoyancy = 1;
+        parameters.enableSurfaceSlopeCorrection = true;
+        parameters.speedLimit = 1000;
+        parameters.maxMovementPerStep = 0;
+        parameters.bounceFactor = 0;
         if (!fixture.check(bool(rider.initialize(parameters)), "initialize rider"))
             return;
         rider.init(**world);
@@ -946,11 +947,11 @@ const GameTestRegistration moving_platform_detachment(
         auto next_deck = PhysicsObject::create(root, unanchored_physics_config(),
                                                JsonObject{{"physicsCollisions", *shapes}});
         if (!fixture.check(bool(next_deck) && bool((*next_deck)->set_tile_position({1031, 1024})) &&
-                               bool((*world)->addEntity(*next_deck)),
+                               bool((*world)->add_entity(*next_deck)),
                            "place second deck"))
             return;
         auto remove_next = make_scope_exit([&] {
-            fixture.check(bool((*world)->removeEntity((*next_deck)->entityId(), false)),
+            fixture.check(bool((*world)->remove_entity((*next_deck)->entity_id(), false)),
                           "remove second deck");
         });
         rider.set_position({1025, 1025.375f});
@@ -1017,13 +1018,13 @@ const GameTestRegistration force_narrow_phase(
                                             JsonObject{{"physicsForces", *config}});
         ASSERT_TRUE(object) << object.error().what();
         ASSERT_TRUE((*object)->set_tile_position({0, 256}));
-        ASSERT_TRUE((*world)->addEntity(*object));
+        ASSERT_TRUE((*world)->add_entity(*object));
         auto remove = make_scope_exit(
-            [&] { EXPECT_TRUE((*world)->removeEntity((*object)->entityId(), false)); });
+            [&] { EXPECT_TRUE((*world)->remove_entity((*object)->entity_id(), false)); });
 
         MovementParameters parameters;
         parameters.mass = 1;
-        parameters.collision_poly = PolyF(RectF(-0.25f, -0.25f, 0.25f, 0.25f));
+        parameters.collisionPoly = PolyF(RectF(-0.25f, -0.25f, 0.25f, 0.25f));
         ForceTestController controller(fixture.root());
         ASSERT_TRUE(controller.initialize(parameters));
         controller.init(**world);
@@ -1033,7 +1034,7 @@ const GameTestRegistration force_narrow_phase(
                           bool applied) {
             SCOPED_TRACE(Star::format("{} at {} from {}", category, offset, initial));
             MovementParameters patch;
-            patch.physics_effect_categories = StringSet{std::move(category)};
+            patch.physicsEffectCategories = StringSet{std::move(category)};
             ASSERT_TRUE(controller.apply_parameters(patch));
             controller.set_position(Vec2F(0, 256) + offset);
             controller.set_velocity({initial, 0});
@@ -1065,7 +1066,7 @@ const GameTestRegistration force_narrow_phase(
         sample("rejected", {1, 0}, 1, 1, false);
         for (auto const& degenerate : {PolyF(Vec2F{}), PolyF{}}) {
             MovementParameters body;
-            body.collision_poly = degenerate;
+            body.collisionPoly = degenerate;
             ASSERT_TRUE(controller.apply_parameters(body));
             sample("ordered", {2, 0}, 0, 0, false);
             sample("ring", {2, 0}, 0, 4, true);
@@ -1079,7 +1080,7 @@ const GameTestRegistration force_path_reset(
         auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), *storage);
         ASSERT_TRUE(world) << world.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        ASSERT_TRUE((*world)->generateRegion(RectI(1008, 1008, 1040, 1040)));
+        ASSERT_TRUE((*world)->generate_region(RectI(1008, 1008, 1040, 1040)));
         auto config = Json::parse(
             R"({"field":{"type":"RadialForceRegion","innerRadius":4,"outerRadius":8,"targetRadialVelocity":0,"controlForce":8}})");
         ASSERT_TRUE(config);
@@ -1087,17 +1088,17 @@ const GameTestRegistration force_path_reset(
                                             JsonObject{{"physicsForces", *config}});
         ASSERT_TRUE(object) << object.error().what();
         ASSERT_TRUE((*object)->set_tile_position({1024, 1024}));
-        ASSERT_TRUE((*world)->addEntity(*object));
+        ASSERT_TRUE((*world)->add_entity(*object));
         auto remove = make_scope_exit(
-            [&] { EXPECT_TRUE((*world)->removeEntity((*object)->entityId(), false)); });
+            [&] { EXPECT_TRUE((*world)->remove_entity((*object)->entity_id(), false)); });
         ActorMovementParameters parameters;
-        parameters.gravity_enabled = false;
-        parameters.fly_speed = 8;
-        parameters.path_explore_rate = 1000;
-        parameters.standing_poly = PolyF(RectF(-0.25f, -0.25f, 0.25f, 0.25f));
-        parameters.crouching_poly = parameters.standing_poly;
-        PlatformerAStar::Parameters search;
-        search.must_end_on_ground = false;
+        parameters.gravityEnabled = false;
+        parameters.flySpeed = 8;
+        parameters.pathExploreRate = 1000;
+        parameters.standingPoly = PolyF(RectF(-0.25f, -0.25f, 0.25f, 0.25f));
+        parameters.crouchingPoly = parameters.standingPoly;
+        platformer_a_star::Parameters search;
+        search.mustEndOnGround = false;
         for (bool inside : {false, true}) {
             auto actor = ActorMovementController::create(fixture.root(), parameters);
             ASSERT_TRUE(actor) << actor.error().what();

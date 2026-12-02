@@ -18,7 +18,7 @@ public:
     void record_death();
 
     double play_time() const;
-    void add_play_time(double elapsed_time);
+    void add_play_time(double elapsedTime);
 
     bool intro_complete() const;
     void set_intro_complete(bool complete);
@@ -29,8 +29,8 @@ public:
     void remove_scanned_object(String const& name);
     void clear_scanned_objects();
 
-    bool has_radio_message(String const& message_name) const;
-    void add_radio_message(String const& message_name);
+    bool has_radio_message(String const& messageName) const;
+    void add_radio_message(String const& messageName);
     void clear_radio_messages();
 
     bool has_cinematic(String const& name) const;
@@ -41,13 +41,13 @@ public:
     bool has_collectable(String const& collection, String const& id) const;
     bool add_collectable(String const& collection, String const& collectable);
 private:
-    std::int64_t m_death_count = 0;
-    double m_play_time = 0;
-    bool m_intro_complete = false;
-    StringSet m_scanned_objects;
-    StringSet m_radio_messages;
-    StringSet m_cinematics;
-    StringMap<StringSet> m_collections;
+    std::int64_t deathCount_ = 0;
+    double playTime_ = 0;
+    bool introComplete_ = false;
+    StringSet scannedObjects_;
+    StringSet radioMessages_;
+    StringSet cinematics_;
+    StringMap<StringSet> collections_;
 };
 
 }  // namespace Star

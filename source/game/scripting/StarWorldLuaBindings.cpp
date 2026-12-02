@@ -211,35 +211,35 @@ class ScriptedEntity;
 
 namespace lua_bindings {
 
-[[nodiscard]] std::expected<void, StarException> addWorldDebugCallbacks(Root& root,
-                                                                        LuaCallbacks& callbacks);
-[[nodiscard]] std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbacks,
-                                                                         World& world);
-[[nodiscard]] std::expected<void, StarException>
-addWorldEnvironmentCallbacks(LuaCallbacks& callbacks, World& world);
-[[nodiscard]] std::expected<void, StarException> addWorldGeometryCallbacks(LuaCallbacks& callbacks,
-                                                                           World& world);
-[[nodiscard]] std::expected<void, StarException> addWorldCollisionCallbacks(LuaCallbacks& callbacks,
+[[nodiscard]] std::expected<void, StarException> add_world_debug_callbacks(Root& root,
+                                                                           LuaCallbacks& callbacks);
+[[nodiscard]] std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& callbacks,
                                                                             World& world);
+[[nodiscard]] std::expected<void, StarException>
+add_world_environment_callbacks(LuaCallbacks& callbacks, World& world);
+[[nodiscard]] std::expected<void, StarException>
+add_world_geometry_callbacks(LuaCallbacks& callbacks, World& world);
+[[nodiscard]] std::expected<void, StarException>
+add_world_collision_callbacks(LuaCallbacks& callbacks, World& world);
 
-namespace WorldCallbacks {
-[[nodiscard]] std::expected<bool, StarException> placeObject(World& world, String const& arg1,
-                                                             Vec2I const& arg2,
-                                                             std::optional<int> const& arg3,
-                                                             Json const& arg4);
+namespace world_callbacks {
+[[nodiscard]] std::expected<bool, StarException> place_object(World& world, String const& arg1,
+                                                              Vec2I const& arg2,
+                                                              std::optional<int> const& arg3,
+                                                              Json const& arg4);
 [[nodiscard]] std::expected<std::optional<EntityId>, StarException>
-spawnItem(World& world, Json const& itemType, Vec2F const& world_position,
-          std::optional<std::size_t> const& inputCount, Json const& inputParameters,
-          std::optional<Vec2F> const& initial_velocity, std::optional<float> const& intangibleTime);
+spawn_item(World& world, Json const& itemType, Vec2F const& worldPosition,
+           std::optional<std::size_t> const& inputCount, Json const& inputParameters,
+           std::optional<Vec2F> const& initialVelocity, std::optional<float> const& intangibleTime);
 [[nodiscard]] std::expected<List<EntityId>, StarException>
-spawnTreasure(World& world, Vec2F const& position, String const& pool, float level,
-              std::optional<std::uint64_t> seed);
+spawn_treasure(World& world, Vec2F const& position, String const& pool, float level,
+               std::optional<std::uint64_t> seed);
 [[nodiscard]] std::expected<std::optional<EntityId>, StarException>
-spawnMonster(World& world, String const& arg1, Vec2F const& arg2,
-             std::optional<JsonObject> const& arg3);
+spawn_monster(World& world, String const& arg1, Vec2F const& arg2,
+              std::optional<JsonObject> const& arg3);
 [[nodiscard]] std::expected<std::optional<EntityId>, StarException>
-spawnNpc(World& world, Vec2F const& arg1, String const& arg2, String const& arg3, float arg4,
-         std::optional<std::uint64_t> arg5, Json const& arg6);
+spawn_npc(World& world, Vec2F const& arg1, String const& arg2, String const& arg3, float arg4,
+          std::optional<std::uint64_t> arg5, Json const& arg6);
 [[nodiscard]] std::expected<std::optional<EntityId>, StarException>
 spawn_stagehand(World& world, Vec2F const& position, String const& type, Json const& overrides);
 [[nodiscard]] std::expected<std::optional<EntityId>, StarException>
@@ -247,88 +247,88 @@ spawn_projectile(World& world, String const& arg1, Vec2F const& arg2,
                  std::optional<EntityId> const& arg3, std::optional<Vec2F> const& arg4, bool arg5,
                  Json const& arg6);
 [[nodiscard]] std::expected<std::optional<EntityId>, StarException>
-spawnVehicle(World& world, String const& vehicleName, Vec2F const& pos, Json const& extraConfig);
-[[nodiscard]] std::expected<Json, StarException> getProperty(World& world, String const& arg1,
-                                                             Json const& arg2);
-[[nodiscard]] std::expected<void, StarException> setProperty(World& world, String const& arg1,
-                                                             Json const& arg2);
-[[nodiscard]] std::expected<std::optional<PlatformerAStar::Path>, StarException>
-findPlatformerPath(World& world, Vec2F const& start, Vec2F const& end,
-                   ActorMovementParameters actorMovementParameters,
-                   PlatformerAStar::Parameters searchParameters);
-[[nodiscard]] std::expected<std::shared_ptr<PlatformerAStar::PathFinder>, StarException>
-platformerPathStart(World& world, Vec2F const& start, Vec2F const& end,
-                    ActorMovementParameters actorMovementParameters,
-                    PlatformerAStar::Parameters searchParameters);
-}  // namespace WorldCallbacks
+spawn_vehicle(World& world, String const& vehicleName, Vec2F const& pos, Json const& extraConfig);
+[[nodiscard]] std::expected<Json, StarException> get_property(World& world, String const& arg1,
+                                                              Json const& arg2);
+[[nodiscard]] std::expected<void, StarException> set_property(World& world, String const& arg1,
+                                                              Json const& arg2);
+[[nodiscard]] std::expected<std::optional<platformer_a_star::Path>, StarException>
+find_platformer_path(World& world, Vec2F const& start, Vec2F const& end,
+                     ActorMovementParameters actorMovementParameters,
+                     platformer_a_star::Parameters searchParameters);
+[[nodiscard]] std::expected<std::shared_ptr<platformer_a_star::PathFinder>, StarException>
+platformer_path_start(World& world, Vec2F const& start, Vec2F const& end,
+                      ActorMovementParameters actorMovementParameters,
+                      platformer_a_star::Parameters searchParameters);
+}  // namespace world_callbacks
 
-namespace ClientWorldCallbacks {
-[[nodiscard]] std::expected<void, StarException> resendEntity(WorldClient& world, EntityId arg1);
-[[nodiscard]] std::expected<RectI, StarException> clientWindow(WorldClient& world);
-}  // namespace ClientWorldCallbacks
+namespace client_world_callbacks {
+[[nodiscard]] std::expected<void, StarException> resend_entity(WorldClient& world, EntityId arg1);
+[[nodiscard]] std::expected<RectI, StarException> client_window(WorldClient& world);
+}  // namespace client_world_callbacks
 
-namespace ServerWorldCallbacks {
+namespace server_world_callbacks {
 [[nodiscard]] std::expected<String, StarException> id(WorldServer& world);
-[[nodiscard]] std::expected<bool, StarException> breakObject(WorldServer& world, EntityId arg1,
-                                                             bool arg2);
-[[nodiscard]] std::expected<bool, StarException> isVisibleToPlayer(WorldServer& world,
-                                                                   RectF const& arg1);
-[[nodiscard]] std::expected<bool, StarException> loadRegion(WorldServer& world, RectF const& arg1);
-[[nodiscard]] std::expected<bool, StarException> regionActive(WorldServer& world,
-                                                              RectF const& arg1);
+[[nodiscard]] std::expected<bool, StarException> break_object(WorldServer& world, EntityId arg1,
+                                                              bool arg2);
+[[nodiscard]] std::expected<bool, StarException> is_visible_to_player(WorldServer& world,
+                                                                      RectF const& arg1);
+[[nodiscard]] std::expected<bool, StarException> load_region(WorldServer& world, RectF const& arg1);
+[[nodiscard]] std::expected<bool, StarException> region_active(WorldServer& world,
+                                                               RectF const& arg1);
 [[nodiscard]] std::expected<void, StarException> set_tile_protection(WorldServer& world,
                                                                      DungeonId arg1, bool arg2);
-[[nodiscard]] std::expected<bool, StarException> isPlayerModified(WorldServer& world,
-                                                                  RectI const& region);
+[[nodiscard]] std::expected<bool, StarException> is_player_modified(WorldServer& world,
+                                                                    RectI const& region);
 [[nodiscard]] std::expected<std::optional<LiquidLevel>, StarException>
-forceDestroyLiquid(WorldServer& world, Vec2F const& position);
-[[nodiscard]] std::expected<EntityId, StarException> loadUniqueEntity(WorldServer& world,
-                                                                      String const& uniqueId);
-[[nodiscard]] std::expected<void, StarException> setUniqueId(WorldServer& world, EntityId entityId,
-                                                             std::optional<String> const& uniqueId);
-[[nodiscard]] std::expected<Json, StarException>
-take_item_drop(World& world, EntityId entity_id, std::optional<EntityId> const& taken_by);
+force_destroy_liquid(WorldServer& world, Vec2F const& position);
+[[nodiscard]] std::expected<EntityId, StarException> load_unique_entity(WorldServer& world,
+                                                                        String const& uniqueId);
 [[nodiscard]] std::expected<void, StarException>
-setPlayerStart(WorldServer& world, Vec2F const& playerStart, std::optional<bool> respawnInWorld);
+set_unique_id(WorldServer& world, EntityId entityId, std::optional<String> const& uniqueId);
+[[nodiscard]] std::expected<Json, StarException>
+take_item_drop(World& world, EntityId entityId, std::optional<EntityId> const& takenBy);
+[[nodiscard]] std::expected<void, StarException>
+set_player_start(WorldServer& world, Vec2F const& playerStart, std::optional<bool> respawnInWorld);
 [[nodiscard]] std::expected<List<EntityId>, StarException> players(WorldServer& world);
 [[nodiscard]] std::expected<LuaString, StarException> fidelity(WorldServer& world,
                                                                LuaEngine& engine);
 [[nodiscard]] std::expected<std::optional<LuaValue>, StarException>
-callScriptContext(WorldServer& world, String const& contextName, String const& function,
-                  LuaVariadic<LuaValue> const& args);
-[[nodiscard]] std::expected<bool, StarException> sendPacket(WorldServer& world,
-                                                            ConnectionId clientId,
-                                                            String const& packetType,
-                                                            Json const& packetData);
-}  // namespace ServerWorldCallbacks
+call_script_context(WorldServer& world, String const& contextName, String const& function,
+                    LuaVariadic<LuaValue> const& args);
+[[nodiscard]] std::expected<bool, StarException> send_packet(WorldServer& world,
+                                                             ConnectionId clientId,
+                                                             String const& packetType,
+                                                             Json const& packetData);
+}  // namespace server_world_callbacks
 
-namespace WorldGeometryCallbacks {
+namespace world_geometry_callbacks {
 [[nodiscard]] std::expected<float, StarException> magnitude(World& world, Vec2F pos1,
                                                             std::optional<Vec2F> pos2);
 [[nodiscard]] std::expected<Vec2F, StarException> distance(World& world, Vec2F const& arg1,
                                                            Vec2F const& arg2);
-[[nodiscard]] std::expected<bool, StarException> polyContains(World& world, PolyF const& poly,
-                                                              Vec2F const& pos);
+[[nodiscard]] std::expected<bool, StarException> poly_contains(World& world, PolyF const& poly,
+                                                               Vec2F const& pos);
 [[nodiscard]] std::expected<LuaValue, StarException> xwrap(World& world, LuaEngine& engine,
                                                            LuaValue const& positionOrX);
 [[nodiscard]] std::expected<LuaValue, StarException>
-nearestTo(World& world, LuaEngine& engine, std::variant<Vec2F, float> const& sourcePositionOrX,
-          std::variant<Vec2F, float> const& targetPositionOrX);
-}  // namespace WorldGeometryCallbacks
+nearest_to(World& world, LuaEngine& engine, std::variant<Vec2F, float> const& sourcePositionOrX,
+           std::variant<Vec2F, float> const& targetPositionOrX);
+}  // namespace world_geometry_callbacks
 
-namespace WorldCollisionCallbacks {
+namespace world_collision_callbacks {
 [[nodiscard]] std::expected<bool, StarException>
-rectCollision(World& world, RectF const& arg1, std::optional<CollisionSet> const& arg2);
+rect_collision(World& world, RectF const& arg1, std::optional<CollisionSet> const& arg2);
 [[nodiscard]] std::expected<bool, StarException>
-pointTileCollision(World& world, Vec2F const& arg1, std::optional<CollisionSet> const& arg2);
+point_tile_collision(World& world, Vec2F const& arg1, std::optional<CollisionSet> const& arg2);
 [[nodiscard]] std::expected<bool, StarException>
 line_tile_collision(World& world, Vec2F const& begin, Vec2F const& end,
-                    std::optional<CollisionSet> const& collision_set);
+                    std::optional<CollisionSet> const& collisionSet);
 [[nodiscard]] std::expected<std::optional<std::pair<Vec2F, Vec2I>>, StarException>
 line_tile_collision_point(World& world, Vec2F const& begin, Vec2F const& end,
-                          std::optional<CollisionSet> const& collision_set);
+                          std::optional<CollisionSet> const& collisionSet);
 [[nodiscard]] std::expected<bool, StarException>
-rectTileCollision(World& world, RectF const& arg1, std::optional<CollisionSet> const& arg2);
+rect_tile_collision(World& world, RectF const& arg1, std::optional<CollisionSet> const& arg2);
 [[nodiscard]] std::expected<LuaTupleReturn<std::optional<Vec2F>, std::optional<Vec2F>>,
                             StarException>
 line_collision(World& world, Vec2F const& start, Vec2F const& end,
@@ -338,175 +338,176 @@ poly_collision(World& world, PolyF const& poly, std::optional<Vec2F> const& offs
                std::optional<CollisionSet> const& kinds);
 [[nodiscard]] std::expected<List<Vec2I>, StarException>
 collision_blocks_along_line(World& world, Vec2F const& begin, Vec2F const& end,
-                            std::optional<CollisionSet> const& collision_set,
-                            std::optional<int> const& max_size);
+                            std::optional<CollisionSet> const& collisionSet,
+                            std::optional<int> const& maxSize);
 [[nodiscard]] std::expected<std::optional<Vec2F>, StarException>
-resolvePolyCollision(World& world, PolyF poly, Vec2F const& position, float maximumCorrection,
-                     std::optional<CollisionSet> const& collisionSet);
-}  // namespace WorldCollisionCallbacks
+resolve_poly_collision(World& world, PolyF poly, Vec2F const& position, float maximumCorrection,
+                       std::optional<CollisionSet> const& collisionSet);
+}  // namespace world_collision_callbacks
 
-namespace WorldDebugCallbacks {
-[[nodiscard]] std::expected<void, StarException> debugPoint(Root& root, Vec2F const& arg1,
-                                                            Color const& arg2);
-[[nodiscard]] std::expected<void, StarException> debugLine(Root& root, Vec2F const& arg1,
-                                                           Vec2F const& arg2, Color const& arg3);
-[[nodiscard]] std::expected<void, StarException> debugPoly(Root& root, PolyF const& poly,
-                                                           Color const& color);
-[[nodiscard]] std::expected<void, StarException> debugText(Root& root, LuaEngine& engine,
-                                                           LuaVariadic<LuaValue> const& args);
-}  // namespace WorldDebugCallbacks
+namespace world_debug_callbacks {
+[[nodiscard]] std::expected<void, StarException> debug_point(Root& root, Vec2F const& arg1,
+                                                             Color const& arg2);
+[[nodiscard]] std::expected<void, StarException> debug_line(Root& root, Vec2F const& arg1,
+                                                            Vec2F const& arg2, Color const& arg3);
+[[nodiscard]] std::expected<void, StarException> debug_poly(Root& root, PolyF const& poly,
+                                                            Color const& color);
+[[nodiscard]] std::expected<void, StarException> debug_text(Root& root, LuaEngine& engine,
+                                                            LuaVariadic<LuaValue> const& args);
+}  // namespace world_debug_callbacks
 
-namespace WorldEntityCallbacks {
-[[nodiscard]] std::expected<LuaTable, StarException> entityQuery(World& world, LuaEngine& engine,
-                                                                 Vec2F const& pos1,
-                                                                 LuaValue const& pos2,
-                                                                 std::optional<LuaTable> options);
-[[nodiscard]] std::expected<LuaTable, StarException> monsterQuery(World& world, LuaEngine& engine,
+namespace world_entity_callbacks {
+[[nodiscard]] std::expected<LuaTable, StarException> entity_query(World& world, LuaEngine& engine,
                                                                   Vec2F const& pos1,
                                                                   LuaValue const& pos2,
                                                                   std::optional<LuaTable> options);
-[[nodiscard]] std::expected<LuaTable, StarException> npcQuery(World& world, LuaEngine& engine,
-                                                              Vec2F const& pos1,
-                                                              LuaValue const& pos2,
-                                                              std::optional<LuaTable> options);
-[[nodiscard]] std::expected<LuaTable, StarException> objectQuery(World& world, LuaEngine& engine,
-                                                                 Vec2F const& pos1,
-                                                                 LuaValue const& pos2,
-                                                                 std::optional<LuaTable> options);
-[[nodiscard]] std::expected<LuaTable, StarException> itemDropQuery(World& world, LuaEngine& engine,
+[[nodiscard]] std::expected<LuaTable, StarException> monster_query(World& world, LuaEngine& engine,
                                                                    Vec2F const& pos1,
                                                                    LuaValue const& pos2,
                                                                    std::optional<LuaTable> options);
-[[nodiscard]] std::expected<LuaTable, StarException> playerQuery(World& world, LuaEngine& engine,
-                                                                 Vec2F const& pos1,
-                                                                 LuaValue const& pos2,
-                                                                 std::optional<LuaTable> options);
-[[nodiscard]] std::expected<LuaTable, StarException>
-loungeableQuery(World& world, LuaEngine& engine, Vec2F const& pos1, LuaValue const& pos2,
-                std::optional<LuaTable> options);
-[[nodiscard]] std::expected<LuaTable, StarException>
-entityLineQuery(World& world, LuaEngine& engine, Vec2F const& pos1, Vec2F const& pos2,
-                std::optional<LuaTable> options);
-[[nodiscard]] std::expected<LuaTable, StarException>
-objectLineQuery(World& world, LuaEngine& engine, Vec2F const& pos1, Vec2F const& pos2,
-                std::optional<LuaTable> options);
-[[nodiscard]] std::expected<LuaTable, StarException> npcLineQuery(World& world, LuaEngine& engine,
+[[nodiscard]] std::expected<LuaTable, StarException> npc_query(World& world, LuaEngine& engine,
+                                                               Vec2F const& pos1,
+                                                               LuaValue const& pos2,
+                                                               std::optional<LuaTable> options);
+[[nodiscard]] std::expected<LuaTable, StarException> object_query(World& world, LuaEngine& engine,
                                                                   Vec2F const& pos1,
-                                                                  Vec2F const& pos2,
+                                                                  LuaValue const& pos2,
                                                                   std::optional<LuaTable> options);
-[[nodiscard]] std::expected<bool, StarException> entityExists(World& world, EntityId entityId);
-[[nodiscard]] std::expected<std::optional<Json>, StarException> entitySnapshot(World& world,
-                                                                               EntityId entityId);
-[[nodiscard]] std::expected<bool, StarException> entityCanDamage(World& world, EntityId sourceId,
-                                                                 EntityId targetId);
-[[nodiscard]] std::expected<Json, StarException> entityDamageTeam(World& world, EntityId entityId);
-[[nodiscard]] std::expected<bool, StarException> entityAggressive(World& world, EntityId entityId);
+[[nodiscard]] std::expected<LuaTable, StarException>
+item_drop_query(World& world, LuaEngine& engine, Vec2F const& pos1, LuaValue const& pos2,
+                std::optional<LuaTable> options);
+[[nodiscard]] std::expected<LuaTable, StarException> player_query(World& world, LuaEngine& engine,
+                                                                  Vec2F const& pos1,
+                                                                  LuaValue const& pos2,
+                                                                  std::optional<LuaTable> options);
+[[nodiscard]] std::expected<LuaTable, StarException>
+loungeable_query(World& world, LuaEngine& engine, Vec2F const& pos1, LuaValue const& pos2,
+                 std::optional<LuaTable> options);
+[[nodiscard]] std::expected<LuaTable, StarException>
+entity_line_query(World& world, LuaEngine& engine, Vec2F const& pos1, Vec2F const& pos2,
+                  std::optional<LuaTable> options);
+[[nodiscard]] std::expected<LuaTable, StarException>
+object_line_query(World& world, LuaEngine& engine, Vec2F const& pos1, Vec2F const& pos2,
+                  std::optional<LuaTable> options);
+[[nodiscard]] std::expected<LuaTable, StarException>
+npc_line_query(World& world, LuaEngine& engine, Vec2F const& pos1, Vec2F const& pos2,
+               std::optional<LuaTable> options);
+[[nodiscard]] std::expected<bool, StarException> entity_exists(World& world, EntityId entityId);
+[[nodiscard]] std::expected<std::optional<Json>, StarException> entity_snapshot(World& world,
+                                                                                EntityId entityId);
+[[nodiscard]] std::expected<bool, StarException> entity_can_damage(World& world, EntityId sourceId,
+                                                                   EntityId targetId);
+[[nodiscard]] std::expected<Json, StarException> entity_damage_team(World& world,
+                                                                    EntityId entityId);
+[[nodiscard]] std::expected<bool, StarException> entity_aggressive(World& world, EntityId entityId);
 [[nodiscard]] std::expected<std::optional<LuaString>, StarException>
 entity_type(World& world, LuaEngine& engine, EntityId entityId);
-[[nodiscard]] std::expected<std::optional<Vec2F>, StarException> entityPosition(World& world,
-                                                                                EntityId entityId);
-[[nodiscard]] std::expected<std::optional<Vec2F>, StarException> entityVelocity(World& world,
-                                                                                EntityId entityId);
-[[nodiscard]] std::expected<std::optional<RectF>, StarException>
-entityMetaBoundBox(World& world, EntityId entityId);
-[[nodiscard]] std::expected<std::optional<std::uint64_t>, StarException>
-entityCurrency(World& world, EntityId entityId, String const& currencyType);
-[[nodiscard]] std::expected<std::optional<std::uint64_t>, StarException>
-entityHasCountOfItem(World& world, EntityId entityId, Json descriptor,
-                     std::optional<bool> exactMatch);
-[[nodiscard]] std::expected<std::optional<Vec2F>, StarException> entityHealth(World& world,
-                                                                              EntityId entityId);
-[[nodiscard]] std::expected<std::optional<String>, StarException> entitySpecies(World& world,
-                                                                                EntityId entityId);
-[[nodiscard]] std::expected<std::optional<String>, StarException> entityGender(World& world,
-                                                                               EntityId entityId);
-[[nodiscard]] std::expected<std::optional<String>, StarException> entityName(World& world,
-                                                                             EntityId entityId);
-[[nodiscard]] std::expected<std::optional<Json>, StarException> entityNametag(World& world,
-                                                                              EntityId entityId);
-[[nodiscard]] std::expected<std::optional<String>, StarException>
-entityDescription(World& world, EntityId entityId, std::optional<String> const& species);
-[[nodiscard]] std::expected<std::optional<List<Drawable>>, StarException>
-entityPortrait(World& world, EntityId entityId, String const& portraitMode);
-[[nodiscard]] std::expected<std::optional<String>, StarException>
-entityHandItem(World& world, EntityId entityId, String const& handName);
-[[nodiscard]] std::expected<Json, StarException>
-entityHandItemDescriptor(World& world, EntityId entityId, String const& handName);
-[[nodiscard]] std::expected<std::optional<String>, StarException> entityUniqueId(World& world,
+[[nodiscard]] std::expected<std::optional<Vec2F>, StarException> entity_position(World& world,
                                                                                  EntityId entityId);
+[[nodiscard]] std::expected<std::optional<Vec2F>, StarException> entity_velocity(World& world,
+                                                                                 EntityId entityId);
+[[nodiscard]] std::expected<std::optional<RectF>, StarException>
+entity_meta_bound_box(World& world, EntityId entityId);
+[[nodiscard]] std::expected<std::optional<std::uint64_t>, StarException>
+entity_currency(World& world, EntityId entityId, String const& currencyType);
+[[nodiscard]] std::expected<std::optional<std::uint64_t>, StarException>
+entity_has_count_of_item(World& world, EntityId entityId, Json descriptor,
+                         std::optional<bool> exactMatch);
+[[nodiscard]] std::expected<std::optional<Vec2F>, StarException> entity_health(World& world,
+                                                                               EntityId entityId);
+[[nodiscard]] std::expected<std::optional<String>, StarException> entity_species(World& world,
+                                                                                 EntityId entityId);
+[[nodiscard]] std::expected<std::optional<String>, StarException> entity_gender(World& world,
+                                                                                EntityId entityId);
+[[nodiscard]] std::expected<std::optional<String>, StarException> entity_name(World& world,
+                                                                              EntityId entityId);
+[[nodiscard]] std::expected<std::optional<Json>, StarException> entity_nametag(World& world,
+                                                                               EntityId entityId);
+[[nodiscard]] std::expected<std::optional<String>, StarException>
+entity_description(World& world, EntityId entityId, std::optional<String> const& species);
+[[nodiscard]] std::expected<std::optional<List<Drawable>>, StarException>
+entity_portrait(World& world, EntityId entityId, String const& portraitMode);
+[[nodiscard]] std::expected<std::optional<String>, StarException>
+entity_hand_item(World& world, EntityId entityId, String const& handName);
 [[nodiscard]] std::expected<Json, StarException>
-getObjectParameter(World& world, EntityId entityId, String const& parameterName,
-                   std::optional<Json> const& defaultValue);
+entity_hand_item_descriptor(World& world, EntityId entityId, String const& handName);
+[[nodiscard]] std::expected<std::optional<String>, StarException>
+entity_unique_id(World& world, EntityId entityId);
 [[nodiscard]] std::expected<Json, StarException>
-getNpcScriptParameter(World& world, EntityId entityId, String const& parameterName,
-                      std::optional<Json> const& defaultValue);
-[[nodiscard]] std::expected<List<Vec2I>, StarException> objectSpaces(World& world,
-                                                                     EntityId entityId);
-[[nodiscard]] std::expected<std::optional<int>, StarException> farmableStage(World& world,
-                                                                             EntityId entityId);
-[[nodiscard]] std::expected<std::optional<int>, StarException> containerSize(World& world,
-                                                                             EntityId entityId);
-[[nodiscard]] std::expected<bool, StarException> containerClose(World& world, EntityId entityId);
-[[nodiscard]] std::expected<bool, StarException> containerOpen(World& world, EntityId entityId);
-[[nodiscard]] std::expected<Json, StarException> containerItems(World& world, EntityId entityId);
-[[nodiscard]] std::expected<Json, StarException> containerItemAt(World& world, EntityId entityId,
-                                                                 std::size_t offset);
+get_object_parameter(World& world, EntityId entityId, String const& parameterName,
+                     std::optional<Json> const& defaultValue);
+[[nodiscard]] std::expected<Json, StarException>
+get_npc_script_parameter(World& world, EntityId entityId, String const& parameterName,
+                         std::optional<Json> const& defaultValue);
+[[nodiscard]] std::expected<List<Vec2I>, StarException> object_spaces(World& world,
+                                                                      EntityId entityId);
+[[nodiscard]] std::expected<std::optional<int>, StarException> farmable_stage(World& world,
+                                                                              EntityId entityId);
+[[nodiscard]] std::expected<std::optional<int>, StarException> container_size(World& world,
+                                                                              EntityId entityId);
+[[nodiscard]] std::expected<bool, StarException> container_close(World& world, EntityId entityId);
+[[nodiscard]] std::expected<bool, StarException> container_open(World& world, EntityId entityId);
+[[nodiscard]] std::expected<Json, StarException> container_items(World& world, EntityId entityId);
+[[nodiscard]] std::expected<Json, StarException> container_item_at(World& world, EntityId entityId,
+                                                                   std::size_t offset);
 [[nodiscard]] std::expected<std::optional<bool>, StarException>
-containerConsume(World& world, EntityId entityId, Json const& items);
+container_consume(World& world, EntityId entityId, Json const& items);
 [[nodiscard]] std::expected<std::optional<bool>, StarException>
-containerConsumeAt(World& world, EntityId entityId, std::size_t offset, int count);
+container_consume_at(World& world, EntityId entityId, std::size_t offset, int count);
 [[nodiscard]] std::expected<std::optional<std::size_t>, StarException>
-containerAvailable(World& world, EntityId entityId, Json const& items);
-[[nodiscard]] std::expected<Json, StarException> containerTakeAll(World& world, EntityId entityId);
-[[nodiscard]] std::expected<Json, StarException> containerTakeAt(World& world, EntityId entityId,
-                                                                 std::size_t offset);
+container_available(World& world, EntityId entityId, Json const& items);
+[[nodiscard]] std::expected<Json, StarException> container_take_all(World& world,
+                                                                    EntityId entityId);
+[[nodiscard]] std::expected<Json, StarException> container_take_at(World& world, EntityId entityId,
+                                                                   std::size_t offset);
 [[nodiscard]] std::expected<Json, StarException>
-containerTakeNumItemsAt(World& world, EntityId entityId, std::size_t offset, int const& count);
+container_take_num_items_at(World& world, EntityId entityId, std::size_t offset, int const& count);
 [[nodiscard]] std::expected<std::optional<std::size_t>, StarException>
-containerItemsCanFit(World& world, EntityId entityId, Json const& items);
+container_items_can_fit(World& world, EntityId entityId, Json const& items);
 [[nodiscard]] std::expected<Json, StarException>
-containerItemsFitWhere(World& world, EntityId entityId, Json const& items);
-[[nodiscard]] std::expected<Json, StarException> containerAddItems(World& world, EntityId entityId,
-                                                                   Json const& items);
+container_items_fit_where(World& world, EntityId entityId, Json const& items);
 [[nodiscard]] std::expected<Json, StarException>
-containerStackItems(World& world, EntityId entityId, Json const& items);
+container_add_items(World& world, EntityId entityId, Json const& items);
 [[nodiscard]] std::expected<Json, StarException>
-containerPutItemsAt(World& world, EntityId entityId, Json const& items, std::size_t offset);
+container_stack_items(World& world, EntityId entityId, Json const& items);
 [[nodiscard]] std::expected<Json, StarException>
-containerSwapItems(World& world, EntityId entityId, Json const& items, std::size_t offset);
+container_put_items_at(World& world, EntityId entityId, Json const& items, std::size_t offset);
 [[nodiscard]] std::expected<Json, StarException>
-containerSwapItemsNoCombine(World& world, EntityId entityId, Json const& items, std::size_t offset);
+container_swap_items(World& world, EntityId entityId, Json const& items, std::size_t offset);
 [[nodiscard]] std::expected<Json, StarException>
-containerItemApply(World& world, EntityId entityId, Json const& items, std::size_t offset);
+container_swap_items_no_combine(World& world, EntityId entityId, Json const& items,
+                                std::size_t offset);
+[[nodiscard]] std::expected<Json, StarException>
+container_item_apply(World& world, EntityId entityId, Json const& items, std::size_t offset);
 [[nodiscard]] std::expected<std::optional<LuaValue>, StarException>
-callScriptedEntity(World& world, EntityId entityId, String const& function,
-                   LuaVariadic<LuaValue> const& args);
+call_scripted_entity(World& world, EntityId entityId, String const& function,
+                     LuaVariadic<LuaValue> const& args);
 [[nodiscard]] std::expected<RpcPromise<Vec2F>, StarException>
-findUniqueEntity(World& world, String const& uniqueId);
+find_unique_entity(World& world, String const& uniqueId);
 [[nodiscard]] std::expected<RpcPromise<Json>, StarException>
-send_entity_message(World& world, LuaEngine& engine, LuaValue target_id, String const& message,
+send_entity_message(World& world, LuaEngine& engine, LuaValue targetId, String const& message,
                     LuaVariadic<Json> args);
 [[nodiscard]] std::expected<std::optional<List<EntityId>>, StarException>
-loungingEntities(World& world, EntityId entityId, std::optional<std::size_t> anchorIndex);
+lounging_entities(World& world, EntityId entityId, std::optional<std::size_t> anchorIndex);
 [[nodiscard]] std::expected<std::optional<bool>, StarException>
-loungeableOccupied(World& world, EntityId entityId, std::optional<std::size_t> anchorIndex);
+loungeable_occupied(World& world, EntityId entityId, std::optional<std::size_t> anchorIndex);
 [[nodiscard]] std::expected<std::optional<std::size_t>, StarException>
-loungeableAnchorCount(World& world, EntityId entityId);
-[[nodiscard]] std::expected<bool, StarException> isMonster(World& world, EntityId entityId,
-                                                           std::optional<bool> const& aggressive);
-[[nodiscard]] std::expected<std::optional<String>, StarException> monsterType(World& world,
-                                                                              EntityId entityId);
-[[nodiscard]] std::expected<std::optional<String>, StarException> npcType(World& world,
-                                                                          EntityId entityId);
-[[nodiscard]] std::expected<std::optional<String>, StarException>
-stagehand_type(World& world, EntityId entity_id);
-[[nodiscard]] std::expected<bool, StarException> isNpc(World& world, EntityId entityId,
-                                                       std::optional<int> const& damageTeam);
-}  // namespace WorldEntityCallbacks
+loungeable_anchor_count(World& world, EntityId entityId);
+[[nodiscard]] std::expected<bool, StarException> is_monster(World& world, EntityId entityId,
+                                                            std::optional<bool> const& aggressive);
+[[nodiscard]] std::expected<std::optional<String>, StarException> monster_type(World& world,
+                                                                               EntityId entityId);
+[[nodiscard]] std::expected<std::optional<String>, StarException> npc_type(World& world,
+                                                                           EntityId entityId);
+[[nodiscard]] std::expected<std::optional<String>, StarException> stagehand_type(World& world,
+                                                                                 EntityId entityId);
+[[nodiscard]] std::expected<bool, StarException> is_npc(World& world, EntityId entityId,
+                                                        std::optional<int> const& damageTeam);
+}  // namespace world_entity_callbacks
 
-namespace WorldEnvironmentCallbacks {
-[[nodiscard]] std::expected<float, StarException> lightLevel(World& world, Vec2F const& position);
-[[nodiscard]] std::expected<float, StarException> windLevel(World& world, Vec2F const& position);
+namespace world_environment_callbacks {
+[[nodiscard]] std::expected<float, StarException> light_level(World& world, Vec2F const& position);
+[[nodiscard]] std::expected<float, StarException> wind_level(World& world, Vec2F const& position);
 [[nodiscard]] std::expected<bool, StarException> breathable(World& world, Vec2F const& position);
 [[nodiscard]] std::expected<bool, StarException> underground(World& world, Vec2F const& position);
 [[nodiscard]] std::expected<LuaValue, StarException>
@@ -514,56 +515,56 @@ material(World& world, LuaEngine& engine, Vec2F const& position, String const& l
 [[nodiscard]] std::expected<LuaValue, StarException>
 mod(World& world, LuaEngine& engine, Vec2F const& position, String const& layerName);
 [[nodiscard]] std::expected<float, StarException>
-materialHueShift(World& world, Vec2F const& position, String const& layerName);
-[[nodiscard]] std::expected<float, StarException> modHueShift(World& world, Vec2F const& position,
-                                                              String const& layerName);
+material_hue_shift(World& world, Vec2F const& position, String const& layerName);
+[[nodiscard]] std::expected<float, StarException> mod_hue_shift(World& world, Vec2F const& position,
+                                                                String const& layerName);
 [[nodiscard]] std::expected<MaterialColorVariant, StarException>
-materialColor(World& world, Vec2F const& position, String const& layerName);
-[[nodiscard]] std::expected<void, StarException> setMaterialColor(World& world,
-                                                                  Vec2F const& position,
-                                                                  String const& layerName,
-                                                                  MaterialColorVariant color);
-[[nodiscard]] std::expected<bool, StarException> damageTiles(World& world, List<Vec2I> const& arg1,
-                                                             String const& arg2, Vec2F const& arg3,
-                                                             String const& arg4, float arg5,
-                                                             std::optional<unsigned> const& arg6,
-                                                             std::optional<EntityId> sourceEntity);
+material_color(World& world, Vec2F const& position, String const& layerName);
+[[nodiscard]] std::expected<void, StarException> set_material_color(World& world,
+                                                                    Vec2F const& position,
+                                                                    String const& layerName,
+                                                                    MaterialColorVariant color);
+[[nodiscard]] std::expected<bool, StarException> damage_tiles(World& world, List<Vec2I> const& arg1,
+                                                              String const& arg2, Vec2F const& arg3,
+                                                              String const& arg4, float arg5,
+                                                              std::optional<unsigned> const& arg6,
+                                                              std::optional<EntityId> sourceEntity);
 [[nodiscard]] std::expected<bool, StarException>
-damageTileArea(World& world, Vec2F center, float radius, String layer, Vec2F sourcePosition,
-               String damageType, float damage, std::optional<unsigned> const& harvestLevel,
-               std::optional<EntityId> sourceEntity);
+damage_tile_area(World& world, Vec2F center, float radius, String layer, Vec2F sourcePosition,
+                 String damageType, float damage, std::optional<unsigned> const& harvestLevel,
+                 std::optional<EntityId> sourceEntity);
 [[nodiscard]] std::expected<bool, StarException>
-placeMaterial(World& world, Vec2I const& arg1, String const& arg2, String const& arg3,
-              std::optional<int> const& arg4, bool arg5);
+place_material(World& world, Vec2I const& arg1, String const& arg2, String const& arg3,
+               std::optional<int> const& arg4, bool arg5);
 [[nodiscard]] std::expected<bool, StarException>
-replaceMaterials(World& world, List<Vec2I> const& tilePositions, String const& layer,
-                 String const& materialName, std::optional<int> const& hueShift, bool enableDrops);
+replace_materials(World& world, List<Vec2I> const& tilePositions, String const& layer,
+                  String const& materialName, std::optional<int> const& hueShift, bool enableDrops);
 [[nodiscard]] std::expected<bool, StarException>
-replaceMaterialArea(World& world, Vec2F center, float radius, String const& layer,
-                    String const& materialName, std::optional<int> const& hueShift,
-                    bool enableDrops);
-[[nodiscard]] std::expected<bool, StarException> placeMod(World& world, Vec2I const& arg1,
-                                                          String const& arg2, String const& arg3,
-                                                          std::optional<int> const& arg4,
-                                                          bool arg5);
+replace_material_area(World& world, Vec2F center, float radius, String const& layer,
+                      String const& materialName, std::optional<int> const& hueShift,
+                      bool enableDrops);
+[[nodiscard]] std::expected<bool, StarException> place_mod(World& world, Vec2I const& arg1,
+                                                           String const& arg2, String const& arg3,
+                                                           std::optional<int> const& arg4,
+                                                           bool arg5);
 [[nodiscard]] std::expected<List<std::pair<Vec2I, LiquidLevel>>, StarException>
 liquid_along_line(World& world, Vec2F const& start, Vec2F const& end);
-[[nodiscard]] std::expected<bool, StarException> tileIsOccupied(World& world, Vec2I const& arg1,
-                                                                std::optional<bool> const& arg2,
-                                                                std::optional<bool> const& arg3);
+[[nodiscard]] std::expected<bool, StarException> tile_is_occupied(World& world, Vec2I const& arg1,
+                                                                  std::optional<bool> const& arg2,
+                                                                  std::optional<bool> const& arg3);
 [[nodiscard]] std::expected<double, StarException> time(World& world);
 [[nodiscard]] std::expected<std::uint64_t, StarException> day(World& world);
-[[nodiscard]] std::expected<double, StarException> timeOfDay(World& world);
-[[nodiscard]] std::expected<float, StarException> dayLength(World& world);
+[[nodiscard]] std::expected<double, StarException> time_of_day(World& world);
+[[nodiscard]] std::expected<float, StarException> day_length(World& world);
 [[nodiscard]] std::expected<std::optional<LiquidLevel>, StarException>
-liquidAt(World& world, std::variant<RectF, Vec2I> boundBoxOrPoint);
+liquid_at(World& world, std::variant<RectF, Vec2I> boundBoxOrPoint);
 [[nodiscard]] std::expected<float, StarException> gravity(World& world, Vec2F const& arg1);
-[[nodiscard]] std::expected<bool, StarException> spawnLiquid(World& world, Vec2F const& arg1,
-                                                             LiquidId arg2, float arg3);
+[[nodiscard]] std::expected<bool, StarException> spawn_liquid(World& world, Vec2F const& arg1,
+                                                              LiquidId arg2, float arg3);
 [[nodiscard]] std::expected<std::optional<LiquidLevel>, StarException>
-destroyLiquid(World& world, Vec2F const& position);
-bool isTileProtected(World& world, Vec2F const& position);
-}  // namespace WorldEnvironmentCallbacks
+destroy_liquid(World& world, Vec2F const& position);
+bool is_tile_protected(World& world, Vec2F const& position);
+}  // namespace world_environment_callbacks
 }  // namespace lua_bindings
 
 }  // namespace Star
@@ -572,7 +573,7 @@ namespace Star { namespace lua_bindings {
 
 enum class EntityBoundMode { MetaBoundBox, CollisionArea, Position };
 
-auto const EntityBoundModeNames =
+auto const ENTITY_BOUND_MODE_NAMES =
     EnumMap<EntityBoundMode>::create({{EntityBoundMode::MetaBoundBox, "MetaBoundBox"},
                                       {EntityBoundMode::CollisionArea, "CollisionArea"},
                                       {EntityBoundMode::Position, "Position"}});
@@ -582,8 +583,8 @@ using Selector = std::function<std::expected<bool, StarException>(std::shared_pt
 
 template <typename EntityT>
 [[nodiscard]] std::expected<LuaTable, StarException>
-entityQueryImpl(World& world, LuaEngine& engine, LuaTable const& options,
-                Selector<EntityT> selector) {
+entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
+                  Selector<EntityT> selector) {
     auto withoutEntityIdResult = options.get<std::optional<EntityId>>("withoutEntityId");
     if (!withoutEntityIdResult)
         return std::unexpected(std::move(withoutEntityIdResult.error()));
@@ -611,9 +612,9 @@ entityQueryImpl(World& world, LuaEngine& engine, LuaTable const& options,
                     includedTypes->add(EntityType::Monster);
                     includedTypes->add(EntityType::Npc);
                 } else {
-                    if (!EntityTypeNames)
-                        return std::unexpected(EntityTypeNames.error());
-                    auto entityTypeResult = EntityTypeNames->get_left(type.to_string());
+                    if (!ENTITY_TYPE_NAMES)
+                        return std::unexpected(ENTITY_TYPE_NAMES.error());
+                    auto entityTypeResult = ENTITY_TYPE_NAMES->get_left(type.to_string());
                     if (!entityTypeResult)
                         return std::unexpected(std::move(entityTypeResult.error()));
                     auto entityType = std::move(*entityTypeResult);
@@ -672,10 +673,10 @@ entityQueryImpl(World& world, LuaEngine& engine, LuaTable const& options,
     if (!boundModeNameResult)
         return std::unexpected(std::move(boundModeNameResult.error()));
     auto boundModeName = std::move(*boundModeNameResult);
-    if (!EntityBoundModeNames)
-        return std::unexpected(EntityBoundModeNames.error());
+    if (!ENTITY_BOUND_MODE_NAMES)
+        return std::unexpected(ENTITY_BOUND_MODE_NAMES.error());
     auto boundModePointerResult =
-        EntityBoundModeNames->get_left(boundModeName.value_or("CollisionArea"));
+        ENTITY_BOUND_MODE_NAMES->get_left(boundModeName.value_or("CollisionArea"));
     if (!boundModePointerResult)
         return std::unexpected(std::move(boundModePointerResult.error()));
     auto boundModePointer = std::move(*boundModePointerResult);
@@ -702,12 +703,12 @@ entityQueryImpl(World& world, LuaEngine& engine, LuaTable const& options,
         if (includedTypes && !includedTypes->contains(entity->entity_type()))
             return false;
 
-        if (withoutEntityId && entity->entityId() == *withoutEntityId)
+        if (withoutEntityId && entity->entity_id() == *withoutEntityId)
             return false;
 
         if (callScript) {
             auto scriptedEntity = as<ScriptedEntity>(entity);
-            if (!scriptedEntity || !scriptedEntity->isMaster())
+            if (!scriptedEntity || !scriptedEntity->is_master())
                 return false;
 
             auto scriptResult =
@@ -765,7 +766,7 @@ entityQueryImpl(World& world, LuaEngine& engine, LuaTable const& options,
 
     if (lineQuery) {
         auto queriedResult =
-            world.lineQuery<EntityT>(lineQuery->min(), lineQuery->max(), innerSelector);
+            world.line_query<EntityT>(lineQuery->min(), lineQuery->max(), innerSelector);
         if (!queriedResult)
             return std::unexpected(std::move(queriedResult.error()));
         auto queried = std::move(*queriedResult);
@@ -792,7 +793,7 @@ entityQueryImpl(World& world, LuaEngine& engine, LuaTable const& options,
         entities = std::move(queried);
     } else {
         // global query
-        auto queried = world.forAllEntities(
+        auto queried = world.for_all_entities(
             [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
                 if (auto ofType = as<EntityT>(entity)) {
                     auto selectedResult = innerSelector(ofType);
@@ -839,7 +840,7 @@ entityQueryImpl(World& world, LuaEngine& engine, LuaTable const& options,
     LuaTable entityIds = std::move(*table);
     int entityIdsIndex = 1;
     for (auto const& entity : entities) {
-        if (auto result = entityIds.set(entityIdsIndex++, entity->entityId()); !result)
+        if (auto result = entityIds.set(entityIdsIndex++, entity->entity_id()); !result)
             return std::unexpected(std::move(result.error()));
     }
 
@@ -848,8 +849,8 @@ entityQueryImpl(World& world, LuaEngine& engine, LuaTable const& options,
 
 template <typename EntityT>
 [[nodiscard]] std::expected<LuaTable, StarException>
-entityQuery(World& world, LuaEngine& engine, Vec2F const& pos1, LuaValue const& pos2,
-            std::optional<LuaTable> options, Selector<EntityT> selector = {}) {
+entity_query(World& world, LuaEngine& engine, Vec2F const& pos1, LuaValue const& pos2,
+             std::optional<LuaTable> options, Selector<EntityT> selector = {}) {
     if (!options) {
         auto table = engine.create_table();
         if (!table)
@@ -873,13 +874,13 @@ entityQuery(World& world, LuaEngine& engine, Vec2F const& pos1, LuaValue const& 
         if (auto result = options->set("rect", RectF(pos1, position)); !result)
             return std::unexpected(std::move(result.error()));
     }
-    return entityQueryImpl<EntityT>(world, engine, *options, std::move(selector));
+    return entity_query_impl<EntityT>(world, engine, *options, std::move(selector));
 }
 
 template <typename EntityT>
 [[nodiscard]] std::expected<LuaTable, StarException>
-entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F const& point2,
-                std::optional<LuaTable> options, Selector<EntityT> selector = {}) {
+entity_line_query(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F const& point2,
+                  std::optional<LuaTable> options, Selector<EntityT> selector = {}) {
     if (!options) {
         auto table = engine.create_table();
         if (!table)
@@ -888,34 +889,34 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
     }
     if (auto result = options->set("line", Line2F(point1, point2)); !result)
         return std::unexpected(std::move(result.error()));
-    return entityQueryImpl<EntityT>(world, engine, *options, std::move(selector));
+    return entity_query_impl<EntityT>(world, engine, *options, std::move(selector));
 }
 
 // Thread-safe callbacks that can be used from any thread under the world
-[[nodiscard]] std::expected<LuaCallbacks, StarException> makeWorldThreadCallbacks(Root& root,
-                                                                                  World& world) {
+[[nodiscard]] std::expected<LuaCallbacks, StarException> make_world_thread_callbacks(Root& root,
+                                                                                     World& world) {
     LuaCallbacks callbacks;
 
-    if (auto result = addWorldDebugCallbacks(root, callbacks); !result)
+    if (auto result = add_world_debug_callbacks(root, callbacks); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = addWorldGeometryCallbacks(callbacks, world); !result)
+    if (auto result = add_world_geometry_callbacks(callbacks, world); !result)
         return std::unexpected(std::move(result.error()));
 
     return callbacks;
 }
 
-[[nodiscard]] std::expected<LuaCallbacks, StarException> makeWorldCallbacks(Root& root,
-                                                                            World& world) {
-    auto baseCallbacks = makeWorldThreadCallbacks(root, world);
+[[nodiscard]] std::expected<LuaCallbacks, StarException> make_world_callbacks(Root& root,
+                                                                              World& world) {
+    auto baseCallbacks = make_world_thread_callbacks(root, world);
     if (!baseCallbacks)
         return std::unexpected(std::move(baseCallbacks.error()));
     LuaCallbacks callbacks = std::move(*baseCallbacks);
 
-    if (auto result = addWorldEnvironmentCallbacks(callbacks, world); !result)
+    if (auto result = add_world_environment_callbacks(callbacks, world); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = addWorldEntityCallbacks(callbacks, world); !result)
+    if (auto result = add_world_entity_callbacks(callbacks, world); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = addWorldCollisionCallbacks(callbacks, world); !result)
+    if (auto result = add_world_collision_callbacks(callbacks, world); !result)
         return std::unexpected(std::move(result.error()));
 
     if (auto result = callbacks.register_callback_with_signature<
@@ -923,8 +924,8 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                       Json>("placeObject",
                             [&world](String const& name, Vec2I const& position,
                                      std::optional<int> const& direction, Json const& parameters) {
-                                return WorldCallbacks::placeObject(world, name, position, direction,
-                                                                   parameters);
+                                return world_callbacks::place_object(world, name, position,
+                                                                     direction, parameters);
                             });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -937,11 +938,11 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                                      Json const& parameters,
                                                      std::optional<Vec2F> const& velocity,
                                                      std::optional<float> const& intangibleTime) {
-                                                return WorldCallbacks::spawnItem(world, item,
-                                                                                 position, count,
-                                                                                 parameters,
-                                                                                 velocity,
-                                                                                 intangibleTime);
+                                                return world_callbacks::spawn_item(world, item,
+                                                                                   position, count,
+                                                                                   parameters,
+                                                                                   velocity,
+                                                                                   intangibleTime);
                                             });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -952,10 +953,11 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                               [&world](Vec2F const& position, String const& pool,
                                                        float level,
                                                        std::optional<std::uint64_t> seed) {
-                                                  return WorldCallbacks::spawnTreasure(world,
-                                                                                       position,
-                                                                                       pool, level,
-                                                                                       seed);
+                                                  return world_callbacks::spawn_treasure(world,
+                                                                                         position,
+                                                                                         pool,
+                                                                                         level,
+                                                                                         seed);
                                               });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -965,9 +967,9 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                 std::optional<JsonObject>>("spawnMonster",
                                            [&world](String const& type, Vec2F const& position,
                                                     std::optional<JsonObject> const& parameters) {
-                                               return WorldCallbacks::spawnMonster(world, type,
-                                                                                   position,
-                                                                                   parameters);
+                                               return world_callbacks::spawn_monster(world, type,
+                                                                                     position,
+                                                                                     parameters);
                                            });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -978,8 +980,8 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                       [&world](Vec2F const& position, String const& species, String const& type,
                                float level, std::optional<std::uint64_t> seed,
                                Json const& parameters) {
-                          return WorldCallbacks::spawnNpc(world, position, species, type, level,
-                                                          seed, parameters);
+                          return world_callbacks::spawn_npc(world, position, species, type, level,
+                                                            seed, parameters);
                       });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -988,7 +990,8 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                 std::optional<EntityId>, Vec2F, String,
                 Json>("spawnStagehand",
                       [&world](Vec2F const& position, String const& type, Json const& parameters) {
-                          return WorldCallbacks::spawn_stagehand(world, position, type, parameters);
+                          return world_callbacks::spawn_stagehand(world, position, type,
+                                                                  parameters);
                       });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -998,11 +1001,11 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                       Json>("spawnProjectile",
                             [&world](String const& type, Vec2F const& position,
                                      std::optional<EntityId> const& source,
-                                     std::optional<Vec2F> const& direction, bool track_source,
+                                     std::optional<Vec2F> const& direction, bool trackSource,
                                      Json const& parameters) {
-                                return WorldCallbacks::spawn_projectile(world, type, position,
-                                                                        source, direction,
-                                                                        track_source, parameters);
+                                return world_callbacks::spawn_projectile(world, type, position,
+                                                                         source, direction,
+                                                                         trackSource, parameters);
                             });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -1011,50 +1014,53 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                 std::optional<EntityId>, String, Vec2F,
                 Json>("spawnVehicle",
                       [&world](String const& type, Vec2F const& position, Json const& parameters) {
-                          return WorldCallbacks::spawnVehicle(world, type, position, parameters);
+                          return world_callbacks::spawn_vehicle(world, type, position, parameters);
                       });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       Json, String, Json>("getProperty",
                                           [&world](String const& name, Json const& def) {
-                                              return WorldCallbacks::getProperty(world, name, def);
+                                              return world_callbacks::get_property(world, name,
+                                                                                   def);
                                           });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       void, String, Json>("setProperty",
                                           [&world](String const& name, Json const& value) {
-                                              return WorldCallbacks::setProperty(world, name,
-                                                                                 value);
+                                              return world_callbacks::set_property(world, name,
+                                                                                   value);
                                           });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<PlatformerAStar::Path>, Vec2F, Vec2F, ActorMovementParameters,
-                      PlatformerAStar::Parameters>("findPlatformerPath",
-                                                   [&world](Vec2F const& start, Vec2F const& end,
-                                                            ActorMovementParameters&& movement,
-                                                            PlatformerAStar::Parameters&& search) {
-                                                       return WorldCallbacks::
-                                                           findPlatformerPath(world, start, end,
-                                                                              std::move(movement),
-                                                                              std::move(search));
-                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback_with_signature<
-                std::shared_ptr<PlatformerAStar::PathFinder>, Vec2F, Vec2F, ActorMovementParameters,
-                PlatformerAStar::Parameters>("platformerPathStart",
-                                             [&world](Vec2F const& start, Vec2F const& end,
-                                                      ActorMovementParameters&& movement,
-                                                      PlatformerAStar::Parameters&& search) {
-                                                 return WorldCallbacks::
-                                                     platformerPathStart(world, start, end,
-                                                                         std::move(movement),
-                                                                         std::move(search));
-                                             });
+                std::optional<platformer_a_star::Path>, Vec2F, Vec2F, ActorMovementParameters,
+                platformer_a_star::Parameters>("findPlatformerPath",
+                                               [&world](Vec2F const& start, Vec2F const& end,
+                                                        ActorMovementParameters&& movement,
+                                                        platformer_a_star::Parameters&& search) {
+                                                   return world_callbacks::
+                                                       find_platformer_path(world, start, end,
+                                                                            std::move(movement),
+                                                                            std::move(search));
+                                               });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result =
+            callbacks.register_callback_with_signature<
+                std::shared_ptr<platformer_a_star::PathFinder>, Vec2F, Vec2F,
+                ActorMovementParameters,
+                platformer_a_star::Parameters>("platformerPathStart",
+                                               [&world](Vec2F const& start, Vec2F const& end,
+                                                        ActorMovementParameters&& movement,
+                                                        platformer_a_star::Parameters&& search) {
+                                                   return world_callbacks::
+                                                       platformer_path_start(world, start, end,
+                                                                             std::move(movement),
+                                                                             std::move(search));
+                                               });
         !result)
         return std::unexpected(std::move(result.error()));
 
@@ -1063,13 +1069,13 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                         [&world]() -> std::optional<String> {
                                             if (auto serverWorld = as_ref<WorldServer>(world)) {
                                                 if (auto worldTemplate =
-                                                        serverWorld->get().worldTemplate())
-                                                    return worldTemplate->worldName();
+                                                        serverWorld->get().world_template())
+                                                    return worldTemplate->world_name();
                                             } else if (auto clientWorld =
                                                            as_ref<WorldClient>(world)) {
                                                 if (auto worldTemplate =
-                                                        clientWorld->get().currentTemplate())
-                                                    return worldTemplate->worldName();
+                                                        clientWorld->get().current_template())
+                                                    return worldTemplate->world_name();
                                             }
                                             return {};
                                         });
@@ -1082,15 +1088,15 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                             -> std::expected<LuaString, StarException> {
                                             if (auto serverWorld = as_ref<WorldServer>(world)) {
                                                 if (auto worldParameters = serverWorld->get()
-                                                                               .worldTemplate()
-                                                                               ->worldParameters())
+                                                                               .world_template()
+                                                                               ->world_parameters())
                                                     return engine.create_string(
                                                         worldParameters->typeName);
                                             } else if (auto clientWorld =
                                                            as_ref<WorldClient>(world)) {
                                                 if (auto worldParameters = clientWorld->get()
-                                                                               .currentTemplate()
-                                                                               ->worldParameters())
+                                                                               .current_template()
+                                                                               ->world_parameters())
                                                     return engine.create_string(
                                                         worldParameters->typeName);
                                             }
@@ -1104,12 +1110,12 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                         [&world](Vec2I const& position) -> bool {
                                             if (auto serverWorld = as_ref<WorldServer>(world))
                                                 return serverWorld->get()
-                                                    .worldTemplate()
-                                                    ->inSurfaceLayer(position);
+                                                    .world_template()
+                                                    ->in_surface_layer(position);
                                             else if (auto clientWorld = as_ref<WorldClient>(world))
                                                 return clientWorld->get()
-                                                    .currentTemplate()
-                                                    ->inSurfaceLayer(position);
+                                                    .current_template()
+                                                    ->in_surface_layer(position);
                                             return false;
                                         });
         !result)
@@ -1120,12 +1126,12 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                         [&world]() -> float {
                                             if (auto serverWorld = as_ref<WorldServer>(world))
                                                 return serverWorld->get()
-                                                    .worldTemplate()
-                                                    ->surfaceLevel();
+                                                    .world_template()
+                                                    ->surface_level();
                                             else if (auto clientWorld = as_ref<WorldClient>(world))
                                                 return clientWorld->get()
-                                                    .currentTemplate()
-                                                    ->surfaceLevel();
+                                                    .current_template()
+                                                    ->surface_level();
                                             else
                                                 return world.geometry().size()[1] / 2.0f;
                                         });
@@ -1137,16 +1143,16 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                         [&world]() -> bool {
                                             if (auto serverWorld = as_ref<WorldServer>(world)) {
                                                 if (auto worldParameters = serverWorld->get()
-                                                                               .worldTemplate()
-                                                                               ->worldParameters())
+                                                                               .world_template()
+                                                                               ->world_parameters())
                                                     return worldParameters->type() ==
                                                            WorldParametersType::
                                                                TerrestrialWorldParameters;
                                             } else if (auto clientWorld =
                                                            as_ref<WorldClient>(world)) {
                                                 if (auto worldParameters = clientWorld->get()
-                                                                               .currentTemplate()
-                                                                               ->worldParameters())
+                                                                               .current_template()
+                                                                               ->world_parameters())
                                                     return worldParameters->type() ==
                                                            WorldParametersType::
                                                                TerrestrialWorldParameters;
@@ -1163,13 +1169,13 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                                              StarException> {
                                             std::shared_ptr<WorldTemplate const> worldTemplate;
                                             if (auto client = as_ref<WorldClient>(world))
-                                                worldTemplate = client->get().currentTemplate();
+                                                worldTemplate = client->get().current_template();
                                             else if (auto server = as_ref<WorldServer>(world))
-                                                worldTemplate = server->get().worldTemplate();
+                                                worldTemplate = server->get().world_template();
                                             if (worldTemplate) {
                                                 auto blockResult =
-                                                    worldTemplate->blockInfo(position[0],
-                                                                             position[1]);
+                                                    worldTemplate->block_info(position[0],
+                                                                              position[1]);
                                                 if (!blockResult)
                                                     return std::unexpected(
                                                         std::move(blockResult.error()));
@@ -1181,8 +1187,8 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                                         std::move(biomeResult.error()));
                                                 auto biome = std::move(*biomeResult);
                                                 if (biome) {
-                                                    List<MaterialId> blocks = {biome->main_block};
-                                                    blocks.append_range(biome->sub_blocks);
+                                                    List<MaterialId> blocks = {biome->mainBlock};
+                                                    blocks.append_range(biome->subBlocks);
                                                     return blocks;
                                                 }
                                             }
@@ -1195,14 +1201,14 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
             callbacks.register_callback("dungeonId",
                                         [&world](Vec2I position)
                                             -> std::expected<DungeonId, StarException> {
-                                            if (auto server_world = as_ref<WorldServer>(world)) {
-                                                return server_world->get().dungeon_id(position);
+                                            if (auto serverWorld = as_ref<WorldServer>(world)) {
+                                                return serverWorld->get().dungeon_id(position);
                                             } else {
                                                 auto clientWorld = convert_ref<WorldClient>(world);
                                                 if (!clientWorld)
                                                     return std::unexpected(
                                                         std::move(clientWorld.error()));
-                                                return clientWorld->get().dungeonId(position);
+                                                return clientWorld->get().dungeon_id(position);
                                             }
                                         });
         !result)
@@ -1214,13 +1220,13 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                             Vec2I position) -> std::expected<Json, StarException> {
                                             std::shared_ptr<WorldTemplate const> worldTemplate;
                                             if (auto client = as_ref<WorldClient>(world))
-                                                worldTemplate = client->get().currentTemplate();
+                                                worldTemplate = client->get().current_template();
                                             else if (auto server = as_ref<WorldServer>(world))
-                                                worldTemplate = server->get().worldTemplate();
+                                                worldTemplate = server->get().world_template();
                                             if (worldTemplate) {
                                                 auto blockResult =
-                                                    worldTemplate->blockInfo(position[0],
-                                                                             position[1]);
+                                                    worldTemplate->block_info(position[0],
+                                                                              position[1]);
                                                 if (!blockResult)
                                                     return std::unexpected(
                                                         std::move(blockResult.error()));
@@ -1245,18 +1251,18 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                             Vec2I position) -> std::expected<Json, StarException> {
                                             std::shared_ptr<WorldTemplate const> worldTemplate;
                                             if (auto client = as_ref<WorldClient>(world))
-                                                worldTemplate = client->get().currentTemplate();
+                                                worldTemplate = client->get().current_template();
                                             else if (auto server = as_ref<WorldServer>(world))
-                                                worldTemplate = server->get().worldTemplate();
+                                                worldTemplate = server->get().world_template();
                                             if (!worldTemplate)
                                                 return {};
                                             auto blockResult =
-                                                worldTemplate->blockInfo(position[0], position[1]);
+                                                worldTemplate->block_info(position[0], position[1]);
                                             if (!blockResult)
                                                 return std::unexpected(
                                                     std::move(blockResult.error()));
                                             auto block = std::move(*blockResult);
-                                            return block.toJson();
+                                            return block.to_json();
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -1264,31 +1270,31 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
     if (auto clientWorld = as_ref<WorldClient>(world)) {
         if (auto result = callbacks.register_callback("inWorld",
                                                       [clientWorld]() {
-                                                          return clientWorld->get().inWorld();
+                                                          return clientWorld->get().in_world();
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result = callbacks.register_callback("mainPlayer",
                                                       [clientWorld]() -> std::optional<int> {
-                                                          if (clientWorld->get().isHeadless()) {
+                                                          if (clientWorld->get().is_headless()) {
                                                               return {};
                                                           } else {
                                                               return clientWorld->get()
-                                                                  .clientState()
-                                                                  .playerId();
+                                                                  .client_state()
+                                                                  .player_id();
                                                           }
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result = callbacks.register_callback("headless",
                                                       [clientWorld]() {
-                                                          return clientWorld->get().isHeadless();
+                                                          return clientWorld->get().is_headless();
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result = callbacks.register_callback("subWorldId",
                                                       [clientWorld]() {
-                                                          return clientWorld->get().subWorldId();
+                                                          return clientWorld->get().sub_world_id();
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1302,20 +1308,22 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback_with_signature<
-                          void, EntityId>("resendEntity",
-                                          [clientWorld](EntityId entity) {
-                                              return ClientWorldCallbacks::resendEntity(clientWorld
-                                                                                            ->get(),
-                                                                                        entity);
-                                          });
+        if (auto result =
+                callbacks.register_callback_with_signature<
+                    void, EntityId>("resendEntity",
+                                    [clientWorld](EntityId entity) {
+                                        return client_world_callbacks::resend_entity(clientWorld
+                                                                                         ->get(),
+                                                                                     entity);
+                                    });
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback_with_signature<
-                          RectI>("clientWindow",
-                                 [clientWorld]() {
-                                     return ClientWorldCallbacks::clientWindow(clientWorld->get());
-                                 });
+        if (auto result =
+                callbacks.register_callback_with_signature<
+                    RectI>("clientWindow",
+                           [clientWorld]() {
+                               return client_world_callbacks::client_window(clientWorld->get());
+                           });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result =
@@ -1324,11 +1332,11 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                        [clientWorld]()
                                            -> std::expected<List<EntityId>, StarException> {
                                            List<EntityId> playerIds;
-                                           auto queried = clientWorld->get().forAllEntities(
+                                           auto queried = clientWorld->get().for_all_entities(
                                                [&](std::shared_ptr<Entity> const& entity)
                                                    -> std::expected<void, StarException> {
                                                    if (entity->entity_type() == EntityType::Player)
-                                                       playerIds.emplace_back(entity->entityId());
+                                                       playerIds.emplace_back(entity->entity_id());
                                                    return {};
                                                });
                                            if (!queried)
@@ -1345,7 +1353,7 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                                 -> std::expected<std::optional<LuaValue>,
                                                                  StarException> {
                                                 auto context =
-                                                    clientWorld->get().scriptContext(contextName);
+                                                    clientWorld->get().script_context(contextName);
                                                 if (!context)
                                                     return std::unexpected(
                                                         StarException::
@@ -1358,10 +1366,10 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
         if (auto result =
                 callbacks.register_callback("unload",
                                             [clientWorld]() -> std::expected<void, StarException> {
-                                                if (!clientWorld->get().isHeadless())
+                                                if (!clientWorld->get().is_headless())
                                                     return std::unexpected(StarException::format(
                                                         "Non-headless worlds cannot be unloaded."));
-                                                clientWorld->get().requestDestroy();
+                                                clientWorld->get().request_destroy();
                                                 return {};
                                             });
             !result)
@@ -1369,7 +1377,7 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
         if (auto result = callbacks.register_callback("template",
                                                       [clientWorld]() {
                                                           return clientWorld->get()
-                                                              .currentTemplate()
+                                                              .current_template()
                                                               ->store();
                                                       });
             !result)
@@ -1377,7 +1385,7 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
         if (auto result = callbacks.register_callback("setTemplate",
                                                       [clientWorld](Json worldTemplate)
                                                           -> std::expected<void, StarException> {
-                                                          clientWorld->get().setTemplate(
+                                                          clientWorld->get().set_template(
                                                               std::move(worldTemplate));
                                                           return {};
                                                       });
@@ -1408,7 +1416,7 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                 callbacks
                     .register_callback_with_signature<String>("id",
                                                               [serverWorld]() {
-                                                                  return ServerWorldCallbacks::id(
+                                                                  return server_world_callbacks::id(
                                                                       serverWorld->get());
                                                               });
             !result)
@@ -1417,37 +1425,35 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                           bool, EntityId,
                           bool>("breakObject",
                                 [serverWorld](EntityId entity, bool smash) {
-                                    return ServerWorldCallbacks::breakObject(serverWorld->get(),
-                                                                             entity, smash);
+                                    return server_world_callbacks::break_object(serverWorld->get(),
+                                                                                entity, smash);
                                 });
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    bool, RectF>("isVisibleToPlayer",
-                                 [serverWorld](RectF const& region) {
-                                     return ServerWorldCallbacks::isVisibleToPlayer(serverWorld
-                                                                                        ->get(),
-                                                                                    region);
-                                 });
+        if (auto result = callbacks.register_callback_with_signature<
+                          bool, RectF>("isVisibleToPlayer",
+                                       [serverWorld](RectF const& region) {
+                                           return server_world_callbacks::
+                                               is_visible_to_player(serverWorld->get(), region);
+                                       });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result =
                 callbacks.register_callback_with_signature<
                     bool, RectF>("loadRegion",
                                  [serverWorld](RectF const& region) {
-                                     return ServerWorldCallbacks::loadRegion(serverWorld->get(),
-                                                                             region);
+                                     return server_world_callbacks::load_region(serverWorld->get(),
+                                                                                region);
                                  });
             !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    bool, RectF>("regionActive",
-                                 [serverWorld](RectF const& region) {
-                                     return ServerWorldCallbacks::regionActive(serverWorld->get(),
-                                                                               region);
-                                 });
+        if (auto result = callbacks.register_callback_with_signature<
+                          bool, RectF>("regionActive",
+                                       [serverWorld](RectF const& region) {
+                                           return server_world_callbacks::region_active(serverWorld
+                                                                                            ->get(),
+                                                                                        region);
+                                       });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result =
@@ -1455,8 +1461,8 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                     void, DungeonId,
                     bool>("setTileProtection",
                           [serverWorld](DungeonId dungeon, bool protect) {
-                              return ServerWorldCallbacks::set_tile_protection(serverWorld->get(),
-                                                                               dungeon, protect);
+                              return server_world_callbacks::set_tile_protection(serverWorld->get(),
+                                                                                 dungeon, protect);
                           });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1464,9 +1470,9 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                 callbacks.register_callback_with_signature<
                     bool, RectI>("isPlayerModified",
                                  [serverWorld](RectI const& region) {
-                                     return ServerWorldCallbacks::isPlayerModified(serverWorld
-                                                                                       ->get(),
-                                                                                   region);
+                                     return server_world_callbacks::is_player_modified(serverWorld
+                                                                                           ->get(),
+                                                                                       region);
                                  });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1475,29 +1481,31 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                     std::optional<LiquidLevel>,
                     Vec2F>("forceDestroyLiquid",
                            [serverWorld](Vec2F const& position) {
-                               return ServerWorldCallbacks::forceDestroyLiquid(serverWorld->get(),
-                                                                               position);
+                               return server_world_callbacks::force_destroy_liquid(serverWorld
+                                                                                       ->get(),
+                                                                                   position);
                            });
+            !result)
+            return std::unexpected(std::move(result.error()));
+        if (auto result = callbacks.register_callback_with_signature<
+                          EntityId,
+                          String>("loadUniqueEntity",
+                                  [serverWorld](String const& uniqueId) {
+                                      return server_world_callbacks::load_unique_entity(serverWorld
+                                                                                            ->get(),
+                                                                                        uniqueId);
+                                  });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result =
                 callbacks.register_callback_with_signature<
-                    EntityId, String>("loadUniqueEntity",
-                                      [serverWorld](String const& uniqueId) {
-                                          return ServerWorldCallbacks::loadUniqueEntity(serverWorld
-                                                                                            ->get(),
-                                                                                        uniqueId);
-                                      });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback_with_signature<
-                          void, EntityId,
-                          String>("setUniqueId",
-                                  [serverWorld](EntityId entity, String&& uniqueId) {
-                                      return ServerWorldCallbacks::setUniqueId(serverWorld->get(),
-                                                                               entity,
-                                                                               std::move(uniqueId));
-                                  });
+                    void, EntityId,
+                    String>("setUniqueId",
+                            [serverWorld](EntityId entity, String&& uniqueId) {
+                                return server_world_callbacks::set_unique_id(serverWorld->get(),
+                                                                             entity,
+                                                                             std::move(uniqueId));
+                            });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result =
@@ -1505,9 +1513,9 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                     Json, EntityId,
                     std::optional<EntityId>>("takeItemDrop",
                                              [&world](EntityId entity,
-                                                      std::optional<EntityId> const& taken_by) {
-                                                 return ServerWorldCallbacks::
-                                                     take_item_drop(world, entity, taken_by);
+                                                      std::optional<EntityId> const& takenBy) {
+                                                 return server_world_callbacks::
+                                                     take_item_drop(world, entity, takenBy);
                                              });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1516,9 +1524,9 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                     void, Vec2F, std::optional<bool>>("setPlayerStart",
                                                       [serverWorld](Vec2F const& position,
                                                                     std::optional<bool> respawn) {
-                                                          return ServerWorldCallbacks::
-                                                              setPlayerStart(serverWorld->get(),
-                                                                             position, respawn);
+                                                          return server_world_callbacks::
+                                                              set_player_start(serverWorld->get(),
+                                                                               position, respawn);
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1526,7 +1534,7 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                 callbacks.register_callback_with_signature<
                     List<EntityId>>("players",
                                     [serverWorld]() {
-                                        return ServerWorldCallbacks::players(serverWorld->get());
+                                        return server_world_callbacks::players(serverWorld->get());
                                     });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1534,9 +1542,9 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                 callbacks.register_callback_with_signature<
                     LuaString, LuaEngine&>("fidelity",
                                            [serverWorld](LuaEngine& engine) {
-                                               return ServerWorldCallbacks::fidelity(serverWorld
-                                                                                         ->get(),
-                                                                                     engine);
+                                               return server_world_callbacks::fidelity(serverWorld
+                                                                                           ->get(),
+                                                                                       engine);
                                            });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1546,9 +1554,10 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                                  [serverWorld](String const& context,
                                                                String const& function,
                                                                LuaVariadic<LuaValue> const& args) {
-                                                     return ServerWorldCallbacks::
-                                                         callScriptContext(serverWorld->get(),
-                                                                           context, function, args);
+                                                     return server_world_callbacks::
+                                                         call_script_context(serverWorld->get(),
+                                                                             context, function,
+                                                                             args);
                                                  });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1557,8 +1566,8 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                     bool, ConnectionId, String,
                     Json>("sendPacket",
                           [serverWorld](ConnectionId client, String const& type, Json const& data) {
-                              return ServerWorldCallbacks::sendPacket(serverWorld->get(), client,
-                                                                      type, data);
+                              return server_world_callbacks::send_packet(serverWorld->get(), client,
+                                                                         type, data);
                           });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1588,9 +1597,9 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result = callbacks.register_callback("setExpiryTime",
-                                                      [serverWorld](float expiry_time) {
+                                                      [serverWorld](float expiryTime) {
                                                           return serverWorld->get().set_expiry_time(
-                                                              expiry_time);
+                                                              expiryTime);
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1614,9 +1623,9 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                 callbacks
                     .register_callback("flyingType",
                                        [serverWorld]() -> std::expected<String, StarException> {
-                                           if (!flying_type_names)
-                                               return std::unexpected(flying_type_names.error());
-                                           auto namePointerResult = flying_type_names->get_right(
+                                           if (!FLYING_TYPE_NAMES)
+                                               return std::unexpected(FLYING_TYPE_NAMES.error());
+                                           auto namePointerResult = FLYING_TYPE_NAMES->get_right(
                                                serverWorld->get().sky()->flying_type());
                                            if (!namePointerResult)
                                                return std::unexpected(
@@ -1631,9 +1640,9 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                 callbacks
                     .register_callback("warpPhase",
                                        [serverWorld]() -> std::expected<String, StarException> {
-                                           if (!warp_phase_names)
-                                               return std::unexpected(warp_phase_names.error());
-                                           auto namePointerResult = warp_phase_names->get_right(
+                                           if (!WARP_PHASE_NAMES)
+                                               return std::unexpected(WARP_PHASE_NAMES.error());
+                                           auto namePointerResult = WARP_PHASE_NAMES->get_right(
                                                serverWorld->get().sky()->warp_phase());
                                            if (!namePointerResult)
                                                return std::unexpected(
@@ -1647,15 +1656,15 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
         if (auto result = callbacks.register_callback("setUniverseFlag",
                                                       [serverWorld](String flagName) {
                                                           return serverWorld->get()
-                                                              .universeSettings()
-                                                              ->setFlag(flagName);
+                                                              .universe_settings()
+                                                              ->set_flag(flagName);
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result = callbacks.register_callback("universeFlags",
                                                       [serverWorld]() {
                                                           return serverWorld->get()
-                                                              .universeSettings()
+                                                              .universe_settings()
                                                               ->flags();
                                                       });
             !result)
@@ -1663,7 +1672,7 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
         if (auto result = callbacks.register_callback("universeFlagSet",
                                                       [serverWorld](String const& flagName) {
                                                           return serverWorld->get()
-                                                              .universeSettings()
+                                                              .universe_settings()
                                                               ->flags()
                                                               .contains(flagName);
                                                       });
@@ -1671,23 +1680,24 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
             return std::unexpected(std::move(result.error()));
         if (auto result =
                 callbacks.register_callback("placeDungeon",
-                                            [serverWorld](String dungeon_name, Vec2I position,
-                                                          std::optional<DungeonId> dungeon_id)
+                                            [serverWorld](String dungeonName, Vec2I position,
+                                                          std::optional<DungeonId> dungeonId)
                                                 -> std::expected<bool, StarException> {
-                                                return serverWorld->get()
-                                                    .place_dungeon(dungeon_name, position,
-                                                                   dungeon_id);
+                                                return serverWorld->get().place_dungeon(dungeonName,
+                                                                                        position,
+                                                                                        dungeonId);
                                             });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result =
                 callbacks.register_callback("tryPlaceDungeon",
-                                            [serverWorld](String dungeon_name, Vec2I position,
-                                                          std::optional<DungeonId> dungeon_id)
+                                            [serverWorld](String dungeonName, Vec2I position,
+                                                          std::optional<DungeonId> dungeonId)
                                                 -> std::expected<bool, StarException> {
-                                                return serverWorld->get()
-                                                    .place_dungeon(dungeon_name, position,
-                                                                   dungeon_id, false);
+                                                return serverWorld->get().place_dungeon(dungeonName,
+                                                                                        position,
+                                                                                        dungeonId,
+                                                                                        false);
                                             });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1697,15 +1707,15 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                             [serverWorld](Vec2I position, String biomeName,
                                                           String subBlockSelector, int width) {
                                                 return serverWorld->get()
-                                                    .addBiomeRegion(position, biomeName,
-                                                                    subBlockSelector, width);
+                                                    .add_biome_region(position, biomeName,
+                                                                      subBlockSelector, width);
                                             });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result = callbacks.register_callback("expandBiomeRegion",
                                                       [serverWorld](Vec2I position, int width) {
                                                           return serverWorld->get()
-                                                              .expandBiomeRegion(position, width);
+                                                              .expand_biome_region(position, width);
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1713,15 +1723,16 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
         if (auto result = callbacks.register_callback("pregenerateAddBiome",
                                                       [serverWorld](Vec2I position, int width) {
                                                           return serverWorld->get()
-                                                              .pregenerateAddBiome(position, width);
+                                                              .pregenerate_add_biome(position,
+                                                                                     width);
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result = callbacks.register_callback("pregenerateExpandBiome",
                                                       [serverWorld](Vec2I position, int width) {
                                                           return serverWorld->get()
-                                                              .pregenerateExpandBiome(position,
-                                                                                      width);
+                                                              .pregenerate_expand_biome(position,
+                                                                                        width);
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1729,27 +1740,27 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
         if (auto result =
                 callbacks.register_callback("setLayerEnvironmentBiome",
                                             [serverWorld](Vec2I position) {
-                                                return serverWorld->get().setLayerEnvironmentBiome(
-                                                    position);
+                                                return serverWorld->get()
+                                                    .set_layer_environment_biome(position);
                                             });
             !result)
             return std::unexpected(std::move(result.error()));
 
         if (auto result = callbacks.register_callback("setPlanetType",
-                                                      [serverWorld](String planet_type,
-                                                                    String primary_biome_name) {
+                                                      [serverWorld](String planetType,
+                                                                    String primaryBiomeName) {
                                                           return serverWorld->get()
-                                                              .set_planet_type(planet_type,
-                                                                               primary_biome_name);
+                                                              .set_planet_type(planetType,
+                                                                               primaryBiomeName);
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
 
         if (auto result = callbacks.register_callback("setDungeonGravity",
-                                                      [serverWorld](DungeonId dungeon_id,
+                                                      [serverWorld](DungeonId dungeonId,
                                                                     std::optional<float> gravity) {
                                                           return serverWorld->get()
-                                                              .set_dungeon_gravity(dungeon_id,
+                                                              .set_dungeon_gravity(dungeonId,
                                                                                    gravity);
                                                       });
             !result)
@@ -1757,19 +1768,19 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
 
         if (auto result =
                 callbacks.register_callback("setDungeonBreathable",
-                                            [serverWorld](DungeonId dungeon_id,
+                                            [serverWorld](DungeonId dungeonId,
                                                           std::optional<bool> breathable) {
                                                 return serverWorld->get()
-                                                    .set_dungeon_breathable(dungeon_id, breathable);
+                                                    .set_dungeon_breathable(dungeonId, breathable);
                                             });
             !result)
             return std::unexpected(std::move(result.error()));
 
         if (auto result =
                 callbacks.register_callback("setDungeonId",
-                                            [serverWorld](RectI tile_region, DungeonId dungeon_id) {
-                                                return serverWorld->get()
-                                                    .set_dungeon_id(tile_region, dungeon_id);
+                                            [serverWorld](RectI tileRegion, DungeonId dungeonId) {
+                                                return serverWorld->get().set_dungeon_id(tileRegion,
+                                                                                         dungeonId);
                                             });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1777,10 +1788,10 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
         if (auto result =
                 callbacks
                     .register_callback("enqueuePlacement",
-                                       [server_world = serverWorld](List<Json> const& configs,
-                                                                    std::optional<DungeonId> id)
+                                       [serverWorld = serverWorld](List<Json> const& configs,
+                                                                   std::optional<DungeonId> id)
                                            -> std::expected<RpcPromise<Vec2I>, StarException> {
-                                           auto& root = server_world->get().root();
+                                           auto& root = serverWorld->get().root();
                                            List<BiomeItemDistribution> distributions;
                                            distributions.reserve(configs.size());
                                            for (auto const& config : configs) {
@@ -1793,7 +1804,7 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                                        std::move(distribution.error()));
                                                distributions.push_back(std::move(*distribution));
                                            }
-                                           return server_world->get()
+                                           return serverWorld->get()
                                                .enqueue_placement(std::move(distributions), id);
                                        });
             !result)
@@ -1801,7 +1812,7 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
         if (auto result =
                 callbacks.register_callback("template",
                                             [serverWorld]() {
-                                                return serverWorld->get().worldTemplate()->store();
+                                                return serverWorld->get().world_template()->store();
                                             });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -1816,7 +1827,7 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
                                                     return std::unexpected(
                                                         std::move(newTemplateResult.error()));
                                                 auto newTemplate = std::move(*newTemplateResult);
-                                                return serverWorld->get().setTemplate(
+                                                return serverWorld->get().set_template(
                                                     std::move(newTemplate));
                                             });
             !result)
@@ -1826,12 +1837,13 @@ entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F cons
     return callbacks;
 }
 
-std::expected<void, StarException> addWorldDebugCallbacks(Root& root, LuaCallbacks& callbacks) {
+std::expected<void, StarException> add_world_debug_callbacks(Root& root, LuaCallbacks& callbacks) {
     if (auto result = callbacks.register_callback_with_signature<
                       void, Vec2F, Color>("debugPoint",
                                           [&root](Vec2F const& position, Color const& color) {
-                                              return WorldDebugCallbacks::debugPoint(root, position,
-                                                                                     color);
+                                              return world_debug_callbacks::debug_point(root,
+                                                                                        position,
+                                                                                        color);
                                           });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -1840,16 +1852,16 @@ std::expected<void, StarException> addWorldDebugCallbacks(Root& root, LuaCallbac
                 void, Vec2F, Vec2F, Color>("debugLine",
                                            [&root](Vec2F const& start, Vec2F const& end,
                                                    Color const& color) {
-                                               return WorldDebugCallbacks::debugLine(root, start,
-                                                                                     end, color);
+                                               return world_debug_callbacks::debug_line(root, start,
+                                                                                        end, color);
                                            });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       void, PolyF, Color>("debugPoly",
                                           [&root](PolyF const& poly, Color const& color) {
-                                              return WorldDebugCallbacks::debugPoly(root, poly,
-                                                                                    color);
+                                              return world_debug_callbacks::debug_poly(root, poly,
+                                                                                       color);
                                           });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -1858,30 +1870,32 @@ std::expected<void, StarException> addWorldDebugCallbacks(Root& root, LuaCallbac
                       LuaVariadic<LuaValue>>("debugText",
                                              [&root](LuaEngine& engine,
                                                      LuaVariadic<LuaValue> const& args) {
-                                                 return WorldDebugCallbacks::debugText(root, engine,
-                                                                                       args);
+                                                 return world_debug_callbacks::debug_text(root,
+                                                                                          engine,
+                                                                                          args);
                                              });
         !result)
         return std::unexpected(std::move(result.error()));
     return {};
 }
 
-std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbacks, World& world) {
+std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& callbacks,
+                                                              World& world) {
     // Compact, unsorted domain views. Selection, ordering, timers and bar
     // interpolation belong to the caller, not to the world service.
     auto damageBarView = [](DamageBarEntity const& entity,
                             bool details) -> std::expected<Json, StarException> {
-        if (!DamageBarTypeNames)
-            return std::unexpected(DamageBarTypeNames.error());
-        auto type = DamageBarTypeNames->get_right(entity.damage_bar());
+        if (!DAMAGE_BAR_TYPE_NAMES)
+            return std::unexpected(DAMAGE_BAR_TYPE_NAMES.error());
+        auto type = DAMAGE_BAR_TYPE_NAMES->get_right(entity.damage_bar());
         if (!type)
             return std::unexpected(std::move(type.error()));
         JsonObject view;
         view.reserve(details ? 7 : 4);
-        view.set("id", entity.entityId());
+        view.set("id", entity.entity_id());
         view.set("type", type->get());
         view.set("position", json_from_vec2f(entity.position()));
-        auto team = entity.getTeam().to_json();
+        auto team = entity.get_team().to_json();
         if (!team)
             return std::unexpected(std::move(team.error()));
         view.set("team", std::move(*team));
@@ -1916,9 +1930,10 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                                        -> std::expected<Json, StarException> {
                                        std::optional<DamageBarType> type;
                                        if (typeName) {
-                                           if (!DamageBarTypeNames)
-                                               return std::unexpected(DamageBarTypeNames.error());
-                                           auto parsed = DamageBarTypeNames->get_left(*typeName);
+                                           if (!DAMAGE_BAR_TYPE_NAMES)
+                                               return std::unexpected(
+                                                   DAMAGE_BAR_TYPE_NAMES.error());
+                                           auto parsed = DAMAGE_BAR_TYPE_NAMES->get_left(*typeName);
                                            if (!parsed)
                                                return std::unexpected(std::move(parsed.error()));
                                            type = parsed->get();
@@ -1944,7 +1959,7 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                                                if (auto added = append(entity); !added)
                                                    return std::unexpected(std::move(added.error()));
                                        } else {
-                                           auto collected = world.forAllEntities(append);
+                                           auto collected = world.for_all_entities(append);
                                            if (!collected)
                                                return std::unexpected(std::move(collected.error()));
                                        }
@@ -1975,7 +1990,7 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                                        auto entity = world.get<PortraitEntity>(id);
                                        if (!entity)
                                            return {};
-                                       auto mode = enum_value<portrait_mode_names>(modeName);
+                                       auto mode = enum_value<PORTRAIT_MODE_NAMES>(modeName);
                                        if (!mode)
                                            return std::unexpected(std::move(mode.error()));
                                        auto portrait = entity->portrait(*mode);
@@ -2014,19 +2029,16 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
         !result)
         return std::unexpected(std::move(result.error()));
 
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                LuaTable, LuaEngine&, Vec2F, LuaValue,
-                std::optional<LuaTable>>("entityQuery",
-                                         [&world](LuaEngine& engine, Vec2F const& position,
-                                                  LuaValue const& bound,
-                                                  std::optional<LuaTable>&& options) {
-                                             return WorldEntityCallbacks::entityQuery(world, engine,
-                                                                                      position,
-                                                                                      bound,
-                                                                                      std::move(
-                                                                                          options));
-                                         });
+    if (auto result = callbacks.register_callback_with_signature<
+                      LuaTable, LuaEngine&, Vec2F, LuaValue,
+                      std::optional<LuaTable>>("entityQuery",
+                                               [&world](LuaEngine& engine, Vec2F const& position,
+                                                        LuaValue const& bound,
+                                                        std::optional<LuaTable>&& options) {
+                                                   return world_entity_callbacks::
+                                                       entity_query(world, engine, position, bound,
+                                                                    std::move(options));
+                                               });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
@@ -2035,9 +2047,9 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                                                [&world](LuaEngine& engine, Vec2F const& position,
                                                         LuaValue const& bound,
                                                         std::optional<LuaTable>&& options) {
-                                                   return WorldEntityCallbacks::
-                                                       monsterQuery(world, engine, position, bound,
-                                                                    std::move(options));
+                                                   return world_entity_callbacks::
+                                                       monster_query(world, engine, position, bound,
+                                                                     std::move(options));
                                                });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2048,26 +2060,24 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                                          [&world](LuaEngine& engine, Vec2F const& position,
                                                   LuaValue const& bound,
                                                   std::optional<LuaTable>&& options) {
-                                             return WorldEntityCallbacks::npcQuery(world, engine,
-                                                                                   position, bound,
-                                                                                   std::move(
-                                                                                       options));
-                                         });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                LuaTable, LuaEngine&, Vec2F, LuaValue,
-                std::optional<LuaTable>>("objectQuery",
-                                         [&world](LuaEngine& engine, Vec2F const& position,
-                                                  LuaValue const& bound,
-                                                  std::optional<LuaTable>&& options) {
-                                             return WorldEntityCallbacks::objectQuery(world, engine,
+                                             return world_entity_callbacks::npc_query(world, engine,
                                                                                       position,
                                                                                       bound,
                                                                                       std::move(
                                                                                           options));
                                          });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = callbacks.register_callback_with_signature<
+                      LuaTable, LuaEngine&, Vec2F, LuaValue,
+                      std::optional<LuaTable>>("objectQuery",
+                                               [&world](LuaEngine& engine, Vec2F const& position,
+                                                        LuaValue const& bound,
+                                                        std::optional<LuaTable>&& options) {
+                                                   return world_entity_callbacks::
+                                                       object_query(world, engine, position, bound,
+                                                                    std::move(options));
+                                               });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
@@ -2076,25 +2086,22 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                                                [&world](LuaEngine& engine, Vec2F const& position,
                                                         LuaValue const& bound,
                                                         std::optional<LuaTable>&& options) {
-                                                   return WorldEntityCallbacks::
-                                                       itemDropQuery(world, engine, position, bound,
-                                                                     std::move(options));
+                                                   return world_entity_callbacks::
+                                                       item_drop_query(world, engine, position,
+                                                                       bound, std::move(options));
                                                });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                LuaTable, LuaEngine&, Vec2F, LuaValue,
-                std::optional<LuaTable>>("playerQuery",
-                                         [&world](LuaEngine& engine, Vec2F const& position,
-                                                  LuaValue const& bound,
-                                                  std::optional<LuaTable>&& options) {
-                                             return WorldEntityCallbacks::playerQuery(world, engine,
-                                                                                      position,
-                                                                                      bound,
-                                                                                      std::move(
-                                                                                          options));
-                                         });
+    if (auto result = callbacks.register_callback_with_signature<
+                      LuaTable, LuaEngine&, Vec2F, LuaValue,
+                      std::optional<LuaTable>>("playerQuery",
+                                               [&world](LuaEngine& engine, Vec2F const& position,
+                                                        LuaValue const& bound,
+                                                        std::optional<LuaTable>&& options) {
+                                                   return world_entity_callbacks::
+                                                       player_query(world, engine, position, bound,
+                                                                    std::move(options));
+                                               });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
@@ -2103,9 +2110,9 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                                                [&world](LuaEngine& engine, Vec2F const& position,
                                                         LuaValue const& bound,
                                                         std::optional<LuaTable>&& options) {
-                                                   return WorldEntityCallbacks::
-                                                       loungeableQuery(world, engine, position,
-                                                                       bound, std::move(options));
+                                                   return world_entity_callbacks::
+                                                       loungeable_query(world, engine, position,
+                                                                        bound, std::move(options));
                                                });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2115,9 +2122,9 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                                                [&world](LuaEngine& engine, Vec2F const& start,
                                                         Vec2F const& end,
                                                         std::optional<LuaTable>&& options) {
-                                                   return WorldEntityCallbacks::
-                                                       entityLineQuery(world, engine, start, end,
-                                                                       std::move(options));
+                                                   return world_entity_callbacks::
+                                                       entity_line_query(world, engine, start, end,
+                                                                         std::move(options));
                                                });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2127,9 +2134,9 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                                                [&world](LuaEngine& engine, Vec2F const& start,
                                                         Vec2F const& end,
                                                         std::optional<LuaTable>&& options) {
-                                                   return WorldEntityCallbacks::
-                                                       objectLineQuery(world, engine, start, end,
-                                                                       std::move(options));
+                                                   return world_entity_callbacks::
+                                                       object_line_query(world, engine, start, end,
+                                                                         std::move(options));
                                                });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2139,9 +2146,9 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                                                [&world](LuaEngine& engine, Vec2F const& start,
                                                         Vec2F const& end,
                                                         std::optional<LuaTable>&& options) {
-                                                   return WorldEntityCallbacks::
-                                                       npcLineQuery(world, engine, start, end,
-                                                                    std::move(options));
+                                                   return world_entity_callbacks::
+                                                       npc_line_query(world, engine, start, end,
+                                                                      std::move(options));
                                                });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2151,18 +2158,18 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                                    [&world](Vec2I const& tilePosition)
                                        -> std::expected<std::optional<int>, StarException> {
                                        auto objectResult =
-                                           world.findEntityAtTile(tilePosition,
-                                                                  [](std::shared_ptr<
-                                                                      TileEntity> const& entity)
-                                                                      -> std::expected<
-                                                                          bool, StarException> {
-                                                                      return is<Object>(entity);
-                                                                  });
+                                           world.find_entity_at_tile(tilePosition,
+                                                                     [](std::shared_ptr<
+                                                                         TileEntity> const& entity)
+                                                                         -> std::expected<
+                                                                             bool, StarException> {
+                                                                         return is<Object>(entity);
+                                                                     });
                                        if (!objectResult)
                                            return std::unexpected(std::move(objectResult.error()));
                                        auto object = std::move(*objectResult);
                                        if (object)
-                                           return object->entityId();
+                                           return object->entity_id();
                                        return {};
                                    });
         !result)
@@ -2193,8 +2200,8 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                                                         std::move(table.error()));
                                                 options = std::move(*table);
                                             }
-                                            return entityQueryImpl<Entity>(world, engine, *options,
-                                                                           {});
+                                            return entity_query_impl<Entity>(world, engine,
+                                                                             *options, {});
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2202,7 +2209,7 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
     if (auto result = callbacks.register_callback_with_signature<
                       bool, int>("entityExists",
                                  [&world](int entity) {
-                                     return WorldEntityCallbacks::entityExists(world, entity);
+                                     return world_entity_callbacks::entity_exists(world, entity);
                                  });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2210,32 +2217,32 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<Json>,
                       EntityId>("entitySnapshot",
                                 [&world](EntityId entity) {
-                                    return WorldEntityCallbacks::entitySnapshot(world, entity);
+                                    return world_entity_callbacks::entity_snapshot(world, entity);
                                 });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       bool, int, int>("entityCanDamage",
                                       [&world](int source, int target) {
-                                          return WorldEntityCallbacks::entityCanDamage(world,
-                                                                                       source,
-                                                                                       target);
+                                          return world_entity_callbacks::entity_can_damage(world,
+                                                                                           source,
+                                                                                           target);
                                       });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       Json, EntityId>("entityDamageTeam",
                                       [&world](EntityId entity) {
-                                          return WorldEntityCallbacks::entityDamageTeam(world,
-                                                                                        entity);
+                                          return world_entity_callbacks::entity_damage_team(world,
+                                                                                            entity);
                                       });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       bool, EntityId>("entityAggressive",
                                       [&world](EntityId entity) {
-                                          return WorldEntityCallbacks::entityAggressive(world,
-                                                                                        entity);
+                                          return world_entity_callbacks::entity_aggressive(world,
+                                                                                           entity);
                                       });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2243,33 +2250,31 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<LuaString>, LuaEngine&,
                       int>("entityType",
                            [&world](LuaEngine& engine, int entity) {
-                               return WorldEntityCallbacks::entity_type(world, engine, entity);
+                               return world_entity_callbacks::entity_type(world, engine, entity);
                            });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::optional<Vec2F>, int>("entityPosition",
-                                           [&world](int entity) {
-                                               return WorldEntityCallbacks::entityPosition(world,
-                                                                                           entity);
-                                           });
+    if (auto result = callbacks.register_callback_with_signature<
+                      std::optional<Vec2F>,
+                      int>("entityPosition",
+                           [&world](int entity) {
+                               return world_entity_callbacks::entity_position(world, entity);
+                           });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::optional<Vec2F>, int>("entityVelocity",
-                                           [&world](int entity) {
-                                               return WorldEntityCallbacks::entityVelocity(world,
-                                                                                           entity);
-                                           });
+    if (auto result = callbacks.register_callback_with_signature<
+                      std::optional<Vec2F>,
+                      int>("entityVelocity",
+                           [&world](int entity) {
+                               return world_entity_callbacks::entity_velocity(world, entity);
+                           });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<RectF>,
                       int>("entityMetaBoundBox",
                            [&world](int entity) {
-                               return WorldEntityCallbacks::entityMetaBoundBox(world, entity);
+                               return world_entity_callbacks::entity_meta_bound_box(world, entity);
                            });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2277,8 +2282,8 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<std::uint64_t>, EntityId,
                       String>("entityCurrency",
                               [&world](EntityId entity, String const& currency) {
-                                  return WorldEntityCallbacks::entityCurrency(world, entity,
-                                                                              currency);
+                                  return world_entity_callbacks::entity_currency(world, entity,
+                                                                                 currency);
                               });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2287,10 +2292,10 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<bool>>("entityHasCountOfItem",
                                            [&world](EntityId entity, Json&& descriptor,
                                                     std::optional<bool> exactMatch) {
-                                               return WorldEntityCallbacks::
-                                                   entityHasCountOfItem(world, entity,
-                                                                        std::move(descriptor),
-                                                                        exactMatch);
+                                               return world_entity_callbacks::
+                                                   entity_has_count_of_item(world, entity,
+                                                                            std::move(descriptor),
+                                                                            exactMatch);
                                            });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2298,7 +2303,7 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<Vec2F>,
                       EntityId>("entityHealth",
                                 [&world](EntityId entity) {
-                                    return WorldEntityCallbacks::entityHealth(world, entity);
+                                    return world_entity_callbacks::entity_health(world, entity);
                                 });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2306,7 +2311,7 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<String>,
                       EntityId>("entitySpecies",
                                 [&world](EntityId entity) {
-                                    return WorldEntityCallbacks::entitySpecies(world, entity);
+                                    return world_entity_callbacks::entity_species(world, entity);
                                 });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2314,7 +2319,7 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<String>,
                       EntityId>("entityGender",
                                 [&world](EntityId entity) {
-                                    return WorldEntityCallbacks::entityGender(world, entity);
+                                    return world_entity_callbacks::entity_gender(world, entity);
                                 });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2322,7 +2327,7 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<String>,
                       EntityId>("entityName",
                                 [&world](EntityId entity) {
-                                    return WorldEntityCallbacks::entityName(world, entity);
+                                    return world_entity_callbacks::entity_name(world, entity);
                                 });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2330,27 +2335,26 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<Json>,
                       EntityId>("entityNametag",
                                 [&world](EntityId entity) {
-                                    return WorldEntityCallbacks::entityNametag(world, entity);
+                                    return world_entity_callbacks::entity_nametag(world, entity);
                                 });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::optional<String>, EntityId,
-                std::optional<String>>("entityDescription",
-                                       [&world](EntityId entity,
-                                                std::optional<String> const& species) {
-                                           return WorldEntityCallbacks::entityDescription(world,
-                                                                                          entity,
-                                                                                          species);
-                                       });
+    if (auto result = callbacks.register_callback_with_signature<
+                      std::optional<String>, EntityId,
+                      std::optional<String>>("entityDescription",
+                                             [&world](EntityId entity,
+                                                      std::optional<String> const& species) {
+                                                 return world_entity_callbacks::
+                                                     entity_description(world, entity, species);
+                                             });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<List<Drawable>>, EntityId,
                       String>("entityPortrait",
                               [&world](EntityId entity, String const& mode) {
-                                  return WorldEntityCallbacks::entityPortrait(world, entity, mode);
+                                  return world_entity_callbacks::entity_portrait(world, entity,
+                                                                                 mode);
                               });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2358,7 +2362,8 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<String>, EntityId,
                       String>("entityHandItem",
                               [&world](EntityId entity, String const& hand) {
-                                  return WorldEntityCallbacks::entityHandItem(world, entity, hand);
+                                  return world_entity_callbacks::entity_hand_item(world, entity,
+                                                                                  hand);
                               });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2366,9 +2371,9 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       Json, EntityId,
                       String>("entityHandItemDescriptor",
                               [&world](EntityId entity, String const& hand) {
-                                  return WorldEntityCallbacks::entityHandItemDescriptor(world,
-                                                                                        entity,
-                                                                                        hand);
+                                  return world_entity_callbacks::entity_hand_item_descriptor(world,
+                                                                                             entity,
+                                                                                             hand);
                               });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2376,7 +2381,7 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<String>,
                       EntityId>("entityUniqueId",
                                 [&world](EntityId entity) {
-                                    return WorldEntityCallbacks::entityUniqueId(world, entity);
+                                    return world_entity_callbacks::entity_unique_id(world, entity);
                                 });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2386,38 +2391,38 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                 std::optional<Json>>("getObjectParameter",
                                      [&world](EntityId entity, String const& name,
                                               std::optional<Json> const& def) {
-                                         return WorldEntityCallbacks::getObjectParameter(world,
-                                                                                         entity,
-                                                                                         name, def);
-                                     });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                Json, EntityId, String,
-                std::optional<Json>>("getNpcScriptParameter",
-                                     [&world](EntityId entity, String const& name,
-                                              std::optional<Json> const& def) {
-                                         return WorldEntityCallbacks::getNpcScriptParameter(world,
-                                                                                            entity,
-                                                                                            name,
-                                                                                            def);
+                                         return world_entity_callbacks::get_object_parameter(world,
+                                                                                             entity,
+                                                                                             name,
+                                                                                             def);
                                      });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
-                      List<Vec2I>, EntityId>("objectSpaces",
-                                             [&world](EntityId entity) {
-                                                 return WorldEntityCallbacks::objectSpaces(world,
-                                                                                           entity);
-                                             });
+                      Json, EntityId, String,
+                      std::optional<Json>>("getNpcScriptParameter",
+                                           [&world](EntityId entity, String const& name,
+                                                    std::optional<Json> const& def) {
+                                               return world_entity_callbacks::
+                                                   get_npc_script_parameter(world, entity, name,
+                                                                            def);
+                                           });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result =
+            callbacks.register_callback_with_signature<
+                List<Vec2I>, EntityId>("objectSpaces",
+                                       [&world](EntityId entity) {
+                                           return world_entity_callbacks::object_spaces(world,
+                                                                                        entity);
+                                       });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<int>,
                       EntityId>("farmableStage",
                                 [&world](EntityId entity) {
-                                    return WorldEntityCallbacks::farmableStage(world, entity);
+                                    return world_entity_callbacks::farmable_stage(world, entity);
                                 });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2425,30 +2430,31 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<int>,
                       EntityId>("containerSize",
                                 [&world](EntityId entity) {
-                                    return WorldEntityCallbacks::containerSize(world, entity);
+                                    return world_entity_callbacks::container_size(world, entity);
                                 });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       bool, EntityId>("containerClose",
                                       [&world](EntityId entity) {
-                                          return WorldEntityCallbacks::containerClose(world,
-                                                                                      entity);
+                                          return world_entity_callbacks::container_close(world,
+                                                                                         entity);
                                       });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       bool, EntityId>("containerOpen",
                                       [&world](EntityId entity) {
-                                          return WorldEntityCallbacks::containerOpen(world, entity);
+                                          return world_entity_callbacks::container_open(world,
+                                                                                        entity);
                                       });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       Json, EntityId>("containerItems",
                                       [&world](EntityId entity) {
-                                          return WorldEntityCallbacks::containerItems(world,
-                                                                                      entity);
+                                          return world_entity_callbacks::container_items(world,
+                                                                                         entity);
                                       });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2456,8 +2462,9 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       Json, EntityId,
                       std::size_t>("containerItemAt",
                                    [&world](EntityId entity, std::size_t offset) {
-                                       return WorldEntityCallbacks::containerItemAt(world, entity,
-                                                                                    offset);
+                                       return world_entity_callbacks::container_item_at(world,
+                                                                                        entity,
+                                                                                        offset);
                                    });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2465,7 +2472,8 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<bool>, EntityId,
                       Json>("containerConsume",
                             [&world](EntityId entity, Json const& items) {
-                                return WorldEntityCallbacks::containerConsume(world, entity, items);
+                                return world_entity_callbacks::container_consume(world, entity,
+                                                                                 items);
                             });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2473,8 +2481,8 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<bool>, EntityId, std::size_t,
                       int>("containerConsumeAt",
                            [&world](EntityId entity, std::size_t offset, int count) {
-                               return WorldEntityCallbacks::containerConsumeAt(world, entity,
-                                                                               offset, count);
+                               return world_entity_callbacks::container_consume_at(world, entity,
+                                                                                   offset, count);
                            });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2482,16 +2490,16 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<std::size_t>, EntityId,
                       Json>("containerAvailable",
                             [&world](EntityId entity, Json const& items) {
-                                return WorldEntityCallbacks::containerAvailable(world, entity,
-                                                                                items);
+                                return world_entity_callbacks::container_available(world, entity,
+                                                                                   items);
                             });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       Json, EntityId>("containerTakeAll",
                                       [&world](EntityId entity) {
-                                          return WorldEntityCallbacks::containerTakeAll(world,
-                                                                                        entity);
+                                          return world_entity_callbacks::container_take_all(world,
+                                                                                            entity);
                                       });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2499,26 +2507,29 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       Json, EntityId,
                       std::size_t>("containerTakeAt",
                                    [&world](EntityId entity, std::size_t offset) {
-                                       return WorldEntityCallbacks::containerTakeAt(world, entity,
-                                                                                    offset);
+                                       return world_entity_callbacks::container_take_at(world,
+                                                                                        entity,
+                                                                                        offset);
                                    });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback_with_signature<
-                      Json, EntityId, std::size_t,
-                      int>("containerTakeNumItemsAt",
-                           [&world](EntityId entity, std::size_t offset, int count) {
-                               return WorldEntityCallbacks::containerTakeNumItemsAt(world, entity,
+    if (auto result =
+            callbacks.register_callback_with_signature<
+                Json, EntityId, std::size_t,
+                int>("containerTakeNumItemsAt",
+                     [&world](EntityId entity, std::size_t offset, int count) {
+                         return world_entity_callbacks::container_take_num_items_at(world, entity,
                                                                                     offset, count);
-                           });
+                     });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<std::size_t>, EntityId,
                       Json>("containerItemsCanFit",
                             [&world](EntityId entity, Json const& items) {
-                                return WorldEntityCallbacks::containerItemsCanFit(world, entity,
-                                                                                  items);
+                                return world_entity_callbacks::container_items_can_fit(world,
+                                                                                       entity,
+                                                                                       items);
                             });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2526,8 +2537,9 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       Json, EntityId,
                       Json>("containerItemsFitWhere",
                             [&world](EntityId entity, Json const& items) {
-                                return WorldEntityCallbacks::containerItemsFitWhere(world, entity,
-                                                                                    items);
+                                return world_entity_callbacks::container_items_fit_where(world,
+                                                                                         entity,
+                                                                                         items);
                             });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2535,20 +2547,19 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
             callbacks.register_callback_with_signature<
                 Json, EntityId, Json>("containerAddItems",
                                       [&world](EntityId entity, Json const& items) {
-                                          return WorldEntityCallbacks::containerAddItems(world,
-                                                                                         entity,
-                                                                                         items);
+                                          return world_entity_callbacks::container_add_items(world,
+                                                                                             entity,
+                                                                                             items);
                                       });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                Json, EntityId, Json>("containerStackItems",
-                                      [&world](EntityId entity, Json const& items) {
-                                          return WorldEntityCallbacks::containerStackItems(world,
-                                                                                           entity,
-                                                                                           items);
-                                      });
+    if (auto result = callbacks.register_callback_with_signature<
+                      Json, EntityId,
+                      Json>("containerStackItems",
+                            [&world](EntityId entity, Json const& items) {
+                                return world_entity_callbacks::container_stack_items(world, entity,
+                                                                                     items);
+                            });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
@@ -2556,8 +2567,10 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                 Json, EntityId, Json,
                 std::size_t>("containerPutItemsAt",
                              [&world](EntityId entity, Json const& items, std::size_t offset) {
-                                 return WorldEntityCallbacks::containerPutItemsAt(world, entity,
-                                                                                  items, offset);
+                                 return world_entity_callbacks::container_put_items_at(world,
+                                                                                       entity,
+                                                                                       items,
+                                                                                       offset);
                              });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2566,21 +2579,22 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                 Json, EntityId, Json,
                 std::size_t>("containerSwapItems",
                              [&world](EntityId entity, Json const& items, std::size_t offset) {
-                                 return WorldEntityCallbacks::containerSwapItems(world, entity,
-                                                                                 items, offset);
+                                 return world_entity_callbacks::container_swap_items(world, entity,
+                                                                                     items, offset);
                              });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback_with_signature<
-                Json, EntityId, Json,
-                std::size_t>("containerSwapItemsNoCombine",
-                             [&world](EntityId entity, Json const& items, std::size_t offset) {
-                                 return WorldEntityCallbacks::containerSwapItemsNoCombine(world,
-                                                                                          entity,
-                                                                                          items,
-                                                                                          offset);
-                             });
+                Json, EntityId, Json, std::size_t>("containerSwapItemsNoCombine",
+                                                   [&world](EntityId entity, Json const& items,
+                                                            std::size_t offset) {
+                                                       return world_entity_callbacks::
+                                                           container_swap_items_no_combine(world,
+                                                                                           entity,
+                                                                                           items,
+                                                                                           offset);
+                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
@@ -2588,46 +2602,41 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                 Json, EntityId, Json,
                 std::size_t>("containerItemApply",
                              [&world](EntityId entity, Json const& items, std::size_t offset) {
-                                 return WorldEntityCallbacks::containerItemApply(world, entity,
-                                                                                 items, offset);
+                                 return world_entity_callbacks::container_item_apply(world, entity,
+                                                                                     items, offset);
                              });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::optional<LuaValue>, EntityId, String,
-                LuaVariadic<LuaValue>>("callScriptedEntity",
-                                       [&world](EntityId entity, String const& function,
-                                                LuaVariadic<LuaValue> const& args) {
-                                           return WorldEntityCallbacks::callScriptedEntity(world,
-                                                                                           entity,
-                                                                                           function,
-                                                                                           args);
-                                       });
+    if (auto result = callbacks.register_callback_with_signature<
+                      std::optional<LuaValue>, EntityId, String,
+                      LuaVariadic<LuaValue>>("callScriptedEntity",
+                                             [&world](EntityId entity, String const& function,
+                                                      LuaVariadic<LuaValue> const& args) {
+                                                 return world_entity_callbacks::
+                                                     call_scripted_entity(world, entity, function,
+                                                                          args);
+                                             });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       RpcPromise<Vec2F>,
                       String>("findUniqueEntity",
                               [&world](String const& uniqueId) {
-                                  return WorldEntityCallbacks::findUniqueEntity(world, uniqueId);
+                                  return world_entity_callbacks::find_unique_entity(world,
+                                                                                    uniqueId);
                               });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                RpcPromise<Json>, LuaEngine&, LuaValue, String,
-                LuaVariadic<Json>>("sendEntityMessage",
-                                   [&world](LuaEngine& engine, LuaValue&& entity,
-                                            String const& message, LuaVariadic<Json>&& args) {
-                                       return WorldEntityCallbacks::send_entity_message(world,
-                                                                                        engine,
-                                                                                        std::move(
-                                                                                            entity),
-                                                                                        message,
-                                                                                        std::move(
-                                                                                            args));
-                                   });
+    if (auto result = callbacks.register_callback_with_signature<
+                      RpcPromise<Json>, LuaEngine&, LuaValue, String,
+                      LuaVariadic<Json>>("sendEntityMessage",
+                                         [&world](LuaEngine& engine, LuaValue&& entity,
+                                                  String const& message, LuaVariadic<Json>&& args) {
+                                             return world_entity_callbacks::
+                                                 send_entity_message(world, engine,
+                                                                     std::move(entity), message,
+                                                                     std::move(args));
+                                         });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
@@ -2635,8 +2644,8 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<std::size_t>>("loungingEntities",
                                                   [&world](EntityId entity,
                                                            std::optional<std::size_t> anchor) {
-                                                      return WorldEntityCallbacks::
-                                                          loungingEntities(world, entity, anchor);
+                                                      return world_entity_callbacks::
+                                                          lounging_entities(world, entity, anchor);
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2645,8 +2654,9 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<std::size_t>>("loungeableOccupied",
                                                   [&world](EntityId entity,
                                                            std::optional<std::size_t> anchor) {
-                                                      return WorldEntityCallbacks::
-                                                          loungeableOccupied(world, entity, anchor);
+                                                      return world_entity_callbacks::
+                                                          loungeable_occupied(world, entity,
+                                                                              anchor);
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2654,55 +2664,53 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
                       std::optional<std::size_t>,
                       EntityId>("loungeableAnchorCount",
                                 [&world](EntityId entity) {
-                                    return WorldEntityCallbacks::loungeableAnchorCount(world,
-                                                                                       entity);
+                                    return world_entity_callbacks::loungeable_anchor_count(world,
+                                                                                           entity);
                                 });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, EntityId,
-                      std::optional<bool>>("isMonster",
-                                           [&world](EntityId entity,
-                                                    std::optional<bool> const& aggressive) {
-                                               return WorldEntityCallbacks::isMonster(world, entity,
-                                                                                      aggressive);
-                                           });
+    if (auto result =
+            callbacks.register_callback_with_signature<
+                bool, EntityId,
+                std::optional<bool>>("isMonster",
+                                     [&world](EntityId entity,
+                                              std::optional<bool> const& aggressive) {
+                                         return world_entity_callbacks::is_monster(world, entity,
+                                                                                   aggressive);
+                                     });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<String>,
                       EntityId>("monsterType",
                                 [&world](EntityId entity) {
-                                    return WorldEntityCallbacks::monsterType(world, entity);
+                                    return world_entity_callbacks::monster_type(world, entity);
                                 });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::optional<String>, EntityId>("npcType",
-                                                 [&world](EntityId entity) {
-                                                     return WorldEntityCallbacks::npcType(world,
-                                                                                          entity);
-                                                 });
+    if (auto result = callbacks.register_callback_with_signature<
+                      std::optional<String>,
+                      EntityId>("npcType",
+                                [&world](EntityId entity) {
+                                    return world_entity_callbacks::npc_type(world, entity);
+                                });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<String>,
                       EntityId>("stagehandType",
                                 [&world](EntityId entity) {
-                                    return WorldEntityCallbacks::stagehand_type(world, entity);
+                                    return world_entity_callbacks::stagehand_type(world, entity);
                                 });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback_with_signature<
-                bool, EntityId, std::optional<int>>("isNpc",
-                                                    [&world](EntityId entity,
-                                                             std::optional<int> const& team) {
-                                                        return WorldEntityCallbacks::isNpc(world,
-                                                                                           entity,
-                                                                                           team);
-                                                    });
+                bool, EntityId,
+                std::optional<int>>("isNpc",
+                                    [&world](EntityId entity, std::optional<int> const& team) {
+                                        return world_entity_callbacks::is_npc(world, entity, team);
+                                    });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
@@ -2779,37 +2787,37 @@ std::expected<void, StarException> addWorldEntityCallbacks(LuaCallbacks& callbac
     return {};
 }
 
-std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& callbacks,
-                                                                World& world) {
+std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks& callbacks,
+                                                                   World& world) {
     if (auto result = callbacks.register_callback_with_signature<
                       float, Vec2F>("lightLevel",
                                     [&world](Vec2F const& position) {
-                                        return WorldEnvironmentCallbacks::lightLevel(world,
-                                                                                     position);
+                                        return world_environment_callbacks::light_level(world,
+                                                                                        position);
                                     });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       float, Vec2F>("windLevel",
                                     [&world](Vec2F const& position) {
-                                        return WorldEnvironmentCallbacks::windLevel(world,
-                                                                                    position);
+                                        return world_environment_callbacks::wind_level(world,
+                                                                                       position);
                                     });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       bool, Vec2F>("breathable",
                                    [&world](Vec2F const& position) {
-                                       return WorldEnvironmentCallbacks::breathable(world,
-                                                                                    position);
+                                       return world_environment_callbacks::breathable(world,
+                                                                                      position);
                                    });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       bool, Vec2F>("underground",
                                    [&world](Vec2F const& position) {
-                                       return WorldEnvironmentCallbacks::underground(world,
-                                                                                     position);
+                                       return world_environment_callbacks::underground(world,
+                                                                                       position);
                                    });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2818,8 +2826,8 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                 LuaValue, LuaEngine&, Vec2F,
                 String>("material",
                         [&world](LuaEngine& engine, Vec2F const& position, String const& layer) {
-                            return WorldEnvironmentCallbacks::material(world, engine, position,
-                                                                       layer);
+                            return world_environment_callbacks::material(world, engine, position,
+                                                                         layer);
                         });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2828,7 +2836,7 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                 LuaValue, LuaEngine&, Vec2F,
                 String>("mod",
                         [&world](LuaEngine& engine, Vec2F const& position, String const& layer) {
-                            return WorldEnvironmentCallbacks::mod(world, engine, position, layer);
+                            return world_environment_callbacks::mod(world, engine, position, layer);
                         });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2836,28 +2844,28 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                       float, Vec2F,
                       String>("materialHueShift",
                               [&world](Vec2F const& position, String const& layer) {
-                                  return WorldEnvironmentCallbacks::materialHueShift(world,
-                                                                                     position,
-                                                                                     layer);
+                                  return world_environment_callbacks::material_hue_shift(world,
+                                                                                         position,
+                                                                                         layer);
                               });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                float, Vec2F, String>("modHueShift",
-                                      [&world](Vec2F const& position, String const& layer) {
-                                          return WorldEnvironmentCallbacks::modHueShift(world,
-                                                                                        position,
-                                                                                        layer);
-                                      });
+    if (auto result = callbacks.register_callback_with_signature<
+                      float, Vec2F,
+                      String>("modHueShift",
+                              [&world](Vec2F const& position, String const& layer) {
+                                  return world_environment_callbacks::mod_hue_shift(world, position,
+                                                                                    layer);
+                              });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       MaterialColorVariant, Vec2F,
                       String>("materialColor",
                               [&world](Vec2F const& position, String const& layer) {
-                                  return WorldEnvironmentCallbacks::materialColor(world, position,
-                                                                                  layer);
+                                  return world_environment_callbacks::material_color(world,
+                                                                                     position,
+                                                                                     layer);
                               });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2867,9 +2875,10 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                                                            [&world](Vec2F const& position,
                                                                     String const& layer,
                                                                     MaterialColorVariant color) {
-                                                               return WorldEnvironmentCallbacks::
-                                                                   setMaterialColor(world, position,
-                                                                                    layer, color);
+                                                               return world_environment_callbacks::
+                                                                   set_material_color(world,
+                                                                                      position,
+                                                                                      layer, color);
                                                            });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2880,15 +2889,15 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                                    [&world](Vec2I position) -> std::expected<int, StarException> {
                                        std::shared_ptr<WorldTemplate const> worldTemplate;
                                        if (auto server = as_ref<WorldServer>(world))
-                                           worldTemplate = server->get().worldTemplate();
+                                           worldTemplate = server->get().world_template();
                                        else {
                                            auto client = convert_ref<WorldClient>(world);
                                            if (!client)
                                                return std::unexpected(std::move(client.error()));
-                                           worldTemplate = client->get().currentTemplate();
+                                           worldTemplate = client->get().current_template();
                                        }
                                        auto blockResult =
-                                           worldTemplate->blockInfo(position[0], position[1]);
+                                           worldTemplate->block_info(position[0], position[1]);
                                        if (!blockResult)
                                            return std::unexpected(std::move(blockResult.error()));
                                        auto block = std::move(*blockResult);
@@ -2900,25 +2909,25 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
     if (auto result =
             callbacks.register_callback("environmentStatusEffects",
                                         [&world](Vec2F const& position) {
-                                            return world.environmentStatusEffects(position);
+                                            return world.environment_status_effects(position);
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("weatherStatusEffects",
                                                   [&world](Vec2F const& position) {
-                                                      return world.weatherStatusEffects(position);
+                                                      return world.weather_status_effects(position);
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("exposedToWeather",
                                                   [&world](Vec2F const& position) {
-                                                      return world.exposedToWeather(position);
+                                                      return world.exposed_to_weather(position);
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("activeWeather",
                                                   [&world](Vec2F const& position) {
-                                                      return world.activeWeather(position);
+                                                      return world.active_weather(position);
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2931,10 +2940,10 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                                                         String const& type, float damage,
                                                         std::optional<unsigned> const& harvestLevel,
                                                         std::optional<EntityId> sourceEntity) {
-                                                   return WorldEnvironmentCallbacks::
-                                                       damageTiles(world, positions, layer, source,
-                                                                   type, damage, harvestLevel,
-                                                                   sourceEntity);
+                                                   return world_environment_callbacks::
+                                                       damage_tiles(world, positions, layer, source,
+                                                                    type, damage, harvestLevel,
+                                                                    sourceEntity);
                                                });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2945,11 +2954,11 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                                                         Vec2F source, String&& type, float damage,
                                                         std::optional<unsigned> const& harvestLevel,
                                                         std::optional<EntityId> sourceEntity) {
-                                                   return WorldEnvironmentCallbacks::
-                                                       damageTileArea(world, center, radius,
-                                                                      std::move(layer), source,
-                                                                      std::move(type), damage,
-                                                                      harvestLevel, sourceEntity);
+                                                   return world_environment_callbacks::
+                                                       damage_tile_area(world, center, radius,
+                                                                        std::move(layer), source,
+                                                                        std::move(type), damage,
+                                                                        harvestLevel, sourceEntity);
                                                });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -2959,36 +2968,37 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                 bool>("placeMaterial",
                       [&world](Vec2I const& position, String const& layer, String const& material,
                                std::optional<int> const& hue, bool allowOverlap) {
-                          return WorldEnvironmentCallbacks::placeMaterial(world, position, layer,
-                                                                          material, hue,
-                                                                          allowOverlap);
+                          return world_environment_callbacks::place_material(world, position, layer,
+                                                                             material, hue,
+                                                                             allowOverlap);
                       });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, List<Vec2I>, String, String, std::optional<int>,
-                      bool>("replaceMaterials",
-                            [&world](List<Vec2I> const& positions, String const& layer,
-                                     String const& material, std::optional<int> const& hue,
-                                     bool enableDrops) {
-                                return WorldEnvironmentCallbacks::replaceMaterials(world, positions,
-                                                                                   layer, material,
-                                                                                   hue,
-                                                                                   enableDrops);
-                            });
+    if (auto result =
+            callbacks.register_callback_with_signature<
+                bool, List<Vec2I>, String, String, std::optional<int>,
+                bool>("replaceMaterials",
+                      [&world](List<Vec2I> const& positions, String const& layer,
+                               String const& material, std::optional<int> const& hue,
+                               bool enableDrops) {
+                          return world_environment_callbacks::replace_materials(world, positions,
+                                                                                layer, material,
+                                                                                hue, enableDrops);
+                      });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, Vec2F, float, String, String, std::optional<int>,
-                      bool>("replaceMaterialArea",
-                            [&world](Vec2F center, float radius, String const& layer,
-                                     String const& material, std::optional<int> const& hue,
-                                     bool enableDrops) {
-                                return WorldEnvironmentCallbacks::replaceMaterialArea(world, center,
-                                                                                      radius, layer,
-                                                                                      material, hue,
-                                                                                      enableDrops);
-                            });
+    if (auto result =
+            callbacks.register_callback_with_signature<
+                bool, Vec2F, float, String, String, std::optional<int>,
+                bool>("replaceMaterialArea",
+                      [&world](Vec2F center, float radius, String const& layer,
+                               String const& material, std::optional<int> const& hue,
+                               bool enableDrops) {
+                          return world_environment_callbacks::replace_material_area(world, center,
+                                                                                    radius, layer,
+                                                                                    material, hue,
+                                                                                    enableDrops);
+                      });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
@@ -2996,8 +3006,9 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                       bool>("placeMod",
                             [&world](Vec2I const& position, String const& layer, String const& mod,
                                      std::optional<int> const& hue, bool allowOverlap) {
-                                return WorldEnvironmentCallbacks::placeMod(world, position, layer,
-                                                                           mod, hue, allowOverlap);
+                                return world_environment_callbacks::place_mod(world, position,
+                                                                              layer, mod, hue,
+                                                                              allowOverlap);
                             });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -3007,7 +3018,7 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                                         [&world](Vec2F center, float radius, String layerName)
                                             -> std::expected<List<Vec2I>, StarException> {
                                             auto layerPointerResult =
-                                                enum_value<tile_layer_names>(layerName);
+                                                enum_value<TILE_LAYER_NAMES>(layerName);
                                             if (!layerPointerResult)
                                                 return std::unexpected(
                                                     std::move(layerPointerResult.error()));
@@ -3017,7 +3028,7 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                                             for (auto const& tile :
                                                  tile_area_brush(radius, center, false)) {
                                                 if (world.material(tile, layer) !=
-                                                    empty_material_id)
+                                                    EMPTY_MATERIAL_ID)
                                                     tiles.push_back(tile);
                                             }
                                             return tiles;
@@ -3029,8 +3040,8 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                       List<std::pair<Vec2I, LiquidLevel>>, Vec2F,
                       Vec2F>("liquidAlongLine",
                              [&world](Vec2F const& start, Vec2F const& end) {
-                                 return WorldEnvironmentCallbacks::liquid_along_line(world, start,
-                                                                                     end);
+                                 return world_environment_callbacks::liquid_along_line(world, start,
+                                                                                       end);
                              });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -3040,52 +3051,55 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                                            [&world](Vec2I const& position,
                                                     std::optional<bool> const& foreground,
                                                     std::optional<bool> const& background) {
-                                               return WorldEnvironmentCallbacks::
-                                                   tileIsOccupied(world, position, foreground,
-                                                                  background);
+                                               return world_environment_callbacks::
+                                                   tile_is_occupied(world, position, foreground,
+                                                                    background);
                                            });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback_with_signature<float>("threatLevel",
                                                               [&world]() -> decltype(auto) {
-                                                                  return world.threatLevel();
+                                                                  return world.threat_level();
                                                               });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback_with_signature<
-                double>("time", [&world]() { return WorldEnvironmentCallbacks::time(world); });
+                double>("time", [&world]() { return world_environment_callbacks::time(world); });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback_with_signature<
-                std::uint64_t>("day", [&world]() { return WorldEnvironmentCallbacks::day(world); });
+                std::uint64_t>("day",
+                               [&world]() { return world_environment_callbacks::day(world); });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback_with_signature<
-                      double>("timeOfDay",
-                              [&world]() { return WorldEnvironmentCallbacks::timeOfDay(world); });
+    if (auto result =
+            callbacks.register_callback_with_signature<
+                double>("timeOfDay",
+                        [&world]() { return world_environment_callbacks::time_of_day(world); });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       float>("dayLength",
-                             [&world]() { return WorldEnvironmentCallbacks::dayLength(world); });
+                             [&world]() { return world_environment_callbacks::day_length(world); });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<LiquidLevel>,
                       std::variant<RectF, Vec2I>>("liquidAt",
                                                   [&world](std::variant<RectF, Vec2I>&& bound) {
-                                                      return WorldEnvironmentCallbacks::
-                                                          liquidAt(world, std::move(bound));
+                                                      return world_environment_callbacks::
+                                                          liquid_at(world, std::move(bound));
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       float, Vec2F>("gravity",
                                     [&world](Vec2F const& position) {
-                                        return WorldEnvironmentCallbacks::gravity(world, position);
+                                        return world_environment_callbacks::gravity(world,
+                                                                                    position);
                                     });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -3093,8 +3107,8 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                       bool, Vec2F, LiquidId,
                       float>("spawnLiquid",
                              [&world](Vec2F const& position, LiquidId liquid, float amount) {
-                                 return WorldEnvironmentCallbacks::spawnLiquid(world, position,
-                                                                               liquid, amount);
+                                 return world_environment_callbacks::spawn_liquid(world, position,
+                                                                                  liquid, amount);
                              });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -3102,23 +3116,25 @@ std::expected<void, StarException> addWorldEnvironmentCallbacks(LuaCallbacks& ca
                       std::optional<LiquidLevel>,
                       Vec2F>("destroyLiquid",
                              [&world](Vec2F const& position) {
-                                 return WorldEnvironmentCallbacks::destroyLiquid(world, position);
+                                 return world_environment_callbacks::destroy_liquid(world,
+                                                                                    position);
                              });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, Vec2F>("isTileProtected",
-                                   [&world](Vec2F const& position) {
-                                       return WorldEnvironmentCallbacks::isTileProtected(world,
-                                                                                         position);
-                                   });
+    if (auto result =
+            callbacks.register_callback_with_signature<
+                bool, Vec2F>("isTileProtected",
+                             [&world](Vec2F const& position) {
+                                 return world_environment_callbacks::is_tile_protected(world,
+                                                                                       position);
+                             });
         !result)
         return std::unexpected(std::move(result.error()));
     return {};
 }
 
-std::expected<void, StarException> addWorldGeometryCallbacks(LuaCallbacks& callbacks,
-                                                             World& world) {
+std::expected<void, StarException> add_world_geometry_callbacks(LuaCallbacks& callbacks,
+                                                                World& world) {
 
     if (auto result =
             callbacks.register_callback("size",
@@ -3129,38 +3145,36 @@ std::expected<void, StarException> addWorldGeometryCallbacks(LuaCallbacks& callb
                       float, Vec2F,
                       std::optional<Vec2F>>("magnitude",
                                             [&world](Vec2F position, std::optional<Vec2F> other) {
-                                                return WorldGeometryCallbacks::magnitude(world,
-                                                                                         position,
-                                                                                         other);
+                                                return world_geometry_callbacks::magnitude(world,
+                                                                                           position,
+                                                                                           other);
                                             });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback_with_signature<
                       Vec2F, Vec2F, Vec2F>("distance",
                                            [&world](Vec2F const& start, Vec2F const& end) {
-                                               return WorldGeometryCallbacks::distance(world, start,
-                                                                                       end);
+                                               return world_geometry_callbacks::distance(world,
+                                                                                         start,
+                                                                                         end);
                                            });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, PolyF, Vec2F>("polyContains",
-                                          [&world](PolyF const& poly, Vec2F const& position) {
-                                              return WorldGeometryCallbacks::polyContains(world,
-                                                                                          poly,
-                                                                                          position);
-                                          });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback_with_signature<
-                LuaValue, LuaEngine&, LuaValue>("xwrap",
-                                                [&world](LuaEngine& engine,
-                                                         LuaValue const& position) {
-                                                    return WorldGeometryCallbacks::xwrap(world,
-                                                                                         engine,
-                                                                                         position);
-                                                });
+                bool, PolyF, Vec2F>("polyContains",
+                                    [&world](PolyF const& poly, Vec2F const& position) {
+                                        return world_geometry_callbacks::poly_contains(world, poly,
+                                                                                       position);
+                                    });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = callbacks.register_callback_with_signature<
+                      LuaValue, LuaEngine&,
+                      LuaValue>("xwrap",
+                                [&world](LuaEngine& engine, LuaValue const& position) {
+                                    return world_geometry_callbacks::xwrap(world, engine, position);
+                                });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
@@ -3170,27 +3184,27 @@ std::expected<void, StarException> addWorldGeometryCallbacks(LuaCallbacks& callb
                                             [&world](LuaEngine& engine,
                                                      std::variant<Vec2F, float> const& source,
                                                      std::variant<Vec2F, float> const& target) {
-                                                return WorldGeometryCallbacks::nearestTo(world,
-                                                                                         engine,
-                                                                                         source,
-                                                                                         target);
+                                                return world_geometry_callbacks::nearest_to(world,
+                                                                                            engine,
+                                                                                            source,
+                                                                                            target);
                                             });
         !result)
         return std::unexpected(std::move(result.error()));
     return {};
 }
 
-std::expected<void, StarException> addWorldCollisionCallbacks(LuaCallbacks& callbacks,
-                                                              World& world) {
+std::expected<void, StarException> add_world_collision_callbacks(LuaCallbacks& callbacks,
+                                                                 World& world) {
     if (auto result =
             callbacks.register_callback_with_signature<
-                bool, RectF, std::optional<CollisionSet>>("rectCollision",
-                                                          [&world](RectF const& rect,
-                                                                   std::optional<CollisionSet> const
-                                                                       & kinds) {
-                                                              return WorldCollisionCallbacks::
-                                                                  rectCollision(world, rect, kinds);
-                                                          });
+                bool, RectF,
+                std::optional<CollisionSet>>("rectCollision",
+                                             [&world](RectF const& rect,
+                                                      std::optional<CollisionSet> const& kinds) {
+                                                 return world_collision_callbacks::
+                                                     rect_collision(world, rect, kinds);
+                                             });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
@@ -3199,8 +3213,8 @@ std::expected<void, StarException> addWorldCollisionCallbacks(LuaCallbacks& call
                 std::optional<CollisionSet>>("pointTileCollision",
                                              [&world](Vec2F const& point,
                                                       std::optional<CollisionSet> const& kinds) {
-                                                 return WorldCollisionCallbacks::
-                                                     pointTileCollision(world, point, kinds);
+                                                 return world_collision_callbacks::
+                                                     point_tile_collision(world, point, kinds);
                                              });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -3210,7 +3224,7 @@ std::expected<void, StarException> addWorldCollisionCallbacks(LuaCallbacks& call
                 std::optional<CollisionSet>>("lineTileCollision",
                                              [&world](Vec2F const& start, Vec2F const& end,
                                                       std::optional<CollisionSet> const& kinds) {
-                                                 return WorldCollisionCallbacks::
+                                                 return world_collision_callbacks::
                                                      line_tile_collision(world, start, end, kinds);
                                              });
         !result)
@@ -3221,7 +3235,7 @@ std::expected<void, StarException> addWorldCollisionCallbacks(LuaCallbacks& call
                 std::optional<CollisionSet>>("lineTileCollisionPoint",
                                              [&world](Vec2F const& start, Vec2F const& end,
                                                       std::optional<CollisionSet> const& kinds) {
-                                                 return WorldCollisionCallbacks::
+                                                 return world_collision_callbacks::
                                                      line_tile_collision_point(world, start, end,
                                                                                kinds);
                                              });
@@ -3233,8 +3247,8 @@ std::expected<void, StarException> addWorldCollisionCallbacks(LuaCallbacks& call
                 std::optional<CollisionSet>>("rectTileCollision",
                                              [&world](RectF const& rect,
                                                       std::optional<CollisionSet> const& kinds) {
-                                                 return WorldCollisionCallbacks::
-                                                     rectTileCollision(world, rect, kinds);
+                                                 return world_collision_callbacks::
+                                                     rect_tile_collision(world, rect, kinds);
                                              });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -3247,7 +3261,7 @@ std::expected<void, StarException> addWorldCollisionCallbacks(LuaCallbacks& call
                                                  return world
                                                      .point_collision(point,
                                                                       kinds.value_or(
-                                                                          DefaultCollisionSet));
+                                                                          DEFAULT_COLLISION_SET));
                                              });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -3257,7 +3271,7 @@ std::expected<void, StarException> addWorldCollisionCallbacks(LuaCallbacks& call
                 std::optional<CollisionSet>>("lineCollision",
                                              [&world](Vec2F const& start, Vec2F const& end,
                                                       std::optional<CollisionSet> const& kinds) {
-                                                 return WorldCollisionCallbacks::
+                                                 return world_collision_callbacks::
                                                      line_collision(world, start, end, kinds);
                                              });
         !result)
@@ -3269,7 +3283,7 @@ std::expected<void, StarException> addWorldCollisionCallbacks(LuaCallbacks& call
                                              [&world](PolyF const& poly,
                                                       std::optional<Vec2F> const& position,
                                                       std::optional<CollisionSet> const& kinds) {
-                                                 return WorldCollisionCallbacks::
+                                                 return world_collision_callbacks::
                                                      poly_collision(world, poly, position, kinds);
                                              });
         !result)
@@ -3280,7 +3294,7 @@ std::expected<void, StarException> addWorldCollisionCallbacks(LuaCallbacks& call
                                           [&world](Vec2F const& start, Vec2F const& end,
                                                    std::optional<CollisionSet> const& kinds,
                                                    std::optional<int> const& limit) {
-                                              return WorldCollisionCallbacks::
+                                              return world_collision_callbacks::
                                                   collision_blocks_along_line(world, start, end,
                                                                               kinds, limit);
                                           });
@@ -3293,18 +3307,18 @@ std::expected<void, StarException> addWorldCollisionCallbacks(LuaCallbacks& call
                                              [&world](PolyF&& poly, Vec2F const& position,
                                                       float correction,
                                                       std::optional<CollisionSet> const& kinds) {
-                                                 return WorldCollisionCallbacks::
-                                                     resolvePolyCollision(world, std::move(poly),
-                                                                          position, correction,
-                                                                          kinds);
+                                                 return world_collision_callbacks::
+                                                     resolve_poly_collision(world, std::move(poly),
+                                                                            position, correction,
+                                                                            kinds);
                                              });
         !result)
         return std::unexpected(std::move(result.error()));
     return {};
 }
 
-std::expected<float, StarException> WorldGeometryCallbacks::magnitude(World& world, Vec2F pos1,
-                                                                      std::optional<Vec2F> pos2) {
+std::expected<float, StarException> world_geometry_callbacks::magnitude(World& world, Vec2F pos1,
+                                                                        std::optional<Vec2F> pos2) {
     if (pos2)
         return world.geometry().diff(pos1, *pos2).magnitude();
     else
@@ -3312,17 +3326,17 @@ std::expected<float, StarException> WorldGeometryCallbacks::magnitude(World& wor
 }
 
 std::expected<Vec2F, StarException>
-WorldGeometryCallbacks::distance(World& world, Vec2F const& arg1, Vec2F const& arg2) {
+world_geometry_callbacks::distance(World& world, Vec2F const& arg1, Vec2F const& arg2) {
     return world.geometry().diff(arg1, arg2);
 }
 
 std::expected<bool, StarException>
-WorldGeometryCallbacks::polyContains(World& world, PolyF const& poly, Vec2F const& pos) {
+world_geometry_callbacks::poly_contains(World& world, PolyF const& poly, Vec2F const& pos) {
     return world.geometry().poly_contains(poly, pos);
 }
 
 std::expected<LuaValue, StarException>
-WorldGeometryCallbacks::xwrap(World& world, LuaEngine& engine, LuaValue const& positionOrX) {
+world_geometry_callbacks::xwrap(World& world, LuaEngine& engine, LuaValue const& positionOrX) {
     auto xResult = engine.lua_maybe_to<float>(positionOrX);
     if (!xResult)
         return std::unexpected(std::move(xResult.error()));
@@ -3337,9 +3351,9 @@ WorldGeometryCallbacks::xwrap(World& world, LuaEngine& engine, LuaValue const& p
 }
 
 std::expected<LuaValue, StarException>
-WorldGeometryCallbacks::nearestTo(World& world, LuaEngine& engine,
-                                  std::variant<Vec2F, float> const& sourcePositionOrX,
-                                  std::variant<Vec2F, float> const& targetPositionOrX) {
+world_geometry_callbacks::nearest_to(World& world, LuaEngine& engine,
+                                     std::variant<Vec2F, float> const& sourcePositionOrX,
+                                     std::variant<Vec2F, float> const& targetPositionOrX) {
     if (std::holds_alternative<Vec2F>(targetPositionOrX)) {
         Vec2F targetPosition = std::get<Vec2F>(targetPositionOrX);
         Vec2F sourcePosition;
@@ -3363,52 +3377,52 @@ WorldGeometryCallbacks::nearestTo(World& world, LuaEngine& engine,
 }
 
 std::expected<bool, StarException>
-WorldCollisionCallbacks::rectCollision(World& world, RectF const& arg1,
-                                       std::optional<CollisionSet> const& arg2) {
+world_collision_callbacks::rect_collision(World& world, RectF const& arg1,
+                                          std::optional<CollisionSet> const& arg2) {
     PolyF body = PolyF(arg1);
 
-    return world.poly_collision(body, arg2.value_or(DefaultCollisionSet));
+    return world.poly_collision(body, arg2.value_or(DEFAULT_COLLISION_SET));
 }
 
 std::expected<bool, StarException>
-WorldCollisionCallbacks::pointTileCollision(World& world, Vec2F const& arg1,
-                                            std::optional<CollisionSet> const& arg2) {
+world_collision_callbacks::point_tile_collision(World& world, Vec2F const& arg1,
+                                                std::optional<CollisionSet> const& arg2) {
     if (arg2)
-        return world.pointTileCollision(arg1, *arg2);
+        return world.point_tile_collision(arg1, *arg2);
     else
-        return world.pointTileCollision(arg1);
+        return world.point_tile_collision(arg1);
 }
 
 std::expected<bool, StarException>
-WorldCollisionCallbacks::line_tile_collision(World& world, Vec2F const& begin, Vec2F const& end,
-                                             std::optional<CollisionSet> const& collision_set) {
-    return world.lineTileCollision(begin, end,
-                                   collision_set ? *collision_set : DefaultCollisionSet);
+world_collision_callbacks::line_tile_collision(World& world, Vec2F const& begin, Vec2F const& end,
+                                               std::optional<CollisionSet> const& collisionSet) {
+    return world.line_tile_collision(begin, end,
+                                     collisionSet ? *collisionSet : DEFAULT_COLLISION_SET);
 }
 
 std::expected<std::optional<std::pair<Vec2F, Vec2I>>, StarException>
-WorldCollisionCallbacks::line_tile_collision_point(
+world_collision_callbacks::line_tile_collision_point(
     World& world, Vec2F const& begin, Vec2F const& end,
-    std::optional<CollisionSet> const& collision_set) {
-    return world.lineTileCollisionPoint(begin, end,
-                                        collision_set ? *collision_set : DefaultCollisionSet);
+    std::optional<CollisionSet> const& collisionSet) {
+    return world.line_tile_collision_point(begin, end,
+                                           collisionSet ? *collisionSet : DEFAULT_COLLISION_SET);
 }
 
 std::expected<bool, StarException>
-WorldCollisionCallbacks::rectTileCollision(World& world, RectF const& arg1,
-                                           std::optional<CollisionSet> const& arg2) {
+world_collision_callbacks::rect_tile_collision(World& world, RectF const& arg1,
+                                               std::optional<CollisionSet> const& arg2) {
     RectI const region = RectI::integral(arg1);
 
     if (arg2)
-        return world.rectTileCollision(region, *arg2);
+        return world.rect_tile_collision(region, *arg2);
     else
-        return world.rectTileCollision(region);
+        return world.rect_tile_collision(region);
 }
 
 std::expected<LuaTupleReturn<std::optional<Vec2F>, std::optional<Vec2F>>, StarException>
-WorldCollisionCallbacks::line_collision(World& world, Vec2F const& start, Vec2F const& end,
-                                        std::optional<CollisionSet> const& kinds) {
-    auto hit = world.line_collision(Line2F(start, end), kinds.value_or(DefaultCollisionSet));
+world_collision_callbacks::line_collision(World& world, Vec2F const& start, Vec2F const& end,
+                                          std::optional<CollisionSet> const& kinds) {
+    auto hit = world.line_collision(Line2F(start, end), kinds.value_or(DEFAULT_COLLISION_SET));
     if (!hit)
         return std::unexpected(std::move(hit.error()));
     if (*hit)
@@ -3417,26 +3431,27 @@ WorldCollisionCallbacks::line_collision(World& world, Vec2F const& start, Vec2F 
 }
 
 std::expected<bool, StarException>
-WorldCollisionCallbacks::poly_collision(World& world, PolyF const& poly,
-                                        std::optional<Vec2F> const& offset,
-                                        std::optional<CollisionSet> const& kinds) {
-    auto collision_set = kinds.value_or(DefaultCollisionSet);
+world_collision_callbacks::poly_collision(World& world, PolyF const& poly,
+                                          std::optional<Vec2F> const& offset,
+                                          std::optional<CollisionSet> const& kinds) {
+    auto collisionSet = kinds.value_or(DEFAULT_COLLISION_SET);
     if (!offset)
-        return world.poly_collision(poly, collision_set);
+        return world.poly_collision(poly, collisionSet);
     PolyF translated = poly;
     translated.translate(*offset);
-    return world.poly_collision(translated, collision_set);
+    return world.poly_collision(translated, collisionSet);
 }
 
-std::expected<List<Vec2I>, StarException> WorldCollisionCallbacks::collision_blocks_along_line(
+std::expected<List<Vec2I>, StarException> world_collision_callbacks::collision_blocks_along_line(
     World& world, Vec2F const& begin, Vec2F const& end,
-    std::optional<CollisionSet> const& collision_set, std::optional<int> const& max_size) {
-    return world.collidingTilesAlongLine(begin, end,
-                                         collision_set ? *collision_set : DefaultCollisionSet,
-                                         max_size.value_or(-1));
+    std::optional<CollisionSet> const& collisionSet, std::optional<int> const& maxSize) {
+    return world.colliding_tiles_along_line(begin, end,
+                                            collisionSet ? *collisionSet : DEFAULT_COLLISION_SET,
+                                            maxSize.value_or(-1));
 }
 
-std::expected<std::optional<Vec2F>, StarException> WorldCollisionCallbacks::resolvePolyCollision(
+std::expected<std::optional<Vec2F>, StarException>
+world_collision_callbacks::resolve_poly_collision(
     World& world, PolyF poly, Vec2F const& position, float maximumCorrection,
     std::optional<CollisionSet> const& maybeCollisionSet) {
     struct CollisionPoly {
@@ -3447,7 +3462,7 @@ std::expected<std::optional<Vec2F>, StarException> WorldCollisionCallbacks::reso
 
     poly.translate(position);
     List<CollisionPoly> collisions;
-    CollisionSet collisionSet = maybeCollisionSet.value_or(DefaultCollisionSet);
+    CollisionSet collisionSet = maybeCollisionSet.value_or(DEFAULT_COLLISION_SET);
     auto blocksResult =
         world.for_each_collision_block(RectI::integral(
                                            poly.bounding_box().padded(maximumCorrection + 1.0f)),
@@ -3519,17 +3534,17 @@ std::expected<std::optional<Vec2F>, StarException> WorldCollisionCallbacks::reso
 }
 
 std::expected<List<std::pair<Vec2I, LiquidLevel>>, StarException>
-WorldEnvironmentCallbacks::liquid_along_line(World& world, Vec2F const& start, Vec2F const& end) {
+world_environment_callbacks::liquid_along_line(World& world, Vec2F const& start, Vec2F const& end) {
     List<std::pair<Vec2I, LiquidLevel>> levels;
     auto traversed =
         for_each_block_along_line(start, world.geometry().diff(end, start),
                                   [&world, &levels](int x,
                                                     int y) -> std::expected<bool, StarException> {
-                                      auto level = world.liquidLevel(
+                                      auto level = world.liquid_level(
                                           RectF::with_size(Vec2F(x, y), Vec2F(1, 1)));
                                       if (!level)
                                           return std::unexpected(std::move(level.error()));
-                                      if (level->liquid != empty_liquid_id)
+                                      if (level->liquid != EMPTY_LIQUID_ID)
                                           levels.emplace_back(Vec2I(x, y), std::move(*level));
                                       return true;
                                   });
@@ -3539,22 +3554,22 @@ WorldEnvironmentCallbacks::liquid_along_line(World& world, Vec2F const& start, V
 }
 
 std::expected<bool, StarException>
-WorldEnvironmentCallbacks::tileIsOccupied(World& world, Vec2I const& arg1,
-                                          std::optional<bool> const& arg2,
-                                          std::optional<bool> const& arg3) {
+world_environment_callbacks::tile_is_occupied(World& world, Vec2I const& arg1,
+                                              std::optional<bool> const& arg2,
+                                              std::optional<bool> const& arg3) {
     Vec2I const tile = arg1;
     bool const tileLayerBool = arg2.value_or(true);
     bool const includeEphemeral = arg3.value_or(false);
 
     TileLayer const tileLayer = tileLayerBool ? TileLayer::Foreground : TileLayer::Background;
 
-    return world.tileIsOccupied(tile, tileLayer, includeEphemeral);
+    return world.tile_is_occupied(tile, tileLayer, includeEphemeral);
 }
 
 std::expected<bool, StarException>
-WorldCallbacks::placeObject(World& world, String const& objectType, Vec2I const& worldPosition,
-                            std::optional<int> const& objectDirection,
-                            Json const& objectParameters) {
+world_callbacks::place_object(World& world, String const& objectType, Vec2I const& worldPosition,
+                              std::optional<int> const& objectDirection,
+                              Json const& objectParameters) {
     auto objectDatabaseResult = world.root().object_database();
     if (!objectDatabaseResult)
         return std::unexpected(std::move(objectDatabaseResult.error()));
@@ -3571,7 +3586,7 @@ WorldCallbacks::placeObject(World& world, String const& objectType, Vec2I const&
         auto placedObject = std::move(*placedObjectResult);
         if (!placedObject)
             return false;
-        if (auto operation = world.addEntity(placedObject); !operation)
+        if (auto operation = world.add_entity(placedObject); !operation)
             return std::unexpected(std::move(operation.error()));
         return true;
     };
@@ -3590,37 +3605,36 @@ WorldCallbacks::placeObject(World& world, String const& objectType, Vec2I const&
     return std::move(*result);
 }
 
-std::expected<std::optional<EntityId>, StarException>
-WorldCallbacks::spawnItem(World& world, Json const& itemType, Vec2F const& world_position,
-                          std::optional<std::size_t> const& inputCount, Json const& inputParameters,
-                          std::optional<Vec2F> const& initial_velocity,
-                          std::optional<float> const& intangibleTime) {
+std::expected<std::optional<EntityId>, StarException> world_callbacks::spawn_item(
+    World& world, Json const& itemType, Vec2F const& worldPosition,
+    std::optional<std::size_t> const& inputCount, Json const& inputParameters,
+    std::optional<Vec2F> const& initialVelocity, std::optional<float> const& intangibleTime) {
     bool emptyItem = false;
     auto spawn = [&]() -> std::expected<std::optional<EntityId>, StarException> {
-        auto descriptor_result =
+        auto descriptorResult =
             itemType.is_type(Json::Type::String) ? itemType.to_string().and_then([&](String name) {
                 return ItemDescriptor::create(std::move(name), inputCount.value_or(1),
                                               inputParameters ? inputParameters : JsonObject());
             })
                                                  : ItemDescriptor::create(itemType);
-        if (!descriptor_result)
-            return std::unexpected(std::move(descriptor_result.error()));
-        auto item_drop_result =
-            ItemDrop::create_randomized_drop(world.root(), *descriptor_result, world_position);
-        if (!item_drop_result)
-            return std::unexpected(std::move(item_drop_result.error()));
-        auto item_drop = std::move(*item_drop_result);
-        if (!item_drop) {
+        if (!descriptorResult)
+            return std::unexpected(std::move(descriptorResult.error()));
+        auto itemDropResult =
+            ItemDrop::create_randomized_drop(world.root(), *descriptorResult, worldPosition);
+        if (!itemDropResult)
+            return std::unexpected(std::move(itemDropResult.error()));
+        auto itemDrop = std::move(*itemDropResult);
+        if (!itemDrop) {
             emptyItem = true;
             return {};
         }
-        if (initial_velocity)
-            item_drop->set_velocity(*initial_velocity);
+        if (initialVelocity)
+            itemDrop->set_velocity(*initialVelocity);
         if (intangibleTime)
-            item_drop->set_intangible_time(*intangibleTime);
-        if (auto operation = world.addEntity(item_drop); !operation)
+            itemDrop->set_intangible_time(*intangibleTime);
+        if (auto operation = world.add_entity(itemDrop); !operation)
             return std::unexpected(std::move(operation.error()));
-        return item_drop->inWorld() ? std::optional<EntityId>(item_drop->entityId()) : std::nullopt;
+        return itemDrop->in_world() ? std::optional<EntityId>(itemDrop->entity_id()) : std::nullopt;
     };
     auto result = spawn();
     if (emptyItem) {
@@ -3647,28 +3661,28 @@ WorldCallbacks::spawnItem(World& world, Json const& itemType, Vec2F const& world
 }
 
 std::expected<List<EntityId>, StarException>
-WorldCallbacks::spawnTreasure(World& world, Vec2F const& position, String const& pool, float level,
-                              std::optional<std::uint64_t> seed) {
+world_callbacks::spawn_treasure(World& world, Vec2F const& position, String const& pool,
+                                float level, std::optional<std::uint64_t> seed) {
     List<EntityId> entities;
-    auto treasureDatabaseResult = world.root().treasureDatabase();
+    auto treasureDatabaseResult = world.root().treasure_database();
     if (!treasureDatabaseResult)
         return std::unexpected(std::move(treasureDatabaseResult.error()));
     auto treasureDatabase = std::move(*treasureDatabaseResult);
     auto spawn = [&]() -> std::expected<void, StarException> {
         auto treasureResult =
-            treasureDatabase->createTreasure(pool, level,
-                                             seed.value_or(world.root().random().next_u64()));
+            treasureDatabase->create_treasure(pool, level,
+                                              seed.value_or(world.root().random().next_u64()));
         if (!treasureResult)
             return std::unexpected(std::move(treasureResult.error()));
         auto treasure = std::move(*treasureResult);
-        for (auto const& treasure_item : treasure) {
-            auto entity_result =
-                ItemDrop::create_randomized_drop(world.root(), treasure_item, position);
-            if (!entity_result)
-                return std::unexpected(std::move(entity_result.error()));
-            auto entity = std::move(*entity_result);
-            entities.push_back(entity->entityId());
-            if (auto operation = world.addEntity(entity); !operation)
+        for (auto const& treasureItem : treasure) {
+            auto entityResult =
+                ItemDrop::create_randomized_drop(world.root(), treasureItem, position);
+            if (!entityResult)
+                return std::unexpected(std::move(entityResult.error()));
+            auto entity = std::move(*entityResult);
+            entities.push_back(entity->entity_id());
+            if (auto operation = world.add_entity(entity); !operation)
                 return std::unexpected(std::move(operation.error()));
         }
         return {};
@@ -3686,8 +3700,8 @@ WorldCallbacks::spawnTreasure(World& world, Vec2F const& position, String const&
 }
 
 std::expected<std::optional<EntityId>, StarException>
-WorldCallbacks::spawnMonster(World& world, String const& type_name, Vec2F const& position,
-                             std::optional<JsonObject> const& overrides) {
+world_callbacks::spawn_monster(World& world, String const& typeName, Vec2F const& position,
+                               std::optional<JsonObject> const& overrides) {
     auto database = world.root().monster_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -3698,32 +3712,32 @@ WorldCallbacks::spawnMonster(World& world, String const& type_name, Vec2F const&
             parameters.merge(*overrides, true);
         float level = 1;
         if (parameters.contains("level")) {
-            auto level_config = parameters.get("level");
-            if (!level_config)
-                return std::unexpected(std::move(level_config.error()));
-            auto parsed_level = level_config->get().to_float();
-            if (!parsed_level)
-                return std::unexpected(std::move(parsed_level.error()));
-            level = *parsed_level;
+            auto levelConfig = parameters.get("level");
+            if (!levelConfig)
+                return std::unexpected(std::move(levelConfig.error()));
+            auto parsedLevel = levelConfig->get().to_float();
+            if (!parsedLevel)
+                return std::unexpected(std::move(parsedLevel.error()));
+            level = *parsedLevel;
         }
-        auto variant = (*database)->random_monster(type_name, parameters);
+        auto variant = (*database)->random_monster(typeName, parameters);
         if (!variant)
             return std::unexpected(std::move(variant.error()));
         auto created = (*database)->create_monster(std::move(*variant), level);
         if (!created)
             return std::unexpected(std::move(created.error()));
         auto monster = std::move(*created);
-        monster->setPosition(position);
-        if (auto operation = world.addEntity(monster); !operation)
+        monster->set_position(position);
+        if (auto operation = world.add_entity(monster); !operation)
             return std::unexpected(std::move(operation.error()));
-        return monster->inWorld() ? std::optional<EntityId>(monster->entityId()) : std::nullopt;
+        return monster->in_world() ? std::optional<EntityId>(monster->entity_id()) : std::nullopt;
     };
     auto result = spawn();
     if (!result) {
         if (auto logged =
                 world.root()
                     .logger()
-                    .warn_exception(Star::format("Could not spawn Monster of type '{}'", type_name),
+                    .warn_exception(Star::format("Could not spawn Monster of type '{}'", typeName),
                                     ExceptionDiagnostic(result.error()));
             !logged)
             return std::unexpected(std::move(logged.error()));
@@ -3733,8 +3747,8 @@ WorldCallbacks::spawnMonster(World& world, String const& type_name, Vec2F const&
 }
 
 std::expected<std::optional<EntityId>, StarException>
-WorldCallbacks::spawnNpc(World& world, Vec2F const& arg1, String const& arg2, String const& arg3,
-                         float arg4, std::optional<std::uint64_t> arg5, Json const& arg6) {
+world_callbacks::spawn_npc(World& world, Vec2F const& arg1, String const& arg2, String const& arg3,
+                           float arg4, std::optional<std::uint64_t> arg5, Json const& arg6) {
     auto seed = arg5 ? *arg5 : world.root().random().next_u64();
     auto npcDatabaseResult = world.root().npc_database();
     if (!npcDatabaseResult)
@@ -3750,9 +3764,9 @@ WorldCallbacks::spawnNpc(World& world, Vec2F const& arg1, String const& arg2, St
             return std::unexpected(std::move(npcResult.error()));
         auto npc = std::move(*npcResult);
         npc->set_position(arg1);
-        if (auto operation = world.addEntity(npc); !operation)
+        if (auto operation = world.add_entity(npc); !operation)
             return std::unexpected(std::move(operation.error()));
-        return npc->inWorld() ? std::optional<EntityId>(npc->entityId()) : std::nullopt;
+        return npc->in_world() ? std::optional<EntityId>(npc->entity_id()) : std::nullopt;
     };
     auto result = spawn();
     if (!result) {
@@ -3771,8 +3785,8 @@ WorldCallbacks::spawnNpc(World& world, Vec2F const& arg1, String const& arg2, St
 }
 
 std::expected<std::optional<EntityId>, StarException>
-WorldCallbacks::spawn_stagehand(World& world, Vec2F const& position, String const& type,
-                                Json const& overrides) {
+world_callbacks::spawn_stagehand(World& world, Vec2F const& position, String const& type,
+                                 Json const& overrides) {
     auto database = world.root().stagehand_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -3781,10 +3795,10 @@ WorldCallbacks::spawn_stagehand(World& world, Vec2F const& position, String cons
         if (!stagehand)
             return std::unexpected(std::move(stagehand.error()));
         (*stagehand)->set_position(position);
-        if (auto added = world.addEntity(*stagehand); !added)
+        if (auto added = world.add_entity(*stagehand); !added)
             return std::unexpected(std::move(added.error()));
-        return (*stagehand)->inWorld() ? std::optional<EntityId>((*stagehand)->entityId())
-                                       : std::nullopt;
+        return (*stagehand)->in_world() ? std::optional<EntityId>((*stagehand)->entity_id())
+                                        : std::nullopt;
     };
     auto result = spawn();
     if (!result) {
@@ -3800,32 +3814,29 @@ WorldCallbacks::spawn_stagehand(World& world, Vec2F const& position, String cons
     return std::move(*result);
 }
 
-std::expected<std::optional<EntityId>, StarException>
-WorldCallbacks::spawn_projectile(World& world, String const& projectile_type,
-                                 Vec2F const& spawn_position,
-                                 std::optional<EntityId> const& source_entity_id,
-                                 std::optional<Vec2F> const& projectile_direction,
-                                 bool track_source_entity, Json const& projectile_parameters) {
+std::expected<std::optional<EntityId>, StarException> world_callbacks::spawn_projectile(
+    World& world, String const& projectileType, Vec2F const& spawnPosition,
+    std::optional<EntityId> const& sourceEntityId, std::optional<Vec2F> const& projectileDirection,
+    bool trackSourceEntity, Json const& projectileParameters) {
     auto spawn = [&]() -> std::expected<std::optional<EntityId>, StarException> {
-        auto projectile_database_result = world.root().projectile_database();
-        if (!projectile_database_result)
-            return std::unexpected(std::move(projectile_database_result.error()));
-        auto projectile_database = std::move(*projectile_database_result);
-        auto projectile_result =
-            projectile_database->create_projectile(projectile_type, projectile_parameters
-                                                                        ? projectile_parameters
-                                                                        : JsonObject());
-        if (!projectile_result)
-            return std::unexpected(std::move(projectile_result.error()));
-        auto projectile = std::move(*projectile_result);
-        projectile->set_initial_position(spawn_position);
-        projectile->set_initial_direction(projectile_direction.value_or(Vec2F{}));
-        projectile->set_source_entity(source_entity_id.value_or(null_entity_id),
-                                      track_source_entity);
-        if (auto operation = world.addEntity(projectile); !operation)
+        auto projectileDatabaseResult = world.root().projectile_database();
+        if (!projectileDatabaseResult)
+            return std::unexpected(std::move(projectileDatabaseResult.error()));
+        auto projectileDatabase = std::move(*projectileDatabaseResult);
+        auto projectileResult =
+            projectileDatabase->create_projectile(projectileType, projectileParameters
+                                                                      ? projectileParameters
+                                                                      : JsonObject());
+        if (!projectileResult)
+            return std::unexpected(std::move(projectileResult.error()));
+        auto projectile = std::move(*projectileResult);
+        projectile->set_initial_position(spawnPosition);
+        projectile->set_initial_direction(projectileDirection.value_or(Vec2F{}));
+        projectile->set_source_entity(sourceEntityId.value_or(NULL_ENTITY_ID), trackSourceEntity);
+        if (auto operation = world.add_entity(projectile); !operation)
             return std::unexpected(std::move(operation.error()));
-        return projectile->inWorld() ? std::optional<EntityId>(projectile->entityId())
-                                     : std::nullopt;
+        return projectile->in_world() ? std::optional<EntityId>(projectile->entity_id())
+                                      : std::nullopt;
     };
     auto result = spawn();
     if (!result) {
@@ -3833,7 +3844,7 @@ WorldCallbacks::spawn_projectile(World& world, String const& projectile_type,
                 world.root()
                     .logger()
                     .warn_exception(Star::format("Could not spawn Projectile of type '{}'",
-                                                 projectile_type),
+                                                 projectileType),
                                     ExceptionDiagnostic(result.error()));
             !logged)
             return std::unexpected(std::move(logged.error()));
@@ -3843,9 +3854,9 @@ WorldCallbacks::spawn_projectile(World& world, String const& projectile_type,
 }
 
 std::expected<std::optional<EntityId>, StarException>
-WorldCallbacks::spawnVehicle(World& world, String const& vehicleName, Vec2F const& pos,
-                             Json const& extraConfig) {
-    auto vehicleDatabaseResult = world.root().vehicleDatabase();
+world_callbacks::spawn_vehicle(World& world, String const& vehicleName, Vec2F const& pos,
+                               Json const& extraConfig) {
+    auto vehicleDatabaseResult = world.root().vehicle_database();
     if (!vehicleDatabaseResult)
         return std::unexpected(std::move(vehicleDatabaseResult.error()));
     auto vehicleDatabase = std::move(*vehicleDatabaseResult);
@@ -3853,72 +3864,72 @@ WorldCallbacks::spawnVehicle(World& world, String const& vehicleName, Vec2F cons
     if (!vehicleResult)
         return std::unexpected(std::move(vehicleResult.error()));
     auto vehicle = std::move(*vehicleResult);
-    vehicle->setPosition(pos);
-    if (auto operation = world.addEntity(vehicle); !operation)
+    vehicle->set_position(pos);
+    if (auto operation = world.add_entity(vehicle); !operation)
         return std::unexpected(std::move(operation.error()));
-    return vehicle->inWorld() ? std::optional<EntityId>(vehicle->entityId()) : std::nullopt;
+    return vehicle->in_world() ? std::optional<EntityId>(vehicle->entity_id()) : std::nullopt;
 }
 
-std::expected<double, StarException> WorldEnvironmentCallbacks::time(World& world) {
-    return world.epochTime();
+std::expected<double, StarException> world_environment_callbacks::time(World& world) {
+    return world.epoch_time();
 }
 
-std::expected<std::uint64_t, StarException> WorldEnvironmentCallbacks::day(World& world) {
+std::expected<std::uint64_t, StarException> world_environment_callbacks::day(World& world) {
     return world.day();
 }
 
-std::expected<double, StarException> WorldEnvironmentCallbacks::timeOfDay(World& world) {
-    return world.timeOfDay() / world.dayLength();
+std::expected<double, StarException> world_environment_callbacks::time_of_day(World& world) {
+    return world.time_of_day() / world.day_length();
 }
 
-std::expected<float, StarException> WorldEnvironmentCallbacks::dayLength(World& world) {
-    return world.dayLength();
+std::expected<float, StarException> world_environment_callbacks::day_length(World& world) {
+    return world.day_length();
 }
 
-std::expected<Json, StarException> WorldCallbacks::getProperty(World& world, String const& arg1,
-                                                               Json const& arg2) {
-    return world.getProperty(arg1, arg2);
+std::expected<Json, StarException> world_callbacks::get_property(World& world, String const& arg1,
+                                                                 Json const& arg2) {
+    return world.get_property(arg1, arg2);
 }
 
-std::expected<void, StarException> WorldCallbacks::setProperty(World& world, String const& arg1,
-                                                               Json const& arg2) {
-    return world.setProperty(arg1, arg2);
+std::expected<void, StarException> world_callbacks::set_property(World& world, String const& arg1,
+                                                                 Json const& arg2) {
+    return world.set_property(arg1, arg2);
 }
 
 std::expected<std::optional<LiquidLevel>, StarException>
-WorldEnvironmentCallbacks::liquidAt(World& world, std::variant<RectF, Vec2I> boundBoxOrPoint) {
+world_environment_callbacks::liquid_at(World& world, std::variant<RectF, Vec2I> boundBoxOrPoint) {
     auto levelResult =
         std::visit([&world](auto const& value)
                        -> std::expected<LiquidLevel,
-                                        StarException> { return world.liquidLevel(value); },
+                                        StarException> { return world.liquid_level(value); },
                    boundBoxOrPoint);
     if (!levelResult)
         return std::unexpected(std::move(levelResult.error()));
-    if (levelResult->liquid != empty_liquid_id)
+    if (levelResult->liquid != EMPTY_LIQUID_ID)
         return *levelResult;
     return {};
 }
 
-std::expected<float, StarException> WorldEnvironmentCallbacks::gravity(World& world,
-                                                                       Vec2F const& arg1) {
+std::expected<float, StarException> world_environment_callbacks::gravity(World& world,
+                                                                         Vec2F const& arg1) {
     return world.gravity(arg1);
 }
 
-std::expected<bool, StarException> WorldEnvironmentCallbacks::spawnLiquid(World& world,
-                                                                          Vec2F const& position,
-                                                                          LiquidId liquid,
-                                                                          float quantity) {
-    return world.modifyTile(Vec2I::floor(position),
-                            PlaceLiquid{.liquid = liquid, .liquidLevel = quantity}, true);
+std::expected<bool, StarException> world_environment_callbacks::spawn_liquid(World& world,
+                                                                             Vec2F const& position,
+                                                                             LiquidId liquid,
+                                                                             float quantity) {
+    return world.modify_tile(Vec2I::floor(position),
+                             PlaceLiquid{.liquid = liquid, .liquidLevel = quantity}, true);
 }
 
 std::expected<std::optional<LiquidLevel>, StarException>
-WorldEnvironmentCallbacks::destroyLiquid(World& world, Vec2F const& position) {
-    auto liquidLevel = world.liquidLevel(Vec2I::floor(position));
-    if (liquidLevel.liquid != empty_liquid_id) {
+world_environment_callbacks::destroy_liquid(World& world, Vec2F const& position) {
+    auto liquidLevel = world.liquid_level(Vec2I::floor(position));
+    if (liquidLevel.liquid != EMPTY_LIQUID_ID) {
         auto modifiedResult =
-            world.modifyTile(Vec2I::floor(position),
-                             PlaceLiquid{.liquid = empty_liquid_id, .liquidLevel = 0}, true);
+            world.modify_tile(Vec2I::floor(position),
+                              PlaceLiquid{.liquid = EMPTY_LIQUID_ID, .liquidLevel = 0}, true);
         if (!modifiedResult)
             return std::unexpected(std::move(modifiedResult.error()));
         auto modified = std::move(*modifiedResult);
@@ -3928,49 +3939,49 @@ WorldEnvironmentCallbacks::destroyLiquid(World& world, Vec2F const& position) {
     return {};
 }
 
-bool WorldEnvironmentCallbacks::isTileProtected(World& world, Vec2F const& position) {
-    return world.isTileProtected(Vec2I::floor(position));
+bool world_environment_callbacks::is_tile_protected(World& world, Vec2F const& position) {
+    return world.is_tile_protected(Vec2I::floor(position));
 }
 
-std::expected<std::optional<PlatformerAStar::Path>, StarException>
-WorldCallbacks::findPlatformerPath(World& world, Vec2F const& start, Vec2F const& end,
-                                   ActorMovementParameters actor_movement_parameters,
-                                   PlatformerAStar::Parameters search_parameters) {
-    auto path_finder_result =
-        PlatformerAStar::PathFinder::create(world, start, end, std::move(actor_movement_parameters),
-                                            std::move(search_parameters));
-    if (!path_finder_result)
-        return std::unexpected(std::move(path_finder_result.error()));
-    auto path_finder = std::move(*path_finder_result);
-    if (auto operation = path_finder->explore({}); !operation)
+std::expected<std::optional<platformer_a_star::Path>, StarException>
+world_callbacks::find_platformer_path(World& world, Vec2F const& start, Vec2F const& end,
+                                      ActorMovementParameters actorMovementParameters,
+                                      platformer_a_star::Parameters searchParameters) {
+    auto pathFinderResult =
+        platformer_a_star::PathFinder::create(world, start, end, std::move(actorMovementParameters),
+                                              std::move(searchParameters));
+    if (!pathFinderResult)
+        return std::unexpected(std::move(pathFinderResult.error()));
+    auto pathFinder = std::move(*pathFinderResult);
+    if (auto operation = pathFinder->explore({}); !operation)
         return std::unexpected(std::move(operation.error()));
-    return path_finder->extract_result();
+    return pathFinder->extract_result();
 }
 
-std::expected<std::shared_ptr<PlatformerAStar::PathFinder>, StarException>
-WorldCallbacks::platformerPathStart(World& world, Vec2F const& start, Vec2F const& end,
-                                    ActorMovementParameters actor_movement_parameters,
-                                    PlatformerAStar::Parameters search_parameters) {
-    return PlatformerAStar::PathFinder::create(world, start, end,
-                                               std::move(actor_movement_parameters),
-                                               std::move(search_parameters));
+std::expected<std::shared_ptr<platformer_a_star::PathFinder>, StarException>
+world_callbacks::platformer_path_start(World& world, Vec2F const& start, Vec2F const& end,
+                                       ActorMovementParameters actorMovementParameters,
+                                       platformer_a_star::Parameters searchParameters) {
+    return platformer_a_star::PathFinder::create(world, start, end,
+                                                 std::move(actorMovementParameters),
+                                                 std::move(searchParameters));
 }
 
-std::expected<void, StarException> ClientWorldCallbacks::resendEntity(WorldClient& world,
-                                                                      EntityId arg1) {
-    return world.resendEntity(arg1);
+std::expected<void, StarException> client_world_callbacks::resend_entity(WorldClient& world,
+                                                                         EntityId arg1) {
+    return world.resend_entity(arg1);
 }
 
-std::expected<RectI, StarException> ClientWorldCallbacks::clientWindow(WorldClient& world) {
-    return world.clientWindow();
+std::expected<RectI, StarException> client_world_callbacks::client_window(WorldClient& world) {
+    return world.client_window();
 }
 
-std::expected<String, StarException> ServerWorldCallbacks::id(WorldServer& world) {
-    return world.worldId();
+std::expected<String, StarException> server_world_callbacks::id(WorldServer& world) {
+    return world.world_id();
 }
 
-std::expected<bool, StarException> ServerWorldCallbacks::breakObject(WorldServer& world,
-                                                                     EntityId arg1, bool arg2) {
+std::expected<bool, StarException> server_world_callbacks::break_object(WorldServer& world,
+                                                                        EntityId arg1, bool arg2) {
     if (auto entity = world.get<Object>(arg1)) {
         bool smash = arg2;
         if (auto operation = entity->break_object(smash); !operation)
@@ -3980,40 +3991,40 @@ std::expected<bool, StarException> ServerWorldCallbacks::breakObject(WorldServer
     return false;
 }
 
-std::expected<bool, StarException> ServerWorldCallbacks::isVisibleToPlayer(WorldServer& world,
-                                                                           RectF const& arg1) {
-    return world.isVisibleToPlayer(arg1);
+std::expected<bool, StarException> server_world_callbacks::is_visible_to_player(WorldServer& world,
+                                                                                RectF const& arg1) {
+    return world.is_visible_to_player(arg1);
 }
 
-std::expected<bool, StarException> ServerWorldCallbacks::loadRegion(WorldServer& world,
-                                                                    RectF const& arg1) {
-    return world.signalRegion(RectI::integral(arg1));
+std::expected<bool, StarException> server_world_callbacks::load_region(WorldServer& world,
+                                                                       RectF const& arg1) {
+    return world.signal_region(RectI::integral(arg1));
 }
 
-std::expected<bool, StarException> ServerWorldCallbacks::regionActive(WorldServer& world,
-                                                                      RectF const& arg1) {
-    return world.regionActive(RectI::integral(arg1));
+std::expected<bool, StarException> server_world_callbacks::region_active(WorldServer& world,
+                                                                         RectF const& arg1) {
+    return world.region_active(RectI::integral(arg1));
 }
 
 std::expected<void, StarException>
-ServerWorldCallbacks::set_tile_protection(WorldServer& world, DungeonId arg1, bool arg2) {
-    DungeonId dungeon_id = arg1;
-    bool is_protected = arg2;
-    return world.set_tile_protection(dungeon_id, is_protected);
+server_world_callbacks::set_tile_protection(WorldServer& world, DungeonId arg1, bool arg2) {
+    DungeonId dungeonId = arg1;
+    bool isProtected = arg2;
+    return world.set_tile_protection(dungeonId, isProtected);
 }
 
-std::expected<bool, StarException> ServerWorldCallbacks::isPlayerModified(WorldServer& world,
-                                                                          RectI const& region) {
-    return world.isPlayerModified(region);
+std::expected<bool, StarException> server_world_callbacks::is_player_modified(WorldServer& world,
+                                                                              RectI const& region) {
+    return world.is_player_modified(region);
 }
 
 std::expected<std::optional<LiquidLevel>, StarException>
-ServerWorldCallbacks::forceDestroyLiquid(WorldServer& world, Vec2F const& position) {
-    auto liquidLevel = world.liquidLevel(Vec2I::floor(position));
-    if (liquidLevel.liquid != empty_liquid_id) {
+server_world_callbacks::force_destroy_liquid(WorldServer& world, Vec2F const& position) {
+    auto liquidLevel = world.liquid_level(Vec2I::floor(position));
+    if (liquidLevel.liquid != EMPTY_LIQUID_ID) {
         auto modifiedResult =
-            world.forceModifyTile(Vec2I::floor(position),
-                                  PlaceLiquid{.liquid = empty_liquid_id, .liquidLevel = 0}, true);
+            world.force_modify_tile(Vec2I::floor(position),
+                                    PlaceLiquid{.liquid = EMPTY_LIQUID_ID, .liquidLevel = 0}, true);
         if (!modifiedResult)
             return std::unexpected(std::move(modifiedResult.error()));
         auto modified = std::move(*modifiedResult);
@@ -4024,13 +4035,13 @@ ServerWorldCallbacks::forceDestroyLiquid(WorldServer& world, Vec2F const& positi
 }
 
 std::expected<EntityId, StarException>
-ServerWorldCallbacks::loadUniqueEntity(WorldServer& world, String const& uniqueId) {
-    return world.loadUniqueEntity(uniqueId);
+server_world_callbacks::load_unique_entity(WorldServer& world, String const& uniqueId) {
+    return world.load_unique_entity(uniqueId);
 }
 
 std::expected<void, StarException>
-ServerWorldCallbacks::setUniqueId(WorldServer& world, EntityId entityId,
-                                  std::optional<String> const& uniqueId) {
+server_world_callbacks::set_unique_id(WorldServer& world, EntityId entityId,
+                                      std::optional<String> const& uniqueId) {
     auto entity = world.entity(entityId);
     if (!entity)
         return std::unexpected(StarException::format("No such entity with id {}", entityId));
@@ -4043,9 +4054,9 @@ ServerWorldCallbacks::setUniqueId(WorldServer& world, EntityId entityId,
     else if (auto stagehand = as_ref<Stagehand>(*entity))
         stagehand->get().set_unique_id(uniqueId);
     else {
-        if (!EntityTypeNames)
-            return std::unexpected(EntityTypeNames.error());
-        auto typePointerResult = EntityTypeNames->get_right(entity->entity_type());
+        if (!ENTITY_TYPE_NAMES)
+            return std::unexpected(ENTITY_TYPE_NAMES.error());
+        auto typePointerResult = ENTITY_TYPE_NAMES->get_right(entity->entity_type());
         if (!typePointerResult)
             return std::unexpected(std::move(typePointerResult.error()));
         auto typePointer = std::move(*typePointerResult);
@@ -4057,10 +4068,10 @@ ServerWorldCallbacks::setUniqueId(WorldServer& world, EntityId entityId,
 }
 
 std::expected<Json, StarException>
-ServerWorldCallbacks::take_item_drop(World& world, EntityId entity_id,
-                                     std::optional<EntityId> const& taken_by) {
-    if (auto item_drop = world.get<ItemDrop>(entity_id); item_drop && item_drop->isMaster()) {
-        auto taken = taken_by ? item_drop->take_by(*taken_by) : item_drop->take();
+server_world_callbacks::take_item_drop(World& world, EntityId entityId,
+                                       std::optional<EntityId> const& takenBy) {
+    if (auto itemDrop = world.get<ItemDrop>(entityId); itemDrop && itemDrop->is_master()) {
+        auto taken = takenBy ? itemDrop->take_by(*takenBy) : itemDrop->take();
         if (!taken)
             return std::unexpected(std::move(taken.error()));
         if (*taken)
@@ -4070,21 +4081,21 @@ ServerWorldCallbacks::take_item_drop(World& world, EntityId entity_id,
 }
 
 std::expected<void, StarException>
-ServerWorldCallbacks::setPlayerStart(WorldServer& world, Vec2F const& playerStart,
-                                     std::optional<bool> respawnInWorld) {
-    world.setPlayerStart(playerStart, respawnInWorld.value_or(false));
+server_world_callbacks::set_player_start(WorldServer& world, Vec2F const& playerStart,
+                                         std::optional<bool> respawnInWorld) {
+    world.set_player_start(playerStart, respawnInWorld.value_or(false));
     return {};
 }
 
-std::expected<List<EntityId>, StarException> ServerWorldCallbacks::players(WorldServer& world) {
+std::expected<List<EntityId>, StarException> server_world_callbacks::players(WorldServer& world) {
     return world.players();
 }
 
-std::expected<LuaString, StarException> ServerWorldCallbacks::fidelity(WorldServer& world,
-                                                                       LuaEngine& engine) {
-    if (!WorldServerFidelityNames)
-        return std::unexpected(WorldServerFidelityNames.error());
-    auto namePointerResult = WorldServerFidelityNames->get_right(world.fidelity());
+std::expected<LuaString, StarException> server_world_callbacks::fidelity(WorldServer& world,
+                                                                         LuaEngine& engine) {
+    if (!WORLD_SERVER_FIDELITY_NAMES)
+        return std::unexpected(WORLD_SERVER_FIDELITY_NAMES.error());
+    auto namePointerResult = WORLD_SERVER_FIDELITY_NAMES->get_right(world.fidelity());
     if (!namePointerResult)
         return std::unexpected(std::move(namePointerResult.error()));
     auto namePointer = std::move(*namePointerResult);
@@ -4093,18 +4104,19 @@ std::expected<LuaString, StarException> ServerWorldCallbacks::fidelity(WorldServ
 }
 
 std::expected<std::optional<LuaValue>, StarException>
-ServerWorldCallbacks::callScriptContext(WorldServer& world, String const& contextName,
-                                        String const& function, LuaVariadic<LuaValue> const& args) {
-    auto context = world.scriptContext(contextName);
+server_world_callbacks::call_script_context(WorldServer& world, String const& contextName,
+                                            String const& function,
+                                            LuaVariadic<LuaValue> const& args) {
+    auto context = world.script_context(contextName);
     if (!context)
         return std::unexpected(StarException::format("Context {} does not exist", contextName));
     return context->invoke(function, args);
 }
 
-std::expected<bool, StarException> ServerWorldCallbacks::sendPacket(WorldServer& world,
-                                                                    ConnectionId clientId,
-                                                                    String const& packetType,
-                                                                    Json const& packetData) {
+std::expected<bool, StarException> server_world_callbacks::send_packet(WorldServer& world,
+                                                                       ConnectionId clientId,
+                                                                       String const& packetType,
+                                                                       Json const& packetData) {
     auto type = packet_type_from_name(packetType);
     if (!type)
         return std::unexpected(std::move(type.error()));
@@ -4112,30 +4124,31 @@ std::expected<bool, StarException> ServerWorldCallbacks::sendPacket(WorldServer&
     if (!packetResult)
         return std::unexpected(std::move(packetResult.error()));
     auto packet = std::move(*packetResult);
-    return world.sendPacket(clientId, packet);
+    return world.send_packet(clientId, packet);
 }
 
-std::expected<void, StarException> WorldDebugCallbacks::debugPoint(Root& root, Vec2F const& arg1,
-                                                                   Color const& arg2) {
-    root.spatialLogger().log_point("world", arg1, arg2.to_rgba());
+std::expected<void, StarException> world_debug_callbacks::debug_point(Root& root, Vec2F const& arg1,
+                                                                      Color const& arg2) {
+    root.spatial_logger().log_point("world", arg1, arg2.to_rgba());
     return {};
 }
 
-std::expected<void, StarException> WorldDebugCallbacks::debugLine(Root& root, Vec2F const& arg1,
-                                                                  Vec2F const& arg2,
-                                                                  Color const& arg3) {
-    root.spatialLogger().log_line("world", arg1, arg2, arg3.to_rgba());
+std::expected<void, StarException> world_debug_callbacks::debug_line(Root& root, Vec2F const& arg1,
+                                                                     Vec2F const& arg2,
+                                                                     Color const& arg3) {
+    root.spatial_logger().log_line("world", arg1, arg2, arg3.to_rgba());
     return {};
 }
 
-std::expected<void, StarException> WorldDebugCallbacks::debugPoly(Root& root, PolyF const& poly,
-                                                                  Color const& color) {
-    root.spatialLogger().log_poly("world", poly, color.to_rgba());
+std::expected<void, StarException> world_debug_callbacks::debug_poly(Root& root, PolyF const& poly,
+                                                                     Color const& color) {
+    root.spatial_logger().log_poly("world", poly, color.to_rgba());
     return {};
 }
 
 std::expected<void, StarException>
-WorldDebugCallbacks::debugText(Root& root, LuaEngine& engine, LuaVariadic<LuaValue> const& args) {
+world_debug_callbacks::debug_text(Root& root, LuaEngine& engine,
+                                  LuaVariadic<LuaValue> const& args) {
     if (args.size() < 3)
         return std::unexpected(
             StarException::format("Too few arguments to debugText: {}", args.size()));
@@ -4156,31 +4169,31 @@ WorldDebugCallbacks::debugText(Root& root, LuaEngine& engine, LuaVariadic<LuaVal
     if (!textResult)
         return std::unexpected(std::move(textResult.error()));
     auto text = std::move(*textResult);
-    root.spatialLogger().log_text("world", std::move(text), position, color.to_rgba());
+    root.spatial_logger().log_text("world", std::move(text), position, color.to_rgba());
     return {};
 }
 
 std::expected<LuaTable, StarException>
-WorldEntityCallbacks::entityQuery(World& world, LuaEngine& engine, Vec2F const& pos1,
+world_entity_callbacks::entity_query(World& world, LuaEngine& engine, Vec2F const& pos1,
+                                     LuaValue const& pos2, std::optional<LuaTable> options) {
+    return lua_bindings::entity_query<Entity>(world, engine, pos1, pos2, std::move(options));
+}
+
+std::expected<LuaTable, StarException>
+world_entity_callbacks::monster_query(World& world, LuaEngine& engine, Vec2F const& pos1,
+                                      LuaValue const& pos2, std::optional<LuaTable> options) {
+    return lua_bindings::entity_query<Monster>(world, engine, pos1, pos2, std::move(options));
+}
+
+std::expected<LuaTable, StarException>
+world_entity_callbacks::npc_query(World& world, LuaEngine& engine, Vec2F const& pos1,
                                   LuaValue const& pos2, std::optional<LuaTable> options) {
-    return lua_bindings::entityQuery<Entity>(world, engine, pos1, pos2, std::move(options));
+    return lua_bindings::entity_query<Npc>(world, engine, pos1, pos2, std::move(options));
 }
 
 std::expected<LuaTable, StarException>
-WorldEntityCallbacks::monsterQuery(World& world, LuaEngine& engine, Vec2F const& pos1,
-                                   LuaValue const& pos2, std::optional<LuaTable> options) {
-    return lua_bindings::entityQuery<Monster>(world, engine, pos1, pos2, std::move(options));
-}
-
-std::expected<LuaTable, StarException>
-WorldEntityCallbacks::npcQuery(World& world, LuaEngine& engine, Vec2F const& pos1,
-                               LuaValue const& pos2, std::optional<LuaTable> options) {
-    return lua_bindings::entityQuery<Npc>(world, engine, pos1, pos2, std::move(options));
-}
-
-std::expected<LuaTable, StarException>
-WorldEntityCallbacks::objectQuery(World& world, LuaEngine& engine, Vec2F const& pos1,
-                                  LuaValue const& pos2, std::optional<LuaTable> options) {
+world_entity_callbacks::object_query(World& world, LuaEngine& engine, Vec2F const& pos1,
+                                     LuaValue const& pos2, std::optional<LuaTable> options) {
     String objectName;
     if (options) {
         auto nameResult = options->get<std::optional<String>>("name");
@@ -4190,35 +4203,35 @@ WorldEntityCallbacks::objectQuery(World& world, LuaEngine& engine, Vec2F const& 
         objectName = name.value_or(String{});
     }
 
-    return lua_bindings::entityQuery<Object>(world, engine, pos1, pos2, std::move(options),
-                                             [&objectName](std::shared_ptr<Object> const& entity)
-                                                 -> std::expected<bool, StarException> {
-                                                 if (objectName.empty())
-                                                     return true;
-                                                 auto nameResult = entity->name();
-                                                 if (!nameResult)
-                                                     return std::unexpected(
-                                                         std::move(nameResult.error()));
-                                                 auto name = std::move(*nameResult);
-                                                 return name == objectName;
-                                             });
+    return lua_bindings::entity_query<Object>(world, engine, pos1, pos2, std::move(options),
+                                              [&objectName](std::shared_ptr<Object> const& entity)
+                                                  -> std::expected<bool, StarException> {
+                                                  if (objectName.empty())
+                                                      return true;
+                                                  auto nameResult = entity->name();
+                                                  if (!nameResult)
+                                                      return std::unexpected(
+                                                          std::move(nameResult.error()));
+                                                  auto name = std::move(*nameResult);
+                                                  return name == objectName;
+                                              });
 }
 
 std::expected<LuaTable, StarException>
-WorldEntityCallbacks::itemDropQuery(World& world, LuaEngine& engine, Vec2F const& pos1,
-                                    LuaValue const& pos2, std::optional<LuaTable> options) {
-    return lua_bindings::entityQuery<ItemDrop>(world, engine, pos1, pos2, std::move(options));
+world_entity_callbacks::item_drop_query(World& world, LuaEngine& engine, Vec2F const& pos1,
+                                        LuaValue const& pos2, std::optional<LuaTable> options) {
+    return lua_bindings::entity_query<ItemDrop>(world, engine, pos1, pos2, std::move(options));
 }
 
 std::expected<LuaTable, StarException>
-WorldEntityCallbacks::playerQuery(World& world, LuaEngine& engine, Vec2F const& pos1,
-                                  LuaValue const& pos2, std::optional<LuaTable> options) {
-    return lua_bindings::entityQuery<Player>(world, engine, pos1, pos2, std::move(options));
+world_entity_callbacks::player_query(World& world, LuaEngine& engine, Vec2F const& pos1,
+                                     LuaValue const& pos2, std::optional<LuaTable> options) {
+    return lua_bindings::entity_query<Player>(world, engine, pos1, pos2, std::move(options));
 }
 
 std::expected<LuaTable, StarException>
-WorldEntityCallbacks::loungeableQuery(World& world, LuaEngine& engine, Vec2F const& pos1,
-                                      LuaValue const& pos2, std::optional<LuaTable> options) {
+world_entity_callbacks::loungeable_query(World& world, LuaEngine& engine, Vec2F const& pos1,
+                                         LuaValue const& pos2, std::optional<LuaTable> options) {
     String orientationName;
     if (options) {
         auto nameResult = options->get<std::optional<String>>("orientation");
@@ -4245,60 +4258,62 @@ WorldEntityCallbacks::loungeableQuery(World& world, LuaEngine& engine, Vec2F con
         [orientation](
             std::shared_ptr<LoungeableObject> const& entity) -> std::expected<bool, StarException> {
         auto loungeable = as<LoungeableEntity>(entity);
-        if (!loungeable || loungeable->anchorCount() == 0)
+        if (!loungeable || loungeable->anchor_count() == 0)
             return false;
 
         if (orientation == LoungeOrientation::None)
             return true;
-        auto posResult = loungeable->loungeAnchor(0);
+        auto posResult = loungeable->lounge_anchor(0);
         if (!posResult)
             return std::unexpected(std::move(posResult.error()));
         auto pos = std::move(*posResult);
         return pos && pos->orientation == orientation;
     };
 
-    return lua_bindings::entityQuery<LoungeableObject>(world, engine, pos1, pos2,
-                                                       std::move(options), filter);
+    return lua_bindings::entity_query<LoungeableObject>(world, engine, pos1, pos2,
+                                                        std::move(options), filter);
 }
 
 std::expected<LuaTable, StarException>
-WorldEntityCallbacks::entityLineQuery(World& world, LuaEngine& engine, Vec2F const& point1,
-                                      Vec2F const& point2, std::optional<LuaTable> options) {
-    return lua_bindings::entityLineQuery<Entity>(world, engine, point1, point2, std::move(options));
+world_entity_callbacks::entity_line_query(World& world, LuaEngine& engine, Vec2F const& point1,
+                                          Vec2F const& point2, std::optional<LuaTable> options) {
+    return lua_bindings::entity_line_query<Entity>(world, engine, point1, point2,
+                                                   std::move(options));
 }
 
 std::expected<LuaTable, StarException>
-WorldEntityCallbacks::objectLineQuery(World& world, LuaEngine& engine, Vec2F const& point1,
-                                      Vec2F const& point2, std::optional<LuaTable> options) {
-    return lua_bindings::entityLineQuery<Object>(world, engine, point1, point2, std::move(options));
+world_entity_callbacks::object_line_query(World& world, LuaEngine& engine, Vec2F const& point1,
+                                          Vec2F const& point2, std::optional<LuaTable> options) {
+    return lua_bindings::entity_line_query<Object>(world, engine, point1, point2,
+                                                   std::move(options));
 }
 
 std::expected<LuaTable, StarException>
-WorldEntityCallbacks::npcLineQuery(World& world, LuaEngine& engine, Vec2F const& point1,
-                                   Vec2F const& point2, std::optional<LuaTable> options) {
-    return lua_bindings::entityLineQuery<Npc>(world, engine, point1, point2, std::move(options));
+world_entity_callbacks::npc_line_query(World& world, LuaEngine& engine, Vec2F const& point1,
+                                       Vec2F const& point2, std::optional<LuaTable> options) {
+    return lua_bindings::entity_line_query<Npc>(world, engine, point1, point2, std::move(options));
 }
 
-std::expected<bool, StarException> WorldEntityCallbacks::entityExists(World& world,
-                                                                      EntityId entityId) {
+std::expected<bool, StarException> world_entity_callbacks::entity_exists(World& world,
+                                                                         EntityId entityId) {
     return static_cast<bool>(world.entity(entityId));
 }
 
 std::expected<std::optional<Json>, StarException>
-WorldEntityCallbacks::entitySnapshot(World& world, EntityId entityId) {
+world_entity_callbacks::entity_snapshot(World& world, EntityId entityId) {
     auto entity = world.entity(entityId);
     if (!entity)
         return {};
-    if (!EntityTypeNames)
-        return std::unexpected(EntityTypeNames.error());
-    auto type = EntityTypeNames->get_right(entity->entity_type());
+    if (!ENTITY_TYPE_NAMES)
+        return std::unexpected(ENTITY_TYPE_NAMES.error());
+    auto type = ENTITY_TYPE_NAMES->get_right(entity->entity_type());
     if (!type)
         return std::unexpected(std::move(type.error()));
     auto factory = world.root().entity_factory();
     if (!factory)
         return std::unexpected(std::move(factory.error()));
 
-    bool master = entity->isMaster();
+    bool master = entity->is_master();
     bool transient = entity->entity_type() == EntityType::Projectile ||
                      entity->entity_type() == EntityType::PlantDrop;
     JsonObject snapshot{{"schema", "asterbound.entitySnapshot"},
@@ -4341,7 +4356,7 @@ WorldEntityCallbacks::entitySnapshot(World& world, EntityId entityId) {
         auto store = (*factory)->store_versioned_entity(entity);
         if (!store)
             return std::unexpected(std::move(store.error()));
-        snapshot["data"] = store->toJson();
+        snapshot["data"] = store->to_json();
         warnings.push_back("Single-entity engine persistence state only; external assets and world "
                            "relationships are not included.");
     }
@@ -4360,25 +4375,25 @@ WorldEntityCallbacks::entitySnapshot(World& world, EntityId entityId) {
 }
 
 std::expected<bool, StarException>
-WorldEntityCallbacks::entityCanDamage(World& world, EntityId sourceId, EntityId targetId) {
+world_entity_callbacks::entity_can_damage(World& world, EntityId sourceId, EntityId targetId) {
     auto source = world.entity(sourceId);
     auto target = world.entity(targetId);
 
-    if (!source || !target || !source->getTeam().can_damage(target->getTeam(), false))
+    if (!source || !target || !source->get_team().can_damage(target->get_team(), false))
         return false;
 
     return true;
 }
 
-std::expected<Json, StarException> WorldEntityCallbacks::entityDamageTeam(World& world,
-                                                                          EntityId entityId) {
+std::expected<Json, StarException> world_entity_callbacks::entity_damage_team(World& world,
+                                                                              EntityId entityId) {
     if (auto entity = world.entity(entityId))
-        return entity->getTeam().to_json();
+        return entity->get_team().to_json();
     return {};
 }
 
-std::expected<bool, StarException> WorldEntityCallbacks::entityAggressive(World& world,
-                                                                          EntityId entityId) {
+std::expected<bool, StarException> world_entity_callbacks::entity_aggressive(World& world,
+                                                                             EntityId entityId) {
     auto entity = world.entity(entityId);
     if (auto monster = as<Monster>(entity))
         return monster->aggressive();
@@ -4388,11 +4403,11 @@ std::expected<bool, StarException> WorldEntityCallbacks::entityAggressive(World&
 }
 
 std::expected<std::optional<LuaString>, StarException>
-WorldEntityCallbacks::entity_type(World& world, LuaEngine& engine, EntityId entityId) {
+world_entity_callbacks::entity_type(World& world, LuaEngine& engine, EntityId entityId) {
     if (auto entity = world.entity(entityId)) {
-        if (!EntityTypeNames)
-            return std::unexpected(EntityTypeNames.error());
-        auto namePointerResult = EntityTypeNames->get_right(entity->entity_type());
+        if (!ENTITY_TYPE_NAMES)
+            return std::unexpected(ENTITY_TYPE_NAMES.error());
+        auto namePointerResult = ENTITY_TYPE_NAMES->get_right(entity->entity_type());
         if (!namePointerResult)
             return std::unexpected(std::move(namePointerResult.error()));
         auto namePointer = std::move(*namePointerResult);
@@ -4403,7 +4418,7 @@ WorldEntityCallbacks::entity_type(World& world, LuaEngine& engine, EntityId enti
 }
 
 std::expected<std::optional<Vec2F>, StarException>
-WorldEntityCallbacks::entityPosition(World& world, EntityId entityId) {
+world_entity_callbacks::entity_position(World& world, EntityId entityId) {
     if (auto entity = world.entity(entityId)) {
         return entity->position();
     } else {
@@ -4412,7 +4427,7 @@ WorldEntityCallbacks::entityPosition(World& world, EntityId entityId) {
 }
 
 std::expected<std::optional<RectF>, StarException>
-WorldEntityCallbacks::entityMetaBoundBox(World& world, EntityId entityId) {
+world_entity_callbacks::entity_meta_bound_box(World& world, EntityId entityId) {
     if (auto entity = world.entity(entityId)) {
         return entity->meta_bound_box();
     } else {
@@ -4421,7 +4436,7 @@ WorldEntityCallbacks::entityMetaBoundBox(World& world, EntityId entityId) {
 }
 
 std::expected<std::optional<Vec2F>, StarException>
-WorldEntityCallbacks::entityVelocity(World& world, EntityId entityId) {
+world_entity_callbacks::entity_velocity(World& world, EntityId entityId) {
     auto entity = world.entity(entityId);
 
     if (auto mobileEntity = as<MobileEntity>(entity))
@@ -4431,7 +4446,8 @@ WorldEntityCallbacks::entityVelocity(World& world, EntityId entityId) {
 }
 
 std::expected<std::optional<std::uint64_t>, StarException>
-WorldEntityCallbacks::entityCurrency(World& world, EntityId entityId, String const& currencyType) {
+world_entity_callbacks::entity_currency(World& world, EntityId entityId,
+                                        String const& currencyType) {
     if (auto player = world.get<Player>(entityId)) {
         return player->currency(currencyType);
     } else {
@@ -4440,8 +4456,8 @@ WorldEntityCallbacks::entityCurrency(World& world, EntityId entityId, String con
 }
 
 std::expected<std::optional<std::uint64_t>, StarException>
-WorldEntityCallbacks::entityHasCountOfItem(World& world, EntityId entityId, Json descriptor,
-                                           std::optional<bool> exactMatch) {
+world_entity_callbacks::entity_has_count_of_item(World& world, EntityId entityId, Json descriptor,
+                                                 std::optional<bool> exactMatch) {
     if (auto player = world.get<Player>(entityId)) {
         auto itemDescriptorResult = ItemDescriptor::create(descriptor);
         if (!itemDescriptorResult)
@@ -4454,7 +4470,7 @@ WorldEntityCallbacks::entityHasCountOfItem(World& world, EntityId entityId, Json
 }
 
 std::expected<std::optional<Vec2F>, StarException>
-WorldEntityCallbacks::entityHealth(World& world, EntityId entityId) {
+world_entity_callbacks::entity_health(World& world, EntityId entityId) {
     if (auto entity = world.get<DamageBarEntity>(entityId)) {
         auto maximumResult = entity->max_health();
         if (!maximumResult)
@@ -4466,7 +4482,7 @@ WorldEntityCallbacks::entityHealth(World& world, EntityId entityId) {
 }
 
 std::expected<std::optional<String>, StarException>
-WorldEntityCallbacks::entitySpecies(World& world, EntityId entityId) {
+world_entity_callbacks::entity_species(World& world, EntityId entityId) {
     if (auto player = world.get<Player>(entityId)) {
         return player->species();
     } else if (auto npc = world.get<Npc>(entityId)) {
@@ -4477,7 +4493,7 @@ WorldEntityCallbacks::entitySpecies(World& world, EntityId entityId) {
 }
 
 std::expected<std::optional<String>, StarException>
-WorldEntityCallbacks::entityGender(World& world, EntityId entityId) {
+world_entity_callbacks::entity_gender(World& world, EntityId entityId) {
     std::optional<Gender> gender;
     if (auto player = world.get<Player>(entityId))
         gender = player->gender();
@@ -4485,7 +4501,7 @@ WorldEntityCallbacks::entityGender(World& world, EntityId entityId) {
         gender = npc->gender();
     if (!gender)
         return {};
-    auto namePointerResult = enum_name<gender_names>(*gender);
+    auto namePointerResult = enum_name<GENDER_NAMES>(*gender);
     if (!namePointerResult)
         return std::unexpected(std::move(namePointerResult.error()));
     auto namePointer = std::move(*namePointerResult);
@@ -4494,7 +4510,7 @@ WorldEntityCallbacks::entityGender(World& world, EntityId entityId) {
 }
 
 std::expected<std::optional<String>, StarException>
-WorldEntityCallbacks::entityName(World& world, EntityId entityId) {
+world_entity_callbacks::entity_name(World& world, EntityId entityId) {
     if (auto entity = world.entity(entityId)) {
         auto nameResult = entity->name();
         if (!nameResult)
@@ -4506,7 +4522,7 @@ WorldEntityCallbacks::entityName(World& world, EntityId entityId) {
 }
 
 std::expected<std::optional<Json>, StarException>
-WorldEntityCallbacks::entityNametag(World& world, EntityId entityId) {
+world_entity_callbacks::entity_nametag(World& world, EntityId entityId) {
     auto entity = world.entity(entityId);
 
     Json result;
@@ -4538,8 +4554,8 @@ WorldEntityCallbacks::entityNametag(World& world, EntityId entityId) {
 }
 
 std::expected<std::optional<String>, StarException>
-WorldEntityCallbacks::entityDescription(World& world, EntityId entityId,
-                                        std::optional<String> const& species) {
+world_entity_callbacks::entity_description(World& world, EntityId entityId,
+                                           std::optional<String> const& species) {
     if (auto entity = world.entity(entityId)) {
         if (auto inspectableEntity = as<InspectableEntity>(entity)) {
             if (species) {
@@ -4562,9 +4578,10 @@ WorldEntityCallbacks::entityDescription(World& world, EntityId entityId,
 }
 
 std::expected<std::optional<List<Drawable>>, StarException>
-WorldEntityCallbacks::entityPortrait(World& world, EntityId entityId, String const& portraitMode) {
+world_entity_callbacks::entity_portrait(World& world, EntityId entityId,
+                                        String const& portraitMode) {
     if (auto entity = as<PortraitEntity>(world.entity(entityId))) {
-        auto modePointerResult = enum_value<portrait_mode_names>(portraitMode);
+        auto modePointerResult = enum_value<PORTRAIT_MODE_NAMES>(portraitMode);
         if (!modePointerResult)
             return std::unexpected(std::move(modePointerResult.error()));
         auto modePointer = std::move(*modePointerResult);
@@ -4578,7 +4595,7 @@ WorldEntityCallbacks::entityPortrait(World& world, EntityId entityId, String con
 }
 
 std::expected<std::optional<String>, StarException>
-WorldEntityCallbacks::entityHandItem(World& world, EntityId entityId, String const& handName) {
+world_entity_callbacks::entity_hand_item(World& world, EntityId entityId, String const& handName) {
     ToolHand toolHand;
     if (handName == "primary") {
         toolHand = ToolHand::Primary;
@@ -4598,8 +4615,8 @@ WorldEntityCallbacks::entityHandItem(World& world, EntityId entityId, String con
 }
 
 std::expected<Json, StarException>
-WorldEntityCallbacks::entityHandItemDescriptor(World& world, EntityId entityId,
-                                               String const& handName) {
+world_entity_callbacks::entity_hand_item_descriptor(World& world, EntityId entityId,
+                                                    String const& handName) {
     ToolHand toolHand;
     if (handName == "primary") {
         toolHand = ToolHand::Primary;
@@ -4619,16 +4636,16 @@ WorldEntityCallbacks::entityHandItemDescriptor(World& world, EntityId entityId,
 }
 
 std::expected<std::optional<String>, StarException>
-WorldEntityCallbacks::entityUniqueId(World& world, EntityId entityId) {
+world_entity_callbacks::entity_unique_id(World& world, EntityId entityId) {
     if (auto entity = world.entity(entityId))
-        return entity->uniqueId();
+        return entity->unique_id();
     return {};
 }
 
 std::expected<Json, StarException>
-WorldEntityCallbacks::getObjectParameter(World& world, EntityId entityId,
-                                         String const& parameterName,
-                                         std::optional<Json> const& defaultValue) {
+world_entity_callbacks::get_object_parameter(World& world, EntityId entityId,
+                                             String const& parameterName,
+                                             std::optional<Json> const& defaultValue) {
     Json val = Json();
 
     if (auto objectEntity = as<Object>(world.entity(entityId))) {
@@ -4645,9 +4662,9 @@ WorldEntityCallbacks::getObjectParameter(World& world, EntityId entityId,
 }
 
 std::expected<Json, StarException>
-WorldEntityCallbacks::getNpcScriptParameter(World& world, EntityId entityId,
-                                            String const& parameterName,
-                                            std::optional<Json> const& defaultValue) {
+world_entity_callbacks::get_npc_script_parameter(World& world, EntityId entityId,
+                                                 String const& parameterName,
+                                                 std::optional<Json> const& defaultValue) {
     Json val = Json();
 
     if (auto npcEntity = as<Npc>(world.entity(entityId))) {
@@ -4663,15 +4680,15 @@ WorldEntityCallbacks::getNpcScriptParameter(World& world, EntityId entityId,
     return val;
 }
 
-std::expected<List<Vec2I>, StarException> WorldEntityCallbacks::objectSpaces(World& world,
-                                                                             EntityId entityId) {
+std::expected<List<Vec2I>, StarException> world_entity_callbacks::object_spaces(World& world,
+                                                                                EntityId entityId) {
     if (auto tileEntity = as<TileEntity>(world.entity(entityId)))
         return tileEntity->spaces();
     return {};
 }
 
 std::expected<std::optional<int>, StarException>
-WorldEntityCallbacks::farmableStage(World& world, EntityId entityId) {
+world_entity_callbacks::farmable_stage(World& world, EntityId entityId) {
     if (auto farmable = world.get<FarmableObject>(entityId)) {
         return farmable->stage();
     }
@@ -4680,17 +4697,17 @@ WorldEntityCallbacks::farmableStage(World& world, EntityId entityId) {
 }
 
 std::expected<std::optional<int>, StarException>
-WorldEntityCallbacks::containerSize(World& world, EntityId entityId) {
+world_entity_callbacks::container_size(World& world, EntityId entityId) {
     if (auto container = world.get<ContainerObject>(entityId))
-        return container->containerSize();
+        return container->container_size();
 
     return {};
 }
 
-std::expected<bool, StarException> WorldEntityCallbacks::containerClose(World& world,
-                                                                        EntityId entityId) {
+std::expected<bool, StarException> world_entity_callbacks::container_close(World& world,
+                                                                           EntityId entityId) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        if (auto operation = container->containerClose(); !operation)
+        if (auto operation = container->container_close(); !operation)
             return std::unexpected(std::move(operation.error()));
         return true;
     }
@@ -4698,10 +4715,10 @@ std::expected<bool, StarException> WorldEntityCallbacks::containerClose(World& w
     return false;
 }
 
-std::expected<bool, StarException> WorldEntityCallbacks::containerOpen(World& world,
-                                                                       EntityId entityId) {
+std::expected<bool, StarException> world_entity_callbacks::container_open(World& world,
+                                                                          EntityId entityId) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        if (auto operation = container->containerOpen(); !operation)
+        if (auto operation = container->container_open(); !operation)
             return std::unexpected(std::move(operation.error()));
         return true;
     }
@@ -4709,15 +4726,15 @@ std::expected<bool, StarException> WorldEntityCallbacks::containerOpen(World& wo
     return false;
 }
 
-std::expected<Json, StarException> WorldEntityCallbacks::containerItems(World& world,
-                                                                        EntityId entityId) {
+std::expected<Json, StarException> world_entity_callbacks::container_items(World& world,
+                                                                           EntityId entityId) {
     if (auto container = world.get<ContainerObject>(entityId)) {
         JsonArray res;
-        auto itemDbResult = world.root().itemDatabase();
+        auto itemDbResult = world.root().item_database();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
-        for (auto const& item : container->itemBag()->items())
+        for (auto const& item : container->item_bag()->items())
             res.push_back(itemDb->to_json(item));
         return res;
     }
@@ -4726,13 +4743,13 @@ std::expected<Json, StarException> WorldEntityCallbacks::containerItems(World& w
 }
 
 std::expected<Json, StarException>
-WorldEntityCallbacks::containerItemAt(World& world, EntityId entityId, std::size_t offset) {
+world_entity_callbacks::container_item_at(World& world, EntityId entityId, std::size_t offset) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().itemDatabase();
+        auto itemDbResult = world.root().item_database();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
-        auto items = container->itemBag()->items();
+        auto items = container->item_bag()->items();
         if (offset < items.size()) {
             return itemDb->to_json(items[offset]);
         }
@@ -4742,13 +4759,13 @@ WorldEntityCallbacks::containerItemAt(World& world, EntityId entityId, std::size
 }
 
 std::expected<std::optional<bool>, StarException>
-WorldEntityCallbacks::containerConsume(World& world, EntityId entityId, Json const& items) {
+world_entity_callbacks::container_consume(World& world, EntityId entityId, Json const& items) {
     if (auto container = world.get<ContainerObject>(entityId)) {
         auto toConsumeResult = ItemDescriptor::create(items);
         if (!toConsumeResult)
             return std::unexpected(std::move(toConsumeResult.error()));
         auto toConsume = std::move(*toConsumeResult);
-        auto promiseResult = container->consumeItems(toConsume);
+        auto promiseResult = container->consume_items(toConsume);
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
         auto promise = std::move(*promiseResult);
@@ -4759,11 +4776,11 @@ WorldEntityCallbacks::containerConsume(World& world, EntityId entityId, Json con
 }
 
 std::expected<std::optional<bool>, StarException>
-WorldEntityCallbacks::containerConsumeAt(World& world, EntityId entityId, std::size_t offset,
-                                         int count) {
+world_entity_callbacks::container_consume_at(World& world, EntityId entityId, std::size_t offset,
+                                             int count) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        if (offset < container->containerSize()) {
-            auto promiseResult = container->consumeItems(offset, count);
+        if (offset < container->container_size()) {
+            auto promiseResult = container->consume_items(offset, count);
             if (!promiseResult)
                 return std::unexpected(std::move(promiseResult.error()));
             auto promise = std::move(*promiseResult);
@@ -4775,9 +4792,9 @@ WorldEntityCallbacks::containerConsumeAt(World& world, EntityId entityId, std::s
 }
 
 std::expected<std::optional<std::size_t>, StarException>
-WorldEntityCallbacks::containerAvailable(World& world, EntityId entityId, Json const& items) {
+world_entity_callbacks::container_available(World& world, EntityId entityId, Json const& items) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemBag = container->itemBag();
+        auto itemBag = container->item_bag();
         auto toCheckResult = ItemDescriptor::create(items);
         if (!toCheckResult)
             return std::unexpected(std::move(toCheckResult.error()));
@@ -4788,14 +4805,14 @@ WorldEntityCallbacks::containerAvailable(World& world, EntityId entityId, Json c
     return {};
 }
 
-std::expected<Json, StarException> WorldEntityCallbacks::containerTakeAll(World& world,
-                                                                          EntityId entityId) {
-    auto itemDbResult = world.root().itemDatabase();
+std::expected<Json, StarException> world_entity_callbacks::container_take_all(World& world,
+                                                                              EntityId entityId) {
+    auto itemDbResult = world.root().item_database();
     if (!itemDbResult)
         return std::unexpected(std::move(itemDbResult.error()));
     auto itemDb = std::move(*itemDbResult);
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto promiseResult = container->clearContainer();
+        auto promiseResult = container->clear_container();
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
         auto promise = std::move(*promiseResult);
@@ -4814,14 +4831,14 @@ std::expected<Json, StarException> WorldEntityCallbacks::containerTakeAll(World&
 }
 
 std::expected<Json, StarException>
-WorldEntityCallbacks::containerTakeAt(World& world, EntityId entityId, std::size_t offset) {
+world_entity_callbacks::container_take_at(World& world, EntityId entityId, std::size_t offset) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().itemDatabase();
+        auto itemDbResult = world.root().item_database();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
-        if (offset < container->containerSize()) {
-            auto promiseResult = container->takeItems(offset);
+        if (offset < container->container_size()) {
+            auto promiseResult = container->take_items(offset);
             if (!promiseResult)
                 return std::unexpected(std::move(promiseResult.error()));
             auto promise = std::move(*promiseResult);
@@ -4836,17 +4853,16 @@ WorldEntityCallbacks::containerTakeAt(World& world, EntityId entityId, std::size
     return Json();
 }
 
-std::expected<Json, StarException> WorldEntityCallbacks::containerTakeNumItemsAt(World& world,
-                                                                                 EntityId entityId,
-                                                                                 std::size_t offset,
-                                                                                 int const& count) {
+std::expected<Json, StarException>
+world_entity_callbacks::container_take_num_items_at(World& world, EntityId entityId,
+                                                    std::size_t offset, int const& count) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().itemDatabase();
+        auto itemDbResult = world.root().item_database();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
-        if (offset < container->containerSize()) {
-            auto promiseResult = container->takeItems(offset, count);
+        if (offset < container->container_size()) {
+            auto promiseResult = container->take_items(offset, count);
             if (!promiseResult)
                 return std::unexpected(std::move(promiseResult.error()));
             auto promise = std::move(*promiseResult);
@@ -4862,13 +4878,14 @@ std::expected<Json, StarException> WorldEntityCallbacks::containerTakeNumItemsAt
 }
 
 std::expected<std::optional<std::size_t>, StarException>
-WorldEntityCallbacks::containerItemsCanFit(World& world, EntityId entityId, Json const& items) {
+world_entity_callbacks::container_items_can_fit(World& world, EntityId entityId,
+                                                Json const& items) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().itemDatabase();
+        auto itemDbResult = world.root().item_database();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
-        auto itemBag = container->itemBag();
+        auto itemBag = container->item_bag();
         auto toSearchResult = itemDb->from_json(items);
         if (!toSearchResult)
             return std::unexpected(std::move(toSearchResult.error()));
@@ -4880,13 +4897,14 @@ WorldEntityCallbacks::containerItemsCanFit(World& world, EntityId entityId, Json
 }
 
 std::expected<Json, StarException>
-WorldEntityCallbacks::containerItemsFitWhere(World& world, EntityId entityId, Json const& items) {
+world_entity_callbacks::container_items_fit_where(World& world, EntityId entityId,
+                                                  Json const& items) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().itemDatabase();
+        auto itemDbResult = world.root().item_database();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
-        auto itemBag = container->itemBag();
+        auto itemBag = container->item_bag();
         auto toSearchResult = itemDb->from_json(items);
         if (!toSearchResult)
             return std::unexpected(std::move(toSearchResult.error()));
@@ -4903,9 +4921,9 @@ WorldEntityCallbacks::containerItemsFitWhere(World& world, EntityId entityId, Js
 }
 
 std::expected<Json, StarException>
-WorldEntityCallbacks::containerAddItems(World& world, EntityId entityId, Json const& items) {
+world_entity_callbacks::container_add_items(World& world, EntityId entityId, Json const& items) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().itemDatabase();
+        auto itemDbResult = world.root().item_database();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -4913,7 +4931,7 @@ WorldEntityCallbacks::containerAddItems(World& world, EntityId entityId, Json co
         if (!toInsertResult)
             return std::unexpected(std::move(toInsertResult.error()));
         auto toInsert = std::move(*toInsertResult);
-        auto promiseResult = container->addItems(toInsert);
+        auto promiseResult = container->add_items(toInsert);
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
         auto promise = std::move(*promiseResult);
@@ -4928,9 +4946,9 @@ WorldEntityCallbacks::containerAddItems(World& world, EntityId entityId, Json co
 }
 
 std::expected<Json, StarException>
-WorldEntityCallbacks::containerStackItems(World& world, EntityId entityId, Json const& items) {
+world_entity_callbacks::container_stack_items(World& world, EntityId entityId, Json const& items) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().itemDatabase();
+        auto itemDbResult = world.root().item_database();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -4938,7 +4956,7 @@ WorldEntityCallbacks::containerStackItems(World& world, EntityId entityId, Json 
         if (!toInsertResult)
             return std::unexpected(std::move(toInsertResult.error()));
         auto toInsert = std::move(*toInsertResult);
-        auto promiseResult = container->addItems(toInsert);
+        auto promiseResult = container->add_items(toInsert);
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
         auto promise = std::move(*promiseResult);
@@ -4952,12 +4970,11 @@ WorldEntityCallbacks::containerStackItems(World& world, EntityId entityId, Json 
     return items;
 }
 
-std::expected<Json, StarException> WorldEntityCallbacks::containerPutItemsAt(World& world,
-                                                                             EntityId entityId,
-                                                                             Json const& items,
-                                                                             std::size_t offset) {
+std::expected<Json, StarException>
+world_entity_callbacks::container_put_items_at(World& world, EntityId entityId, Json const& items,
+                                               std::size_t offset) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().itemDatabase();
+        auto itemDbResult = world.root().item_database();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -4965,37 +4982,8 @@ std::expected<Json, StarException> WorldEntityCallbacks::containerPutItemsAt(Wor
         if (!toInsertResult)
             return std::unexpected(std::move(toInsertResult.error()));
         auto toInsert = std::move(*toInsertResult);
-        if (offset < container->containerSize()) {
-            auto promiseResult = container->putItems(offset, toInsert);
-            if (!promiseResult)
-                return std::unexpected(std::move(promiseResult.error()));
-            auto promise = std::move(*promiseResult);
-            auto resResult = promise.result();
-            if (!resResult)
-                return std::unexpected(std::move(resResult.error()));
-            auto res = std::move(*resResult);
-            if (res)
-                return itemDb->to_json(*res);
-        }
-    }
-    return items;
-}
-
-std::expected<Json, StarException> WorldEntityCallbacks::containerSwapItems(World& world,
-                                                                            EntityId entityId,
-                                                                            Json const& items,
-                                                                            std::size_t offset) {
-    if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().itemDatabase();
-        if (!itemDbResult)
-            return std::unexpected(std::move(itemDbResult.error()));
-        auto itemDb = std::move(*itemDbResult);
-        auto toInsertResult = itemDb->from_json(items);
-        if (!toInsertResult)
-            return std::unexpected(std::move(toInsertResult.error()));
-        auto toInsert = std::move(*toInsertResult);
-        if (offset < container->containerSize()) {
-            auto promiseResult = container->swapItems(offset, toInsert, true);
+        if (offset < container->container_size()) {
+            auto promiseResult = container->put_items(offset, toInsert);
             if (!promiseResult)
                 return std::unexpected(std::move(promiseResult.error()));
             auto promise = std::move(*promiseResult);
@@ -5011,10 +4999,10 @@ std::expected<Json, StarException> WorldEntityCallbacks::containerSwapItems(Worl
 }
 
 std::expected<Json, StarException>
-WorldEntityCallbacks::containerSwapItemsNoCombine(World& world, EntityId entityId,
-                                                  Json const& items, std::size_t offset) {
+world_entity_callbacks::container_swap_items(World& world, EntityId entityId, Json const& items,
+                                             std::size_t offset) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().itemDatabase();
+        auto itemDbResult = world.root().item_database();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -5022,8 +5010,8 @@ WorldEntityCallbacks::containerSwapItemsNoCombine(World& world, EntityId entityI
         if (!toInsertResult)
             return std::unexpected(std::move(toInsertResult.error()));
         auto toInsert = std::move(*toInsertResult);
-        if (offset < container->containerSize()) {
-            auto promiseResult = container->swapItems(offset, toInsert, false);
+        if (offset < container->container_size()) {
+            auto promiseResult = container->swap_items(offset, toInsert, true);
             if (!promiseResult)
                 return std::unexpected(std::move(promiseResult.error()));
             auto promise = std::move(*promiseResult);
@@ -5038,12 +5026,11 @@ WorldEntityCallbacks::containerSwapItemsNoCombine(World& world, EntityId entityI
     return items;
 }
 
-std::expected<Json, StarException> WorldEntityCallbacks::containerItemApply(World& world,
-                                                                            EntityId entityId,
-                                                                            Json const& items,
-                                                                            std::size_t offset) {
+std::expected<Json, StarException>
+world_entity_callbacks::container_swap_items_no_combine(World& world, EntityId entityId,
+                                                        Json const& items, std::size_t offset) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().itemDatabase();
+        auto itemDbResult = world.root().item_database();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -5051,8 +5038,8 @@ std::expected<Json, StarException> WorldEntityCallbacks::containerItemApply(Worl
         if (!toInsertResult)
             return std::unexpected(std::move(toInsertResult.error()));
         auto toInsert = std::move(*toInsertResult);
-        if (offset < container->containerSize()) {
-            auto promiseResult = container->swapItems(offset, toInsert, false);
+        if (offset < container->container_size()) {
+            auto promiseResult = container->swap_items(offset, toInsert, false);
             if (!promiseResult)
                 return std::unexpected(std::move(promiseResult.error()));
             auto promise = std::move(*promiseResult);
@@ -5067,11 +5054,38 @@ std::expected<Json, StarException> WorldEntityCallbacks::containerItemApply(Worl
     return items;
 }
 
-std::expected<std::optional<LuaValue>, StarException>
-WorldEntityCallbacks::callScriptedEntity(World& world, EntityId entityId, String const& function,
-                                         LuaVariadic<LuaValue> const& args) {
+std::expected<Json, StarException>
+world_entity_callbacks::container_item_apply(World& world, EntityId entityId, Json const& items,
+                                             std::size_t offset) {
+    if (auto container = world.get<ContainerObject>(entityId)) {
+        auto itemDbResult = world.root().item_database();
+        if (!itemDbResult)
+            return std::unexpected(std::move(itemDbResult.error()));
+        auto itemDb = std::move(*itemDbResult);
+        auto toInsertResult = itemDb->from_json(items);
+        if (!toInsertResult)
+            return std::unexpected(std::move(toInsertResult.error()));
+        auto toInsert = std::move(*toInsertResult);
+        if (offset < container->container_size()) {
+            auto promiseResult = container->swap_items(offset, toInsert, false);
+            if (!promiseResult)
+                return std::unexpected(std::move(promiseResult.error()));
+            auto promise = std::move(*promiseResult);
+            auto resResult = promise.result();
+            if (!resResult)
+                return std::unexpected(std::move(resResult.error()));
+            auto res = std::move(*resResult);
+            if (res)
+                return itemDb->to_json(*res);
+        }
+    }
+    return items;
+}
+
+std::expected<std::optional<LuaValue>, StarException> world_entity_callbacks::call_scripted_entity(
+    World& world, EntityId entityId, String const& function, LuaVariadic<LuaValue> const& args) {
     auto entity = as<ScriptedEntity>(world.entity(entityId));
-    if (!entity || !entity->isMaster())
+    if (!entity || !entity->is_master())
         return std::unexpected(
             StarException::
                 format("Entity {} does not exist or is not a local master scripted entity",
@@ -5080,33 +5094,33 @@ WorldEntityCallbacks::callScriptedEntity(World& world, EntityId entityId, String
 }
 
 std::expected<RpcPromise<Vec2F>, StarException>
-WorldEntityCallbacks::findUniqueEntity(World& world, String const& uniqueId) {
-    return world.findUniqueEntity(uniqueId);
+world_entity_callbacks::find_unique_entity(World& world, String const& uniqueId) {
+    return world.find_unique_entity(uniqueId);
 }
 
 std::expected<RpcPromise<Json>, StarException>
-WorldEntityCallbacks::send_entity_message(World& world, LuaEngine& engine, LuaValue target_id,
-                                          String const& message, LuaVariadic<Json> args) {
+world_entity_callbacks::send_entity_message(World& world, LuaEngine& engine, LuaValue targetId,
+                                            String const& message, LuaVariadic<Json> args) {
     auto arguments = JsonArray::from(std::move(args));
-    if (std::holds_alternative<LuaString>(target_id)) {
-        auto id_result = engine.lua_to<String>(target_id);
-        if (!id_result)
-            return std::unexpected(std::move(id_result.error()));
-        auto id = std::move(*id_result);
+    if (std::holds_alternative<LuaString>(targetId)) {
+        auto idResult = engine.lua_to<String>(targetId);
+        if (!idResult)
+            return std::unexpected(std::move(idResult.error()));
+        auto id = std::move(*idResult);
         return world.send_entity_message(id, message, std::move(arguments));
     }
-    auto id_result = engine.lua_to<EntityId>(target_id);
-    if (!id_result)
-        return std::unexpected(std::move(id_result.error()));
-    auto id = std::move(*id_result);
+    auto idResult = engine.lua_to<EntityId>(targetId);
+    if (!idResult)
+        return std::unexpected(std::move(idResult.error()));
+    auto id = std::move(*idResult);
     return world.send_entity_message(id, message, std::move(arguments));
 }
 
 std::expected<std::optional<List<EntityId>>, StarException>
-WorldEntityCallbacks::loungingEntities(World& world, EntityId entityId,
-                                       std::optional<std::size_t> anchorIndex) {
+world_entity_callbacks::lounging_entities(World& world, EntityId entityId,
+                                          std::optional<std::size_t> anchorIndex) {
     if (auto entity = world.get<LoungeableEntity>(entityId)) {
-        auto entitiesResult = entity->entitiesLoungingIn(anchorIndex.value_or(std::size_t{}));
+        auto entitiesResult = entity->entities_lounging_in(anchorIndex.value_or(std::size_t{}));
         if (!entitiesResult)
             return std::unexpected(std::move(entitiesResult.error()));
         auto entities = std::move(*entitiesResult);
@@ -5116,12 +5130,12 @@ WorldEntityCallbacks::loungingEntities(World& world, EntityId entityId,
 }
 
 std::expected<std::optional<bool>, StarException>
-WorldEntityCallbacks::loungeableOccupied(World& world, EntityId entityId,
-                                         std::optional<std::size_t> anchorIndex) {
+world_entity_callbacks::loungeable_occupied(World& world, EntityId entityId,
+                                            std::optional<std::size_t> anchorIndex) {
     auto entity = world.get<LoungeableEntity>(entityId);
     auto anchor = anchorIndex.value_or(std::size_t{});
-    if (entity && entity->anchorCount() > anchor) {
-        auto entitiesResult = entity->entitiesLoungingIn(anchor);
+    if (entity && entity->anchor_count() > anchor) {
+        auto entitiesResult = entity->entities_lounging_in(anchor);
         if (!entitiesResult)
             return std::unexpected(std::move(entitiesResult.error()));
         auto entities = std::move(*entitiesResult);
@@ -5131,15 +5145,15 @@ WorldEntityCallbacks::loungeableOccupied(World& world, EntityId entityId,
 }
 
 std::expected<std::optional<std::size_t>, StarException>
-WorldEntityCallbacks::loungeableAnchorCount(World& world, EntityId entityId) {
+world_entity_callbacks::loungeable_anchor_count(World& world, EntityId entityId) {
     if (auto entity = world.get<LoungeableEntity>(entityId))
-        return entity->anchorCount();
+        return entity->anchor_count();
     return {};
 }
 
 std::expected<bool, StarException>
-WorldEntityCallbacks::isMonster(World& world, EntityId entityId,
-                                std::optional<bool> const& aggressive) {
+world_entity_callbacks::is_monster(World& world, EntityId entityId,
+                                   std::optional<bool> const& aggressive) {
     if (auto entity = world.get<Monster>(entityId))
         return !aggressive || *aggressive == entity->aggressive();
 
@@ -5147,7 +5161,7 @@ WorldEntityCallbacks::isMonster(World& world, EntityId entityId,
 }
 
 std::expected<std::optional<String>, StarException>
-WorldEntityCallbacks::monsterType(World& world, EntityId entityId) {
+world_entity_callbacks::monster_type(World& world, EntityId entityId) {
     if (auto monster = world.get<Monster>(entityId))
         return monster->type_name();
 
@@ -5155,7 +5169,7 @@ WorldEntityCallbacks::monsterType(World& world, EntityId entityId) {
 }
 
 std::expected<std::optional<String>, StarException>
-WorldEntityCallbacks::npcType(World& world, EntityId entityId) {
+world_entity_callbacks::npc_type(World& world, EntityId entityId) {
     if (auto npc = world.get<Npc>(entityId))
         return npc->npc_type();
 
@@ -5163,45 +5177,46 @@ WorldEntityCallbacks::npcType(World& world, EntityId entityId) {
 }
 
 std::expected<std::optional<String>, StarException>
-WorldEntityCallbacks::stagehand_type(World& world, EntityId entity_id) {
-    if (auto stagehand = world.get<Stagehand>(entity_id))
+world_entity_callbacks::stagehand_type(World& world, EntityId entityId) {
+    if (auto stagehand = world.get<Stagehand>(entityId))
         return stagehand->type_name();
 
     return {};
 }
 
 std::expected<bool, StarException>
-WorldEntityCallbacks::isNpc(World& world, EntityId entityId, std::optional<int> const& damageTeam) {
+world_entity_callbacks::is_npc(World& world, EntityId entityId,
+                               std::optional<int> const& damageTeam) {
     if (auto entity = world.get<Npc>(entityId)) {
-        return !damageTeam || *damageTeam == entity->getTeam().team;
+        return !damageTeam || *damageTeam == entity->get_team().team;
     }
 
     return false;
 }
 
-std::expected<float, StarException> WorldEnvironmentCallbacks::lightLevel(World& world,
-                                                                          Vec2F const& position) {
-    return world.lightLevel(position);
+std::expected<float, StarException>
+world_environment_callbacks::light_level(World& world, Vec2F const& position) {
+    return world.light_level(position);
 }
 
-std::expected<float, StarException> WorldEnvironmentCallbacks::windLevel(World& world,
-                                                                         Vec2F const& position) {
-    return world.windLevel(position);
+std::expected<float, StarException> world_environment_callbacks::wind_level(World& world,
+                                                                            Vec2F const& position) {
+    return world.wind_level(position);
 }
 
-std::expected<bool, StarException> WorldEnvironmentCallbacks::breathable(World& world,
-                                                                         Vec2F const& position) {
+std::expected<bool, StarException> world_environment_callbacks::breathable(World& world,
+                                                                           Vec2F const& position) {
     return world.breathable(position);
 }
 
-std::expected<bool, StarException> WorldEnvironmentCallbacks::underground(World& world,
-                                                                          Vec2F const& position) {
-    return world.isUnderground(position);
+std::expected<bool, StarException> world_environment_callbacks::underground(World& world,
+                                                                            Vec2F const& position) {
+    return world.is_underground(position);
 }
 
 std::expected<LuaValue, StarException>
-WorldEnvironmentCallbacks::material(World& world, LuaEngine& engine, Vec2F const& position,
-                                    String const& layerName) {
+world_environment_callbacks::material(World& world, LuaEngine& engine, Vec2F const& position,
+                                      String const& layerName) {
     TileLayer layer;
     if (layerName == "foreground") {
         layer = TileLayer::Foreground;
@@ -5212,26 +5227,26 @@ WorldEnvironmentCallbacks::material(World& world, LuaEngine& engine, Vec2F const
             StarException(Star::format("Unsupported material layer {}", layerName)));
     }
 
-    auto material_id = world.material(Vec2I::floor(position), layer);
-    if (material_id == null_material_id) {
+    auto materialId = world.material(Vec2I::floor(position), layer);
+    if (materialId == NULL_MATERIAL_ID) {
         return LUA_NIL;
-    } else if (material_id == empty_material_id) {
+    } else if (materialId == EMPTY_MATERIAL_ID) {
         return false;
     } else {
         auto materials = world.root().material_database();
         if (!materials)
             return std::unexpected(std::move(materials.error()));
-        auto name = (*materials)->material_name(material_id);
+        auto name = (*materials)->material_name(materialId);
         if (!name)
             return std::unexpected(std::move(name.error()));
         return engine.create_string(*name);
     }
 }
 
-std::expected<LuaValue, StarException> WorldEnvironmentCallbacks::mod(World& world,
-                                                                      LuaEngine& engine,
-                                                                      Vec2F const& position,
-                                                                      String const& layerName) {
+std::expected<LuaValue, StarException> world_environment_callbacks::mod(World& world,
+                                                                        LuaEngine& engine,
+                                                                        Vec2F const& position,
+                                                                        String const& layerName) {
     TileLayer layer;
     if (layerName == "foreground") {
         layer = TileLayer::Foreground;
@@ -5241,12 +5256,12 @@ std::expected<LuaValue, StarException> WorldEnvironmentCallbacks::mod(World& wor
         return std::unexpected(StarException(Star::format("Unsupported mod layer {}", layerName)));
     }
 
-    auto mod_id = world.mod(Vec2I::floor(position), layer);
-    if (is_real_mod(mod_id)) {
+    auto modId = world.mod(Vec2I::floor(position), layer);
+    if (is_real_mod(modId)) {
         auto materials = world.root().material_database();
         if (!materials)
             return std::unexpected(std::move(materials.error()));
-        auto name = (*materials)->mod_name(mod_id);
+        auto name = (*materials)->mod_name(modId);
         if (!name)
             return std::unexpected(std::move(name.error()));
         return engine.create_string(name->get());
@@ -5256,7 +5271,39 @@ std::expected<LuaValue, StarException> WorldEnvironmentCallbacks::mod(World& wor
 }
 
 std::expected<float, StarException>
-WorldEnvironmentCallbacks::materialHueShift(World& world, Vec2F const& position,
+world_environment_callbacks::material_hue_shift(World& world, Vec2F const& position,
+                                                String const& layerName) {
+    TileLayer layer;
+    if (layerName == "foreground") {
+        layer = TileLayer::Foreground;
+    } else if (layerName == "background") {
+        layer = TileLayer::Background;
+    } else {
+        return std::unexpected(
+            StarException(Star::format("Unsupported material layer {}", layerName)));
+    }
+
+    return world.material_hue_shift(Vec2I::floor(position), layer);
+}
+
+std::expected<float, StarException>
+world_environment_callbacks::mod_hue_shift(World& world, Vec2F const& position,
+                                           String const& layerName) {
+    TileLayer layer;
+    if (layerName == "foreground") {
+        layer = TileLayer::Foreground;
+    } else if (layerName == "background") {
+        layer = TileLayer::Background;
+    } else {
+        return std::unexpected(
+            StarException(Star::format("Unsupported material layer {}", layerName)));
+    }
+
+    return world.mod_hue_shift(Vec2I::floor(position), layer);
+}
+
+std::expected<MaterialColorVariant, StarException>
+world_environment_callbacks::material_color(World& world, Vec2F const& position,
                                             String const& layerName) {
     TileLayer layer;
     if (layerName == "foreground") {
@@ -5268,12 +5315,11 @@ WorldEnvironmentCallbacks::materialHueShift(World& world, Vec2F const& position,
             StarException(Star::format("Unsupported material layer {}", layerName)));
     }
 
-    return world.materialHueShift(Vec2I::floor(position), layer);
+    return world.color_variant(Vec2I::floor(position), layer);
 }
 
-std::expected<float, StarException>
-WorldEnvironmentCallbacks::modHueShift(World& world, Vec2F const& position,
-                                       String const& layerName) {
+std::expected<void, StarException> world_environment_callbacks::set_material_color(
+    World& world, Vec2F const& position, String const& layerName, MaterialColorVariant color) {
     TileLayer layer;
     if (layerName == "foreground") {
         layer = TileLayer::Foreground;
@@ -5284,50 +5330,19 @@ WorldEnvironmentCallbacks::modHueShift(World& world, Vec2F const& position,
             StarException(Star::format("Unsupported material layer {}", layerName)));
     }
 
-    return world.modHueShift(Vec2I::floor(position), layer);
-}
-
-std::expected<MaterialColorVariant, StarException>
-WorldEnvironmentCallbacks::materialColor(World& world, Vec2F const& position,
-                                         String const& layerName) {
-    TileLayer layer;
-    if (layerName == "foreground") {
-        layer = TileLayer::Foreground;
-    } else if (layerName == "background") {
-        layer = TileLayer::Background;
-    } else {
-        return std::unexpected(
-            StarException(Star::format("Unsupported material layer {}", layerName)));
-    }
-
-    return world.colorVariant(Vec2I::floor(position), layer);
-}
-
-std::expected<void, StarException>
-WorldEnvironmentCallbacks::setMaterialColor(World& world, Vec2F const& position,
-                                            String const& layerName, MaterialColorVariant color) {
-    TileLayer layer;
-    if (layerName == "foreground") {
-        layer = TileLayer::Foreground;
-    } else if (layerName == "background") {
-        layer = TileLayer::Background;
-    } else {
-        return std::unexpected(
-            StarException(Star::format("Unsupported material layer {}", layerName)));
-    }
-
-    if (auto operation = world.modifyTile(Vec2I::floor(position),
-                                          PlaceMaterialColor{.layer = layer, .color = color}, true);
+    if (auto operation =
+            world.modify_tile(Vec2I::floor(position),
+                              PlaceMaterialColor{.layer = layer, .color = color}, true);
         !operation)
         return std::unexpected(std::move(operation.error()));
     return {};
 }
 
 std::expected<bool, StarException>
-WorldEnvironmentCallbacks::damageTiles(World& world, List<Vec2I> const& arg1, String const& arg2,
-                                       Vec2F const& arg3, String const& arg4, float arg5,
-                                       std::optional<unsigned> const& arg6,
-                                       std::optional<EntityId> sourceEntity) {
+world_environment_callbacks::damage_tiles(World& world, List<Vec2I> const& arg1, String const& arg2,
+                                          Vec2F const& arg3, String const& arg4, float arg5,
+                                          std::optional<unsigned> const& arg6,
+                                          std::optional<EntityId> sourceEntity) {
     List<Vec2I> const& tilePositions = arg1;
 
     TileLayer layer;
@@ -5344,35 +5359,34 @@ WorldEnvironmentCallbacks::damageTiles(World& world, List<Vec2I> const& arg1, St
     if (arg6)
         harvestLevel = *arg6;
 
-    if (!tile_damage_type_names)
-        return std::unexpected(tile_damage_type_names.error());
-    auto damageTypePointerResult = tile_damage_type_names->get_left(arg4);
+    if (!TILE_DAMAGE_TYPE_NAMES)
+        return std::unexpected(TILE_DAMAGE_TYPE_NAMES.error());
+    auto damageTypePointerResult = TILE_DAMAGE_TYPE_NAMES->get_left(arg4);
     if (!damageTypePointerResult)
         return std::unexpected(std::move(damageTypePointerResult.error()));
     auto damageTypePointer = std::move(*damageTypePointerResult);
     auto damageType = damageTypePointer.get();
     auto tileDamage = TileDamage(damageType, arg5, harvestLevel);
-    auto resResult = world.damageTiles(tilePositions, layer, arg3, tileDamage, sourceEntity);
+    auto resResult = world.damage_tiles(tilePositions, layer, arg3, tileDamage, sourceEntity);
     if (!resResult)
         return std::unexpected(std::move(resResult.error()));
     auto res = std::move(*resResult);
     return res != TileDamageResult::None;
 }
 
-std::expected<bool, StarException>
-WorldEnvironmentCallbacks::damageTileArea(World& world, Vec2F center, float radius, String layer,
-                                          Vec2F sourcePosition, String damageType, float damage,
-                                          std::optional<unsigned> const& harvestLevel,
-                                          std::optional<EntityId> sourceEntity) {
+std::expected<bool, StarException> world_environment_callbacks::damage_tile_area(
+    World& world, Vec2F center, float radius, String layer, Vec2F sourcePosition, String damageType,
+    float damage, std::optional<unsigned> const& harvestLevel,
+    std::optional<EntityId> sourceEntity) {
     auto tiles = tile_area_brush(radius, center, false);
-    return damageTiles(world, tiles, layer, sourcePosition, damageType, damage, harvestLevel,
-                       sourceEntity);
+    return damage_tiles(world, tiles, layer, sourcePosition, damageType, damage, harvestLevel,
+                        sourceEntity);
 }
 
 std::expected<bool, StarException>
-WorldEnvironmentCallbacks::placeMaterial(World& world, Vec2I const& arg1, String const& arg2,
-                                         String const& arg3, std::optional<int> const& arg4,
-                                         bool arg5) {
+world_environment_callbacks::place_material(World& world, Vec2I const& arg1, String const& arg2,
+                                            String const& arg3, std::optional<int> const& arg4,
+                                            bool arg5) {
     auto tilePosition = arg1;
 
     PlaceMaterial placeMaterial;
@@ -5400,30 +5414,29 @@ WorldEnvironmentCallbacks::placeMaterial(World& world, Vec2I const& arg1, String
     else
         return std::unexpected(StarException(Star::format("Unsupported tile layer {}", layerName)));
 
-    auto const& material_name = arg3;
+    auto const& materialName = arg3;
     auto materials = world.root().material_database();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
-    if (!(*materials)->is_material_name(material_name))
+    if (!(*materials)->is_material_name(materialName))
         return std::unexpected(
-            StarException(Star::format("Unknown material name {}", material_name)));
-    auto material_id = (*materials)->material_id(material_name);
-    if (!material_id)
-        return std::unexpected(std::move(material_id.error()));
-    placeMaterial.material = *material_id;
+            StarException(Star::format("Unknown material name {}", materialName)));
+    auto materialId = (*materials)->material_id(materialName);
+    if (!materialId)
+        return std::unexpected(std::move(materialId.error()));
+    placeMaterial.material = *materialId;
 
     if (arg4)
         placeMaterial.materialHueShift = static_cast<MaterialHue>(*arg4);
 
     bool allowOverlap = arg5;
 
-    return world.modifyTile(tilePosition, placeMaterial, allowOverlap);
+    return world.modify_tile(tilePosition, placeMaterial, allowOverlap);
 }
 
-std::expected<bool, StarException>
-WorldEnvironmentCallbacks::replaceMaterials(World& world, List<Vec2I> const& tilePositions,
-                                            String const& layer, String const& material_name,
-                                            std::optional<int> const& hueShift, bool enableDrops) {
+std::expected<bool, StarException> world_environment_callbacks::replace_materials(
+    World& world, List<Vec2I> const& tilePositions, String const& layer, String const& materialName,
+    std::optional<int> const& hueShift, bool enableDrops) {
     PlaceMaterial placeMaterial;
 
     std::string layerName = layer.utf8();
@@ -5452,20 +5465,20 @@ WorldEnvironmentCallbacks::replaceMaterials(World& world, List<Vec2I> const& til
     auto materials = world.root().material_database();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
-    if (!(*materials)->is_material_name(material_name))
+    if (!(*materials)->is_material_name(materialName))
         return std::unexpected(
-            StarException(Star::format("Unknown material name {}", material_name)));
-    auto material_id = (*materials)->material_id(material_name);
-    if (!material_id)
-        return std::unexpected(std::move(material_id.error()));
-    placeMaterial.material = *material_id;
+            StarException(Star::format("Unknown material name {}", materialName)));
+    auto materialId = (*materials)->material_id(materialName);
+    if (!materialId)
+        return std::unexpected(std::move(materialId.error()));
+    placeMaterial.material = *materialId;
 
     if (hueShift)
         placeMaterial.materialHueShift = static_cast<MaterialHue>(*hueShift);
 
     TileModificationList modifications;
     for (auto pos : tilePositions) {
-        auto connectableResult = world.isTileConnectable(pos, placeMaterial.layer, true);
+        auto connectableResult = world.is_tile_connectable(pos, placeMaterial.layer, true);
         if (!connectableResult)
             return std::unexpected(std::move(connectableResult.error()));
         auto connectable = std::move(*connectableResult);
@@ -5480,28 +5493,29 @@ WorldEnvironmentCallbacks::replaceMaterials(World& world, List<Vec2I> const& til
     TileDamage damage;
     if (enableDrops) {
         damage.amount = 1.0f;
-        damage.harvest_level = 999;
+        damage.harvestLevel = 999;
     } else {
         damage.amount = -1.0f;
     }
 
-    auto failedResult = world.replaceTiles(modifications, damage);
+    auto failedResult = world.replace_tiles(modifications, damage);
     if (!failedResult)
         return std::unexpected(std::move(failedResult.error()));
     auto failed = std::move(*failedResult);
     return failed.empty();
 }
 
-std::expected<bool, StarException> WorldEnvironmentCallbacks::replaceMaterialArea(
+std::expected<bool, StarException> world_environment_callbacks::replace_material_area(
     World& world, Vec2F center, float radius, String const& layer, String const& materialName,
     std::optional<int> const& hueShift, bool enableDrops) {
     auto tiles = tile_area_brush(radius, center, false);
-    return replaceMaterials(world, tiles, layer, materialName, hueShift, enableDrops);
+    return replace_materials(world, tiles, layer, materialName, hueShift, enableDrops);
 }
 
 std::expected<bool, StarException>
-WorldEnvironmentCallbacks::placeMod(World& world, Vec2I const& arg1, String const& arg2,
-                                    String const& arg3, std::optional<int> const& arg4, bool arg5) {
+world_environment_callbacks::place_mod(World& world, Vec2I const& arg1, String const& arg2,
+                                       String const& arg3, std::optional<int> const& arg4,
+                                       bool arg5) {
     auto tilePosition = arg1;
 
     PlaceMod placeMod;
@@ -5515,22 +5529,22 @@ WorldEnvironmentCallbacks::placeMod(World& world, Vec2I const& arg1, String cons
         return std::unexpected(StarException(Star::format("Unsupported tile layer {}", layerName)));
     }
 
-    auto const& mod_name = arg3;
+    auto const& modName = arg3;
     auto materials = world.root().material_database();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
-    if (!(*materials)->is_mod_name(mod_name))
-        return std::unexpected(StarException(Star::format("Unknown mod name {}", mod_name)));
-    auto mod_id = (*materials)->mod_id(mod_name);
-    if (!mod_id)
-        return std::unexpected(std::move(mod_id.error()));
-    placeMod.mod = *mod_id;
+    if (!(*materials)->is_mod_name(modName))
+        return std::unexpected(StarException(Star::format("Unknown mod name {}", modName)));
+    auto modId = (*materials)->mod_id(modName);
+    if (!modId)
+        return std::unexpected(std::move(modId.error()));
+    placeMod.mod = *modId;
 
     if (arg4)
         placeMod.modHueShift = static_cast<MaterialHue>(*arg4);
 
     bool allowOverlap = arg5;
 
-    return world.modifyTile(tilePosition, placeMod, allowOverlap);
+    return world.modify_tile(tilePosition, placeMod, allowOverlap);
 }
 }}  // namespace Star::lua_bindings

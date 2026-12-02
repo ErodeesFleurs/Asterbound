@@ -28,50 +28,51 @@ public:
 
     // Actual area of the client visible screen (rounded to nearest block)
     RectI window() const;
-    void setWindow(RectI const& window);
+    void set_window(RectI const& window);
 
     // Shortcut to find the window center of the client.
-    Vec2F windowCenter() const;
+    Vec2F window_center() const;
 
     // Entity of the unique main Player for this client
-    EntityId playerId() const;
-    void setPlayer(EntityId playerId);
+    EntityId player_id() const;
+    void set_player(EntityId playerId);
 
     // Entities that should contribute to the monitoring regions of the client.
-    List<EntityId> const& clientPresenceEntities() const;
-    void setClientPresenceEntities(List<EntityId> entities);
+    List<EntityId> const& client_presence_entities() const;
+    void set_client_presence_entities(List<EntityId> entities);
 
     // All areas of the server monitored by the client, takes a function to
     // resolve an entity id to its bound box.
-    List<RectI> monitoringRegions(std::function<std::optional<RectI>(EntityId)> entityBounds) const;
+    List<RectI>
+    monitoring_regions(std::function<std::optional<RectI>(EntityId)> entityBounds) const;
 
     [[nodiscard]]
-    std::expected<ByteArray, StarException> writeDelta();
+    std::expected<ByteArray, StarException> write_delta();
     [[nodiscard]]
-    std::expected<void, StarException> readDelta(ByteArray const& delta);
+    std::expected<void, StarException> read_delta(ByteArray const& delta);
 
-    void setNetCompatibilityRules(NetCompatibilityRules netCompatibilityRules);
-    NetCompatibilityRules netCompatibilityRules() const;
+    void set_net_compatibility_rules(NetCompatibilityRules netCompatibilityRules);
+    NetCompatibilityRules net_compatibility_rules() const;
 
     void reset();
 private:
     WorldClientState();
 
-    int m_windowMonitoringBorder;
-    int m_presenceEntityMonitoringBorder;
+    int windowMonitoringBorder_;
+    int presenceEntityMonitoringBorder_;
 
-    NetElementTopGroup m_netGroup;
-    std::uint64_t m_netVersion;
+    NetElementTopGroup netGroup_;
+    std::uint64_t netVersion_;
 
-    NetElementInt m_windowXMin;
-    NetElementInt m_windowYMin;
-    NetElementInt m_windowWidth;
-    NetElementInt m_windowHeight;
+    NetElementInt windowXMin_;
+    NetElementInt windowYMin_;
+    NetElementInt windowWidth_;
+    NetElementInt windowHeight_;
 
-    NetElementInt m_playerId;
-    NetElementData<List<EntityId>> m_clientPresenceEntities;
+    NetElementInt playerId_;
+    NetElementData<List<EntityId>> clientPresenceEntities_;
 
-    NetCompatibilityRules m_netCompatibilityRules;
+    NetCompatibilityRules netCompatibilityRules_;
 };
 
 }  // namespace Star

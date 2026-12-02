@@ -26,24 +26,24 @@ struct TreeVariant {
                                                                           Json const& json);
     [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
-    String stem_name;
-    String foliage_name;
+    String stemName;
+    String foliageName;
 
-    String stem_directory;
-    Json stem_settings;
-    float stem_hue_shift = 0;
+    String stemDirectory;
+    Json stemSettings;
+    float stemHueShift = 0;
 
-    String foliage_directory;
-    Json foliage_settings;
-    float foliage_hue_shift = 0;
+    String foliageDirectory;
+    Json foliageSettings;
+    float foliageHueShift = 0;
 
     Json descriptions{};
     bool ceiling = false;
     bool ephemeral = false;
-    Json stem_drop_config{};
-    Json foliage_drop_config{};
+    Json stemDropConfig{};
+    Json foliageDropConfig{};
 
-    TileDamageParameters tile_damage_parameters{};
+    TileDamageParameters tileDamageParameters{};
 };
 
 // Configuration for a specific grass variant
@@ -56,12 +56,12 @@ struct GrassVariant {
 
     String directory;
     StringList images;
-    float hue_shift = 0;
+    float hueShift = 0;
 
     Json descriptions{};
     bool ceiling = false;
     bool ephemeral = false;
-    TileDamageParameters tile_damage_parameters{};
+    TileDamageParameters tileDamageParameters{};
 };
 
 // Configuration for a specific bush variant
@@ -75,19 +75,19 @@ struct BushVariant {
                                                                           Json const& json);
     [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
-    String bush_name;
-    String mod_name;
+    String bushName;
+    String modName;
 
     String directory;
     List<BushShape> shapes;
 
-    float base_hue_shift = 0;
-    float mod_hue_shift = 0;
+    float baseHueShift = 0;
+    float modHueShift = 0;
 
     Json descriptions{};
     bool ceiling = false;
     bool ephemeral = false;
-    TileDamageParameters tile_damage_parameters{};
+    TileDamageParameters tileDamageParameters{};
 };
 
 class PlantDatabase {
@@ -100,27 +100,27 @@ public:
     StringList tree_foliage_names() const;
     // Each stem / foliage set has its own patterns of shapes that must match up.
     [[nodiscard]] std::expected<String, StarException>
-    tree_stem_shape(String const& stem_name) const;
+    tree_stem_shape(String const& stemName) const;
     [[nodiscard]] std::expected<String, StarException>
-    tree_foliage_shape(String const& foliage_name) const;
-    std::optional<String> tree_stem_directory(String const& stem_name) const;
-    std::optional<String> tree_foliage_directory(String const& foliage_name) const;
+    tree_foliage_shape(String const& foliageName) const;
+    std::optional<String> tree_stem_directory(String const& stemName) const;
+    std::optional<String> tree_foliage_directory(String const& foliageName) const;
     // Pass a compatible stem and foliage (as identified by their shape queries).
     [[nodiscard]] std::expected<TreeVariant, StarException>
-    build_tree_variant(String const& stem_name, float stem_hue_shift, String const& foliage_name,
-                       float foliage_hue_shift) const;
+    build_tree_variant(String const& stemName, float stemHueShift, String const& foliageName,
+                       float foliageHueShift) const;
     [[nodiscard]] std::expected<TreeVariant, StarException>
-    build_tree_variant(String const& stem_name, float stem_hue_shift) const;
+    build_tree_variant(String const& stemName, float stemHueShift) const;
 
     [[nodiscard]] std::expected<StringList, StarException> grass_names(bool ceiling = false) const;
     [[nodiscard]] std::expected<GrassVariant, StarException>
-    build_grass_variant(String const& name, float hue_shift) const;
+    build_grass_variant(String const& name, float hueShift) const;
 
     [[nodiscard]] std::expected<StringList, StarException> bush_names(bool ceiling = false) const;
-    [[nodiscard]] std::expected<StringList, StarException> bush_mods(String const& bush_name) const;
+    [[nodiscard]] std::expected<StringList, StarException> bush_mods(String const& bushName) const;
     [[nodiscard]] std::expected<BushVariant, StarException>
-    build_bush_variant(String const& bush_name, float base_hue_shift, String const& mod_name,
-                       float mod_hue_shift) const;
+    build_bush_variant(String const& bushName, float baseHueShift, String const& modName,
+                       float modHueShift) const;
 
     [[nodiscard]] std::expected<std::shared_ptr<Plant>, StarException>
     create_plant(TreeVariant const& variant, std::uint64_t seed) const;
@@ -130,11 +130,10 @@ public:
     create_plant(BushVariant const& variant, std::uint64_t seed) const;
 
     [[nodiscard]] std::expected<Json, StarException>
-    tree_foliage_config(String const& foliage_name) const;
-    [[nodiscard]] std::expected<Json, StarException>
-    tree_stem_config(String const& stem_name) const;
+    tree_foliage_config(String const& foliageName) const;
+    [[nodiscard]] std::expected<Json, StarException> tree_stem_config(String const& stemName) const;
 private:
-    explicit PlantDatabase(Root& root) : m_root(root) {}
+    explicit PlantDatabase(Root& root) : root_(root) {}
     struct Config {
         String directory;
         Json settings;
@@ -144,19 +143,19 @@ private:
     struct FoliageSelection {
         String const& name;
         Config const& config;
-        float hue_shift;
+        float hueShift;
     };
 
     [[nodiscard]] std::expected<TreeVariant, StarException>
-    resolve_tree_variant(String const& stem_name, Config const& stem_config, float stem_hue_shift,
-                         std::optional<FoliageSelection> foliage) const;
+    resolve_tree_variant_(String const& stemName, Config const& stemConfig, float stemHueShift,
+                          std::optional<FoliageSelection> foliage) const;
 
-    Root& m_root;
+    Root& root_;
 
-    ConfigMap m_tree_stem_configs;
-    ConfigMap m_tree_foliage_configs;
-    ConfigMap m_grass_configs;
-    ConfigMap m_bush_configs;
+    ConfigMap treeStemConfigs_;
+    ConfigMap treeFoliageConfigs_;
+    ConfigMap grassConfigs_;
+    ConfigMap bushConfigs_;
 };
 
 }  // namespace Star

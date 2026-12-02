@@ -11,57 +11,55 @@ namespace Star {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, StatBaseMultiplier& value) {
-    return ds >> value.stat_name >> value.base_multiplier;
+    return ds >> value.statName >> value.baseMultiplier;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, StatBaseMultiplier const& value) {
-    return ds << value.stat_name << value.base_multiplier;
+    return ds << value.statName << value.baseMultiplier;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, StatValueModifier& value) {
-    return ds >> value.stat_name >> value.value;
+    return ds >> value.statName >> value.value;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, StatValueModifier const& value) {
-    return ds << value.stat_name << value.value;
+    return ds << value.statName << value.value;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, StatEffectiveMultiplier& value) {
-    return ds >> value.stat_name >> value.effective_multiplier;
+    return ds >> value.statName >> value.effectiveMultiplier;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, StatEffectiveMultiplier const& value) {
-    return ds << value.stat_name << value.effective_multiplier;
+    return ds << value.statName << value.effectiveMultiplier;
 }
 
 std::expected<StatModifier, StarException> json_to_stat_modifier(Json const& config) {
-    auto stat_name = config.get_string("stat");
-    if (!stat_name)
-        return std::unexpected(std::move(stat_name.error()));
-    auto base_multiplier = config.opt_float("baseMultiplier");
-    if (!base_multiplier)
-        return std::unexpected(std::move(base_multiplier.error()));
-    if (*base_multiplier)
-        return StatModifier(StatBaseMultiplier{.stat_name = std::move(*stat_name),
-                                               .base_multiplier = **base_multiplier});
+    auto statName = config.get_string("stat");
+    if (!statName)
+        return std::unexpected(std::move(statName.error()));
+    auto baseMultiplier = config.opt_float("baseMultiplier");
+    if (!baseMultiplier)
+        return std::unexpected(std::move(baseMultiplier.error()));
+    if (*baseMultiplier)
+        return StatModifier(StatBaseMultiplier{.statName = std::move(*statName),
+                                               .baseMultiplier = **baseMultiplier});
     auto amount = config.opt_float("amount");
     if (!amount)
         return std::unexpected(std::move(amount.error()));
     if (*amount)
-        return StatModifier(
-            StatValueModifier{.stat_name = std::move(*stat_name), .value = **amount});
-    auto effective_multiplier = config.opt_float("effectiveMultiplier");
-    if (!effective_multiplier)
-        return std::unexpected(std::move(effective_multiplier.error()));
-    if (*effective_multiplier)
-        return StatModifier(
-            StatEffectiveMultiplier{.stat_name = std::move(*stat_name),
-                                    .effective_multiplier = **effective_multiplier});
+        return StatModifier(StatValueModifier{.statName = std::move(*statName), .value = **amount});
+    auto effectiveMultiplier = config.opt_float("effectiveMultiplier");
+    if (!effectiveMultiplier)
+        return std::unexpected(std::move(effectiveMultiplier.error()));
+    if (*effectiveMultiplier)
+        return StatModifier(StatEffectiveMultiplier{.statName = std::move(*statName),
+                                                    .effectiveMultiplier = **effectiveMultiplier});
     return std::unexpected(JsonException("Could not find 'baseMultiplier' or 'effectiveMultiplier' "
                                          "or 'amount' element in stat effect config"));
 }
@@ -69,16 +67,16 @@ std::expected<StatModifier, StarException> json_to_stat_modifier(Json const& con
 std::expected<Json, StarException> json_from_stat_modifier(StatModifier const& modifier) {
     if (std::holds_alternative<StatBaseMultiplier>(modifier)) {
         auto const& value = std::get<StatBaseMultiplier>(modifier);
-        return JsonObject{{"stat", value.stat_name}, {"baseMultiplier", value.base_multiplier}};
+        return JsonObject{{"stat", value.statName}, {"baseMultiplier", value.baseMultiplier}};
     }
     if (std::holds_alternative<StatValueModifier>(modifier)) {
         auto const& value = std::get<StatValueModifier>(modifier);
-        return JsonObject{{"stat", value.stat_name}, {"amount", value.value}};
+        return JsonObject{{"stat", value.statName}, {"amount", value.value}};
     }
     if (std::holds_alternative<StatEffectiveMultiplier>(modifier)) {
         auto const& value = std::get<StatEffectiveMultiplier>(modifier);
-        return JsonObject{{"stat", value.stat_name},
-                          {"effectiveMultiplier", value.effective_multiplier}};
+        return JsonObject{{"stat", value.statName},
+                          {"effectiveMultiplier", value.effectiveMultiplier}};
     }
     return std::unexpected(JsonException(
         "No 'baseMultiplier', 'amount', or 'effectiveMultiplier' member found in json"));
@@ -112,12 +110,12 @@ json_from_persistent_status_effect(PersistentStatusEffect const& effect) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, EphemeralStatusEffect& value) {
-    return ds >> value.unique_effect >> value.duration;
+    return ds >> value.uniqueEffect >> value.duration;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, EphemeralStatusEffect const& value) {
-    return ds << value.unique_effect << value.duration;
+    return ds << value.uniqueEffect << value.duration;
 }
 
 std::expected<EphemeralStatusEffect, StarException>
@@ -126,7 +124,7 @@ json_to_ephemeral_status_effect(Json const& config) {
         auto name = config.to_string();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        return EphemeralStatusEffect{.unique_effect = std::move(*name), .duration = {}};
+        return EphemeralStatusEffect{.uniqueEffect = std::move(*name), .duration = {}};
     }
     if (config.is_type(Json::Type::Object)) {
         auto name = config.get_string("effect");
@@ -135,13 +133,13 @@ json_to_ephemeral_status_effect(Json const& config) {
         auto duration = config.opt_float("duration");
         if (!duration)
             return std::unexpected(std::move(duration.error()));
-        return EphemeralStatusEffect{.unique_effect = std::move(*name), .duration = *duration};
+        return EphemeralStatusEffect{.uniqueEffect = std::move(*name), .duration = *duration};
     }
     return std::unexpected(JsonException("Json is wrong type for ephemeral stat effect config"));
 }
 
 Json json_from_ephemeral_status_effect(EphemeralStatusEffect const& effect) {
-    return JsonObject{{"effect", effect.unique_effect},
+    return JsonObject{{"effect", effect.uniqueEffect},
                       {"duration", json_from_optional(effect.duration)}};
 }
 

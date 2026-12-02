@@ -57,26 +57,26 @@ import star.byte_array;
 import star.algorithm;
 
 namespace Star {
-std::string_view const VersionedJson::Magic = "SBVJ01";
-std::size_t const VersionedJson::MagicStringSize = 6;
-VersionNumber const VersionedJson::SubVersioning = 1;
+std::string_view const VersionedJson::MAGIC = "SBVJ01";
+std::size_t const VersionedJson::MAGIC_STRING_SIZE = 6;
+VersionNumber const VersionedJson::SUB_VERSIONING = 1;
 
 std::expected<VersionedJson, StarException> VersionedJson::read_file(String const& filename) {
     File file(filename);
     if (auto opened = file.open(IOMode::Read); !opened)
         return std::unexpected(std::move(opened.error()));
     DataStreamIODevice ds(file);
-    auto magic = ds.read_bytes(MagicStringSize);
+    auto magic = ds.read_bytes(MAGIC_STRING_SIZE);
     if (!magic)
         return std::unexpected(std::move(magic.error()));
-    if (*magic != ByteArray(std::span<char const>(Magic)))
+    if (*magic != ByteArray(std::span<char const>(MAGIC)))
         return std::unexpected(
             IOException::format("Wrong magic bytes at start of versioned json file, expected '{}'",
-                                Magic));
+                                MAGIC));
     auto result = ds.read<VersionedJson>();
     if (!result)
         return std::unexpected(std::move(result.error()));
-    auto subVersions = readSubVersioning(ds, *result);
+    auto subVersions = read_sub_versioning(ds, *result);
     if (!subVersions)
         return std::unexpected(std::move(subVersions.error()));
     return std::move(*result);
@@ -84,20 +84,20 @@ std::expected<VersionedJson, StarException> VersionedJson::read_file(String cons
 std::expected<void, StarException> VersionedJson::write_file(VersionedJson const& versionedJson,
                                                              String const& filename) {
     DataStreamBuffer ds;
-    auto magic = ds.write_data(std::span<char const>(Magic));
+    auto magic = ds.write_data(std::span<char const>(MAGIC));
     if (!magic)
         return std::unexpected(std::move(magic.error()));
     auto written = ds.write(versionedJson);
     if (!written)
         return std::unexpected(std::move(written.error()));
-    auto subVersions = writeSubVersioning(ds, versionedJson);
+    auto subVersions = write_sub_versioning(ds, versionedJson);
     if (!subVersions)
         return std::unexpected(std::move(subVersions.error()));
     return File::overwrite_file_with_rename(ds.take_data(), filename);
 }
 std::expected<void, StarException>
-VersionedJson::writeSubVersioning(DataStream& ds, VersionedJson const& versionedJson) {
-    auto version = ds.write(SubVersioning);
+VersionedJson::write_sub_versioning(DataStream& ds, VersionedJson const& versionedJson) {
+    auto version = ds.write(SUB_VERSIONING);
     if (!version)
         return std::unexpected(std::move(version.error()));
     JsonObject subVersions;
@@ -105,8 +105,8 @@ VersionedJson::writeSubVersioning(DataStream& ds, VersionedJson const& versioned
         subVersions.set(pair.first, pair.second);
     return ds.write(JsonObject{{"subVersions", subVersions}});
 }
-std::expected<void, StarException> VersionedJson::readSubVersioning(DataStream& ds,
-                                                                    VersionedJson& versionedJson) {
+std::expected<void, StarException>
+VersionedJson::read_sub_versioning(DataStream& ds, VersionedJson& versionedJson) {
     auto end = ds.at_end();
     if (!end)
         return std::unexpected(std::move(end.error()));
@@ -134,7 +134,7 @@ std::expected<void, StarException> VersionedJson::readSubVersioning(DataStream& 
     }
     return {};
 }
-Json VersionedJson::toJson() const {
+Json VersionedJson::to_json() const {
     JsonObject subVersionsOut;
     for (auto const& pair : subVersions)
         subVersionsOut.set(pair.first, pair.second);
@@ -143,7 +143,7 @@ Json VersionedJson::toJson() const {
                       {"content", content},
                       {"subVersions", subVersionsOut}};
 }
-std::expected<VersionedJson, StarException> VersionedJson::fromJson(Json const& source) {
+std::expected<VersionedJson, StarException> VersionedJson::from_json(Json const& source) {
     // Legacy '__' fields remain readable; modern fields take precedence.
     auto id = source.opt_string("id");
     if (!id)
@@ -189,7 +189,7 @@ bool VersionedJson::empty() const {
     return content.is_null();
 }
 std::expected<void, StarException>
-VersionedJson::expectIdentifier(String const& expectedIdentifier) const {
+VersionedJson::expect_identifier(String const& expectedIdentifier) const {
     if (identifier != expectedIdentifier)
         return std::unexpected(
             VersionedJsonException::
@@ -250,17 +250,17 @@ operator<<(DataStream& ds, VersionedJson const& versionedJson) {
 std::expected<std::shared_ptr<VersioningDatabase>, StarException>
 VersioningDatabase::create(Root& root) {
     auto result = std::shared_ptr<VersioningDatabase>(new VersioningDatabase(root));
-    auto initialized = result->init();
+    auto initialized = result->init_();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return result;
 }
-std::expected<void, StarException> VersioningDatabase::init() {
-    auto luaRoot = LuaRoot::create(m_root);
+std::expected<void, StarException> VersioningDatabase::init_() {
+    auto luaRoot = LuaRoot::create(root_);
     if (!luaRoot)
         return std::unexpected(std::move(luaRoot.error()));
-    m_luaRoot = std::move(*luaRoot);
-    auto assets = m_root.assets();
+    luaRoot_ = std::move(*luaRoot);
+    auto assets = root_.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto configured = [&]() -> std::expected<void, StarException> {
@@ -274,7 +274,7 @@ std::expected<void, StarException> VersioningDatabase::init() {
             auto version = pair.second.to_uint();
             if (!version)
                 return std::unexpected(std::move(version.error()));
-            m_currentVersions[pair.first] = *version;
+            currentVersions_[pair.first] = *version;
         }
         return {};
     }();
@@ -297,7 +297,7 @@ std::expected<void, StarException> VersioningDatabase::init() {
                 auto version = entry.second.to_uint();
                 if (!version)
                     return std::unexpected(std::move(version.error()));
-                m_currentSubVersions[pair.first][entry.first] = *version;
+                currentSubVersions_[pair.first][entry.first] = *version;
             }
         }
         return {};
@@ -332,7 +332,7 @@ std::expected<void, StarException> VersioningDatabase::init() {
                 auto toVersion = lexical_cast<VersionNumber>((*parts)[2]);
                 if (!toVersion)
                     return std::unexpected(std::move(toVersion.error()));
-                m_versionUpdateScripts[*identifier].push_back({script, *firstVersion, *toVersion});
+                versionUpdateScripts_[*identifier].push_back({script, *firstVersion, *toVersion});
             } else {
                 auto subIdentifier = (*parts)[2].to_lower();
                 if (!subIdentifier)
@@ -343,7 +343,7 @@ std::expected<void, StarException> VersioningDatabase::init() {
                 auto toVersion = lexical_cast<VersionNumber>((*parts)[4]);
                 if (!toVersion)
                     return std::unexpected(std::move(toVersion.error()));
-                m_subVersionUpdateScripts[*identifier][*firstVersion][*subIdentifier].push_back(
+                subVersionUpdateScripts_[*identifier][*firstVersion][*subIdentifier].push_back(
                     {script, *fromVersion, *toVersion});
             }
             return {};
@@ -364,23 +364,24 @@ std::expected<void, StarException> VersioningDatabase::init() {
             return lhs.fromVersion < rhs.fromVersion;
         return lhs.toVersion < rhs.toVersion;
     };
-    for (auto&& pair : m_versionUpdateScripts)
+    for (auto&& pair : versionUpdateScripts_)
         pair.second.sort(order);
-    for (auto&& pair : m_subVersionUpdateScripts)
+    for (auto&& pair : subVersionUpdateScripts_)
         for (auto&& version : pair.second)
             for (auto&& scripts : version.second)
                 scripts.second.sort(order);
     return {};
 }
 std::expected<VersionedJson, StarException>
-VersioningDatabase::makeCurrentVersionedJson(String const& identifier, Json const& content) const {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+VersioningDatabase::make_current_versioned_json(String const& identifier,
+                                                Json const& content) const {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto version = m_currentVersions.get(identifier);
+    auto version = currentVersions_.get(identifier);
     if (!version)
         return std::unexpected(std::move(version.error()));
     return VersionedJson{identifier, version->get(), content,
-                         m_currentSubVersions.value(identifier)};
+                         currentSubVersions_.value(identifier)};
 }
 // A removed mod's versions are opaque metadata. Only installed identifiers
 // participate in migration; an absent version starts at zero.
@@ -392,28 +393,28 @@ static auto first_sub_version_mismatch(StringMap<VersionNumber> const& saved,
     return entry;
 }
 std::expected<bool, StarException>
-VersioningDatabase::versionedJsonCurrent(VersionedJson const& json) const {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+VersioningDatabase::versioned_json_current(VersionedJson const& json) const {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto version = m_currentVersions.get(json.identifier);
+    auto version = currentVersions_.get(json.identifier);
     if (!version)
         return std::unexpected(std::move(version.error()));
     if (json.version != version->get())
         return false;
-    auto required = m_currentSubVersions.find_ref(json.identifier);
+    auto required = currentSubVersions_.find_ref(json.identifier);
     return !required ||
            first_sub_version_mismatch(json.subVersions, required->get()) == required->get().end();
 }
 std::expected<VersionedJson, StarException>
-VersioningDatabase::updateVersionedJson(VersionedJson const& json) const {
-    return updateVersionedJson(json, std::nullopt);
+VersioningDatabase::update_versioned_json(VersionedJson const& json) const {
+    return update_versioned_json(json, std::nullopt);
 }
-std::expected<VersionedJson, StarException> VersioningDatabase::updateVersionedJson(
+std::expected<VersionedJson, StarException> VersioningDatabase::update_versioned_json(
     VersionedJson const& input,
-    std::optional<std::reference_wrapper<ItemDatabase const>> item_catalog) const {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto target = m_currentVersions.maybe(input.identifier);
+    auto target = currentVersions_.maybe(input.identifier);
     if (!target)
         return std::unexpected(
             VersioningDatabaseException::
@@ -424,14 +425,14 @@ std::expected<VersionedJson, StarException> VersioningDatabase::updateVersionedJ
                                                 "is newer than current version of {}, cannot load",
                                                 input.identifier, input.version, *target));
     VersionedJson result = input;
-    std::shared_ptr<CelestialMasterDatabase> celestial_database;
+    std::shared_ptr<CelestialMasterDatabase> celestialDatabase;
     std::optional<std::stop_source> lifetime;
     auto retire = make_scope_exit([&] {
         if (lifetime)
             lifetime->request_stop();
     });
-    LuaCallbacks celestial_callbacks;
-    auto install_celestial = [&](LuaContext& context) -> std::expected<void, StarException> {
+    LuaCallbacks celestialCallbacks;
+    auto installCelestial = [&](LuaContext& context) -> std::expected<void, StarException> {
         if (!lifetime) {
             LuaCallbacks callbacks;
             auto registered =
@@ -442,15 +443,15 @@ std::expected<VersionedJson, StarException> VersioningDatabase::updateVersionedJ
                                            auto coord = CelestialCoordinate::create(coordinate);
                                            if (!coord)
                                                return std::unexpected(std::move(coord.error()));
-                                           if (!celestial_database) {
+                                           if (!celestialDatabase) {
                                                auto created =
-                                                   CelestialMasterDatabase::create(m_root);
+                                                   CelestialMasterDatabase::create(root_);
                                                if (!created)
                                                    return std::unexpected(
                                                        std::move(created.error()));
-                                               celestial_database = std::move(*created);
+                                               celestialDatabase = std::move(*created);
                                            }
-                                           auto parameters = celestial_database->parameters(*coord);
+                                           auto parameters = celestialDatabase->parameters(*coord);
                                            if (!parameters)
                                                return std::unexpected(
                                                    std::move(parameters.error()));
@@ -462,21 +463,21 @@ std::expected<VersionedJson, StarException> VersioningDatabase::updateVersionedJ
                                        });
             if (!registered)
                 return registered;
-            celestial_callbacks = callbacks.with_lifetime(lifetime.emplace().get_token());
+            celestialCallbacks = callbacks.with_lifetime(lifetime.emplace().get_token());
         }
-        return context.set_callbacks("celestial", celestial_callbacks);
+        return context.set_callbacks("celestial", celestialCallbacks);
     };
-    auto invoke_update = [&](String const& script,
-                             Json const& content) -> std::expected<Json, StarException> {
-        auto context = m_luaRoot->create_context();
+    auto invokeUpdate = [&](String const& script,
+                            Json const& content) -> std::expected<Json, StarException> {
+        auto context = luaRoot_->create_context();
         if (!context)
             return std::unexpected(std::move(context.error()));
-        auto previous_root = context->get("root");
-        if (!previous_root)
-            return std::unexpected(std::move(previous_root.error()));
-        auto previous_versioning = context->get("versioning");
-        if (!previous_versioning)
-            return std::unexpected(std::move(previous_versioning.error()));
+        auto previousRoot = context->get("root");
+        if (!previousRoot)
+            return std::unexpected(std::move(previousRoot.error()));
+        auto previousVersioning = context->get("versioning");
+        if (!previousVersioning)
+            return std::unexpected(std::move(previousVersioning.error()));
         auto invoked = [&]() -> std::expected<Json, StarException> {
             auto removed = context->remove("root");
             if (!removed)
@@ -484,29 +485,29 @@ std::expected<VersionedJson, StarException> VersioningDatabase::updateVersionedJ
             removed = context->remove("versioning");
             if (!removed)
                 return std::unexpected(std::move(removed.error()));
-            auto callbacks = lua_bindings::makeRootCallbacks(m_root, item_catalog);
+            auto callbacks = lua_bindings::make_root_callbacks(root_, itemCatalog);
             if (!callbacks)
                 return std::unexpected(std::move(callbacks.error()));
             auto installed = context->set_callbacks("root", *callbacks);
             if (!installed)
                 return std::unexpected(std::move(installed.error()));
-            auto utility = lua_bindings::make_utility_callbacks(m_root.random(), m_root.logger(),
-                                                                m_root.logMap());
+            auto utility = lua_bindings::make_utility_callbacks(root_.random(), root_.logger(),
+                                                                root_.log_map());
             if (!utility)
                 return std::unexpected(std::move(utility.error()));
             installed = context->set_callbacks("sb", *utility);
             if (!installed)
                 return std::unexpected(std::move(installed.error()));
-            installed = install_celestial(*context);
+            installed = installCelestial(*context);
             if (!installed)
                 return std::unexpected(std::move(installed.error()));
-            auto versioning = makeVersioningCallbacks(item_catalog);
+            auto versioning = make_versioning_callbacks_(itemCatalog);
             if (!versioning)
                 return std::unexpected(std::move(versioning.error()));
             installed = context->set_callbacks("versioning", *versioning);
             if (!installed)
                 return std::unexpected(std::move(installed.error()));
-            auto assets = m_root.assets();
+            auto assets = root_.assets();
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
             auto bytes = (*assets)->bytes(script);
@@ -518,22 +519,22 @@ std::expected<VersionedJson, StarException> VersioningDatabase::updateVersionedJ
             return context->invoke_path<Json>("update", content);
         }();
         // Both restorations run even if script execution or one restoration fails.
-        auto restored_root = context->set("root", *previous_root);
-        auto restored_versioning = context->set("versioning", *previous_versioning);
-        if (!restored_root)
-            return std::unexpected(std::move(restored_root.error()));
-        if (!restored_versioning)
-            return std::unexpected(std::move(restored_versioning.error()));
+        auto restoredRoot = context->set("root", *previousRoot);
+        auto restoredVersioning = context->set("versioning", *previousVersioning);
+        if (!restoredRoot)
+            return std::unexpected(std::move(restoredRoot.error()));
+        if (!restoredVersioning)
+            return std::unexpected(std::move(restoredVersioning.error()));
         return invoked;
     };
     auto identifier = input.identifier.to_lower();
     if (!identifier)
         return std::unexpected(std::move(identifier.error()));
-    auto required = m_currentSubVersions.find_ref(input.identifier);
-    auto sub_scripts = m_subVersionUpdateScripts.find_ref(*identifier);
-    auto apply_script =
+    auto required = currentSubVersions_.find_ref(input.identifier);
+    auto subScripts = subVersionUpdateScripts_.find_ref(*identifier);
+    auto applyScript =
         [&](VersionUpdateScript const& script) -> std::expected<void, StarException> {
-        auto content = invoke_update(script.script, result.content);
+        auto content = invokeUpdate(script.script, result.content);
         if (!content)
             return std::unexpected(
                 VersioningDatabaseException(Star::format("Error upgrading '{}' at version {} using "
@@ -547,13 +548,13 @@ std::expected<VersionedJson, StarException> VersioningDatabase::updateVersionedJ
                     format("Conversion script '{}' for '{}' returned null (un-upgradeable)",
                            script.script, input.identifier));
         result.content = std::move(*content);
-        return m_root.logger().debug("Brought versionedJson '{}' forward using '{}'",
-                                     input.identifier, script.script);
+        return root_.logger().debug("Brought versionedJson '{}' forward using '{}'",
+                                    input.identifier, script.script);
     };
-    auto apply_sub_versions = [&]() -> std::expected<void, StarException> {
-        if (!required || !sub_scripts)
+    auto applySubVersions = [&]() -> std::expected<void, StarException> {
+        if (!required || !subScripts)
             return {};
-        auto groups = sub_scripts->get().find_ref(result.version);
+        auto groups = subScripts->get().find_ref(result.version);
         if (!groups)
             return {};
         for (auto const& [name, scripts] : groups->get()) {
@@ -566,7 +567,7 @@ std::expected<VersionedJson, StarException> VersioningDatabase::updateVersionedJ
                     break;
                 if (script.fromVersion != current || script.toVersion > *wanted)
                     continue;
-                auto applied = apply_script(script);
+                auto applied = applyScript(script);
                 if (!applied)
                     return applied;
                 current = result.subVersions[name] = script.toVersion;
@@ -575,20 +576,20 @@ std::expected<VersionedJson, StarException> VersioningDatabase::updateVersionedJ
         return {};
     };
 
-    auto applied = apply_sub_versions();
+    auto applied = applySubVersions();
     if (!applied)
         return std::unexpected(std::move(applied.error()));
-    if (auto scripts = m_versionUpdateScripts.find_ref(*identifier)) {
+    if (auto scripts = versionUpdateScripts_.find_ref(*identifier)) {
         for (auto const& script : scripts->get()) {
             if (result.version >= *target)
                 break;
             if (script.fromVersion != result.version || script.toVersion > *target)
                 continue;
-            applied = apply_script(script);
+            applied = applyScript(script);
             if (!applied)
                 return std::unexpected(std::move(applied.error()));
             result.version = script.toVersion;
-            applied = apply_sub_versions();
+            applied = applySubVersions();
             if (!applied)
                 return std::unexpected(std::move(applied.error()));
         }
@@ -611,35 +612,35 @@ std::expected<VersionedJson, StarException> VersioningDatabase::updateVersionedJ
     return result;
 }
 std::expected<Json, StarException>
-VersioningDatabase::loadVersionedJson(VersionedJson const& json,
-                                      String const& expectedIdentifier) const {
-    return loadVersionedJson(json, expectedIdentifier, std::nullopt);
+VersioningDatabase::load_versioned_json(VersionedJson const& json,
+                                        String const& expectedIdentifier) const {
+    return load_versioned_json(json, expectedIdentifier, std::nullopt);
 }
-std::expected<Json, StarException> VersioningDatabase::loadVersionedJson(
+std::expected<Json, StarException> VersioningDatabase::load_versioned_json(
     VersionedJson const& json, String const& expectedIdentifier,
     std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const {
-    return loadVersionedJson(json, expectedIdentifier, itemCatalog, std::nullopt);
+    return load_versioned_json(json, expectedIdentifier, itemCatalog, std::nullopt);
 }
-std::expected<Json, StarException> VersioningDatabase::loadVersionedJson(
+std::expected<Json, StarException> VersioningDatabase::load_versioned_json(
     VersionedJson const& json, String const& expectedIdentifier,
     std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog,
-    std::optional<std::reference_wrapper<bool>> migration_used) const {
-    auto identifier = json.expectIdentifier(expectedIdentifier);
+    std::optional<std::reference_wrapper<bool>> migrationUsed) const {
+    auto identifier = json.expect_identifier(expectedIdentifier);
     if (!identifier)
         return std::unexpected(std::move(identifier.error()));
-    auto current = versionedJsonCurrent(json);
+    auto current = versioned_json_current(json);
     if (!current)
         return std::unexpected(std::move(current.error()));
     if (*current)
         return json.content;
-    auto updated = updateVersionedJson(json, itemCatalog);
+    auto updated = update_versioned_json(json, itemCatalog);
     if (!updated)
         return std::unexpected(std::move(updated.error()));
-    if (migration_used)
-        migration_used->get() = true;
+    if (migrationUsed)
+        migrationUsed->get() = true;
     return std::move(updated->content);
 }
-std::expected<LuaCallbacks, StarException> VersioningDatabase::makeVersioningCallbacks(
+std::expected<LuaCallbacks, StarException> VersioningDatabase::make_versioning_callbacks_(
     std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const {
     LuaCallbacks callbacks;
     auto registered =
@@ -649,11 +650,11 @@ std::expected<LuaCallbacks, StarException> VersioningDatabase::makeVersioningCal
                                    -> std::expected<Json, StarException> {
                                    auto loaded = [&]() -> std::expected<Json, StarException> {
                                        auto filePath = File::full_path(
-                                           database.m_root.toStoragePath(storagePath));
+                                           database.root_.to_storage_path(storagePath));
                                        if (!filePath)
                                            return std::unexpected(std::move(filePath.error()));
                                        auto basePath =
-                                           File::full_path(database.m_root.toStoragePath("."));
+                                           File::full_path(database.root_.to_storage_path("."));
                                        if (!basePath)
                                            return std::unexpected(std::move(basePath.error()));
                                        auto withinStorage = filePath->starts_with(*basePath);
@@ -667,14 +668,14 @@ std::expected<LuaCallbacks, StarException> VersioningDatabase::makeVersioningCal
                                        if (!file)
                                            return std::unexpected(std::move(file.error()));
                                        auto updated =
-                                           database.updateVersionedJson(*file, itemCatalog);
+                                           database.update_versioned_json(*file, itemCatalog);
                                        if (!updated)
                                            return std::unexpected(std::move(updated.error()));
                                        return std::move(updated->content);
                                    }();
                                    if (!loaded && loaded.error().is<IOException>()) {
                                        auto logged =
-                                           database.m_root.logger()
+                                           database.root_.logger()
                                                .debug("Unable to load versioned JSON file {} in "
                                                       "versioning script: {}",
                                                       storagePath,

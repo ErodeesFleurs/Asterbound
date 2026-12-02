@@ -64,9 +64,9 @@ void DrawablePainter::draw_projected_line(
         m_renderer->immediatePrimitives().emplace_back(std::in_place_type<RenderQuad>, start + left,
                                                        start - left, end - left, end + left,
                                                        color.to_rgba(), fullbright ? 0.0f : 1.0f);
-    if (part.end_color) {
+    if (part.endColor) {
         auto& quad = std::get<RenderQuad>(primitive);
-        quad.c.color = quad.d.color = part.end_color->to_rgba();
+        quad.c.color = quad.d.color = part.endColor->to_rgba();
     }
 }
 

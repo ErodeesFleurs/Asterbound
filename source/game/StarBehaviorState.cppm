@@ -23,7 +23,7 @@ using BehaviorException = StarError<BehaviorExceptionTag, StarException>;
 
 class Blackboard {
 public:
-    explicit Blackboard(LuaTable lua_context);
+    explicit Blackboard(LuaTable luaContext);
 
     [[nodiscard]] std::expected<LuaValue, StarException> get(NodeParameterType type,
                                                              String const& key) const;
@@ -31,9 +31,9 @@ public:
                                                          LuaValue value);
 
     [[nodiscard]] std::expected<LuaTable, StarException>
-    parameters(StringMap<NodeParameter> const& parameters, std::uint64_t node_id);
-    void retain_parameters(std::uint64_t node_id);
-    void release_parameters(std::uint64_t node_id);
+    parameters(StringMap<NodeParameter> const& parameters, std::uint64_t nodeId);
+    void retain_parameters(std::uint64_t nodeId);
+    void release_parameters(std::uint64_t nodeId);
     [[nodiscard]] std::expected<void, StarException> set_output(ActionNode const& node,
                                                                 LuaTable const& output);
 
@@ -46,7 +46,7 @@ private:
     template <typename Key>
     requires(std::same_as<Key, String> || std::same_as<Key, int>)
     struct Input {
-        std::uint64_t node_id;
+        std::uint64_t nodeId;
         LuaTable table;
         Key key;
     };
@@ -64,12 +64,12 @@ private:
         std::size_t owners = 0;
     };
 
-    static Subscribers& writable_subscribers(std::shared_ptr<Subscribers>& subscribers);
-    LuaTable m_lua_context;
-    std::array<Bucket, node_parameter_type_names.size()> m_buckets;
-    HashMap<std::uint64_t, ParameterTable> m_parameters;
-    std::set<BoardKey> m_ephemeral;
-    std::set<BoardKey> m_pending_ephemeral;
+    static Subscribers& writable_subscribers_(std::shared_ptr<Subscribers>& subscribers);
+    LuaTable luaContext_;
+    std::array<Bucket, NODE_PARAMETER_TYPE_NAMES.size()> buckets_;
+    HashMap<std::uint64_t, ParameterTable> parameters_;
+    std::set<BoardKey> ephemeral_;
+    std::set<BoardKey> pendingEphemeral_;
 };
 
 enum class NodeStatus { Invalid, Success, Failure, Running };
@@ -116,36 +116,38 @@ private:
 
     using NodeResult = std::expected<NodeStatus, StarException>;
     [[nodiscard]] std::expected<LuaTable, StarException>
-    parameters(Blackboard& board, StringMap<NodeParameter> const& inputs, std::uint64_t node_id);
-    [[nodiscard]] std::expected<LuaThread, StarException> node_thread(String const& name);
-    void recycle_thread(LuaThread& thread);
+    resolve_parameters_(Blackboard& board, StringMap<NodeParameter> const& inputs,
+                        std::uint64_t nodeId);
+    [[nodiscard]] std::expected<LuaThread, StarException> node_thread_(String const& name);
+    void recycle_thread_(LuaThread& thread);
 
-    [[nodiscard]] NodeResult run_node(BehaviorNode const& node, NodeState& state);
-    [[nodiscard]] NodeResult run_child(BehaviorNode const& node, std::unique_ptr<NodeState>& child);
-    [[nodiscard]] NodeResult execute(ActionNode const& node, NodeState& state);
-    [[nodiscard]] NodeResult execute(DecoratorNode const& node, NodeState& state);
-    [[nodiscard]] NodeResult execute(CompositeNode const& node, NodeState& state);
-    [[nodiscard]] NodeResult execute(SequenceNode const& node, NodeState& state);
-    [[nodiscard]] NodeResult execute(SelectorNode const& node, NodeState& state);
-    [[nodiscard]] NodeResult execute(ParallelNode const& node, NodeState& state);
-    [[nodiscard]] NodeResult execute(DynamicNode const& node, NodeState& state);
-    [[nodiscard]] NodeResult execute(RandomizeNode const& node, NodeState& state);
-    [[nodiscard]] NodeResult run_serial(List<std::shared_ptr<BehaviorNode const>> const& children,
-                                        NodeState& state, NodeStatus stop, NodeStatus exhausted);
+    [[nodiscard]] NodeResult run_node_(BehaviorNode const& node, NodeState& state);
+    [[nodiscard]] NodeResult run_child_(BehaviorNode const& node,
+                                        std::unique_ptr<NodeState>& child);
+    [[nodiscard]] NodeResult execute_(ActionNode const& node, NodeState& state);
+    [[nodiscard]] NodeResult execute_(DecoratorNode const& node, NodeState& state);
+    [[nodiscard]] NodeResult execute_(CompositeNode const& node, NodeState& state);
+    [[nodiscard]] NodeResult execute_(SequenceNode const& node, NodeState& state);
+    [[nodiscard]] NodeResult execute_(SelectorNode const& node, NodeState& state);
+    [[nodiscard]] NodeResult execute_(ParallelNode const& node, NodeState& state);
+    [[nodiscard]] NodeResult execute_(DynamicNode const& node, NodeState& state);
+    [[nodiscard]] NodeResult execute_(RandomizeNode const& node, NodeState& state);
+    [[nodiscard]] NodeResult run_serial_(List<std::shared_ptr<BehaviorNode const>> const& children,
+                                         NodeState& state, NodeStatus stop, NodeStatus exhausted);
 
-    std::shared_ptr<BehaviorTree const> m_tree;
-    NodeState m_root_state;
-    LuaTable m_lua_context;
-    std::shared_ptr<Blackboard> m_owned_board;
-    std::weak_ptr<Blackboard> m_board;
-    HashSet<std::uint64_t> m_parameter_ids;
+    std::shared_ptr<BehaviorTree const> tree_;
+    NodeState rootState_;
+    LuaTable luaContext_;
+    std::shared_ptr<Blackboard> ownedBoard_;
+    std::weak_ptr<Blackboard> board_;
+    HashSet<std::uint64_t> parameterIds_;
 
-    List<LuaThread> m_threads;
-    StringMap<LuaFunction> m_functions;
+    List<LuaThread> threads_;
+    StringMap<LuaFunction> functions_;
 
-    float m_last_dt = 0;
-    bool m_running = false;
-    bool m_clear_requested = false;
+    float lastDt_ = 0;
+    bool running_ = false;
+    bool clearRequested_ = false;
 };
 
 }  // namespace Star

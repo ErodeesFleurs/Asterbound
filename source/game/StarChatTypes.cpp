@@ -12,7 +12,7 @@ namespace Star {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, MessageContext& context) {
     MessageContext decoded;
-    auto result = ds >> decoded.mode >> decoded.channel_name;
+    auto result = ds >> decoded.mode >> decoded.channelName;
     if (!result)
         return result;
     context = std::move(decoded);
@@ -21,7 +21,7 @@ operator>>(DataStream& ds, MessageContext& context) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, MessageContext const& context) {
-    return ds << context.mode << context.channel_name;
+    return ds << context.mode << context.channelName;
 }
 
 std::expected<ConnectionId, StarException> chat_connection_id(Json const& json,
@@ -36,12 +36,12 @@ std::expected<ConnectionId, StarException> chat_connection_id(Json const& json,
     auto bits = std::bit_cast<std::uint64_t>(*value);
     if ((bits << 1) == 0)
         return 0;  // Both signed zeros.
-    constexpr auto maximum = static_cast<double>(std::numeric_limits<ConnectionId>::max());
+    constexpr auto MAXIMUM = static_cast<double>(std::numeric_limits<ConnectionId>::max());
     if (bits >= std::bit_cast<std::uint64_t>(1.0) &&
-        bits <= std::bit_cast<std::uint64_t>(maximum)) {
+        bits <= std::bit_cast<std::uint64_t>(MAXIMUM)) {
         // Exponent 0..15: the low 52 - exponent significand bits must all be zero.
-        auto fractional_bits = 52 - ((bits >> 52) - 1023);
-        if ((bits & ((std::uint64_t{1} << fractional_bits) - 1)) == 0)
+        auto fractionalBits = 52 - ((bits >> 52) - 1023);
+        if ((bits & ((std::uint64_t{1} << fractionalBits) - 1)) == 0)
             return static_cast<ConnectionId>(*value);
     }
     return std::unexpected(JsonException("fromConnection must be an integer between 0 and 65535"));
@@ -52,24 +52,24 @@ std::expected<ChatReceivedMessage, StarException> ChatReceivedMessage::create(Js
     auto context = json.get("context");
     if (!context)
         return std::unexpected(std::move(context.error()));
-    auto mode_name = context->get_string("mode");
-    if (!mode_name)
-        return std::unexpected(std::move(mode_name.error()));
-    auto mode = enum_value<message_context_mode_names>(*mode_name);
+    auto modeName = context->get_string("mode");
+    if (!modeName)
+        return std::unexpected(std::move(modeName.error()));
+    auto mode = enum_value<MESSAGE_CONTEXT_MODE_NAMES>(*modeName);
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     auto channel = context->get_string("channelName", "");
     if (!channel)
         return std::unexpected(std::move(channel.error()));
     message.context = {*mode, std::move(*channel)};
-    auto from = chat_connection_id(json, server_connection_id);
+    auto from = chat_connection_id(json, SERVER_CONNECTION_ID);
     if (!from)
         return std::unexpected(std::move(from.error()));
-    message.from_connection = *from;
+    message.fromConnection = *from;
     auto nick = json.get_string("fromNick", "");
     if (!nick)
         return std::unexpected(std::move(nick.error()));
-    message.from_nick = std::move(*nick);
+    message.fromNick = std::move(*nick);
     auto portrait = json.get_string("portrait", "");
     if (!portrait)
         return std::unexpected(std::move(portrait.error()));
@@ -86,16 +86,16 @@ std::expected<ChatReceivedMessage, StarException> ChatReceivedMessage::create(Js
 }
 
 std::expected<Json, StarException> ChatReceivedMessage::to_json() const {
-    auto mode = enum_name<message_context_mode_names>(context.mode);
+    auto mode = enum_name<MESSAGE_CONTEXT_MODE_NAMES>(context.mode);
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     return Json(
-        JsonObject{{"context", JsonObject{{"mode", *mode},
-                                          {"channelName", context.channel_name.empty()
-                                                              ? Json()
-                                                              : Json(context.channel_name)}}},
-                   {"fromConnection", from_connection},
-                   {"fromNick", from_nick.empty() ? Json() : from_nick},
+        JsonObject{{"context",
+                    JsonObject{{"mode", *mode},
+                               {"channelName",
+                                context.channelName.empty() ? Json() : Json(context.channelName)}}},
+                   {"fromConnection", fromConnection},
+                   {"fromNick", fromNick.empty() ? Json() : fromNick},
                    {"portrait", portrait.empty() ? Json() : portrait},
                    {"text", text},
                    {"data", data}});
@@ -104,7 +104,7 @@ std::expected<Json, StarException> ChatReceivedMessage::to_json() const {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, ChatReceivedMessage& message) {
     ChatReceivedMessage decoded;
-    auto result = ds >> decoded.context >> decoded.from_connection >> decoded.from_nick >>
+    auto result = ds >> decoded.context >> decoded.fromConnection >> decoded.fromNick >>
                   decoded.portrait >> decoded.text;
     if (!result)
         return result;
@@ -119,7 +119,7 @@ operator>>(DataStream& ds, ChatReceivedMessage& message) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, ChatReceivedMessage const& message) {
-    auto result = ds << message.context << message.from_connection << message.from_nick
+    auto result = ds << message.context << message.fromConnection << message.fromNick
                      << message.portrait << message.text;
     if (!result || ds.stream_compatibility_version() < 5)
         return result;

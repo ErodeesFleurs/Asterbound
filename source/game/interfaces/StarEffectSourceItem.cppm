@@ -17,7 +17,7 @@ public:
 
     virtual ~EffectSourceItem() = default;
     [[nodiscard]]
-    virtual std::expected<StringSet, StarException> effectSources() const = 0;
+    virtual std::expected<StringSet, StarException> effect_sources() const = 0;
 };
 
 }  // namespace Star

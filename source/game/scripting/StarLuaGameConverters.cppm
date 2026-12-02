@@ -51,23 +51,23 @@ struct LuaConverter<CollisionSet> {
 };
 
 template <>
-struct LuaConverter<PlatformerAStar::Path> {
-    [[nodiscard]] static std::expected<void, StarException> from(LuaStack stack,
-                                                                 PlatformerAStar::Path const& path);
+struct LuaConverter<platformer_a_star::Path> {
+    [[nodiscard]] static std::expected<void, StarException>
+    from(LuaStack stack, platformer_a_star::Path const& path);
 };
 
 template <>
-struct LuaConverter<std::shared_ptr<PlatformerAStar::PathFinder>> {
+struct LuaConverter<std::shared_ptr<platformer_a_star::PathFinder>> {
     [[nodiscard]] static std::expected<void, StarException>
-    from(LuaStack stack, std::shared_ptr<PlatformerAStar::PathFinder> finder);
-    [[nodiscard]] static std::expected<std::optional<std::shared_ptr<PlatformerAStar::PathFinder>>,
-                                       StarException>
+    from(LuaStack stack, std::shared_ptr<platformer_a_star::PathFinder> finder);
+    [[nodiscard]] static std::expected<
+        std::optional<std::shared_ptr<platformer_a_star::PathFinder>>, StarException>
     to(LuaStackValue value);
 };
 
 template <>
-struct LuaConverter<PlatformerAStar::Parameters> {
-    [[nodiscard]] static std::expected<std::optional<PlatformerAStar::Parameters>, StarException>
+struct LuaConverter<platformer_a_star::Parameters> {
+    [[nodiscard]] static std::expected<std::optional<platformer_a_star::Parameters>, StarException>
     to(LuaStackValue v);
 };
 
@@ -222,12 +222,12 @@ struct LuaConverter<CollisionKind>;
 template <>
 struct LuaConverter<CollisionSet>;
 template <>
-struct LuaConverter<PlatformerAStar::Path>;
+struct LuaConverter<platformer_a_star::Path>;
 template <>
-struct LuaConverter<std::shared_ptr<PlatformerAStar::PathFinder>>;
+struct LuaConverter<std::shared_ptr<platformer_a_star::PathFinder>>;
 
 template <>
-struct LuaConverter<PlatformerAStar::Parameters>;
+struct LuaConverter<platformer_a_star::Parameters>;
 template <>
 struct LuaConverter<ActorJumpProfile>;
 template <>

@@ -27,7 +27,7 @@ public:
 
     struct InsertResult {
         std::shared_ptr<Item> leftover;
-        std::optional<std::size_t> inserted_slot;
+        std::optional<std::size_t> insertedSlot;
     };
 
     // Forecasts one transfer across the held stack and any number of bags.
@@ -41,11 +41,11 @@ public:
         bool try_stack(Item const& target);
     private:
         friend class ItemBag;
-        bool filled(Item const& target) const;
+        bool is_filled_(Item const& target) const;
 
-        std::reference_wrapper<Item const> m_source;
-        std::uint64_t m_remaining;
-        SmallVector<std::reference_wrapper<Item const>, 8> m_filled;
+        std::reference_wrapper<Item const> source_;
+        std::uint64_t remaining_;
+        SmallVector<std::reference_wrapper<Item const>, 8> filled_;
     };
 
     explicit ItemBag(Root& root, std::size_t size = 0);
@@ -106,7 +106,7 @@ public:
     // given items.
     [[nodiscard]]
     std::expected<std::shared_ptr<Item>, StarException>
-    swap_items(std::size_t pos, std::shared_ptr<Item> items, bool try_combine = true);
+    swap_items(std::size_t pos, std::shared_ptr<Item> items, bool tryCombine = true);
 
     // Destroys the given number of items, only if the entirety of count is
     // available, returns success.
@@ -115,20 +115,20 @@ public:
 
     // Consume any items from any stack that matches the given item descriptor,
     // only if the entirety of the count is available.  Returns success.
-    bool consume_items(ItemDescriptor const& descriptor, bool exact_match = false);
+    bool consume_items(ItemDescriptor const& descriptor, bool exactMatch = false);
 
     // Commits a full batch against only the first slot_count slots. Aliases
     // count once; a stack also present outside the prefix cannot be consumed.
     [[nodiscard]]
-    bool consume_items(std::span<ItemDescriptor const> descriptors, std::size_t slot_count,
-                       bool exact_match);
+    bool consume_items(std::span<ItemDescriptor const> descriptors, std::size_t slotCount,
+                       bool exactMatch);
 
     // Physical units, independent of the requested stack size.
-    std::uint64_t matching_count(ItemDescriptor const& descriptor, bool exact_match) const;
+    std::uint64_t matching_count(ItemDescriptor const& descriptor, bool exactMatch) const;
 
     // Returns the number of times this ItemDescriptor could be consumed using
     // the items in this container. A zero-sized request has no consumable batches.
-    std::uint64_t available(ItemDescriptor const& descriptor, bool exact_match = false) const;
+    std::uint64_t available(ItemDescriptor const& descriptor, bool exactMatch = false) const;
 
     // Returns the number of items that can fit anywhere in the bag, including
     // being split up.
@@ -168,10 +168,10 @@ public:
     std::expected<void, StarException> write(DataStream& ds) const;
 private:
     // Borrowed for the bag's lifetime; deserialization resolves the current catalog.
-    std::reference_wrapper<Root> m_root;
+    std::reference_wrapper<Root> root_;
 
     // Empty stacks and null slots represent the same logical contents.
-    mutable List<std::shared_ptr<Item>> m_items;
+    mutable List<std::shared_ptr<Item>> items_;
 };
 
 }  // namespace Star

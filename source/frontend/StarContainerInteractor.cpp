@@ -35,17 +35,17 @@ namespace Star {
 
 std::expected<void, StarException>
 ContainerInteractor::openContainer(std::shared_ptr<ContainerEntity> containerEntity) {
-    if (m_openContainer && m_openContainer->inWorld()) {
-        auto closed = m_openContainer->containerClose();
+    if (m_openContainer && m_openContainer->in_world()) {
+        auto closed = m_openContainer->container_close();
         if (!closed)
             return std::unexpected(std::move(closed.error()));
     }
     m_openContainer = std::move(containerEntity);
     if (m_openContainer) {
         if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((m_openContainer->inWorld()));
+            Star::star_assert_failed((m_openContainer->in_world()));
         }
-        auto opened = m_openContainer->containerOpen();
+        auto opened = m_openContainer->container_open();
         if (!opened) {
             m_openContainer.reset();
             return std::unexpected(std::move(opened.error()));
@@ -59,22 +59,22 @@ std::expected<void, StarException> ContainerInteractor::closeContainer() {
 }
 
 bool ContainerInteractor::containerOpen() const {
-    return openContainerId() != null_entity_id;
+    return openContainerId() != NULL_ENTITY_ID;
 }
 
 EntityId ContainerInteractor::openContainerId() const {
-    if (m_openContainer && !m_openContainer->inWorld())
+    if (m_openContainer && !m_openContainer->in_world())
         m_openContainer = {};
 
     if (m_openContainer)
-        return m_openContainer->entityId();
+        return m_openContainer->entity_id();
 
-    return null_entity_id;
+    return NULL_ENTITY_ID;
 }
 
 // Make sure to check if this is valid when you use it!
 std::shared_ptr<ContainerEntity> const& ContainerInteractor::openContainer() const {
-    if (m_openContainer && !m_openContainer->inWorld())
+    if (m_openContainer && !m_openContainer->in_world())
         m_openContainer = {};
 
     return m_openContainer;
@@ -102,7 +102,7 @@ std::expected<List<ContainerResult>, StarException> ContainerInteractor::pullCon
 std::expected<void, StarException>
 ContainerInteractor::swapInContainer(std::size_t slot, std::shared_ptr<Item> const& items) {
     if (auto container = openContainer()) {
-        auto promise = container->swapItems(slot, items);
+        auto promise = container->swap_items(slot, items);
         if (!promise)
             return std::unexpected(std::move(promise.error()));
         auto wrapped = promise->wrap(resultFromItem);
@@ -116,7 +116,7 @@ ContainerInteractor::swapInContainer(std::size_t slot, std::shared_ptr<Item> con
 std::expected<void, StarException>
 ContainerInteractor::addToContainer(std::shared_ptr<Item> const& items) {
     if (auto container = openContainer()) {
-        auto promise = container->addItems(items);
+        auto promise = container->add_items(items);
         if (!promise)
             return std::unexpected(std::move(promise.error()));
         auto wrapped = promise->wrap(resultFromItem);
@@ -130,7 +130,7 @@ ContainerInteractor::addToContainer(std::shared_ptr<Item> const& items) {
 std::expected<void, StarException> ContainerInteractor::takeFromContainerSlot(std::size_t slot,
                                                                               std::size_t count) {
     if (auto container = openContainer()) {
-        auto promise = container->takeItems(slot, count);
+        auto promise = container->take_items(slot, count);
         if (!promise)
             return std::unexpected(std::move(promise.error()));
         auto wrapped = promise->wrap(resultFromItem);
@@ -145,7 +145,7 @@ std::expected<void, StarException>
 ContainerInteractor::applyAugmentInContainer(std::size_t slot,
                                              std::shared_ptr<Item> const& augment) {
     if (auto container = openContainer()) {
-        auto promise = container->applyAugment(slot, augment);
+        auto promise = container->apply_augment(slot, augment);
         if (!promise)
             return std::unexpected(std::move(promise.error()));
         auto wrapped = promise->wrap(resultFromItem);
@@ -158,13 +158,13 @@ ContainerInteractor::applyAugmentInContainer(std::size_t slot,
 
 std::expected<void, StarException> ContainerInteractor::burnContainer() {
     if (auto container = openContainer())
-        return container->burnContainerContents();
+        return container->burn_container_contents();
     return {};
 }
 
 std::expected<void, StarException> ContainerInteractor::clearContainer() {
     if (auto container = openContainer()) {
-        auto promise = container->clearContainer();
+        auto promise = container->clear_container();
         if (!promise)
             return std::unexpected(std::move(promise.error()));
         m_pendingResults.push_back(std::move(*promise));

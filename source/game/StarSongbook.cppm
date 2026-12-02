@@ -27,19 +27,19 @@ class SongbookSynchronization {
 public:
     class TimeSource {
     public:
-        TimeSource(std::int64_t epoch, std::int64_t now, std::optional<std::int64_t> wire_epoch);
+        TimeSource(std::int64_t epoch, std::int64_t now, std::optional<std::int64_t> wireEpoch);
 
         std::int64_t const epoch;
         void heartbeat(std::int64_t now) noexcept;
         std::int64_t wire_epoch_for(std::int64_t proposed);
     private:
         friend class SongbookSynchronization;
-        bool expired(std::int64_t now) const noexcept;
-        bool match_wire_epoch(std::int64_t wire_epoch, std::int64_t translated_epoch);
+        bool expired_(std::int64_t now) const noexcept;
+        bool match_wire_epoch_(std::int64_t wireEpoch, std::int64_t translatedEpoch);
 
-        std::atomic<std::int64_t> m_keepalive;
-        std::mutex m_wire_mutex;
-        std::optional<std::int64_t> m_wire_epoch;
+        std::atomic<std::int64_t> keepalive_;
+        std::mutex wireMutex_;
+        std::optional<std::int64_t> wireEpoch_;
     };
 
     [[nodiscard]] std::shared_ptr<TimeSource> acquire(String const& band, std::int64_t epoch,
@@ -47,26 +47,26 @@ public:
     [[nodiscard]] std::shared_ptr<TimeSource>
     acquire_anonymous(String const& label, std::int64_t epoch, std::int64_t now);
     [[nodiscard]] std::shared_ptr<TimeSource> acquire_remote(String const& band,
-                                                             std::int64_t wire_epoch,
+                                                             std::int64_t wireEpoch,
                                                              std::int64_t epoch, std::int64_t now);
 private:
     using RemoteClocks = std::map<std::int64_t, std::shared_ptr<TimeSource>>;
 
     struct Band {
-        std::shared_ptr<TimeSource> named_local;
-        std::weak_ptr<TimeSource> anonymous_local;
+        std::shared_ptr<TimeSource> namedLocal;
+        std::weak_ptr<TimeSource> anonymousLocal;
         RemoteClocks remote;
-        std::optional<RemoteClocks::iterator> preferred_remote;
+        std::optional<RemoteClocks::iterator> preferredRemote;
     };
 
     using Bands = std::map<String, Band>;
 
-    void prune(std::int64_t now);
+    void prune_(std::int64_t now);
 
-    std::mutex m_mutex;
-    Bands m_bands;
-    Bands::iterator m_sweep_band = m_bands.end();
-    std::optional<RemoteClocks::iterator> m_sweep_remote;
+    std::mutex mutex_;
+    Bands bands_;
+    Bands::iterator sweepBand_ = bands_.end();
+    std::optional<RemoteClocks::iterator> sweepRemote_;
 };
 
 class Songbook : public NetElementSyncGroup {
@@ -81,13 +81,13 @@ public:
 
     [[nodiscard]] std::expected<void, StarException> update(EntityMode mode, World& world);
     [[nodiscard]] std::expected<void, StarException>
-    collect_render_events(RenderCallback& render_callback);
+    collect_render_events(RenderCallback& renderCallback);
 
     // Equipped instruments refresh the heartbeat, including while a score is pending.
     void keep_alive(String const& instrument, Vec2F const& position);
 
     void stop();
-    void play(Json const& song, String const& time_source);
+    void play(Json const& song, String const& timeSource);
     bool active() const;
     bool instrument_playing() const;
 
@@ -96,8 +96,8 @@ public:
     Json song() const;
 private:
     enum class PlaybackState { Idle, Pending, Playing };
-    void rewind_track();
-    void clear_track();
+    void rewind_track_();
+    void clear_track_();
     struct Note {
         String file;
         double timecode;
@@ -113,13 +113,13 @@ private:
     };
 
     struct NoteMapping {
-        std::shared_ptr<List<String> const> sample_bank;
+        std::shared_ptr<List<String> const> sampleBank;
         double frequency;
         double velocity = 1;
         double fadeout;
 
         List<String> const& files() const {
-            return *sample_bank;
+            return *sampleBank;
         }
     };
 
@@ -128,57 +128,57 @@ private:
     [[nodiscard]] std::expected<void, StarException> net_elements_need_load(bool full) override;
     [[nodiscard]] std::expected<void, StarException> net_elements_need_store() override;
 
-    Root& m_root;
-    SongbookSynchronization& m_synchronization;
+    Root& root_;
+    SongbookSynchronization& synchronization_;
 
-    String m_species;
-    Vec2F m_position;
+    String species_;
+    Vec2F position_;
 
-    bool m_server_mode = true;
-    std::int64_t m_clock_offset = 0;
-    int m_active_cooldown = 0;
-    bool m_score_changed = false;
-    PlaybackState m_state = PlaybackState::Idle;
-    String m_time_source;
-    std::optional<std::int64_t> m_pending_wire_epoch;
-    String m_instrument;
-    Json m_song;
-    List<Note> m_track;
-    std::size_t m_next_note = 0;
+    bool serverMode_ = true;
+    std::int64_t clockOffset_ = 0;
+    int activeCooldown_ = 0;
+    bool scoreChanged_ = false;
+    PlaybackState state_ = PlaybackState::Idle;
+    String timeSource_;
+    std::optional<std::int64_t> pendingWireEpoch_;
+    String instrument_;
+    Json song_;
+    List<Note> track_;
+    std::size_t nextNote_ = 0;
 
-    List<HeldNote> m_held_notes;
-    std::shared_ptr<TimeSource> m_time_source_instance;
+    List<HeldNote> heldNotes_;
+    std::shared_ptr<TimeSource> timeSourceInstance_;
 
-    Deque<std::shared_ptr<AudioInstance>> m_pending_audio;
+    Deque<std::shared_ptr<AudioInstance>> pendingAudio_;
 
-    [[nodiscard]] std::expected<List<Note>, StarException> parse_abc(String const& abc);
+    [[nodiscard]] std::expected<List<Note>, StarException> parse_abc_(String const& abc);
 
-    Map<int, NoteMapping> m_note_mapping;
+    Map<int, NoteMapping> noteMapping_;
 
     [[nodiscard]] std::expected<std::reference_wrapper<NoteMapping const>, StarException>
-    note_mapping(String const& instrument, String const& species, int note);
+    note_mapping_(String const& instrument, String const& species, int note);
 
     struct CachedSample {
         std::shared_ptr<Audio const> audio;
         std::size_t bytes;
     };
 
-    std::weak_ptr<Assets const> m_sample_assets;
-    std::uint64_t m_sample_epoch = 0;
-    OrderedHashMap<String, CachedSample> m_sample_cache;
-    std::size_t m_sample_bytes = 0;
-    bool m_delivering_audio = false;
+    std::weak_ptr<Assets const> sampleAssets_;
+    std::uint64_t sampleEpoch_ = 0;
+    OrderedHashMap<String, CachedSample> sampleCache_;
+    std::size_t sampleBytes_ = 0;
+    bool deliveringAudio_ = false;
 
     [[nodiscard]] std::expected<std::shared_ptr<AudioInstance>, StarException>
-    create_note_audio(Assets const& assets, String const& file);
-    static double seconds_since_epoch(std::int64_t now_ms, std::int64_t epoch) noexcept;
-    [[nodiscard]] std::expected<void, StarException> playback(std::int64_t now_ms);
+    create_note_audio_(Assets const& assets, String const& file);
+    static double seconds_since_epoch_(std::int64_t nowMs, std::int64_t epoch) noexcept;
+    [[nodiscard]] std::expected<void, StarException> playback_(std::int64_t nowMs);
 
-    NetElementData<Json> m_song_net_state;
-    NetElementInt m_time_source_epoch_net_state;
-    NetElementString m_time_source_net_state;
-    NetElementBool m_active_net_state;
-    NetElementString m_instrument_net_state;
+    NetElementData<Json> songNetState_;
+    NetElementInt timeSourceEpochNetState_;
+    NetElementString timeSourceNetState_;
+    NetElementBool activeNetState_;
+    NetElementString instrumentNetState_;
 };
 
 }  // namespace Star

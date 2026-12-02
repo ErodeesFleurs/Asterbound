@@ -956,7 +956,7 @@ WidgetParser::portraitHandler(String const& name, Json const& config) {
         auto modeName = config.get_string("portraitMode");
         if (!modeName)
             return std::unexpected(std::move(modeName.error()));
-        auto mode = enum_value<portrait_mode_names>(*modeName);
+        auto mode = enum_value<PORTRAIT_MODE_NAMES>(*modeName);
         if (!mode)
             return std::unexpected(std::move(mode.error()));
         auto changedMode = portrait->setMode(*mode);

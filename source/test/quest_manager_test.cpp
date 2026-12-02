@@ -69,7 +69,7 @@ const GameTestRegistration world_tracking_order(
         settings.logFile = {};
         settings.runtimeConfigFile = {};
         settings.includeUGC = false;
-        settings.mix_random_entropy = false;
+        settings.mixRandomEntropy = false;
         auto isolated_root = Root::create(std::move(settings));
         if (!check_result(isolated_root,
                           "open isolated quest assets without random entropy mixing"))
@@ -84,7 +84,7 @@ const GameTestRegistration world_tracking_order(
         auto close_universe =
             make_scope_exit([&] { check_result((*universe)->close(), "close live universe"); });
         auto const& client = (*universe)->client();
-        auto uuid = client->mainPlayer()->uuid();
+        auto uuid = client->main_player()->uuid();
         if (!check_result(uuid, "look up live client's ship owner"))
             return;
         WorldId const here = ClientShipWorldId(*uuid);
@@ -114,7 +114,7 @@ const GameTestRegistration world_tracking_order(
         (*player)->set_universe_client(std::ref(*client));
         auto manager = (*player)->quest_manager();
 
-        auto versions = root.versioningDatabase();
+        auto versions = root.versioning_database();
         if (!check_result(versions, "load isolated quest versioning database"))
             return;
         JsonObject quests;
@@ -128,22 +128,23 @@ const GameTestRegistration world_tracking_order(
             // The visible log includes nonmatching entries with the same keys, and
             // the newer manual quest should not win world tracking from another world.
             auto record =
-                (*versions)->makeCurrentVersionedJson("Quest",
-                                                      JsonObject{{"state", "Active"},
-                                                                 {"arc", std::move(*stored_arc)},
-                                                                 {"arcPos", 0},
-                                                                 {"parameters", JsonObject{}},
-                                                                 {"money", 0},
-                                                                 {"rewards", JsonArray{}},
-                                                                 {"worldId", i % 3 == 0
-                                                                                 ? *away_text
-                                                                                 : *here_text},
-                                                                 {"lastUpdatedOn", i == 0   ? 90
-                                                                                   : i == 1 ? 41
-                                                                                            : 42}});
+                (*versions)->make_current_versioned_json("Quest",
+                                                         JsonObject{{"state", "Active"},
+                                                                    {"arc", std::move(*stored_arc)},
+                                                                    {"arcPos", 0},
+                                                                    {"parameters", JsonObject{}},
+                                                                    {"money", 0},
+                                                                    {"rewards", JsonArray{}},
+                                                                    {"worldId", i % 3 == 0
+                                                                                    ? *away_text
+                                                                                    : *here_text},
+                                                                    {"lastUpdatedOn", i == 0 ? 90
+                                                                                      : i == 1
+                                                                                          ? 41
+                                                                                          : 42}});
             if (!check_result(record, "make the current-version tracking quest record"))
                 return;
-            quests.set(id, record->toJson());
+            quests.set(id, record->to_json());
         }
         if (!check_result(manager->disk_load(
                               JsonObject{{"quests", std::move(quests)}, {"currentQuest", manual}}),

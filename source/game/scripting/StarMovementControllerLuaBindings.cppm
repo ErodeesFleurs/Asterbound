@@ -12,5 +12,5 @@ export module star.movement_controller_lua_bindings;
 
 export namespace Star::lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
-make_movement_controller_callbacks(MovementController& movement_controller);
+make_movement_controller_callbacks(MovementController& movementController);
 }

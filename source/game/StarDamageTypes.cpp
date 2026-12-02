@@ -15,7 +15,7 @@ std::expected<EntityDamageTeam, StarException> EntityDamageTeam::create(Json con
     auto name = json.get_string("type");
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto type = enum_value<TeamTypeNames>(*name);
+    auto type = enum_value<TEAM_TYPE_NAMES>(*name);
     if (!type)
         return std::unexpected(std::move(type.error()));
     auto team = json.get_uint("team", 0);
@@ -25,33 +25,33 @@ std::expected<EntityDamageTeam, StarException> EntityDamageTeam::create(Json con
 }
 
 std::expected<Json, StarException> EntityDamageTeam::to_json() const {
-    auto name = enum_name<TeamTypeNames>(type);
+    auto name = enum_name<TEAM_TYPE_NAMES>(type);
     if (!name)
         return std::unexpected(std::move(name.error()));
     return JsonObject{{"type", String(*name)}, {"team", team}};
 }
 
-bool EntityDamageTeam::can_damage(EntityDamageTeam victim, bool victim_is_self) const {
+bool EntityDamageTeam::can_damage(EntityDamageTeam victim, bool victimIsSelf) const {
     using enum TeamType;
-    if (victim_is_self)
+    if (victimIsSelf)
         return type == Indiscriminate;
 
-    bool const allied_targets = victim.type == Enemy || victim.type == Passive ||
-                                victim.type == Environment || victim.type == Indiscriminate;
-    bool const environment_targets =
+    bool const alliedTargets = victim.type == Enemy || victim.type == Passive ||
+                               victim.type == Environment || victim.type == Indiscriminate;
+    bool const environmentTargets =
         victim.type == Friendly || victim.type == PVP || victim.type == Indiscriminate;
     switch (type) {
         case Friendly:
         case Assistant:
-            return allied_targets;
+            return alliedTargets;
         case PVP:
-            return allied_targets || (victim.type == PVP && (team == 0 || team != victim.team));
+            return alliedTargets || (victim.type == PVP && (team == 0 || team != victim.team));
         case Enemy:
-            return environment_targets || (victim.type == Enemy && team != victim.team);
+            return environmentTargets || (victim.type == Enemy && team != victim.team);
         case Environment:
-            return environment_targets;
+            return environmentTargets;
         case Indiscriminate:
-            return allied_targets || environment_targets;
+            return alliedTargets || environmentTargets;
         default:
             return false;
     }

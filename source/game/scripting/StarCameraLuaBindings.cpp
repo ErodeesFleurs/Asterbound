@@ -37,18 +37,18 @@ module star.camera_lua_bindings;
 
 namespace Star {
 
-std::expected<LuaCallbacks, StarException> lua_bindings::makeCameraCallbacks(Root& root,
-                                                                             WorldCamera& camera) {
+std::expected<LuaCallbacks, StarException>
+lua_bindings::make_camera_callbacks(Root& root, WorldCamera& camera) {
     LuaCallbacks callbacks;
 
     if (auto result = callbacks.register_callback_with_signature<
-                      Vec2F>("position", [&camera]() { return camera.centerWorldPosition(); });
+                      Vec2F>("position", [&camera]() { return camera.center_world_position(); });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback_with_signature<float>("pixelRatio",
                                                               [&camera]() {
-                                                                  return camera.pixelRatio();
+                                                                  return camera.pixel_ratio();
                                                               });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -65,9 +65,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::makeCameraCallbacks(Roo
                                                     "camera pixel ratio must be finite and between "
                                                     "0.25 and 1000000"));
                                             if (smooth.value_or(false))
-                                                camera.setTargetPixelRatio(pixelRatio);
+                                                camera.set_target_pixel_ratio(pixelRatio);
                                             else
-                                                camera.setPixelRatio(pixelRatio);
+                                                camera.set_pixel_ratio(pixelRatio);
                                             auto configuration = root.configuration();
                                             if (!configuration)
                                                 return std::unexpected(
@@ -80,28 +80,28 @@ std::expected<LuaCallbacks, StarException> lua_bindings::makeCameraCallbacks(Roo
     if (auto result =
             callbacks.register_callback_with_signature<Vec2U>("screenSize",
                                                               [&camera]() {
-                                                                  return camera.screenSize();
+                                                                  return camera.screen_size();
                                                               });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback_with_signature<RectF>("worldScreenRect",
                                                               [&camera]() {
-                                                                  return camera.worldScreenRect();
+                                                                  return camera.world_screen_rect();
                                                               });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback_with_signature<RectI>("worldTileRect",
                                                               [&camera]() {
-                                                                  return camera.worldTileRect();
+                                                                  return camera.world_tile_rect();
                                                               });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback_with_signature<Vec2F>("tileMinScreen",
                                                               [&camera]() {
-                                                                  return camera.tileMinScreen();
+                                                                  return camera.tile_min_screen();
                                                               });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -109,7 +109,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::makeCameraCallbacks(Roo
             callbacks.register_callback_with_signature<Vec2F, Vec2F>("screenToWorld",
                                                                      [&camera](Vec2F position) {
                                                                          return camera
-                                                                             .screenToWorld(
+                                                                             .screen_to_world(
                                                                                  position);
                                                                      });
         !result)
@@ -118,7 +118,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::makeCameraCallbacks(Roo
             callbacks.register_callback_with_signature<Vec2F, Vec2F>("worldToScreen",
                                                                      [&camera](Vec2F position) {
                                                                          return camera
-                                                                             .worldToScreen(
+                                                                             .world_to_screen(
                                                                                  position);
                                                                      });
         !result)

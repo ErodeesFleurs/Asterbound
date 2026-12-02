@@ -211,14 +211,14 @@ ScriptPane::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> clien
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     auto player =
-        lua_bindings::make_player_callbacks(guiContext.root(), *pane->m_client->mainPlayer());
+        lua_bindings::make_player_callbacks(guiContext.root(), *pane->m_client->main_player());
     if (!player)
         return std::unexpected(std::move(player.error()));
     auto playerAdded = pane->m_script.add_callbacks("player", std::move(*player));
     if (!playerAdded)
         return std::unexpected(std::move(playerAdded.error()));
     auto status = lua_bindings::make_status_controller_callbacks(
-        pane->m_client->mainPlayer()->status_controller());
+        pane->m_client->main_player()->status_controller());
     if (!status)
         return std::unexpected(std::move(status.error()));
     auto statusAdded = pane->m_script.add_callbacks("status", std::move(*status));
@@ -234,12 +234,12 @@ ScriptPane::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> clien
 }
 
 std::expected<void, StarException> ScriptPane::displayed() {
-    auto world = m_client->worldClient();
-    if (world && world->inWorld()) {
-        auto configured = m_script.set_lua_root(world->luaRoot());
+    auto world = m_client->world_client();
+    if (world && world->in_world()) {
+        auto configured = m_script.set_lua_root(world->lua_root());
         if (!configured)
             return std::unexpected(std::move(configured.error()));
-        auto callbacks = lua_bindings::makeWorldCallbacks(context().root(), *world);
+        auto callbacks = lua_bindings::make_world_callbacks(context().root(), *world);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         auto added = m_script.add_callbacks("world", std::move(*callbacks));
@@ -260,8 +260,8 @@ std::expected<void, StarException> ScriptPane::dismissed() {
 }
 
 std::expected<void, StarException> ScriptPane::tick(float dt) {
-    if (m_sourceEntityId != null_entity_id) {
-        auto reachable = m_client->worldClient()->playerCanReachEntity(m_sourceEntityId);
+    if (m_sourceEntityId != NULL_ENTITY_ID) {
+        auto reachable = m_client->world_client()->player_can_reach_entity(m_sourceEntityId);
         if (!reachable)
             return std::unexpected(std::move(reachable.error()));
         if (!*reachable)
@@ -289,7 +289,7 @@ ScriptPane::createTooltip(Vec2I const& screenPosition) {
         }
     }
     if (item)
-        return ItemTooltipBuilder::buildItemTooltip(context(), item, m_client->mainPlayer());
+        return ItemTooltipBuilder::buildItemTooltip(context(), item, m_client->main_player());
     return std::shared_ptr<Pane>{};
 }
 

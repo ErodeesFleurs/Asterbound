@@ -71,7 +71,7 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<CraftingPane>, StarException>
     create(GuiContext& gui_context, std::shared_ptr<WorldClient> world_client,
            std::shared_ptr<Player> player, Json const& settings,
-           EntityId source_entity_id = null_entity_id);
+           EntityId source_entity_id = NULL_ENTITY_ID);
 
     [[nodiscard]] std::expected<void, StarException> displayed() override;
     [[nodiscard]] std::expected<void, StarException> dismissed() override;

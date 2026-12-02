@@ -100,9 +100,9 @@ public:
     std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
     [[nodiscard]]
-    std::expected<List<PersistentStatusEffect>, StarException> statusEffects() const override;
+    std::expected<List<PersistentStatusEffect>, StarException> status_effects() const override;
     [[nodiscard]]
-    std::expected<StringSet, StarException> effectSources() const override;
+    std::expected<StringSet, StarException> effect_sources() const override;
 
     [[nodiscard]]
     std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting,
@@ -110,7 +110,7 @@ public:
 
     [[nodiscard]]
     std::expected<bool, StarException> active() const override;
-    void setActive(bool active) override;
+    void set_active(bool active) override;
     bool usable() const override;
     [[nodiscard]]
     std::expected<void, StarException> activate() override;
@@ -118,19 +118,19 @@ public:
     [[nodiscard]]
     std::expected<List<Drawable>, StarException> drawables() const override;
     [[nodiscard]]
-    std::expected<float, StarException> getAngle(float angle) override;
+    std::expected<float, StarException> get_angle(float angle) override;
 private:
     explicit InstrumentItem(Root& root) : Item(root) {}
-    List<PersistentStatusEffect> m_activeStatusEffects;
-    List<PersistentStatusEffect> m_inactiveStatusEffects;
-    StringSet m_activeEffectSources;
-    StringSet m_inactiveEffectSources;
-    List<Drawable> m_drawables;
-    List<Drawable> m_activeDrawables;
-    int m_activeCooldown;
+    List<PersistentStatusEffect> activeStatusEffects_;
+    List<PersistentStatusEffect> inactiveStatusEffects_;
+    StringSet activeEffectSources_;
+    StringSet inactiveEffectSources_;
+    List<Drawable> drawables_;
+    List<Drawable> activeDrawables_;
+    int activeCooldown_;
 
-    float m_activeAngle;
-    String m_kind;
+    float activeAngle_;
+    String kind_;
 };
 
 }  // namespace Star
@@ -143,7 +143,7 @@ InstrumentItem::create(Root& root, Json const& config, String const& directory, 
     auto initialized = item->initialize(config, directory, data);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    item->m_activeCooldown = 0;
+    item->activeCooldown_ = 0;
     auto metadata = root.image_metadata_database();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
@@ -155,10 +155,10 @@ InstrumentItem::create(Root& root, Json const& config, String const& directory, 
     if (!position)
         return std::unexpected(std::move(position.error()));
     auto drawable = Drawable::make_image(**metadata, AssetPath::relative_to(directory, *image),
-                                         1.0f / tile_pixels, true, *position);
+                                         1.0f / TILE_PIXELS, true, *position);
     if (!drawable)
         return std::unexpected(std::move(drawable.error()));
-    item->m_drawables.push_back(std::move(*drawable));
+    item->drawables_.push_back(std::move(*drawable));
     auto activeImage = item->instance_value("activeImage").and_then([](Json const& value) {
         return value.to_string();
     });
@@ -170,20 +170,20 @@ InstrumentItem::create(Root& root, Json const& config, String const& directory, 
         return std::unexpected(std::move(activePosition.error()));
     auto activeDrawable =
         Drawable::make_image(**metadata, AssetPath::relative_to(directory, *activeImage),
-                             1.0f / tile_pixels, true, *activePosition);
+                             1.0f / TILE_PIXELS, true, *activePosition);
     if (!activeDrawable)
         return std::unexpected(std::move(activeDrawable.error()));
-    item->m_activeDrawables.push_back(std::move(*activeDrawable));
+    item->activeDrawables_.push_back(std::move(*activeDrawable));
     auto angle = item->instance_value("activeAngle").and_then([](Json const& value) {
         return value.to_float();
     });
     if (!angle)
         return std::unexpected(std::move(angle.error()));
-    item->m_activeAngle = (*angle / 180.0f) * std::numbers::pi;
+    item->activeAngle_ = (*angle / 180.0f) * std::numbers::pi;
     for (auto const& [key, target] :
-         {std::pair{std::string_view("activeStatusEffects"), std::ref(item->m_activeStatusEffects)},
+         {std::pair{std::string_view("activeStatusEffects"), std::ref(item->activeStatusEffects_)},
           std::pair{std::string_view("inactiveStatusEffects"),
-                    std::ref(item->m_inactiveStatusEffects)}}) {
+                    std::ref(item->inactiveStatusEffects_)}}) {
         auto effects = item->instance_value(key, JsonArray()).and_then([](Json const& value) {
             return value.to_array();
         });
@@ -200,17 +200,17 @@ InstrumentItem::create(Root& root, Json const& config, String const& directory, 
         item->instance_value("activeEffectSources", JsonArray()).and_then(json_to_string_set);
     if (!activeSources)
         return std::unexpected(std::move(activeSources.error()));
-    item->m_activeEffectSources = std::move(*activeSources);
+    item->activeEffectSources_ = std::move(*activeSources);
     auto inactiveSources =
         item->instance_value("inactiveEffectSources", JsonArray()).and_then(json_to_string_set);
     if (!inactiveSources)
         return std::unexpected(std::move(inactiveSources.error()));
-    item->m_inactiveEffectSources = std::move(*inactiveSources);
+    item->inactiveEffectSources_ = std::move(*inactiveSources);
     auto kind =
         item->instance_value("kind").and_then([](Json const& value) { return value.to_string(); });
     if (!kind)
         return std::unexpected(std::move(kind.error()));
-    item->m_kind = std::move(*kind);
+    item->kind_ = std::move(*kind);
     return item;
 }
 
@@ -218,23 +218,23 @@ std::expected<std::shared_ptr<Item>, StarException> InstrumentItem::clone() cons
     return std::make_shared<InstrumentItem>(*this);
 }
 
-std::expected<List<PersistentStatusEffect>, StarException> InstrumentItem::statusEffects() const {
+std::expected<List<PersistentStatusEffect>, StarException> InstrumentItem::status_effects() const {
     auto isActive = active();
     if (!isActive)
         return std::unexpected(std::move(isActive.error()));
-    return *isActive ? m_activeStatusEffects : m_inactiveStatusEffects;
+    return *isActive ? activeStatusEffects_ : inactiveStatusEffects_;
 }
 
-std::expected<StringSet, StarException> InstrumentItem::effectSources() const {
+std::expected<StringSet, StarException> InstrumentItem::effect_sources() const {
     auto isActive = active();
     if (!isActive)
         return std::unexpected(std::move(isActive.error()));
-    return *isActive ? m_activeEffectSources : m_inactiveEffectSources;
+    return *isActive ? activeEffectSources_ : inactiveEffectSources_;
 }
 
 std::expected<void, StarException> InstrumentItem::update(float, FireMode, bool,
                                                           HashSet<MoveControlType> const&) {
-    auto mode = entityMode();
+    auto mode = entity_mode();
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     auto itemOwner = owner();
@@ -245,19 +245,19 @@ std::expected<void, StarException> InstrumentItem::update(float, FireMode, bool,
         if (!isActive)
             return std::unexpected(std::move(isActive.error()));
         if (*isActive) {
-            m_activeCooldown--;
+            activeCooldown_--;
             auto emitted = itemOwner->get().add_effect_emitters({"music"});
             if (!emitted)
                 return std::unexpected(std::move(emitted.error()));
         }
     }
-    return itemOwner->get().instrument_equipped(m_kind);
+    return itemOwner->get().instrument_equipped(kind_);
 }
 
 std::expected<bool, StarException> InstrumentItem::active() const {
     if (!initialized())
         return false;
-    if (m_activeCooldown > 0)
+    if (activeCooldown_ > 0)
         return true;
     auto itemOwner = owner();
     if (!itemOwner)
@@ -265,11 +265,11 @@ std::expected<bool, StarException> InstrumentItem::active() const {
     return itemOwner->get().instrument_playing();
 }
 
-void InstrumentItem::setActive(bool active) {
+void InstrumentItem::set_active(bool active) {
     if (active)
-        m_activeCooldown = 3;
+        activeCooldown_ = 3;
     else
-        m_activeCooldown = 0;
+        activeCooldown_ = 0;
 }
 
 bool InstrumentItem::usable() const {
@@ -280,22 +280,23 @@ std::expected<void, StarException> InstrumentItem::activate() {
     auto itemOwner = owner();
     if (!itemOwner)
         return std::unexpected(std::move(itemOwner.error()));
-    return itemOwner->get().interact(
-        InteractAction{InteractActionType::OpenSongbookInterface, itemOwner->get().entityId(), {}});
+    return itemOwner->get().interact(InteractAction{InteractActionType::OpenSongbookInterface,
+                                                    itemOwner->get().entity_id(),
+                                                    {}});
 }
 
 std::expected<List<Drawable>, StarException> InstrumentItem::drawables() const {
     auto isActive = active();
     if (!isActive)
         return std::unexpected(std::move(isActive.error()));
-    return *isActive ? m_activeDrawables : m_drawables;
+    return *isActive ? activeDrawables_ : drawables_;
 }
 
-std::expected<float, StarException> InstrumentItem::getAngle(float angle) {
+std::expected<float, StarException> InstrumentItem::get_angle(float angle) {
     auto isActive = active();
     if (!isActive)
         return std::unexpected(std::move(isActive.error()));
-    return *isActive ? m_activeAngle : angle;
+    return *isActive ? activeAngle_ : angle;
 }
 
 }  // namespace Star

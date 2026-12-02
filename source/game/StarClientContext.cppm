@@ -23,10 +23,10 @@ class ClientContext {
     };
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<ClientContext>, StarException>
-    create(Logger& logger, Uuid server_uuid, Uuid player_uuid, ConnectionId connection_id,
+    create(Logger& logger, Uuid serverUuid, Uuid playerUuid, ConnectionId connectionId,
            NetCompatibilityRules rules);
-    ClientContext(ConstructionKey, Logger& logger, Uuid server_uuid, Uuid player_uuid,
-                  ConnectionId connection_id, NetCompatibilityRules rules);
+    ClientContext(ConstructionKey, Logger& logger, Uuid serverUuid, Uuid playerUuid,
+                  ConnectionId connectionId, NetCompatibilityRules rules);
 
     Uuid server_uuid() const;
     // The original player owns the saved ship, even after swapping characters.
@@ -53,16 +53,16 @@ public:
     [[nodiscard]] std::expected<void, StarException> read_update(std::span<char const> data);
     [[nodiscard]] std::expected<ByteArray, StarException> write_update();
 private:
-    Uuid m_server_uuid;
-    Uuid m_player_uuid;
-    ConnectionId m_connection_id;
-    NetCompatibilityRules m_net_compatibility_rules;
-    std::shared_ptr<JsonRpc> m_rpc;
-    bool m_dispatching_rpc = false;
-    ContextNetState m_net_state;
-    ContextNetState m_staged_state;
-    WorldChunks m_pending_ship_updates;
-    StringMap<WorldChunks> m_pending_custom_world_updates;
+    Uuid serverUuid_;
+    Uuid playerUuid_;
+    ConnectionId connectionId_;
+    NetCompatibilityRules netCompatibilityRules_;
+    std::shared_ptr<JsonRpc> rpc_;
+    bool dispatchingRpc_ = false;
+    ContextNetState netState_;
+    ContextNetState stagedState_;
+    WorldChunks pendingShipUpdates_;
+    StringMap<WorldChunks> pendingCustomWorldUpdates_;
 };
 
 }  // namespace Star

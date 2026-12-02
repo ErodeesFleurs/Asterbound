@@ -41,103 +41,102 @@ namespace Star {
 
 SkyParameters::SkyParameters()
     : seed(),
-      sky_coloring(make_right(Color::PALETTE_BLACK)),
+      skyColoring(make_right(Color::PALETTE_BLACK)),
       settings(JsonObject()) {}
 
 std::expected<SkyParameters, StarException>
 SkyParameters::create(Root& root, CelestialCoordinate const& coordinate,
-                      std::shared_ptr<CelestialDatabase> const& celestial_database) {
+                      std::shared_ptr<CelestialDatabase> const& celestialDatabase) {
     if (!coordinate || coordinate.is_system())
         return SkyParameters();
-    auto parameters = celestial_database->parameters(coordinate);
+    auto parameters = celestialDatabase->parameters(coordinate);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     if (!*parameters)
         return SkyParameters();
-    return create(root, coordinate, *celestial_database, **parameters);
+    return create(root, coordinate, *celestialDatabase, **parameters);
 }
 
 std::expected<SkyParameters, StarException>
 SkyParameters::create(Root& root, CelestialCoordinate const& coordinate,
-                      CelestialDatabase& celestial_database, CelestialParameters const& body) {
+                      CelestialDatabase& celestialDatabase, CelestialParameters const& body) {
     auto system = coordinate.system();
     if (!system)
         return std::unexpected(std::move(system.error()));
-    auto system_parameters = celestial_database.parameters(*system);
-    if (!system_parameters)
-        return std::unexpected(std::move(system_parameters.error()));
+    auto systemParameters = celestialDatabase.parameters(*system);
+    if (!systemParameters)
+        return std::unexpected(std::move(systemParameters.error()));
 
     SkyParameters sky;
     sky.seed = static_random_u64(body.seed(), "SkySeed");
-    auto self_coordinate = body.coordinate();
-    auto planet_coordinate = self_coordinate.planet();
-    if (!planet_coordinate)
-        return std::unexpected(std::move(planet_coordinate.error()));
+    auto selfCoordinate = body.coordinate();
+    auto planetCoordinate = selfCoordinate.planet();
+    if (!planetCoordinate)
+        return std::unexpected(std::move(planetCoordinate.error()));
 
-    std::optional<CelestialParameters> parent_snapshot;
-    std::optional<std::reference_wrapper<CelestialParameters const>> moon_shadow;
-    if (self_coordinate.is_satellite_body()) {
-        auto parent = celestial_database.parameters(*planet_coordinate);
+    std::optional<CelestialParameters> parentSnapshot;
+    std::optional<std::reference_wrapper<CelestialParameters const>> moonShadow;
+    if (selfCoordinate.is_satellite_body()) {
+        auto parent = celestialDatabase.parameters(*planetCoordinate);
         if (!parent)
             return std::unexpected(std::move(parent.error()));
-        parent_snapshot = std::move(*parent);
-        if (parent_snapshot) {
-            Vec2F position{static_random_float(body.seed(), parent_snapshot->seed(), "x"),
-                           static_random_float(body.seed(), parent_snapshot->seed(), "y")};
-            auto layers = CelestialGraphics::draw_world(root, *parent_snapshot, std::nullopt);
+        parentSnapshot = std::move(*parent);
+        if (parentSnapshot) {
+            Vec2F position{static_random_float(body.seed(), parentSnapshot->seed(), "x"),
+                           static_random_float(body.seed(), parentSnapshot->seed(), "y")};
+            auto layers = CelestialGraphics::draw_world(root, *parentSnapshot, std::nullopt);
             if (!layers)
                 return std::unexpected(std::move(layers.error()));
-            sky.nearby_planet = SkyBody{std::move(*layers), position};
-            moon_shadow = std::cref(*parent_snapshot);
+            sky.nearbyPlanet = SkyBody{std::move(*layers), position};
+            moonShadow = std::cref(*parentSnapshot);
         }
     } else {
-        moon_shadow = std::cref(body);
+        moonShadow = std::cref(body);
     }
 
-    auto children = celestial_database.children(*planet_coordinate);
+    auto children = celestialDatabase.children(*planetCoordinate);
     if (!children)
         return std::unexpected(std::move(children.error()));
     if (!children->empty())
-        sky.nearby_moons.reserve(children->size() -
-                                 static_cast<std::size_t>(self_coordinate.is_satellite_body()));
-    for (auto const& satellite_coordinate : *children) {
-        if (satellite_coordinate == self_coordinate)
+        sky.nearbyMoons.reserve(children->size() -
+                                static_cast<std::size_t>(selfCoordinate.is_satellite_body()));
+    for (auto const& satelliteCoordinate : *children) {
+        if (satelliteCoordinate == selfCoordinate)
             continue;
-        auto satellite = celestial_database.parameters(satellite_coordinate);
+        auto satellite = celestialDatabase.parameters(satelliteCoordinate);
         if (!satellite)
             return std::unexpected(std::move(satellite.error()));
         if (!*satellite)
             continue;
         Vec2F position{static_random_float(body.seed(), (**satellite).seed(), "x"),
                        static_random_float(body.seed(), (**satellite).seed(), "y")};
-        auto layers = CelestialGraphics::draw_world(root, **satellite, moon_shadow);
+        auto layers = CelestialGraphics::draw_world(root, **satellite, moonShadow);
         if (!layers)
             return std::unexpected(std::move(layers.error()));
-        sky.nearby_moons.push_back({std::move(*layers), position});
+        sky.nearbyMoons.push_back({std::move(*layers), position});
     }
 
     auto horizon = CelestialGraphics::world_horizon_images(root, body);
     if (!horizon)
         return std::unexpected(std::move(horizon.error()));
-    sky.horizon_images = std::move(*horizon);
+    sky.horizonImages = std::move(*horizon);
     sky.read_visitable_parameters(body.visitable_parameters());
-    if (!*system_parameters)
+    if (!*systemParameters)
         return std::unexpected(SkyException("Missing celestial system parameters"));
-    auto type = (**system_parameters).get_parameter("typeName");
+    auto type = (**systemParameters).get_parameter("typeName");
     if (!type)
         return std::unexpected(std::move(type.error()));
-    auto sun_type = type->to_string();
-    if (!sun_type)
-        return std::unexpected(std::move(sun_type.error()));
-    sky.sun_type = std::move(*sun_type);
+    auto sunType = type->to_string();
+    if (!sunType)
+        return std::unexpected(std::move(sunType.error()));
+    sky.sunType = std::move(*sunType);
     return sky;
 }
 
-SkyParameters::SkyParameters(
-    SkyParameters const& old_sky_parameters,
-    std::shared_ptr<VisitableWorldParameters const> new_visitable_parameters)
-    : SkyParameters(old_sky_parameters) {
-    read_visitable_parameters(std::move(new_visitable_parameters));
+SkyParameters::SkyParameters(SkyParameters const& oldSkyParameters,
+                             std::shared_ptr<VisitableWorldParameters const> newVisitableParameters)
+    : SkyParameters(oldSkyParameters) {
+    read_visitable_parameters(std::move(newVisitableParameters));
 }
 
 namespace {
@@ -152,7 +151,7 @@ optional_json_array(Json const& config, String const& key) {
     return (*field)->get().array_ptr();
 }
 
-std::expected<SkyBody, StarException> read_sky_body(Json const& config, std::uint64_t sky_seed) {
+std::expected<SkyBody, StarException> read_sky_body(Json const& config, std::uint64_t skySeed) {
     Vec2F position;
     auto pos = config.find("pos");
     if (!pos)
@@ -167,20 +166,20 @@ std::expected<SkyBody, StarException> read_sky_body(Json const& config, std::uin
         if (!seed)
             return std::unexpected(std::move(seed.error()));
         if (*seed) {
-            position[0] = static_random_float(sky_seed, **seed, "x");
-            position[1] = static_random_float(sky_seed, **seed, "y");
+            position[0] = static_random_float(skySeed, **seed, "x");
+            position[1] = static_random_float(skySeed, **seed, "y");
         }
     }
 
-    auto layers_config = config.get("layers");
-    if (!layers_config)
-        return std::unexpected(std::move(layers_config.error()));
-    auto layers_json = layers_config->array_ptr();
-    if (!layers_json)
-        return std::unexpected(std::move(layers_json.error()));
+    auto layersConfig = config.get("layers");
+    if (!layersConfig)
+        return std::unexpected(std::move(layersConfig.error()));
+    auto layersJson = layersConfig->array_ptr();
+    if (!layersJson)
+        return std::unexpected(std::move(layersJson.error()));
     List<std::pair<String, float>> layers;
-    layers.reserve((*layers_json)->size());
-    for (auto const& layer : **layers_json) {
+    layers.reserve((*layersJson)->size());
+    for (auto const& layer : **layersJson) {
         auto image = layer.get_string("image");
         if (!image)
             return std::unexpected(std::move(image.error()));
@@ -202,10 +201,10 @@ std::expected<SkyParameters, StarException> SkyParameters::create(Json const& co
     if (!seed)
         return std::unexpected(std::move(seed.error()));
     sky.seed = *seed;
-    auto day_length = config.opt_float("dayLength");
-    if (!day_length)
-        return std::unexpected(std::move(day_length.error()));
-    sky.day_length = *day_length;
+    auto dayLength = config.opt_float("dayLength");
+    if (!dayLength)
+        return std::unexpected(std::move(dayLength.error()));
+    sky.dayLength = *dayLength;
     auto planet = config.find("planet");
     if (!planet)
         return std::unexpected(std::move(planet.error()));
@@ -213,25 +212,25 @@ std::expected<SkyParameters, StarException> SkyParameters::create(Json const& co
         auto body = read_sky_body((*planet)->get(), sky.seed);
         if (!body)
             return std::unexpected(std::move(body.error()));
-        sky.nearby_planet = std::move(*body);
+        sky.nearbyPlanet = std::move(*body);
     }
     auto satellites = optional_json_array(config, "satellites");
     if (!satellites)
         return std::unexpected(std::move(satellites.error()));
     if (*satellites) {
-        sky.nearby_moons.reserve((*satellites)->size());
+        sky.nearbyMoons.reserve((*satellites)->size());
         for (auto const& satellite : **satellites) {
             auto body = read_sky_body(satellite, sky.seed);
             if (!body)
                 return std::unexpected(std::move(body.error()));
-            sky.nearby_moons.push_back(std::move(*body));
+            sky.nearbyMoons.push_back(std::move(*body));
         }
     }
     auto horizons = optional_json_array(config, "horizonImages");
     if (!horizons)
         return std::unexpected(std::move(horizons.error()));
     if (*horizons) {
-        sky.horizon_images.reserve((*horizons)->size());
+        sky.horizonImages.reserve((*horizons)->size());
         for (auto const& horizon : **horizons) {
             auto left = horizon.get_string("left");
             if (!left)
@@ -239,22 +238,22 @@ std::expected<SkyParameters, StarException> SkyParameters::create(Json const& co
             auto right = horizon.get_string("right");
             if (!right)
                 return std::unexpected(std::move(right.error()));
-            sky.horizon_images.push_back({std::move(*left), std::move(*right)});
+            sky.horizonImages.push_back({std::move(*left), std::move(*right)});
         }
     }
     auto clouds = config.get_bool("horizonClouds", true);
     if (!clouds)
         return std::unexpected(std::move(clouds.error()));
-    sky.horizon_clouds = *clouds;
-    auto type_name = config.get_string("skyType", "barren");
-    if (!type_name)
-        return std::unexpected(std::move(type_name.error()));
-    if (!sky_type_names)
-        return std::unexpected(sky_type_names.error());
-    auto type = sky_type_names->get_left(*type_name);
+    sky.horizonClouds = *clouds;
+    auto typeName = config.get_string("skyType", "barren");
+    if (!typeName)
+        return std::unexpected(std::move(typeName.error()));
+    if (!SKY_TYPE_NAMES)
+        return std::unexpected(SKY_TYPE_NAMES.error());
+    auto type = SKY_TYPE_NAMES->get_left(*typeName);
     if (!type)
         return std::unexpected(std::move(type.error()));
-    sky.sky_type = type->get();
+    sky.skyType = type->get();
     auto colors = config.opt("skyColoring");
     if (!colors)
         return std::unexpected(std::move(colors.error()));
@@ -262,7 +261,7 @@ std::expected<SkyParameters, StarException> SkyParameters::create(Json const& co
         auto coloring = SkyColoring::create(**colors);
         if (!coloring)
             return std::unexpected(std::move(coloring.error()));
-        sky.sky_coloring.set_left(std::move(*coloring));
+        sky.skyColoring.set_left(std::move(*coloring));
     } else {
         auto light = config.opt("ambientLightLevel");
         if (!light)
@@ -271,21 +270,21 @@ std::expected<SkyParameters, StarException> SkyParameters::create(Json const& co
             auto color = json_to_color(**light);
             if (!color)
                 return std::unexpected(std::move(color.error()));
-            sky.sky_coloring.set_right(*color);
+            sky.skyColoring.set_right(*color);
         }
     }
     auto space = config.opt_float("spaceLevel");
     if (!space)
         return std::unexpected(std::move(space.error()));
-    sky.space_level = *space;
+    sky.spaceLevel = *space;
     auto surface = config.opt_float("surfaceLevel");
     if (!surface)
         return std::unexpected(std::move(surface.error()));
-    sky.surface_level = *surface;
+    sky.surfaceLevel = *surface;
     auto sun = config.get_string("sunType", "");
     if (!sun)
         return std::unexpected(std::move(sun.error()));
-    sky.sun_type = std::move(*sun);
+    sky.sunType = std::move(*sun);
     auto settings = config.get("settings", JsonObject());
     if (!settings)
         return std::unexpected(std::move(settings.error()));
@@ -294,12 +293,12 @@ std::expected<SkyParameters, StarException> SkyParameters::create(Json const& co
 }
 
 std::expected<Json, StarException> SkyParameters::to_json() const {
-    if (!sky_type_names)
-        return std::unexpected(sky_type_names.error());
-    auto type_name = sky_type_names->get_right(sky_type);
-    if (!type_name)
-        return std::unexpected(std::move(type_name.error()));
-    auto body_json = [](SkyBody const& body) -> Json {
+    if (!SKY_TYPE_NAMES)
+        return std::unexpected(SKY_TYPE_NAMES.error());
+    auto typeName = SKY_TYPE_NAMES->get_right(skyType);
+    if (!typeName)
+        return std::unexpected(std::move(typeName.error()));
+    auto bodyJson = [](SkyBody const& body) -> Json {
         JsonArray layers;
         layers.reserve(body.layers.size());
         for (auto const& [image, scale] : body.layers)
@@ -307,34 +306,34 @@ std::expected<Json, StarException> SkyParameters::to_json() const {
         return JsonObject{{"layers", std::move(layers)}, {"pos", json_from_vec2f(body.position)}};
     };
     Json planet;
-    if (nearby_planet)
-        planet = body_json(*nearby_planet);
+    if (nearbyPlanet)
+        planet = bodyJson(*nearbyPlanet);
     JsonArray satellites;
-    satellites.reserve(nearby_moons.size());
-    for (auto const& moon : nearby_moons)
-        satellites.push_back(body_json(moon));
+    satellites.reserve(nearbyMoons.size());
+    for (auto const& moon : nearbyMoons)
+        satellites.push_back(bodyJson(moon));
     JsonArray horizons;
-    horizons.reserve(horizon_images.size());
-    for (auto const& horizon : horizon_images)
+    horizons.reserve(horizonImages.size());
+    for (auto const& horizon : horizonImages)
         horizons.push_back(JsonObject{{"left", horizon.first}, {"right", horizon.second}});
     Json coloring;
     Json light;
-    if (auto value = sky_coloring.maybe_left_ref())
+    if (auto value = skyColoring.maybe_left_ref())
         coloring = value->get().to_json();
     else
-        light = json_from_color(sky_coloring.right_ref());
+        light = json_from_color(skyColoring.right_ref());
     return JsonObject{{"seed", seed},
-                      {"dayLength", json_from_optional<float>(day_length)},
+                      {"dayLength", json_from_optional<float>(dayLength)},
                       {"planet", std::move(planet)},
                       {"satellites", std::move(satellites)},
                       {"horizonImages", std::move(horizons)},
-                      {"horizonClouds", horizon_clouds},
-                      {"skyType", type_name->get()},
+                      {"horizonClouds", horizonClouds},
+                      {"skyType", typeName->get()},
                       {"skyColoring", std::move(coloring)},
                       {"ambientLightLevel", std::move(light)},
-                      {"spaceLevel", json_from_optional<float>(space_level)},
-                      {"surfaceLevel", json_from_optional<float>(surface_level)},
-                      {"sunType", sun_type},
+                      {"spaceLevel", json_from_optional<float>(spaceLevel)},
+                      {"surfaceLevel", json_from_optional<float>(surfaceLevel)},
+                      {"sunType", sunType},
                       {"settings", settings}};
 }
 
@@ -351,10 +350,9 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(Data
 
 std::expected<void, StarException> SkyParameters::read(DataStream& ds) {
     SkyParameters value;
-    auto fields = ds >> value.seed >> value.day_length >> value.nearby_planet >>
-                  value.nearby_moons >> value.horizon_images >> value.horizon_clouds >>
-                  value.sky_type >> value.sky_coloring >> value.space_level >>
-                  value.surface_level >> value.sun_type;
+    auto fields = ds >> value.seed >> value.dayLength >> value.nearbyPlanet >> value.nearbyMoons >>
+                  value.horizonImages >> value.horizonClouds >> value.skyType >>
+                  value.skyColoring >> value.spaceLevel >> value.surfaceLevel >> value.sunType;
     if (!fields)
         return std::unexpected(std::move(fields.error()));
     if (ds.stream_compatibility_version() >= 3) {
@@ -367,42 +365,42 @@ std::expected<void, StarException> SkyParameters::read(DataStream& ds) {
 }
 
 std::expected<void, StarException> SkyParameters::write(DataStream& ds) const {
-    auto fields = ds << seed << day_length << nearby_planet << nearby_moons << horizon_images
-                     << horizon_clouds << sky_type << sky_coloring << space_level << surface_level
-                     << sun_type;
+    auto fields = ds << seed << dayLength << nearbyPlanet << nearbyMoons << horizonImages
+                     << horizonClouds << skyType << skyColoring << spaceLevel << surfaceLevel
+                     << sunType;
     if (!fields)
         return std::unexpected(std::move(fields.error()));
     if (ds.stream_compatibility_version() >= 3) {
-        auto settings_result = ds << settings;
-        if (!settings_result)
-            return std::unexpected(std::move(settings_result.error()));
+        auto settingsResult = ds << settings;
+        if (!settingsResult)
+            return std::unexpected(std::move(settingsResult.error()));
     }
     return {};
 }
 
 void SkyParameters::read_visitable_parameters(
-    std::shared_ptr<VisitableWorldParameters const> visitable_parameters) {
-    if (auto terrestrial_parameters = as<TerrestrialWorldParameters>(visitable_parameters)) {
-        day_length = terrestrial_parameters->dayLength;
-        horizon_clouds = !terrestrial_parameters->airless;
-        sky_type = horizon_clouds ? SkyType::Atmospheric : SkyType::Atmosphereless;
-        sky_coloring.set_left(terrestrial_parameters->skyColoring);
-        space_level = terrestrial_parameters->spaceLayer.layerMinHeight;
-        surface_level = terrestrial_parameters->atmosphereLayer.layerMinHeight;
+    std::shared_ptr<VisitableWorldParameters const> visitableParameters) {
+    if (auto terrestrialParameters = as<TerrestrialWorldParameters>(visitableParameters)) {
+        dayLength = terrestrialParameters->dayLength;
+        horizonClouds = !terrestrialParameters->airless;
+        skyType = horizonClouds ? SkyType::Atmospheric : SkyType::Atmosphereless;
+        skyColoring.set_left(terrestrialParameters->skyColoring);
+        spaceLevel = terrestrialParameters->spaceLayer.layerMinHeight;
+        surfaceLevel = terrestrialParameters->atmosphereLayer.layerMinHeight;
     } else {
-        day_length.reset();
-        space_level.reset();
-        surface_level.reset();
-        sky_type = SkyType::Barren;
-        horizon_clouds = false;
+        dayLength.reset();
+        spaceLevel.reset();
+        surfaceLevel.reset();
+        skyType = SkyType::Barren;
+        horizonClouds = false;
 
-        if (auto asteroids_parameters = as<AsteroidsWorldParameters>(visitable_parameters)) {
-            sky_coloring.set_right(asteroids_parameters->ambientLightLevel);
-        } else if (auto floating_dungeon_parameters =
-                       as<FloatingDungeonWorldParameters>(visitable_parameters)) {
-            sky_coloring.set_right(floating_dungeon_parameters->ambient_light_level);
+        if (auto asteroidsParameters = as<AsteroidsWorldParameters>(visitableParameters)) {
+            skyColoring.set_right(asteroidsParameters->ambientLightLevel);
+        } else if (auto floatingDungeonParameters =
+                       as<FloatingDungeonWorldParameters>(visitableParameters)) {
+            skyColoring.set_right(floatingDungeonParameters->ambientLightLevel);
         } else {
-            sky_coloring.set_right(Color::PALETTE_BLACK);
+            skyColoring.set_right(Color::PALETTE_BLACK);
         }
     }
 }

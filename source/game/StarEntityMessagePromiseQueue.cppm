@@ -12,13 +12,13 @@ template <typename Key>
 class EntityMessagePromiseQueue {
 public:
     bool empty() const {
-        return m_entries.empty();
+        return entries_.empty();
     }
 
     void insert_or_assign(Key const& key, RpcPromise<Json> promise) {
-        auto generation = ++m_generation;
+        auto generation = ++generation_;
         RpcPromise<Json> retired;
-        auto [where, inserted] = m_entries.try_emplace(key, generation, std::move(promise));
+        auto [where, inserted] = entries_.try_emplace(key, generation, std::move(promise));
         if (!inserted) {
             retired = std::exchange(where->second.promise, std::move(promise));
             where->second.generation = generation;
@@ -29,10 +29,10 @@ public:
     void discard_if(Predicate&& matches) {
         // Release captures after detaching all matching registrations.
         std::vector<RpcPromise<Json>> retired;
-        for (auto it = m_entries.begin(); it != m_entries.end();) {
+        for (auto it = entries_.begin(); it != entries_.end();) {
             if (matches(it->first)) {
                 retired.push_back(std::move(it->second.promise));
-                it = m_entries.erase(it);
+                it = entries_.erase(it);
             } else {
                 ++it;
             }
@@ -42,27 +42,27 @@ public:
     void clear() {
         // A callback may clear the queue mid-drain, but cannot reset its scratch
         // or allow a newly registered key to match an old generation.
-        auto retired = std::exchange(m_entries, {});
+        auto retired = std::exchange(entries_, {});
     }
 
     template <typename Deliver>
     [[nodiscard]] std::expected<void, StarException> drain(Deliver&& deliver) {
         // A nested update leaves both the current snapshot and new work alone.
-        if (m_draining || m_entries.empty())
+        if (draining_ || entries_.empty())
             return {};
-        m_draining = true;
+        draining_ = true;
         auto done = make_scope_exit([this] {
-            m_snapshot.clear();
-            m_draining = false;
+            snapshot_.clear();
+            draining_ = false;
         });
-        for (auto const& [key, entry] : m_entries)
-            m_snapshot.emplace_back(key, entry.generation);
+        for (auto const& [key, entry] : entries_)
+            snapshot_.emplace_back(key, entry.generation);
 
-        for (auto const& [key, generation] : m_snapshot) {
+        for (auto const& [key, generation] : snapshot_) {
             RpcPromise<Json> promise;
             {
-                auto it = m_entries.find(key);
-                if (it == m_entries.end() || it->second.generation != generation)
+                auto it = entries_.find(key);
+                if (it == entries_.end() || it->second.generation != generation)
                     continue;
                 promise = it->second.promise;
             }
@@ -71,12 +71,12 @@ public:
             if (observed && !*observed)
                 continue;
             {
-                auto it = m_entries.find(key);
-                if (it == m_entries.end() || it->second.generation != generation)
+                auto it = entries_.find(key);
+                if (it == entries_.end() || it->second.generation != generation)
                     continue;
                 if (!observed)
                     return std::unexpected(std::move(observed.error()));
-                m_entries.erase(it);
+                entries_.erase(it);
             }
             deliver(key, **std::move(observed));
         }
@@ -88,10 +88,10 @@ private:
         RpcPromise<Json> promise;
     };
 
-    HashMap<Key, Entry> m_entries;
-    std::vector<std::pair<Key, std::uint64_t>> m_snapshot;
-    std::uint64_t m_generation = 0;
-    bool m_draining = false;
+    HashMap<Key, Entry> entries_;
+    std::vector<std::pair<Key, std::uint64_t>> snapshot_;
+    std::uint64_t generation_ = 0;
+    bool draining_ = false;
 };
 
 }  // namespace Star

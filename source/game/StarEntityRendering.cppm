@@ -78,9 +78,9 @@ public:
     }
 
     [[nodiscard]] virtual std::expected<void, StarException>
-    add_drawable(Drawable drawable, EntityRenderLayer render_layer) = 0;
+    add_drawable(Drawable drawable, EntityRenderLayer renderLayer) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
-    add_light_source(LightSource light_source) = 0;
+    add_light_source(LightSource lightSource) = 0;
     // A failed submission must leave the particle intact for a retry.
     [[nodiscard]] virtual std::expected<void, StarException> add_particle(Particle&& particle) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
@@ -92,10 +92,10 @@ public:
     // Convenience non-virtuals
 
     [[nodiscard]] std::expected<void, StarException> add_drawables(List<Drawable> drawables,
-                                                                   EntityRenderLayer render_layer,
+                                                                   EntityRenderLayer renderLayer,
                                                                    Vec2F translate = Vec2F());
     [[nodiscard]] std::expected<void, StarException>
-    add_light_sources(std::span<LightSource const> light_sources, Vec2F translate = Vec2F());
+    add_light_sources(std::span<LightSource const> lightSources, Vec2F translate = Vec2F());
     [[nodiscard]] std::expected<void, StarException> add_particles(List<Particle> particles,
                                                                    Vec2F translate = Vec2F());
     [[nodiscard]] std::expected<void, StarException>
@@ -110,9 +110,9 @@ public:
 class NullRenderCallback : public RenderCallback {
 public:
     explicit NullRenderCallback(
-        std::optional<std::reference_wrapper<List<std::shared_ptr<AudioInstance>>>> deferred_loops =
+        std::optional<std::reference_wrapper<List<std::shared_ptr<AudioInstance>>>> deferredLoops =
             std::nullopt)
-        : m_deferred_loops(deferred_loops) {}
+        : deferredLoops_(deferredLoops) {}
     std::expected<void, StarException> add_drawable(Drawable, EntityRenderLayer) override {
         return {};
     }
@@ -123,8 +123,8 @@ public:
         return {};
     }
     std::expected<void, StarException> add_audio(std::shared_ptr<AudioInstance> audio) override {
-        if (m_deferred_loops && audio->loops() != 0)
-            m_deferred_loops->get().push_back(std::move(audio));
+        if (deferredLoops_ && audio->loops() != 0)
+            deferredLoops_->get().push_back(std::move(audio));
         return {};
     }
     std::expected<void, StarException> add_tile_preview(PreviewTile) override {
@@ -134,7 +134,7 @@ public:
         return {};
     }
 private:
-    std::optional<std::reference_wrapper<List<std::shared_ptr<AudioInstance>>>> m_deferred_loops;
+    std::optional<std::reference_wrapper<List<std::shared_ptr<AudioInstance>>>> deferredLoops_;
 };
 
 }  // namespace Star

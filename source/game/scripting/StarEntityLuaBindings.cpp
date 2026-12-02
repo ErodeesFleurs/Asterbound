@@ -97,27 +97,28 @@ import star.world;
 
 module star.entity_lua_bindings;
 
-namespace Star::lua_bindings::EntityCallbacks {
+namespace Star::lua_bindings::entity_callbacks {
 EntityId id(Entity const& entity);
-[[nodiscard]] std::expected<LuaTable, StarException> damageTeam(Entity const& entity,
-                                                                LuaEngine& engine);
-[[nodiscard]] std::expected<bool, StarException> isValidTarget(Entity const& entity,
-                                                               EntityId entityId);
-[[nodiscard]] std::expected<Vec2F, StarException> distanceToEntity(Entity const& entity,
-                                                                   EntityId entityId);
-[[nodiscard]] std::expected<bool, StarException> entityInSight(Entity const& entity,
-                                                               EntityId entityId);
-}  // namespace Star::lua_bindings::EntityCallbacks
+[[nodiscard]] std::expected<LuaTable, StarException> damage_team(Entity const& entity,
+                                                                 LuaEngine& engine);
+[[nodiscard]] std::expected<bool, StarException> is_valid_target(Entity const& entity,
+                                                                 EntityId entityId);
+[[nodiscard]] std::expected<Vec2F, StarException> distance_to_entity(Entity const& entity,
+                                                                     EntityId entityId);
+[[nodiscard]] std::expected<bool, StarException> entity_in_sight(Entity const& entity,
+                                                                 EntityId entityId);
+}  // namespace Star::lua_bindings::entity_callbacks
 
 namespace Star {
 
-std::expected<LuaCallbacks, StarException> lua_bindings::makeEntityCallbacks(Entity const& entity) {
+std::expected<LuaCallbacks, StarException>
+lua_bindings::make_entity_callbacks(Entity const& entity) {
     LuaCallbacks callbacks;
 
     if (auto registration =
             callbacks.register_callback_with_signature<EntityId>("id",
                                                                  [&entity]() {
-                                                                     return EntityCallbacks::id(
+                                                                     return entity_callbacks::id(
                                                                          entity);
                                                                  });
         !registration)
@@ -125,32 +126,32 @@ std::expected<LuaCallbacks, StarException> lua_bindings::makeEntityCallbacks(Ent
     if (auto registration = callbacks.register_callback_with_signature<
                             LuaTable, LuaEngine&>("damageTeam",
                                                   [&entity](LuaEngine& engine) {
-                                                      return EntityCallbacks::damageTeam(entity,
-                                                                                         engine);
+                                                      return entity_callbacks::damage_team(entity,
+                                                                                           engine);
                                                   });
         !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration = callbacks.register_callback_with_signature<
                             bool, EntityId>("isValidTarget",
                                             [&entity](EntityId entityId) {
-                                                return EntityCallbacks::isValidTarget(entity,
-                                                                                      entityId);
+                                                return entity_callbacks::is_valid_target(entity,
+                                                                                         entityId);
                                             });
         !registration)
         return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            Vec2F, EntityId>("distanceToEntity",
-                                             [&entity](EntityId entityId) {
-                                                 return EntityCallbacks::distanceToEntity(entity,
-                                                                                          entityId);
-                                             });
+    if (auto registration =
+            callbacks.register_callback_with_signature<
+                Vec2F, EntityId>("distanceToEntity",
+                                 [&entity](EntityId entityId) {
+                                     return entity_callbacks::distance_to_entity(entity, entityId);
+                                 });
         !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration = callbacks.register_callback_with_signature<
                             bool, EntityId>("entityInSight",
                                             [&entity](EntityId entityId) {
-                                                return EntityCallbacks::entityInSight(entity,
-                                                                                      entityId);
+                                                return entity_callbacks::entity_in_sight(entity,
+                                                                                         entityId);
                                             });
         !registration)
         return std::unexpected(std::move(registration.error()));
@@ -162,10 +163,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::makeEntityCallbacks(Ent
     if (auto registration =
             callbacks.register_callback("entityType",
                                         [&entity]() -> std::expected<String, StarException> {
-                                            if (!EntityTypeNames)
-                                                return std::unexpected(EntityTypeNames.error());
+                                            if (!ENTITY_TYPE_NAMES)
+                                                return std::unexpected(ENTITY_TYPE_NAMES.error());
                                             auto name =
-                                                EntityTypeNames->get_right(entity.entity_type());
+                                                ENTITY_TYPE_NAMES->get_right(entity.entity_type());
                                             if (!name)
                                                 return std::unexpected(std::move(name.error()));
                                             return name->get();
@@ -173,7 +174,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::makeEntityCallbacks(Ent
         !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
-            callbacks.register_callback("uniqueId", [&entity]() { return entity.uniqueId(); });
+            callbacks.register_callback("uniqueId", [&entity]() { return entity.unique_id(); });
         !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
@@ -184,17 +185,17 @@ std::expected<LuaCallbacks, StarException> lua_bindings::makeEntityCallbacks(Ent
     return callbacks;
 }
 
-EntityId lua_bindings::EntityCallbacks::id(Entity const& entity) {
-    return entity.entityId();
+EntityId lua_bindings::entity_callbacks::id(Entity const& entity) {
+    return entity.entity_id();
 }
 
 std::expected<LuaTable, StarException>
-lua_bindings::EntityCallbacks::damageTeam(Entity const& entity, LuaEngine& engine) {
+lua_bindings::entity_callbacks::damage_team(Entity const& entity, LuaEngine& engine) {
     auto table = engine.create_table();
     if (!table)
         return std::unexpected(std::move(table.error()));
-    auto team = entity.getTeam();
-    auto type = enum_name<TeamTypeNames>(team.type);
+    auto team = entity.get_team();
+    auto type = enum_name<TEAM_TYPE_NAMES>(team.type);
     if (!type)
         return std::unexpected(std::move(type.error()));
     if (auto result = table->set("type", *type); !result)
@@ -205,13 +206,13 @@ lua_bindings::EntityCallbacks::damageTeam(Entity const& entity, LuaEngine& engin
 }
 
 std::expected<bool, StarException>
-lua_bindings::EntityCallbacks::isValidTarget(Entity const& entity, EntityId entityId) {
+lua_bindings::entity_callbacks::is_valid_target(Entity const& entity, EntityId entityId) {
     auto world = entity.world();
     if (!world)
         return std::unexpected(std::move(world.error()));
     auto target = world->get().entity(entityId);
 
-    if (!target || !entity.getTeam().can_damage(target->getTeam(), false))
+    if (!target || !entity.get_team().can_damage(target->get_team(), false))
         return false;
 
     if (auto monster = as<Monster>(target))
@@ -227,7 +228,7 @@ lua_bindings::EntityCallbacks::isValidTarget(Entity const& entity, EntityId enti
 }
 
 std::expected<Vec2F, StarException>
-lua_bindings::EntityCallbacks::distanceToEntity(Entity const& entity, EntityId entityId) {
+lua_bindings::entity_callbacks::distance_to_entity(Entity const& entity, EntityId entityId) {
     auto world = entity.world();
     if (!world)
         return std::unexpected(std::move(world.error()));
@@ -238,12 +239,12 @@ lua_bindings::EntityCallbacks::distanceToEntity(Entity const& entity, EntityId e
 }
 
 std::expected<bool, StarException>
-lua_bindings::EntityCallbacks::entityInSight(Entity const& entity, EntityId entityId) {
+lua_bindings::entity_callbacks::entity_in_sight(Entity const& entity, EntityId entityId) {
     auto world = entity.world();
     if (!world)
         return std::unexpected(std::move(world.error()));
     if (auto target = world->get().entity(entityId)) {
-        auto collision = world->get().lineTileCollision(target->position(), entity.position());
+        auto collision = world->get().line_tile_collision(target->position(), entity.position());
         if (!collision)
             return std::unexpected(std::move(collision.error()));
         return !*collision;

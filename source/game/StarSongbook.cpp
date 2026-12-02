@@ -80,149 +80,150 @@ std::uint64_t elapsed_milliseconds(std::int64_t later, std::int64_t earlier) noe
 }  // namespace
 
 SongbookSynchronization::TimeSource::TimeSource(std::int64_t epoch, std::int64_t now,
-                                                std::optional<std::int64_t> wire_epoch)
+                                                std::optional<std::int64_t> wireEpoch)
     : epoch(epoch),
-      m_keepalive(now),
-      m_wire_epoch(wire_epoch) {}
+      keepalive_(now),
+      wireEpoch_(wireEpoch) {}
 
 void SongbookSynchronization::TimeSource::heartbeat(std::int64_t now) noexcept {
-    m_keepalive.store(now, std::memory_order_relaxed);
+    keepalive_.store(now, std::memory_order_relaxed);
 }
 
 std::int64_t SongbookSynchronization::TimeSource::wire_epoch_for(std::int64_t proposed) {
-    std::lock_guard lock(m_wire_mutex);
-    if (!m_wire_epoch)
-        m_wire_epoch = proposed;
-    return *m_wire_epoch;
+    std::lock_guard lock(wireMutex_);
+    if (!wireEpoch_)
+        wireEpoch_ = proposed;
+    return *wireEpoch_;
 }
 
-bool SongbookSynchronization::TimeSource::expired(std::int64_t now) const noexcept {
-    auto keepalive = m_keepalive.load(std::memory_order_relaxed);
+bool SongbookSynchronization::TimeSource::expired_(std::int64_t now) const noexcept {
+    auto keepalive = keepalive_.load(std::memory_order_relaxed);
     return now > keepalive && elapsed_milliseconds(now, keepalive) > 5000;
 }
 
-bool SongbookSynchronization::TimeSource::match_wire_epoch(std::int64_t wire_epoch,
-                                                           std::int64_t translated_epoch) {
-    std::lock_guard lock(m_wire_mutex);
-    if (m_wire_epoch)
-        return *m_wire_epoch == wire_epoch;
+bool SongbookSynchronization::TimeSource::match_wire_epoch_(std::int64_t wireEpoch,
+                                                            std::int64_t translatedEpoch) {
+    std::lock_guard lock(wireMutex_);
+    if (wireEpoch_)
+        return *wireEpoch_ == wireEpoch;
 
     // Converting a remote world timestamp back to wall milliseconds can round by one.
-    if (elapsed_milliseconds(std::max(epoch, translated_epoch), std::min(epoch, translated_epoch)) >
+    if (elapsed_milliseconds(std::max(epoch, translatedEpoch), std::min(epoch, translatedEpoch)) >
         1)
         return false;
-    m_wire_epoch = wire_epoch;
+    wireEpoch_ = wireEpoch;
     return true;
 }
 
 std::shared_ptr<SongbookSynchronization::TimeSource>
 SongbookSynchronization::acquire(String const& band, std::int64_t epoch, std::int64_t now) {
-    std::lock_guard lock(m_mutex);
-    prune(now);
-    auto& clocks = m_bands.try_emplace(band).first->second;
-    if (clocks.named_local && !clocks.named_local->expired(now))
-        return clocks.named_local;
-    if (auto anonymous = clocks.anonymous_local.lock(); anonymous && !anonymous->expired(now))
+    std::lock_guard lock(mutex_);
+    prune_(now);
+    auto& clocks = bands_.try_emplace(band).first->second;
+    if (clocks.namedLocal && !clocks.namedLocal->expired_(now))
+        return clocks.namedLocal;
+    if (auto anonymous = clocks.anonymousLocal.lock(); anonymous && !anonymous->expired_(now))
         return anonymous;
-    if (clocks.preferred_remote && !(*clocks.preferred_remote)->second->expired(now))
-        return (*clocks.preferred_remote)->second;
+    if (clocks.preferredRemote && !(*clocks.preferredRemote)->second->expired_(now))
+        return (*clocks.preferredRemote)->second;
 
-    clocks.named_local = std::make_shared<TimeSource>(epoch, now, std::nullopt);
-    clocks.anonymous_local.reset();
-    return clocks.named_local;
+    clocks.namedLocal = std::make_shared<TimeSource>(epoch, now, std::nullopt);
+    clocks.anonymousLocal.reset();
+    return clocks.namedLocal;
 }
 
 std::shared_ptr<SongbookSynchronization::TimeSource>
 SongbookSynchronization::acquire_anonymous(String const& label, std::int64_t epoch,
                                            std::int64_t now) {
-    std::lock_guard lock(m_mutex);
-    prune(now);
+    std::lock_guard lock(mutex_);
+    prune_(now);
     auto source = std::make_shared<TimeSource>(epoch, now, std::nullopt);
-    auto& clocks = m_bands.try_emplace(label).first->second;
-    clocks.named_local.reset();
-    clocks.anonymous_local = source;
+    auto& clocks = bands_.try_emplace(label).first->second;
+    clocks.namedLocal.reset();
+    clocks.anonymousLocal = source;
     return source;
 }
 
 std::shared_ptr<SongbookSynchronization::TimeSource>
-SongbookSynchronization::acquire_remote(String const& band, std::int64_t wire_epoch,
+SongbookSynchronization::acquire_remote(String const& band, std::int64_t wireEpoch,
                                         std::int64_t epoch, std::int64_t now) {
-    std::lock_guard lock(m_mutex);
-    prune(now);
-    auto& clocks = m_bands.try_emplace(band).first->second;
-    auto found = clocks.remote.lower_bound(wire_epoch);
-    if (found != clocks.remote.end() && found->first == wire_epoch &&
-        !found->second->expired(now)) {
-        if (!clocks.preferred_remote || (*clocks.preferred_remote)->second->expired(now))
-            clocks.preferred_remote = found;
+    std::lock_guard lock(mutex_);
+    prune_(now);
+    auto& clocks = bands_.try_emplace(band).first->second;
+    auto found = clocks.remote.lower_bound(wireEpoch);
+    if (found != clocks.remote.end() && found->first == wireEpoch &&
+        !found->second->expired_(now)) {
+        if (!clocks.preferredRemote || (*clocks.preferredRemote)->second->expired_(now))
+            clocks.preferredRemote = found;
         return found->second;
     }
-    if (clocks.named_local && !clocks.named_local->expired(now) &&
-        clocks.named_local->match_wire_epoch(wire_epoch, epoch))
-        return clocks.named_local;
-    if (auto anonymous = clocks.anonymous_local.lock();
-        anonymous && !anonymous->expired(now) && anonymous->match_wire_epoch(wire_epoch, epoch))
+    if (clocks.namedLocal && !clocks.namedLocal->expired_(now) &&
+        clocks.namedLocal->match_wire_epoch_(wireEpoch, epoch))
+        return clocks.namedLocal;
+    if (auto anonymous = clocks.anonymousLocal.lock();
+        anonymous && !anonymous->expired_(now) && anonymous->match_wire_epoch_(wireEpoch, epoch))
         return anonymous;
 
     // A new published epoch gets its own timeline. Peers still using an older
     // epoch can rejoin it by wire identity without changing the named default.
-    auto source = std::make_shared<TimeSource>(epoch, now, wire_epoch);
-    if (found != clocks.remote.end() && found->first == wire_epoch)
+    auto source = std::make_shared<TimeSource>(epoch, now, wireEpoch);
+    if (found != clocks.remote.end() && found->first == wireEpoch)
         found->second = source;
     else
-        found = clocks.remote.emplace_hint(found, wire_epoch, source);
-    clocks.preferred_remote = found;
+        found = clocks.remote.emplace_hint(found, wireEpoch, source);
+    clocks.preferredRemote = found;
     return source;
 }
 
-void SongbookSynchronization::prune(std::int64_t now) {
-    if (m_sweep_band == m_bands.end())
-        m_sweep_band = m_bands.begin();
+void SongbookSynchronization::prune_(std::int64_t now) {
+    if (sweepBand_ == bands_.end())
+        sweepBand_ = bands_.begin();
 
     // Sweep incrementally on acquisition, never in the playback heartbeat.
-    for (int remaining = 8; remaining != 0 && m_sweep_band != m_bands.end(); --remaining) {
-        auto& clocks = m_sweep_band->second;
-        if (!m_sweep_remote) {
-            if (clocks.named_local && clocks.named_local->expired(now))
-                clocks.named_local.reset();
-            if (auto anonymous = clocks.anonymous_local.lock();
-                !anonymous || anonymous->expired(now))
-                clocks.anonymous_local.reset();
-            m_sweep_remote = clocks.remote.begin();
-        } else if (*m_sweep_remote != clocks.remote.end()) {
-            auto clock = (*m_sweep_remote)++;
-            if (clock->second->expired(now)) {
-                if (clocks.preferred_remote && *clocks.preferred_remote == clock)
-                    clocks.preferred_remote.reset();
+    for (int remaining = 8; remaining != 0 && sweepBand_ != bands_.end(); --remaining) {
+        auto& clocks = sweepBand_->second;
+        if (!sweepRemote_) {
+            if (clocks.namedLocal && clocks.namedLocal->expired_(now))
+                clocks.namedLocal.reset();
+            if (auto anonymous = clocks.anonymousLocal.lock();
+                !anonymous || anonymous->expired_(now))
+                clocks.anonymousLocal.reset();
+            sweepRemote_ = clocks.remote.begin();
+        } else if (*sweepRemote_ != clocks.remote.end()) {
+            auto clock = (*sweepRemote_)++;
+            if (clock->second->expired_(now)) {
+                if (clocks.preferredRemote && *clocks.preferredRemote == clock)
+                    clocks.preferredRemote.reset();
                 clocks.remote.erase(clock);
             }
         }
 
-        if (*m_sweep_remote == clocks.remote.end()) {
-            m_sweep_remote.reset();
-            if (!clocks.named_local && clocks.anonymous_local.expired() && clocks.remote.empty())
-                m_sweep_band = m_bands.erase(m_sweep_band);
+        if (*sweepRemote_ == clocks.remote.end()) {
+            sweepRemote_.reset();
+            if (!clocks.namedLocal && clocks.anonymousLocal.expired() && clocks.remote.empty())
+                sweepBand_ = bands_.erase(sweepBand_);
             else
-                ++m_sweep_band;
+                ++sweepBand_;
         }
     }
 }
 
 Songbook::Songbook(ConstructionKey, Root& root, String const& species)
-    : m_root(root),
-      m_synchronization(root.songbook_synchronization()),
-      m_species(species) {}
+    : root_(root),
+      synchronization_(root.songbook_synchronization()),
+      species_(species) {}
 
 std::expected<std::shared_ptr<Songbook>, StarException> Songbook::create(Root& root,
                                                                          String const& species) {
     auto songbook = std::make_shared<Songbook>(ConstructionKey{}, root, species);
     // Legacy wire order; NPCs additionally gate the group at version 6.
-    for (auto element : std::initializer_list<
-             std::reference_wrapper<NetElement>>{songbook->m_song_net_state,
-                                                 songbook->m_time_source_epoch_net_state,
-                                                 songbook->m_time_source_net_state,
-                                                 songbook->m_active_net_state,
-                                                 songbook->m_instrument_net_state}) {
+    for (auto element :
+         std::initializer_list<std::reference_wrapper<NetElement>>{songbook->songNetState_,
+                                                                   songbook
+                                                                       ->timeSourceEpochNetState_,
+                                                                   songbook->timeSourceNetState_,
+                                                                   songbook->activeNetState_,
+                                                                   songbook->instrumentNetState_}) {
         auto added = songbook->add_net_element(element);
         if (!added)
             return std::unexpected(std::move(added.error()));
@@ -235,9 +236,9 @@ Songbook::~Songbook() {
 }
 
 std::expected<std::reference_wrapper<Songbook::NoteMapping const>, StarException>
-Songbook::note_mapping(String const& instrument, String const& species, int note) {
-    if (m_note_mapping.empty()) {
-        auto assets = m_root.assets();
+Songbook::note_mapping_(String const& instrument, String const& species, int note) {
+    if (noteMapping_.empty()) {
+        auto assets = root_.assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
         auto tuning =
@@ -248,18 +249,18 @@ Songbook::note_mapping(String const& instrument, String const& species, int note
             tuning->get("mapping").and_then([](Json const& value) { return value.object_ptr(); });
         if (!mapping)
             return std::unexpected(std::move(mapping.error()));
-        auto fallback_fadeout = tuning->get_double("fadeout");
-        if (!fallback_fadeout)
-            return std::unexpected(std::move(fallback_fadeout.error()));
+        auto fallbackFadeout = tuning->get_double("fadeout");
+        if (!fallbackFadeout)
+            return std::unexpected(std::move(fallbackFadeout.error()));
 
-        auto valid_fadeout = [](double fadeout) {
+        auto validFadeout = [](double fadeout) {
             return is_finite(fadeout) && fadeout >= 0 && fadeout * 1000.0 < 0x1p63;
         };
-        if (!valid_fadeout(*fallback_fadeout))
+        if (!validFadeout(*fallbackFadeout))
             return std::unexpected(
                 StarException::format("Invalid fallback fadeout for instrument '{}'", instrument));
 
-        Map<int, NoteMapping> note_map;
+        Map<int, NoteMapping> noteMap;
         for (auto const& [key, entry] : **mapping) {
             auto pitch = lexical_cast<int>(key);
             if (!pitch)
@@ -271,16 +272,16 @@ Songbook::note_mapping(String const& instrument, String const& species, int note
                 return std::unexpected(
                     StarException::format("Invalid frequency for instrument '{}' note {}",
                                           instrument, *pitch));
-            auto fadeout = entry.get_double("fadeOut", *fallback_fadeout);
+            auto fadeout = entry.get_double("fadeOut", *fallbackFadeout);
             if (!fadeout)
                 return std::unexpected(std::move(fadeout.error()));
-            if (!valid_fadeout(*fadeout))
+            if (!validFadeout(*fadeout))
                 return std::unexpected(
                     StarException::format("Invalid fadeout for instrument '{}' note {}", instrument,
                                           *pitch));
 
             List<String> files;
-            auto add_file = [&](String file) -> std::expected<void, StarException> {
+            auto addFile = [&](String file) -> std::expected<void, StarException> {
                 if (file.utf8().find("$instrument$") != std::string::npos) {
                     auto replaced = file.replace("$instrument$", instrument);
                     if (!replaced)
@@ -296,46 +297,46 @@ Songbook::note_mapping(String const& instrument, String const& species, int note
                 files.push_back(std::move(file));
                 return {};
             };
-            auto has_file = entry.contains("file");
-            if (!has_file)
-                return std::unexpected(std::move(has_file.error()));
-            if (*has_file) {
+            auto hasFile = entry.contains("file");
+            if (!hasFile)
+                return std::unexpected(std::move(hasFile.error()));
+            if (*hasFile) {
                 auto file = entry.get_string("file", "");
                 if (!file)
                     return std::unexpected(std::move(file.error()));
-                if (auto added = add_file(std::move(*file)); !added)
+                if (auto added = addFile(std::move(*file)); !added)
                     return std::unexpected(std::move(added.error()));
             } else {
-                auto has_files = entry.contains("files");
-                if (!has_files)
-                    return std::unexpected(std::move(has_files.error()));
-                if (*has_files) {
+                auto hasFiles = entry.contains("files");
+                if (!hasFiles)
+                    return std::unexpected(std::move(hasFiles.error()));
+                if (*hasFiles) {
                     auto entries = entry.get("files").and_then(
                         [](Json const& value) { return value.array_ptr(); });
                     if (!entries)
                         return std::unexpected(std::move(entries.error()));
                     files.reserve((*entries)->size());
-                    for (auto const& file_entry : **entries) {
-                        auto file = file_entry.to_string();
+                    for (auto const& fileEntry : **entries) {
+                        auto file = fileEntry.to_string();
                         if (!file)
                             return std::unexpected(std::move(file.error()));
-                        if (auto added = add_file(std::move(*file)); !added)
+                        if (auto added = addFile(std::move(*file)); !added)
                             return std::unexpected(std::move(added.error()));
                     }
                 }
             }
             auto bank =
                 files.empty() ? nullptr : std::make_shared<List<String> const>(std::move(files));
-            note_map.insert_or_assign(*pitch, NoteMapping{.sample_bank = std::move(bank),
-                                                          .frequency = *frequency,
-                                                          .fadeout = *fadeout});
+            noteMap.insert_or_assign(*pitch, NoteMapping{.sampleBank = std::move(bank),
+                                                         .frequency = *frequency,
+                                                         .fadeout = *fadeout});
         }
 
         // Only explicitly mapped pitches are playable. An entry without its own
         // samples inherits from the nearest lower entry that names a sample bank.
         std::optional<std::reference_wrapper<NoteMapping const>> base;
-        for (auto& [key, entry] : note_map) {
-            if (entry.sample_bank) {
+        for (auto& [key, entry] : noteMap) {
+            if (entry.sampleBank) {
                 base = std::cref(entry);
             } else if (base) {
                 auto ratio = entry.frequency / base->get().frequency;
@@ -344,15 +345,15 @@ Songbook::note_mapping(String const& instrument, String const& species, int note
                     return std::unexpected(
                         StarException::format("Invalid pitch ratio for instrument '{}' note {}",
                                               instrument, key));
-                entry.sample_bank = base->get().sample_bank;
+                entry.sampleBank = base->get().sampleBank;
                 entry.velocity = ratio;
             }
         }
-        m_note_mapping = std::move(note_map);
+        noteMapping_ = std::move(noteMap);
     }
 
-    auto mapping = m_note_mapping.find(note);
-    if (mapping == m_note_mapping.end() || !mapping->second.sample_bank)
+    auto mapping = noteMapping_.find(note);
+    if (mapping == noteMapping_.end() || !mapping->second.sampleBank)
         return std::unexpected(
             StarException::format("No sample mapping for instrument '{}' note {}", instrument,
                                   note));
@@ -360,64 +361,62 @@ Songbook::note_mapping(String const& instrument, String const& species, int note
 }
 
 std::expected<void, StarException> Songbook::update(EntityMode mode, World& world) {
-    m_server_mode = world.isServer();
-    if (m_server_mode || (m_state == PlaybackState::Idle && mode != EntityMode::Master))
+    serverMode_ = world.is_server();
+    if (serverMode_ || (state_ == PlaybackState::Idle && mode != EntityMode::Master))
         return {};
 
-    auto now_ms = time::milliseconds_since_epoch();
+    auto nowMs = time::milliseconds_since_epoch();
     // A master can publish play() between ticks. Replicas need the world clock
     // only when translating a new epoch.
-    if (mode == EntityMode::Master || m_pending_wire_epoch) {
-        double const offset = world.epochTime() * 1000.0 - static_cast<double>(now_ms);
+    if (mode == EntityMode::Master || pendingWireEpoch_) {
+        double const offset = world.epoch_time() * 1000.0 - static_cast<double>(nowMs);
         if (!is_finite(offset) || offset < -0x1p63 || offset >= 0x1p63)
             return std::unexpected(StarException("Songbook world clock is out of range"));
-        m_clock_offset = static_cast<std::int64_t>(offset);
+        clockOffset_ = static_cast<std::int64_t>(offset);
     }
-    if (m_state == PlaybackState::Idle)
+    if (state_ == PlaybackState::Idle)
         return {};
-    if (m_pending_wire_epoch) {
-        auto const epoch = *m_pending_wire_epoch;
-        if ((m_clock_offset > 0 &&
-             epoch < std::numeric_limits<std::int64_t>::min() + m_clock_offset) ||
-            (m_clock_offset < 0 &&
-             epoch > std::numeric_limits<std::int64_t>::max() + m_clock_offset)) {
+    if (pendingWireEpoch_) {
+        auto const epoch = *pendingWireEpoch_;
+        if ((clockOffset_ > 0 && epoch < std::numeric_limits<std::int64_t>::min() + clockOffset_) ||
+            (clockOffset_ < 0 && epoch > std::numeric_limits<std::int64_t>::max() + clockOffset_)) {
             stop();
             return std::unexpected(StarException("Songbook network epoch is out of range"));
         }
-        m_time_source_instance =
-            m_synchronization.acquire_remote(m_time_source, epoch, epoch - m_clock_offset, now_ms);
-        m_pending_wire_epoch.reset();
+        timeSourceInstance_ =
+            synchronization_.acquire_remote(timeSource_, epoch, epoch - clockOffset_, nowMs);
+        pendingWireEpoch_.reset();
     }
-    if (m_state == PlaybackState::Pending) {
-        auto parsed = m_song.get("abc")
+    if (state_ == PlaybackState::Pending) {
+        auto parsed = song_.get("abc")
                           .and_then([](Json const& field) { return field.string_ptr(); })
                           .and_then([&](std::shared_ptr<String const> const& abc) {
-                              return parse_abc(*abc);
+                              return parse_abc_(*abc);
                           });
         if (!parsed) {
             stop();
-            return m_root.logger().error_exception("Failed to handle abc",
-                                                   ExceptionDiagnostic(parsed.error()));
+            return root_.logger().error_exception("Failed to handle abc",
+                                                  ExceptionDiagnostic(parsed.error()));
         }
-        m_track = std::move(*parsed);
-        m_state = PlaybackState::Playing;
+        track_ = std::move(*parsed);
+        state_ = PlaybackState::Playing;
         // Compiling a cold or long score can span the scheduling window.
-        now_ms = time::milliseconds_since_epoch();
+        nowMs = time::milliseconds_since_epoch();
     }
-    if (mode == EntityMode::Master && --m_active_cooldown <= 0) {
+    if (mode == EntityMode::Master && --activeCooldown_ <= 0) {
         stop();
         return {};
     }
-    return playback(now_ms);
+    return playback_(nowMs);
 }
 
 std::expected<std::shared_ptr<AudioInstance>, StarException>
-Songbook::create_note_audio(Assets const& assets, String const& file) {
-    constexpr std::size_t clip_limit = 32;
-    constexpr std::size_t byte_limit = 16 * 1024 * 1024;
-    auto cached = m_sample_cache.find(file);
-    if (cached != m_sample_cache.end()) {
-        m_sample_cache.move_to_back(cached);
+Songbook::create_note_audio_(Assets const& assets, String const& file) {
+    constexpr std::size_t CLIP_LIMIT = 32;
+    constexpr std::size_t BYTE_LIMIT = 16 * 1024 * 1024;
+    auto cached = sampleCache_.find(file);
+    if (cached != sampleCache_.end()) {
+        sampleCache_.move_to_back(cached);
         return AudioInstance::create(*cached->second.audio);
     }
 
@@ -436,49 +435,49 @@ Songbook::create_note_audio(Assets const& assets, String const& file) {
 
     auto const& pcm = decoded ? *decoded : **sample;
     auto bytes = pcm.pcm_storage_bytes();
-    if (!bytes || *bytes > byte_limit)
+    if (!bytes || *bytes > BYTE_LIMIT)
         return AudioInstance::create(pcm);
 
-    while (m_sample_cache.size() == clip_limit || m_sample_bytes > byte_limit - *bytes) {
-        auto oldest = m_sample_cache.begin();
-        m_sample_bytes -= oldest->second.bytes;
-        m_sample_cache.erase(oldest);
+    while (sampleCache_.size() == CLIP_LIMIT || sampleBytes_ > BYTE_LIMIT - *bytes) {
+        auto oldest = sampleCache_.begin();
+        sampleBytes_ -= oldest->second.bytes;
+        sampleCache_.erase(oldest);
     }
     std::shared_ptr<Audio const> audio =
         decoded ? std::make_shared<Audio>(std::move(*decoded)) : std::move(*sample);
-    auto inserted = m_sample_cache.try_emplace(file, CachedSample{std::move(audio), *bytes}).first;
-    m_sample_bytes += *bytes;
+    auto inserted = sampleCache_.try_emplace(file, CachedSample{std::move(audio), *bytes}).first;
+    sampleBytes_ += *bytes;
     return AudioInstance::create(*inserted->second.audio);
 }
 
-double Songbook::seconds_since_epoch(std::int64_t now_ms, std::int64_t epoch) noexcept {
-    if (now_ms >= epoch)
-        return static_cast<double>(elapsed_milliseconds(now_ms, epoch)) / 1000.0;
-    return -static_cast<double>(elapsed_milliseconds(epoch, now_ms)) / 1000.0;
+double Songbook::seconds_since_epoch_(std::int64_t nowMs, std::int64_t epoch) noexcept {
+    if (nowMs >= epoch)
+        return static_cast<double>(elapsed_milliseconds(nowMs, epoch)) / 1000.0;
+    return -static_cast<double>(elapsed_milliseconds(epoch, nowMs)) / 1000.0;
 }
 
-std::expected<void, StarException> Songbook::playback(std::int64_t now_ms) {
-    if (m_next_note == m_track.size() && m_held_notes.empty() && m_pending_audio.empty()) {
+std::expected<void, StarException> Songbook::playback_(std::int64_t nowMs) {
+    if (nextNote_ == track_.size() && heldNotes_.empty() && pendingAudio_.empty()) {
         stop();
         return {};
     }
-    auto const epoch = m_time_source_instance->epoch;
-    m_time_source_instance->heartbeat(now_ms);
-    auto const now = seconds_since_epoch(now_ms, epoch);
-    m_held_notes.filter([this](HeldNote const& note) {
+    auto const epoch = timeSourceInstance_->epoch;
+    timeSourceInstance_->heartbeat(nowMs);
+    auto const now = seconds_since_epoch_(nowMs, epoch);
+    heldNotes_.filter([this](HeldNote const& note) {
         if (note.audio->finished())
             return false;
-        note.audio->set_position(m_position);
+        note.audio->set_position(position_);
         return true;
     });
 
     std::shared_ptr<Assets const> assets;
-    while (m_next_note < m_track.size()) {
-        auto const& note = m_track[m_next_note];
+    while (nextNote_ < track_.size()) {
+        auto const& note = track_[nextNote_];
         if (note.timecode > now + 0.5)
             break;
         if (now - note.timecode > 1.0) {
-            ++m_next_note;
+            ++nextNote_;
             continue;
         }
 
@@ -488,86 +487,85 @@ std::expected<void, StarException> Songbook::playback(std::int64_t now_ms) {
         auto finite = classify_finite(offset, duration, fadeout);
         if (!finite[0] || offset < -0x1p63 || offset >= 0x1p63 || !finite[1] || duration < 0 ||
             duration >= 0x1p63 || !finite[2] || fadeout < 0 || fadeout >= 0x1p63) {
-            ++m_next_note;
+            ++nextNote_;
             return std::unexpected(StarException("Songbook note is outside the mixer clock range"));
         }
-        auto offset_ms = static_cast<std::int64_t>(offset);
-        auto duration_ms = static_cast<std::int64_t>(duration);
-        constexpr auto min_clock = std::numeric_limits<std::int64_t>::min();
-        constexpr auto max_clock = std::numeric_limits<std::int64_t>::max();
-        if ((offset_ms >= 0 && epoch > max_clock - offset_ms) ||
-            (offset_ms < 0 && epoch < min_clock - offset_ms)) {
-            ++m_next_note;
+        auto offsetMs = static_cast<std::int64_t>(offset);
+        auto durationMs = static_cast<std::int64_t>(duration);
+        constexpr auto MIN_CLOCK = std::numeric_limits<std::int64_t>::min();
+        constexpr auto MAX_CLOCK = std::numeric_limits<std::int64_t>::max();
+        if ((offsetMs >= 0 && epoch > MAX_CLOCK - offsetMs) ||
+            (offsetMs < 0 && epoch < MIN_CLOCK - offsetMs)) {
+            ++nextNote_;
             return std::unexpected(StarException("Songbook note start overflows the mixer clock"));
         }
-        auto start = epoch + offset_ms;
-        if (start > max_clock - duration_ms) {
-            ++m_next_note;
+        auto start = epoch + offsetMs;
+        if (start > MAX_CLOCK - durationMs) {
+            ++nextNote_;
             return std::unexpected(StarException("Songbook note stop overflows the mixer clock"));
         }
 
         if (!assets) {
-            auto loaded = m_root.assets();
+            auto loaded = root_.assets();
             if (!loaded)
                 return std::unexpected(std::move(loaded.error()));
             assets = std::move(*loaded);
-            auto asset_epoch = assets->reload_epoch();
-            if (m_sample_epoch != asset_epoch || m_sample_assets.owner_before(assets) ||
-                assets.owner_before(m_sample_assets)) {
-                m_sample_cache.clear();
-                m_sample_bytes = 0;
-                m_sample_assets = assets;
-                m_sample_epoch = asset_epoch;
+            auto assetEpoch = assets->reload_epoch();
+            if (sampleEpoch_ != assetEpoch || sampleAssets_.owner_before(assets) ||
+                assets.owner_before(sampleAssets_)) {
+                sampleCache_.clear();
+                sampleBytes_ = 0;
+                sampleAssets_ = assets;
+                sampleEpoch_ = assetEpoch;
             }
         }
-        auto audio = create_note_audio(*assets, note.file);
+        auto audio = create_note_audio_(*assets, note.file);
         if (!audio)
             return std::unexpected(std::move(audio.error()));
         (*audio)->set_mixer_group(MixerGroup::Instruments);
         (*audio)->set_pitch_multiplier(static_cast<float>(note.velocity));
         (*audio)->set_clock_start(start);
-        (*audio)->set_clock_stop(start + duration_ms, static_cast<std::int64_t>(fadeout));
-        (*audio)->set_position(m_position);
+        (*audio)->set_clock_stop(start + durationMs, static_cast<std::int64_t>(fadeout));
+        (*audio)->set_position(position_);
 
-        m_held_notes.push_back(HeldNote{*audio, note.timecode, note.timecode + note.duration});
-        m_pending_audio.push_back(std::move(*audio));
-        ++m_next_note;
+        heldNotes_.push_back(HeldNote{*audio, note.timecode, note.timecode + note.duration});
+        pendingAudio_.push_back(std::move(*audio));
+        ++nextNote_;
     }
     return {};
 }
 
-std::expected<void, StarException>
-Songbook::collect_render_events(RenderCallback& render_callback) {
-    if (m_delivering_audio || m_pending_audio.empty())
+std::expected<void, StarException> Songbook::collect_render_events(RenderCallback& renderCallback) {
+    if (deliveringAudio_ || pendingAudio_.empty())
         return {};
 
-    m_delivering_audio = true;
-    auto reset = make_scope_exit([this] { m_delivering_audio = false; });
-    for (auto remaining = m_pending_audio.size(); remaining != 0; --remaining) {
+    deliveringAudio_ = true;
+    auto reset = make_scope_exit([this] { deliveringAudio_ = false; });
+    for (auto remaining = pendingAudio_.size(); remaining != 0; --remaining) {
         // Hold only the current instance across the callback. stop/play/update can
         // replace the queue, but cannot recreate this instance's identity.
-        auto audio = m_pending_audio.front();
-        auto added = render_callback.add_audio(audio);
+        auto audio = pendingAudio_.front();
+        auto added = renderCallback.add_audio(audio);
         if (!added)
             return std::unexpected(std::move(added.error()));
-        if (m_pending_audio.empty() || m_pending_audio.front() != audio)
+        if (pendingAudio_.empty() || pendingAudio_.front() != audio)
             break;
-        m_pending_audio.pop_front();
+        pendingAudio_.pop_front();
     }
     return {};
 }
 
 void Songbook::keep_alive(String const& instrument, Vec2F const& position) {
-    if (instrument != m_instrument) {
-        m_instrument = instrument;
-        if (m_state == PlaybackState::Playing) {
-            clear_track();
-            m_state = PlaybackState::Pending;
+    if (instrument != instrument_) {
+        instrument_ = instrument;
+        if (state_ == PlaybackState::Playing) {
+            clear_track_();
+            state_ = PlaybackState::Pending;
         }
     }
-    m_position = position;
+    position_ = position;
     if (active())
-        m_active_cooldown = 3;
+        activeCooldown_ = 3;
 }
 
 namespace {
@@ -602,18 +600,18 @@ std::expected<std::array<int, 2>, StarException> abc_fraction(std::string_view t
 // The source was validated before scanning. Every non-ASCII codepoint whose
 // whitespace status differs from an ignored body character is a field-edge BOM.
 std::string_view trim_abc_field(std::string_view text) {
-    constexpr std::string_view bom = "\xef\xbb\xbf";
+    constexpr std::string_view BOM = "\xef\xbb\xbf";
     while (!text.empty()) {
-        if (text.starts_with(bom))
-            text.remove_prefix(bom.size());
+        if (text.starts_with(BOM))
+            text.remove_prefix(BOM.size());
         else if (String::is_space(static_cast<unsigned char>(text.front())))
             text.remove_prefix(1);
         else
             break;
     }
     while (!text.empty()) {
-        if (text.ends_with(bom))
-            text.remove_suffix(bom.size());
+        if (text.ends_with(BOM))
+            text.remove_suffix(BOM.size());
         else if (String::is_space(static_cast<unsigned char>(text.back())))
             text.remove_suffix(1);
         else
@@ -629,11 +627,11 @@ std::size_t abc_codepoint_width(std::string_view text) {
     return width;
 }
 
-String canonical_abc_key(std::string_view text, bool normalize_tabs) {
+String canonical_abc_key(std::string_view text, bool normalizeTabs) {
     std::string key;
     key.reserve(text.size());
     for (auto c : text) {
-        if (c == ' ' || (normalize_tabs && c == '\t'))
+        if (c == ' ' || (normalizeTabs && c == '\t'))
             continue;
         if (c >= 'A' && c <= 'Z')
             c = static_cast<char>(c - 'A' + 'a');
@@ -656,9 +654,9 @@ bool abc_time_in_range(double seconds) {
 }
 
 struct AbcTiming {
-    double note_duration;
-    double bar_duration;
-    int compound_tuplet_divisor;
+    double noteDuration;
+    double barDuration;
+    int compoundTupletDivisor;
 };
 
 std::expected<AbcTiming, StarException> abc_timing(std::string_view meter, std::string_view length,
@@ -688,68 +686,67 @@ std::expected<AbcTiming, StarException> abc_timing(std::string_view meter, std::
         return std::unexpected(StarException("ABC tempo has a zero note length"));
 
     auto const seconds = 60.0 / *rate;
-    auto const full_note_duration = (*pulse)[1] * seconds / (*pulse)[0];
-    AbcTiming timing{(*note)[0] * full_note_duration / (*note)[1],
-                     (*beats)[0] * full_note_duration / (*beats)[1],
+    auto const fullNoteDuration = (*pulse)[1] * seconds / (*pulse)[0];
+    AbcTiming timing{(*note)[0] * fullNoteDuration / (*note)[1],
+                     (*beats)[0] * fullNoteDuration / (*beats)[1],
                      (*beats)[1] == 8 && ((*beats)[0] == 6 || (*beats)[0] == 9 || (*beats)[0] == 12)
                          ? 3
                          : 2};
-    auto const finite =
-        classify_finite(full_note_duration, timing.note_duration, timing.bar_duration);
-    if (!finite[0] || !finite[1] || !finite[2] || !abc_time_in_range(timing.note_duration) ||
-        !abc_time_in_range(timing.bar_duration))
+    auto const finite = classify_finite(fullNoteDuration, timing.noteDuration, timing.barDuration);
+    if (!finite[0] || !finite[1] || !finite[2] || !abc_time_in_range(timing.noteDuration) ||
+        !abc_time_in_range(timing.barDuration))
         return std::unexpected(StarException("ABC timing is out of range"));
     return timing;
 }
 
 }  // namespace
 
-std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc(String const& abc) {
+std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc_(String const& abc) {
     std::string_view remaining = abc.utf8();
     // Do not advance RNG for a song whose UTF-8 is invalid, even in a comment.
-    auto valid_utf8 = utf8_length(remaining);
-    if (!valid_utf8)
-        return std::unexpected(std::move(valid_utf8.error()));
+    auto validUtf8 = utf8_length(remaining);
+    if (!validUtf8)
+        return std::unexpected(std::move(validUtf8.error()));
     List<Note> result;
 
-    std::string_view key_field = "c";
-    std::string_view meter_field = "C";
-    std::string_view length_field = "C";
-    std::string_view tempo_field = "120";
-    std::string_view transpose_field = "0";
-    bool key_dirty = true;
-    bool timing_dirty = true;
+    std::string_view keyField = "c";
+    std::string_view meterField = "C";
+    std::string_view lengthField = "C";
+    std::string_view tempoField = "120";
+    std::string_view transposeField = "0";
+    bool keyDirty = true;
+    bool timingDirty = true;
     std::optional<int> transpose;
 
-    auto set_field = [&](std::string_view text) {
+    auto setField = [&](std::string_view text) {
         auto const split = text.find(':');
         if (split == text.npos)
             return;
         auto const name = trim_abc_field(text.substr(0, split));
         auto const value = trim_abc_field(text.substr(split + 1));
-        if (name == "K" && key_field != value) {
-            key_field = value;
-            key_dirty = true;
-        } else if (name == "M" && meter_field != value) {
-            meter_field = value;
-            timing_dirty = true;
-        } else if (name == "L" && length_field != value) {
-            length_field = value;
-            timing_dirty = true;
-        } else if (name == "Q" && tempo_field != value) {
-            tempo_field = value;
-            timing_dirty = true;
-        } else if (name == "Transpose" && transpose_field != value) {
-            transpose_field = value;
+        if (name == "K" && keyField != value) {
+            keyField = value;
+            keyDirty = true;
+        } else if (name == "M" && meterField != value) {
+            meterField = value;
+            timingDirty = true;
+        } else if (name == "L" && lengthField != value) {
+            lengthField = value;
+            timingDirty = true;
+        } else if (name == "Q" && tempoField != value) {
+            tempoField = value;
+            timingDirty = true;
+        } else if (name == "Transpose" && transposeField != value) {
+            transposeField = value;
             transpose.reset();
         }
     };
 
-    std::shared_ptr<JsonObject const> key_config;
-    auto read_key_signature = [&]() -> std::expected<std::array<int, 7>, StarException> {
-        if (!key_config) {
+    std::shared_ptr<JsonObject const> keyConfig;
+    auto readKeySignature = [&]() -> std::expected<std::array<int, 7>, StarException> {
+        if (!keyConfig) {
             // Borrow one current asset generation for this parse only.
-            auto assets = m_root.assets();
+            auto assets = root_.assets();
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
             auto keys = (*assets)->json("/songbook.config:keys");
@@ -758,20 +755,20 @@ std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc(String co
             auto object = keys->object_ptr();
             if (!object)
                 return std::unexpected(std::move(object.error()));
-            key_config = std::move(*object);
+            keyConfig = std::move(*object);
         }
 
-        auto key = canonical_abc_key(key_field, true);
+        auto key = canonical_abc_key(keyField, true);
         StringSet aliases;
         for (;;) {
-            auto signature = key_config->find(key);
-            if (signature == key_config->end()) {
-                auto logged = m_root.logger().info("Failed to find key {}, falling back to C", key);
+            auto signature = keyConfig->find(key);
+            if (signature == keyConfig->end()) {
+                auto logged = root_.logger().info("Failed to find key {}, falling back to C", key);
                 if (!logged)
                     return std::unexpected(std::move(logged.error()));
                 key = "c";
-                signature = key_config->find(key);
-                if (signature == key_config->end())
+                signature = keyConfig->find(key);
+                if (signature == keyConfig->end())
                     return std::unexpected(StarException("ABC fallback key C is missing"));
             }
             if (signature->second.is_type(Json::Type::String)) {
@@ -805,22 +802,22 @@ std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc(String co
         }
     };
 
-    auto& random = m_root.random();
-    std::array<int, 7> key_signature{};
+    auto& random = root_.random();
+    std::array<int, 7> keySignature{};
     AbcTiming timing{};
     double now = 0;
-    double last_bar = 0;
-    bool strictly_ordered = true;
-    double last_event_time = -0x1p63;
+    double lastBar = 0;
+    bool strictlyOrdered = true;
+    double lastEventTime = -0x1p63;
     int accidentals = 0;
-    bool accidental_specified = false;
-    Map<int, int> implied_accidentals;
-    Map<int, std::size_t> pending_ties;
+    bool accidentalSpecified = false;
+    Map<int, int> impliedAccidentals;
+    Map<int, std::size_t> pendingTies;
     bool grouped = false;
-    std::size_t group_start = 0;
-    double group_duration = 0;
-    int tuple_count = 0;
-    double tuple_factor = 0;
+    std::size_t groupStart = 0;
+    double groupDuration = 0;
+    int tupleCount = 0;
+    double tupleFactor = 0;
     bool staccato = false;
 
     while (!remaining.empty()) {
@@ -832,45 +829,45 @@ std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc(String co
         if (line.front() == '%') {
             // Tabs were originally replaced by spaces before testing for the two
             // literal spaces that distinguish extended fields from comments.
-            auto field_space = [](char c) { return c == ' ' || c == '\t'; };
-            if (line.size() >= 3 && field_space(line[1]) && field_space(line[2]))
-                set_field(line.substr(3));
+            auto fieldSpace = [](char c) { return c == ' ' || c == '\t'; };
+            if (line.size() >= 3 && fieldSpace(line[1]) && fieldSpace(line[2]))
+                setField(line.substr(3));
             continue;
         }
         line = line.substr(0, line.find('%'));
-        auto const field_width = abc_codepoint_width(line);
-        if (field_width < line.size() && line[field_width] == ':' && line.front() != '|') {
-            set_field(line);
+        auto const fieldWidth = abc_codepoint_width(line);
+        if (fieldWidth < line.size() && line[fieldWidth] == ':' && line.front() != '|') {
+            setField(line);
             continue;
         }
 
-        if (key_dirty) {
-            auto mapping = read_key_signature();
+        if (keyDirty) {
+            auto mapping = readKeySignature();
             if (!mapping)
                 return std::unexpected(std::move(mapping.error()));
-            key_signature = *mapping;
-            key_dirty = false;
+            keySignature = *mapping;
+            keyDirty = false;
         }
-        if (timing_dirty) {
-            auto updated = abc_timing(meter_field, length_field, tempo_field);
+        if (timingDirty) {
+            auto updated = abc_timing(meterField, lengthField, tempoField);
             if (!updated)
                 return std::unexpected(std::move(updated.error()));
             timing = *updated;
-            timing_dirty = false;
+            timingDirty = false;
         }
 
         std::size_t cursor = 0;
         auto peek = [&] { return cursor == line.size() ? '\0' : line[cursor]; };
-        auto read_digits = [&] {
+        auto readDigits = [&] {
             auto const start = cursor;
             while (String::is_ascii_number(peek()))
                 ++cursor;
             return abc_number<int>(line.substr(start, cursor - start));
         };
-        auto read_duration = [&]() -> std::expected<double, StarException> {
+        auto readDuration = [&]() -> std::expected<double, StarException> {
             double duration = 1;
             if (String::is_ascii_number(peek())) {
-                auto multiplier = read_digits();
+                auto multiplier = readDigits();
                 if (!multiplier)
                     return std::unexpected(std::move(multiplier.error()));
                 duration = *multiplier;
@@ -879,7 +876,7 @@ std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc(String co
                 ++cursor;
                 int divisor = 2;
                 if (String::is_ascii_number(peek())) {
-                    auto parsed = read_digits();
+                    auto parsed = readDigits();
                     if (!parsed)
                         return std::unexpected(std::move(parsed.error()));
                     divisor = *parsed;
@@ -895,10 +892,10 @@ std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc(String co
             auto const head = line[cursor++];
             switch (head) {
                 case '|':
-                    now = last_bar + timing.bar_duration;
+                    now = lastBar + timing.barDuration;
                     if (!abc_time_in_range(now))
                         return std::unexpected(StarException("ABC bar time is out of range"));
-                    last_bar = now;
+                    lastBar = now;
                     // Repetition markers are consumed, not performed.
                     if (peek() == ':' || peek() == ']') {
                         ++cursor;
@@ -909,8 +906,8 @@ std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc(String co
                             ++cursor;
                     }
                     accidentals = 0;
-                    accidental_specified = false;
-                    implied_accidentals.clear();
+                    accidentalSpecified = false;
+                    impliedAccidentals.clear();
                     continue;
                 case ':':
                     if (cursor == line.size())
@@ -923,36 +920,36 @@ std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc(String co
                         (head == '_' && accidentals == std::numeric_limits<int>::min()))
                         return std::unexpected(StarException("ABC accidental is out of range"));
                     accidentals += head == '^' ? 1 : -1;
-                    accidental_specified = true;
+                    accidentalSpecified = true;
                     continue;
                 case '=':
                     accidentals = 0;
-                    accidental_specified = true;
+                    accidentalSpecified = true;
                     continue;
                 case '[':
                     grouped = true;
-                    group_start = result.size();
+                    groupStart = result.size();
                     continue;
                 case ']':
                     {
                         grouped = false;
-                        if (tuple_count > 0)
-                            --tuple_count;
-                        auto factor = read_duration();
+                        if (tupleCount > 0)
+                            --tupleCount;
+                        auto factor = readDuration();
                         if (!factor)
                             return std::unexpected(std::move(factor.error()));
                         if (*factor != 1) {
-                            for (auto i = group_start; i < result.size(); ++i) {
+                            for (auto i = groupStart; i < result.size(); ++i) {
                                 result[i].duration *= *factor;
                                 if (!abc_time_in_range(result[i].duration))
                                     return std::unexpected(
                                         StarException("ABC chord duration is out of range"));
                             }
                         }
-                        now += group_duration * *factor;
+                        now += groupDuration * *factor;
                         if (!abc_time_in_range(now))
                             return std::unexpected(StarException("ABC chord time is out of range"));
-                        group_duration = 0;
+                        groupDuration = 0;
                         staccato = false;
                         continue;
                     }
@@ -976,18 +973,18 @@ std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc(String co
                         if (p == 0)
                             return std::unexpected(StarException("ABC tuplet has a zero count"));
                         if (q == 0) {
-                            auto const compound = timing.compound_tuplet_divisor;
+                            auto const compound = timing.compoundTupletDivisor;
                             q = std::array{0, 0, 3, 2, 3, compound, 2, compound, 3, compound}[p];
                         }
-                        tuple_count = r == 0 ? p : r;
-                        tuple_factor = static_cast<float>(q) / static_cast<float>(p);
+                        tupleCount = r == 0 ? p : r;
+                        tupleFactor = static_cast<float>(q) / static_cast<float>(p);
                         continue;
                     }
                 case '+':
                 case '!':
                     {
-                        auto const end_decoration = line.find(head, cursor);
-                        cursor = end_decoration == line.npos ? line.size() : end_decoration + 1;
+                        auto const endDecoration = line.find(head, cursor);
+                        cursor = endDecoration == line.npos ? line.size() : endDecoration + 1;
                         continue;
                     }
                 case '.':
@@ -1025,32 +1022,32 @@ std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc(String co
                 if (!std::in_range<int>(pitch))
                     return std::unexpected(StarException("ABC pitch is out of range"));
                 if (pitch != 0) {
-                    auto const base_pitch = static_cast<int>(pitch);
-                    if (accidental_specified) {
-                        implied_accidentals[base_pitch] = accidentals;
+                    auto const basePitch = static_cast<int>(pitch);
+                    if (accidentalSpecified) {
+                        impliedAccidentals[basePitch] = accidentals;
                         pitch += accidentals;
-                    } else if (auto implied = implied_accidentals.find_ref(base_pitch)) {
+                    } else if (auto implied = impliedAccidentals.find_ref(basePitch)) {
                         pitch += implied->get();
                     } else {
-                        pitch += key_signature[degree];
+                        pitch += keySignature[degree];
                     }
                 }
             }
             accidentals = 0;
-            accidental_specified = false;
-            auto length = read_duration();
+            accidentalSpecified = false;
+            auto length = readDuration();
             if (!length)
                 return std::unexpected(std::move(length.error()));
-            double duration = *length * timing.note_duration;
-            if (tuple_count > 0)
-                duration *= tuple_factor;
+            double duration = *length * timing.noteDuration;
+            if (tupleCount > 0)
+                duration *= tupleFactor;
             if (!abc_time_in_range(duration))
                 return std::unexpected(StarException("ABC note duration is out of range"));
-            auto const audible_duration = staccato ? duration * 0.5 : duration;
+            auto const audibleDuration = staccato ? duration * 0.5 : duration;
 
             if (pitch != 0) {
                 if (!transpose) {
-                    auto updated = abc_number<int>(transpose_field);
+                    auto updated = abc_number<int>(transposeField);
                     if (!updated)
                         return std::unexpected(std::move(updated.error()));
                     transpose = *updated;
@@ -1060,175 +1057,173 @@ std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc(String co
                     return std::unexpected(StarException("ABC transposition is out of range"));
                 auto const note = static_cast<int>(pitch);
                 auto const tied = peek() == '-';
-                if (auto pending = pending_ties.find_ref(note)) {
+                if (auto pending = pendingTies.find_ref(note)) {
                     auto& entry = result[pending->get()];
-                    entry.duration += audible_duration;
+                    entry.duration += audibleDuration;
                     if (!abc_time_in_range(entry.duration))
                         return std::unexpected(
                             StarException("ABC tied note duration is out of range"));
                     if (!tied)
-                        pending_ties.remove(note);
+                        pendingTies.remove(note);
                 } else {
-                    auto mapping = note_mapping(m_instrument, m_species, note);
+                    auto mapping = note_mapping_(instrument_, species_, note);
                     if (!mapping)
                         return std::unexpected(std::move(mapping.error()));
                     auto const& sample = mapping->get();
                     auto file = random.sample_ref(sample.files());
                     if (!file)
                         return std::unexpected(std::move(file.error()));
-                    strictly_ordered = strictly_ordered && last_event_time < now;
-                    last_event_time = now;
+                    strictlyOrdered = strictlyOrdered && lastEventTime < now;
+                    lastEventTime = now;
                     result.push_back(
-                        Note{file->get(), now, audible_duration, sample.fadeout, sample.velocity});
+                        Note{file->get(), now, audibleDuration, sample.fadeout, sample.velocity});
                     if (tied)
-                        pending_ties[note] = result.size() - 1;
+                        pendingTies[note] = result.size() - 1;
                 }
             }
 
             if (!grouped) {
-                if (tuple_count > 0)
-                    --tuple_count;
+                if (tupleCount > 0)
+                    --tupleCount;
                 now += duration;
                 if (!abc_time_in_range(now))
                     return std::unexpected(StarException("ABC note time is out of range"));
                 staccato = false;
             } else {
-                group_duration =
-                    group_duration == 0 ? duration : std::min(group_duration, duration);
+                groupDuration = groupDuration == 0 ? duration : std::min(groupDuration, duration);
             }
         }
     }
 
     // An overfull bar rewinds to its theoretical start. Keep the old sort,
     // including its order of equal timestamps, whenever comparison can matter.
-    if (!strictly_ordered)
+    if (!strictlyOrdered)
         sort_by_key(result, [](Note const& note) { return note.timecode; });
     return result;
 }
 
-void Songbook::rewind_track() {
-    for (auto const& note : m_held_notes)
+void Songbook::rewind_track_() {
+    for (auto const& note : heldNotes_)
         note.audio->stop();
-    m_pending_audio.clear();
-    m_held_notes.clear();
-    m_next_note = 0;
+    pendingAudio_.clear();
+    heldNotes_.clear();
+    nextNote_ = 0;
 }
 
-void Songbook::clear_track() {
-    rewind_track();
-    m_track.clear();
-    m_note_mapping.clear();
+void Songbook::clear_track_() {
+    rewind_track_();
+    track_.clear();
+    noteMapping_.clear();
 }
 
 void Songbook::stop() {
-    if (m_state == PlaybackState::Idle)
+    if (state_ == PlaybackState::Idle)
         return;
-    clear_track();
-    m_state = PlaybackState::Idle;
-    m_active_cooldown = 0;
-    m_song = {};
-    m_time_source_instance.reset();
-    m_pending_wire_epoch.reset();
-    m_score_changed = true;
+    clear_track_();
+    state_ = PlaybackState::Idle;
+    activeCooldown_ = 0;
+    song_ = {};
+    timeSourceInstance_.reset();
+    pendingWireEpoch_.reset();
+    scoreChanged_ = true;
 }
 
-void Songbook::play(Json const& song, String const& time_source) {
+void Songbook::play(Json const& song, String const& timeSource) {
     stop();
-    m_song = song;
-    m_time_source = time_source;
-    auto const now_ms = time::milliseconds_since_epoch();
-    if (m_time_source.empty()) {
-        m_time_source = Star::to_string(m_root.random().next_u64());
-        m_time_source_instance = m_synchronization.acquire_anonymous(m_time_source, now_ms, now_ms);
+    song_ = song;
+    timeSource_ = timeSource;
+    auto const nowMs = time::milliseconds_since_epoch();
+    if (timeSource_.empty()) {
+        timeSource_ = Star::to_string(root_.random().next_u64());
+        timeSourceInstance_ = synchronization_.acquire_anonymous(timeSource_, nowMs, nowMs);
     } else {
-        m_time_source_instance = m_synchronization.acquire(m_time_source, now_ms, now_ms);
+        timeSourceInstance_ = synchronization_.acquire(timeSource_, nowMs, nowMs);
     }
-    m_state = PlaybackState::Pending;
-    m_score_changed = true;
-    m_active_cooldown = 3;
+    state_ = PlaybackState::Pending;
+    scoreChanged_ = true;
+    activeCooldown_ = 3;
 }
 
 bool Songbook::active() const {
-    return m_active_cooldown > 0;
+    return activeCooldown_ > 0;
 }
 
 bool Songbook::instrument_playing() const {
-    if (!active() || m_held_notes.empty())
+    if (!active() || heldNotes_.empty())
         return false;
     auto const now =
-        seconds_since_epoch(time::milliseconds_since_epoch(), m_time_source_instance->epoch);
-    return std::ranges::any_of(m_held_notes, [now](HeldNote const& note) {
+        seconds_since_epoch_(time::milliseconds_since_epoch(), timeSourceInstance_->epoch);
+    return std::ranges::any_of(heldNotes_, [now](HeldNote const& note) {
         return note.start <= now && now <= note.end;
     });
 }
 
 std::optional<String> Songbook::time_source() const {
-    return m_time_source;
+    return timeSource_;
 }
 
 std::optional<String> Songbook::instrument() const {
-    return m_instrument;
+    return instrument_;
 }
 
 Json Songbook::song() const {
-    return m_song;
+    return song_;
 }
 
 std::expected<void, StarException> Songbook::net_elements_need_load(bool full) {
     // Consume each bit independently, including on full reads.
-    bool const score = m_song_net_state.pull_updated();
-    bool const epoch = m_time_source_epoch_net_state.pull_updated();
-    bool const band = m_time_source_net_state.pull_updated();
-    bool const active_changed = m_active_net_state.pull_updated();
-    bool const instrument = m_instrument_net_state.pull_updated();
-    if (!full && !score && !epoch && !band && !active_changed && !instrument)
+    bool const score = songNetState_.pull_updated();
+    bool const epoch = timeSourceEpochNetState_.pull_updated();
+    bool const band = timeSourceNetState_.pull_updated();
+    bool const activeChanged = activeNetState_.pull_updated();
+    bool const instrument = instrumentNetState_.pull_updated();
+    if (!full && !score && !epoch && !band && !activeChanged && !instrument)
         return {};
     if (band || full)
-        m_time_source = m_time_source_net_state.get();
+        timeSource_ = timeSourceNetState_.get();
     if (instrument || full)
-        m_instrument = m_instrument_net_state.get();
-    if (!m_active_net_state.get() || m_song_net_state.get().is_null()) {
+        instrument_ = instrumentNetState_.get();
+    if (!activeNetState_.get() || songNetState_.get().is_null()) {
         stop();
-        m_score_changed = false;
+        scoreChanged_ = false;
         return {};
     }
     if (full || score || instrument || !active()) {
-        clear_track();
-        m_song = m_song_net_state.get();
-        m_state = PlaybackState::Pending;
+        clear_track_();
+        song_ = songNetState_.get();
+        state_ = PlaybackState::Pending;
     } else if (epoch || band) {
         // Re-time existing sample choices without recompiling or advancing the RNG.
-        rewind_track();
+        rewind_track_();
     }
-    if (full || epoch || band || !m_time_source_instance) {
-        m_pending_wire_epoch = m_time_source_epoch_net_state.get();
-        m_time_source_instance.reset();
+    if (full || epoch || band || !timeSourceInstance_) {
+        pendingWireEpoch_ = timeSourceEpochNetState_.get();
+        timeSourceInstance_.reset();
     }
-    m_score_changed = false;
-    m_active_cooldown = 3;
+    scoreChanged_ = false;
+    activeCooldown_ = 3;
     return {};
 }
 
 std::expected<void, StarException> Songbook::net_elements_need_store() {
-    if (m_server_mode)
+    if (serverMode_)
         return {};
-    if (m_score_changed) {
-        if (m_time_source_instance) {
-            auto const epoch = m_time_source_instance->epoch;
-            if ((m_clock_offset > 0 &&
-                 epoch > std::numeric_limits<std::int64_t>::max() - m_clock_offset) ||
-                (m_clock_offset < 0 &&
-                 epoch < std::numeric_limits<std::int64_t>::min() - m_clock_offset))
+    if (scoreChanged_) {
+        if (timeSourceInstance_) {
+            auto const epoch = timeSourceInstance_->epoch;
+            if ((clockOffset_ > 0 &&
+                 epoch > std::numeric_limits<std::int64_t>::max() - clockOffset_) ||
+                (clockOffset_ < 0 &&
+                 epoch < std::numeric_limits<std::int64_t>::min() - clockOffset_))
                 return std::unexpected(StarException("Songbook local epoch is out of range"));
-            m_time_source_epoch_net_state.set(
-                m_time_source_instance->wire_epoch_for(epoch + m_clock_offset));
+            timeSourceEpochNetState_.set(timeSourceInstance_->wire_epoch_for(epoch + clockOffset_));
         }
-        m_song_net_state.set(m_song);
-        m_score_changed = false;
+        songNetState_.set(song_);
+        scoreChanged_ = false;
     }
-    m_active_net_state.set(active());
-    m_instrument_net_state.set(m_instrument);
-    m_time_source_net_state.set(m_time_source);
+    activeNetState_.set(active());
+    instrumentNetState_.set(instrument_);
+    timeSourceNetState_.set(timeSource_);
     return {};
 }
 

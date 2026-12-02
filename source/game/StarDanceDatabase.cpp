@@ -43,31 +43,30 @@ std::expected<Vec2F, StarException> read_offset(Json const& value) {
     return Vec2F(*x, *y);
 }
 
-std::expected<DanceStep, StarException> read_pose(Json const& body, Json const& front_arm,
-                                                  Json const& back_arm, Json const& head_offset,
-                                                  Json const& front_offset,
-                                                  Json const& back_offset) {
-    auto body_frame = body.opt_string();
-    if (!body_frame)
-        return std::unexpected(std::move(body_frame.error()));
-    auto front_arm_frame = front_arm.opt_string();
-    if (!front_arm_frame)
-        return std::unexpected(std::move(front_arm_frame.error()));
-    auto back_arm_frame = back_arm.opt_string();
-    if (!back_arm_frame)
-        return std::unexpected(std::move(back_arm_frame.error()));
-    auto head = read_offset(head_offset);
+std::expected<DanceStep, StarException> read_pose(Json const& body, Json const& frontArm,
+                                                  Json const& backArm, Json const& headOffset,
+                                                  Json const& frontOffset, Json const& backOffset) {
+    auto bodyFrame = body.opt_string();
+    if (!bodyFrame)
+        return std::unexpected(std::move(bodyFrame.error()));
+    auto frontArmFrame = frontArm.opt_string();
+    if (!frontArmFrame)
+        return std::unexpected(std::move(frontArmFrame.error()));
+    auto backArmFrame = backArm.opt_string();
+    if (!backArmFrame)
+        return std::unexpected(std::move(backArmFrame.error()));
+    auto head = read_offset(headOffset);
     if (!head)
         return std::unexpected(std::move(head.error()));
-    auto front = read_offset(front_offset);
+    auto front = read_offset(frontOffset);
     if (!front)
         return std::unexpected(std::move(front.error()));
-    auto back = read_offset(back_offset);
+    auto back = read_offset(backOffset);
     if (!back)
         return std::unexpected(std::move(back.error()));
-    return DanceStep{std::move(*body_frame),
-                     std::move(*front_arm_frame),
-                     std::move(*back_arm_frame),
+    return DanceStep{std::move(*bodyFrame),
+                     std::move(*frontArmFrame),
+                     std::move(*backArmFrame),
                      *head,
                      *front,
                      *back};
@@ -109,8 +108,8 @@ std::expected<DanceStep, StarException> read_dance_step(Json const& step) {
     auto back = angle("backArmRotation", *front);
     if (!back)
         return std::unexpected(std::move(back.error()));
-    pose->front_arm_rotation = *front;
-    pose->back_arm_rotation = *back;
+    pose->frontArmRotation = *front;
+    pose->backArmRotation = *back;
     return pose;
 }
 
@@ -202,19 +201,19 @@ DanceDatabase::create(Assets const& assets, Logger& logger) {
                 return std::unexpected(std::move(logged.error()));
             continue;
         }
-        database->m_dances[(*dance)->name] = std::move(*dance);
+        database->dances_[(*dance)->name] = std::move(*dance);
     }
     return database;
 }
 
 std::expected<std::shared_ptr<Dance const>, StarException>
 DanceDatabase::get_dance(String const& name) const {
-    if (auto dance = m_dances.find_ref(name))
+    if (auto dance = dances_.find_ref(name))
         return dance->get();
-    auto logged = m_logger.error("Invalid dance '{}', using default", name);
+    auto logged = logger_.error("Invalid dance '{}', using default", name);
     if (!logged)
         return std::unexpected(std::move(logged.error()));
-    if (auto fallback = m_dances.find_ref("assetmissing"))
+    if (auto fallback = dances_.find_ref("assetmissing"))
         return fallback->get();
     return std::unexpected(StarException("Missing fallback dance 'assetmissing'"));
 }

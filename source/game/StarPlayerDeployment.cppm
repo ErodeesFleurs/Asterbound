@@ -20,7 +20,7 @@ public:
     // The shared PlayerConfig that owns config must outlive this component.
     PlayerDeployment(Root& root, DeploymentConfig const& config);
 
-    [[nodiscard]] std::expected<void, StarException> disk_load(Json const& disk_store);
+    [[nodiscard]] std::expected<void, StarException> disk_load(Json const& diskStore);
     [[nodiscard]] std::expected<Json, StarException> disk_store() const;
 
     [[nodiscard]] std::expected<bool, StarException> can_deploy();
@@ -32,24 +32,24 @@ public:
     [[nodiscard]] std::expected<void, StarException> uninit();
 
     [[nodiscard]] std::expected<void, StarException> teleport_out();
-    [[nodiscard]] MessageResponseResult receive_message(String const& message, bool local_message,
+    [[nodiscard]] MessageResponseResult receive_message(String const& message, bool localMessage,
                                                         JsonArray const& args = {});
     [[nodiscard]] std::expected<void, StarException> update(float dt);
 
     [[nodiscard]] std::expected<void, StarException>
-    collect_render_events(RenderCallback& render_callback, Vec2F const& position);
+    collect_render_events(RenderCallback& renderCallback, Vec2F const& position);
 
-    [[nodiscard]] std::expected<void, StarException> render(RenderCallback& render_callback,
+    [[nodiscard]] std::expected<void, StarException> render(RenderCallback& renderCallback,
                                                             Vec2F const& position);
 
     [[nodiscard]] std::expected<void, StarException>
-    render_light_sources(RenderCallback& render_callback);
+    render_light_sources(RenderCallback& renderCallback);
 private:
-    DeploymentConfig const& m_config;
+    DeploymentConfig const& config_;
 
-    bool m_deploying = false;
-    bool m_deployed = false;
-    LuaDeploymentScript m_script_component;
+    bool deploying_ = false;
+    bool deployed_ = false;
+    LuaDeploymentScript scriptComponent_;
 };
 
 }  // namespace Star

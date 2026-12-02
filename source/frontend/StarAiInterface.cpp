@@ -54,7 +54,7 @@ AiInterface::create(GuiContext& gui_context, std::shared_ptr<UniverseClient> cli
     auto database = gui_context.root().ai_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto static_animation = (*database)->static_animation(client->mainPlayer()->ship_species());
+    auto static_animation = (*database)->static_animation(client->main_player()->ship_species());
     if (!static_animation)
         return std::unexpected(std::move(static_animation.error()));
     auto face_animation = Animation::create(gui_context.root());
@@ -197,7 +197,7 @@ std::expected<void, StarException> AiInterface::initialize() {
     auto dismiss_recruit = findChild<ButtonWidget>("dismissRecruit");
     if (!dismiss_recruit)
         return std::unexpected(std::move(dismiss_recruit.error()));
-    m_species = m_client->mainPlayer()->ship_species();
+    m_species = m_client->main_player()->ship_species();
     auto mission_breadcrumb = config->get_string("missionBreadcrumbText");
     if (!mission_breadcrumb)
         return std::unexpected(std::move(mission_breadcrumb.error()));
@@ -222,7 +222,7 @@ std::expected<void, StarException> AiInterface::initialize() {
 }
 
 std::expected<void, StarException> AiInterface::update(float dt) {
-    if (!m_client->playerOnOwnShip())
+    if (!m_client->player_on_own_ship())
         dismiss();
     auto result = Pane::update(dt);
     if (!result)
@@ -365,7 +365,7 @@ std::expected<void, StarException> AiInterface::update_breadcrumbs(AiPages page)
 }
 
 std::expected<void, StarException> AiInterface::displayed() {
-    if (!m_client->playerOnOwnShip())
+    if (!m_client->player_on_own_ship())
         return {};
     auto result = Pane::displayed();
     if (!result)
@@ -399,21 +399,20 @@ std::expected<void, StarException> AiInterface::show_status() {
 }
 
 std::expected<void, StarException> AiInterface::show_missions(ListAction action) {
-    auto const& state = m_client->mainPlayer()->ai_state();
+    auto const& state = m_client->main_player()->ai_state();
     if (action == ListAction::Refresh && m_current_page == AiPages::MissionPage &&
         m_selected_mission &&
-        (state.available_missions.contains(*m_selected_mission) ||
-         state.completed_missions.contains(*m_selected_mission)))
+        (state.availableMissions.contains(*m_selected_mission) ||
+         state.completedMissions.contains(*m_selected_mission)))
         return {};
     if (!m_mission_rows ||
-        !std::ranges::equal(state.available_missions, m_mission_rows->available) ||
-        !std::ranges::equal(state.completed_missions, m_mission_rows->completed)) {
+        !std::ranges::equal(state.availableMissions, m_mission_rows->available) ||
+        !std::ranges::equal(state.completedMissions, m_mission_rows->completed)) {
         m_mission_rows.reset();
         auto populated = populate_missions(state);
         if (!populated)
             return std::unexpected(std::move(populated.error()));
-        m_mission_rows.emplace(state.available_missions.values(),
-                               state.completed_missions.values());
+        m_mission_rows.emplace(state.availableMissions.values(), state.completedMissions.values());
     } else if (action == ListAction::Refresh && m_current_page == AiPages::MissionList) {
         return {};
     }
@@ -428,7 +427,7 @@ std::expected<void, StarException> AiInterface::show_missions(ListAction action)
     result = m_main_stack->showPage(1);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    if (state.available_missions.empty() && state.completed_missions.empty()) {
+    if (state.availableMissions.empty() && state.completedMissions.empty()) {
         result = m_mission_stack->showPage(0);
         if (!result)
             return std::unexpected(std::move(result.error()));
@@ -458,10 +457,10 @@ std::expected<void, StarException> AiInterface::select_mission() {
         return std::unexpected(std::move(mission.error()));
     auto const& mission_text = m_ai_database->mission_text(mission->get(), m_species);
     m_current_page = AiPages::MissionPage;
-    auto result = set_current_speech("missionText", mission_text.select_speech);
+    auto result = set_current_speech("missionText", mission_text.selectSpeech);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_mission_name_label->setText(mission_text.button_text);
+    result = m_mission_name_label->setText(mission_text.buttonText);
     if (!result)
         return std::unexpected(std::move(result.error()));
     result = m_mission_icon->setImage(mission->get().icon);
@@ -484,7 +483,7 @@ bool same_recruit(std::shared_ptr<Companion const> const& left,
 }  // namespace
 
 std::expected<void, StarException> AiInterface::show_crew(ListAction action) {
-    auto crew = m_client->mainPlayer()->companions()->category_snapshot("crew");
+    auto crew = m_client->main_player()->companions()->category_snapshot("crew");
     if (action == ListAction::Refresh && m_current_page == AiPages::CrewPage &&
         m_selected_recruit) {
         if (crew == m_selected_recruit->snapshot)
@@ -570,7 +569,7 @@ std::expected<void, StarException> AiInterface::select_recruit() {
         set_current_speech("recruitText",
                            {.animation = m_ai_database->default_animation(),
                             .text = std::move(*description).value_or(m_default_recruit_description),
-                            .speed_modifier = 1.0f});
+                            .speedModifier = 1.0f});
     if (!result)
         return std::unexpected(std::move(result.error()));
     result = m_crew_stack->showPage(2);
@@ -606,15 +605,15 @@ std::expected<void, StarException> AiInterface::populate_missions(AiState const&
         if (!image)
             return std::unexpected(std::move(image.error()));
         auto const& mission_text = m_ai_database->mission_text(mission->get(), m_species);
-        return (*label)->setText(completed ? mission_text.repeat_button_text
-                                           : mission_text.button_text);
+        return (*label)->setText(completed ? mission_text.repeatButtonText
+                                           : mission_text.buttonText);
     };
-    for (auto const& mission_name : state.available_missions) {
+    for (auto const& mission_name : state.availableMissions) {
         result = add_mission(mission_name, false);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
-    for (auto const& mission_name : state.completed_missions) {
+    for (auto const& mission_name : state.completedMissions) {
         result = add_mission(mission_name, true);
         if (!result)
             return std::unexpected(std::move(result.error()));
@@ -629,11 +628,11 @@ std::expected<void, StarException> AiInterface::start_mission() {
     if (!mission)
         return std::unexpected(std::move(mission.error()));
     auto result =
-        m_client->warpPlayer(WarpToWorld{InstanceWorldId(mission->get().mission_unique_world,
-                                                         m_client->teamUuid()),
-                                         {}},
-                             true, mission->get().warp_animation.value_or("default"),
-                             mission->get().warp_deploy.value_or(false));
+        m_client->warp_player(WarpToWorld{InstanceWorldId(mission->get().missionUniqueWorld,
+                                                          m_client->team_uuid()),
+                                          {}},
+                              true, mission->get().warpAnimation.value_or("default"),
+                              mission->get().warpDeploy.value_or(false));
     if (!result)
         return std::unexpected(std::move(result.error()));
     dismiss();
@@ -679,7 +678,7 @@ std::expected<void, StarException> AiInterface::dismiss_recruit() {
     auto pod_uuid = recruit.pod_uuid();
     if (!pod_uuid)
         return std::unexpected(std::move(pod_uuid.error()));
-    auto result = m_client->mainPlayer()->companions()->dismiss_companion("crew", *pod_uuid);
+    auto result = m_client->main_player()->companions()->dismiss_companion("crew", *pod_uuid);
     if (!result)
         return std::unexpected(std::move(result.error()));
     return show_crew(ListAction::Open);
@@ -723,7 +722,7 @@ std::expected<void, StarException> AiInterface::set_current_speech(String const&
         return std::unexpected(std::move(result.error()));
     auto limit =
         static_cast<unsigned>(std::min<std::size_t>(*length, std::numeric_limits<unsigned>::max()));
-    m_speech.emplace(std::move(*widget), std::move(speech.animation), speech.speed_modifier, limit);
+    m_speech.emplace(std::move(*widget), std::move(speech.animation), speech.speedModifier, limit);
     return {};
 }
 

@@ -9,7 +9,7 @@ import star.game_types;
 namespace Star {
 
 enum DamageType : std::uint8_t { NoDamage, Damage, IgnoresDef, Knockback, Environment, Status };
-inline constexpr auto DamageTypeNames =
+inline constexpr auto DAMAGE_TYPE_NAMES =
     sorted_enum_names(std::to_array<std::pair<DamageType, std::string_view>>({
         {DamageType::NoDamage, "NoDamage"},
         {DamageType::Damage, "Damage"},
@@ -20,7 +20,7 @@ inline constexpr auto DamageTypeNames =
     }));
 
 enum class HitType { Hit, StrongHit, WeakHit, ShieldHit, Kill };
-inline constexpr auto HitTypeNames =
+inline constexpr auto HIT_TYPE_NAMES =
     sorted_enum_names(std::to_array<std::pair<HitType, std::string_view>>({
         {HitType::Hit, "Hit"},
         {HitType::StrongHit, "StrongHit"},
@@ -49,7 +49,7 @@ enum class TeamType : std::uint8_t {
     // cannot damage friendlies and cannot be damaged by anything
     Assistant
 };
-inline constexpr auto TeamTypeNames =
+inline constexpr auto TEAM_TYPE_NAMES =
     sorted_enum_names(std::to_array<std::pair<TeamType, std::string_view>>({
         {TeamType::Null, "null"},
         {TeamType::Friendly, "friendly"},
@@ -75,7 +75,7 @@ struct EntityDamageTeam {
 
     [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
-    [[nodiscard]] bool can_damage(EntityDamageTeam victim, bool victim_is_self) const;
+    [[nodiscard]] bool can_damage(EntityDamageTeam victim, bool victimIsSelf) const;
 
     bool operator==(EntityDamageTeam const&) const = default;
 
@@ -87,8 +87,8 @@ operator<<(DataStream& ds, EntityDamageTeam const& team);
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, EntityDamageTeam& team);
 
-constexpr TeamNumber solo_pvp_team(ConnectionId client_id) {
-    return client_id;
+constexpr TeamNumber solo_pvp_team(ConnectionId clientId) {
+    return clientId;
 }
 }  // namespace Star
 
@@ -102,11 +102,11 @@ using ::Star::IgnoresDef;
 using ::Star::Knockback;
 using ::Star::Environment;
 using ::Star::Status;
-using ::Star::DamageTypeNames;
+using ::Star::DAMAGE_TYPE_NAMES;
 using ::Star::HitType;
-using ::Star::HitTypeNames;
+using ::Star::HIT_TYPE_NAMES;
 using ::Star::TeamType;
-using ::Star::TeamTypeNames;
+using ::Star::TEAM_TYPE_NAMES;
 using ::Star::TeamNumber;
 using ::Star::EntityDamageTeam;
 using ::Star::solo_pvp_team;

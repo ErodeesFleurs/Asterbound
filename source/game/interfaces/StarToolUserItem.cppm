@@ -106,9 +106,9 @@ public:
 
     // Default implementations return empty list
     [[nodiscard]]
-    virtual std::expected<List<DamageSource>, StarException> damageSources() const;
+    virtual std::expected<List<DamageSource>, StarException> damage_sources() const;
     [[nodiscard]]
-    virtual std::expected<List<PolyF>, StarException> shieldPolys() const;
+    virtual std::expected<List<PolyF>, StarException> shield_polys() const;
     [[nodiscard]]
     virtual std::expected<List<PhysicsForceRegion>, StarException> force_regions() const;
 
@@ -118,22 +118,22 @@ public:
     [[nodiscard]]
     std::expected<std::reference_wrapper<ToolUserEntity>, StarException> owner() const;
     [[nodiscard]]
-    std::expected<EntityMode, StarException> entityMode() const;
+    std::expected<EntityMode, StarException> entity_mode() const;
     [[nodiscard]]
     std::expected<ToolHand, StarException> hand() const;
     [[nodiscard]]
     std::expected<std::reference_wrapper<World>, StarException> world() const;
 protected:
     struct HandheldLight {
-        Vec2F drawable_offset;
-        Vec2F light_offset;
+        Vec2F drawableOffset;
+        Vec2F lightOffset;
         Vec3F color;
-        float point_beam;
-        float beam_ambience;
+        float pointBeam;
+        float beamAmbience;
     };
 
     struct AimedHand {
-        Vec2F aim_position;
+        Vec2F aimPosition;
         Vec2F position;
         float angle;
     };
@@ -141,56 +141,53 @@ protected:
     // The two offsets in the returned configuration are in tiles.
     [[nodiscard]]
     static std::expected<HandheldLight, StarException> parse_handheld_light(Item const& item,
-                                                                            float units_per_tile) {
-        auto hand_position = item.instance_value("handPosition").and_then(json_to_vec2f);
-        if (!hand_position)
-            return std::unexpected(std::move(hand_position.error()));
-        auto light_position = item.instance_value("lightPosition").and_then(json_to_vec2f);
-        if (!light_position)
-            return std::unexpected(std::move(light_position.error()));
+                                                                            float unitsPerTile) {
+        auto handPosition = item.instance_value("handPosition").and_then(json_to_vec2f);
+        if (!handPosition)
+            return std::unexpected(std::move(handPosition.error()));
+        auto lightPosition = item.instance_value("lightPosition").and_then(json_to_vec2f);
+        if (!lightPosition)
+            return std::unexpected(std::move(lightPosition.error()));
         auto color = item.instance_value("lightColor").and_then(json_to_color);
         if (!color)
             return std::unexpected(std::move(color.error()));
-        auto point_beam = item.instance_value("beamLevel").and_then([](Json const& value) {
+        auto pointBeam = item.instance_value("beamLevel").and_then([](Json const& value) {
             return value.to_float();
         });
-        if (!point_beam)
-            return std::unexpected(std::move(point_beam.error()));
-        auto beam_ambience = item.instance_value("beamAmbience").and_then([](Json const& value) {
+        if (!pointBeam)
+            return std::unexpected(std::move(pointBeam.error()));
+        auto beamAmbience = item.instance_value("beamAmbience").and_then([](Json const& value) {
             return value.to_float();
         });
-        if (!beam_ambience)
-            return std::unexpected(std::move(beam_ambience.error()));
-        return HandheldLight{-*hand_position / units_per_tile,
-                             (*light_position - *hand_position) / units_per_tile, color->to_rgb_f(),
-                             *point_beam, *beam_ambience};
+        if (!beamAmbience)
+            return std::unexpected(std::move(beamAmbience.error()));
+        return HandheldLight{-*handPosition / unitsPerTile,
+                             (*lightPosition - *handPosition) / unitsPerTile, color->to_rgb_f(),
+                             *pointBeam, *beamAmbience};
     }
 
     [[nodiscard]]
     std::expected<AimedHand, StarException> aimed_hand(Vec2F const& offset) const {
-        auto world_result = world();
-        if (!world_result)
-            return std::unexpected(std::move(world_result.error()));
-        auto owner_result = owner();
-        if (!owner_result)
-            return std::unexpected(std::move(owner_result.error()));
-        auto hand_result = hand();
-        if (!hand_result)
-            return std::unexpected(std::move(hand_result.error()));
+        auto worldResult = world();
+        if (!worldResult)
+            return std::unexpected(std::move(worldResult.error()));
+        auto ownerResult = owner();
+        if (!ownerResult)
+            return std::unexpected(std::move(ownerResult.error()));
+        auto handResult = hand();
+        if (!handResult)
+            return std::unexpected(std::move(handResult.error()));
 
-        auto const& tool_owner = owner_result->get();
-        auto aim_position = tool_owner.aim_position();
-        if (!aim_position)
-            return std::unexpected(std::move(aim_position.error()));
-        auto position = tool_owner.hand_position(*hand_result, offset);
+        auto const& toolOwner = ownerResult->get();
+        auto aimPosition = toolOwner.aim_position();
+        if (!aimPosition)
+            return std::unexpected(std::move(aimPosition.error()));
+        auto position = toolOwner.hand_position(*handResult, offset);
         if (!position)
             return std::unexpected(std::move(position.error()));
-        auto owner_position = tool_owner.position();
-        return AimedHand{*aim_position, owner_position + *position,
-                         world_result->get()
-                             .geometry()
-                             .diff(*aim_position, owner_position)
-                             .angle()};
+        auto ownerPosition = toolOwner.position();
+        return AimedHand{*aimPosition, ownerPosition + *position,
+                         worldResult->get().geometry().diff(*aimPosition, ownerPosition).angle()};
     }
 
     [[nodiscard]]
@@ -198,16 +195,16 @@ protected:
                                                              HandheldLight const& light) const {
         if (!initialized())
             return {};
-        auto pose = aimed_hand(light.light_offset);
+        auto pose = aimed_hand(light.lightOffset);
         if (!pose)
             return std::unexpected(std::move(pose.error()));
-        lights.emplace_back(pose->position, light.color, LightType::Point, light.point_beam,
-                            pose->angle, light.beam_ambience);
+        lights.emplace_back(pose->position, light.color, LightType::Point, light.pointBeam,
+                            pose->angle, light.beamAmbience);
         return {};
     }
 private:
-    std::optional<std::reference_wrapper<ToolUserEntity>> m_owner;
-    std::optional<ToolHand> m_hand;
+    std::optional<std::reference_wrapper<ToolUserEntity>> owner_;
+    std::optional<ToolHand> hand_;
 };
 
 }  // namespace Star

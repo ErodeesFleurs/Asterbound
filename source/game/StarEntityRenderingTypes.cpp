@@ -16,34 +16,34 @@ import star.format;
 namespace Star {
 
 namespace {
-constexpr auto render_layer_names = std::to_array<std::pair<EntityRenderLayer, std::string_view>>({
-    {render_layer_background_overlay, "BackgroundOverlay"},
-    {render_layer_background_tile, "BackgroundTile"},
-    {render_layer_platform, "Platform"},
-    {render_layer_plant, "Plant"},
-    {render_layer_plant_drop, "PlantDrop"},
-    {render_layer_object, "Object"},
-    {render_layer_preview_object, "PreviewObject"},
-    {render_layer_back_particle, "BackParticle"},
-    {render_layer_vehicle, "Vehicle"},
-    {render_layer_effect, "Effect"},
-    {render_layer_projectile, "Projectile"},
-    {render_layer_monster, "Monster"},
-    {render_layer_npc, "Npc"},
-    {render_layer_player, "Player"},
-    {render_layer_item_drop, "ItemDrop"},
-    {render_layer_liquid, "Liquid"},
-    {render_layer_middle_particle, "MiddleParticle"},
-    {render_layer_foreground_tile, "ForegroundTile"},
-    {render_layer_foreground_entity, "ForegroundEntity"},
-    {render_layer_foreground_overlay, "ForegroundOverlay"},
-    {render_layer_front_particle, "FrontParticle"},
-    {render_layer_overlay, "Overlay"},
+constexpr auto RENDER_LAYER_NAMES = std::to_array<std::pair<EntityRenderLayer, std::string_view>>({
+    {RENDER_LAYER_BACKGROUND_OVERLAY, "BackgroundOverlay"},
+    {RENDER_LAYER_BACKGROUND_TILE, "BackgroundTile"},
+    {RENDER_LAYER_PLATFORM, "Platform"},
+    {RENDER_LAYER_PLANT, "Plant"},
+    {RENDER_LAYER_PLANT_DROP, "PlantDrop"},
+    {RENDER_LAYER_OBJECT, "Object"},
+    {RENDER_LAYER_PREVIEW_OBJECT, "PreviewObject"},
+    {RENDER_LAYER_BACK_PARTICLE, "BackParticle"},
+    {RENDER_LAYER_VEHICLE, "Vehicle"},
+    {RENDER_LAYER_EFFECT, "Effect"},
+    {RENDER_LAYER_PROJECTILE, "Projectile"},
+    {RENDER_LAYER_MONSTER, "Monster"},
+    {RENDER_LAYER_NPC, "Npc"},
+    {RENDER_LAYER_PLAYER, "Player"},
+    {RENDER_LAYER_ITEM_DROP, "ItemDrop"},
+    {RENDER_LAYER_LIQUID, "Liquid"},
+    {RENDER_LAYER_MIDDLE_PARTICLE, "MiddleParticle"},
+    {RENDER_LAYER_FOREGROUND_TILE, "ForegroundTile"},
+    {RENDER_LAYER_FOREGROUND_ENTITY, "ForegroundEntity"},
+    {RENDER_LAYER_FOREGROUND_OVERLAY, "ForegroundOverlay"},
+    {RENDER_LAYER_FRONT_PARTICLE, "FrontParticle"},
+    {RENDER_LAYER_OVERLAY, "Overlay"},
 });
 }
 
-std::expected<EntityRenderLayer, StarException> parse_render_layer(StringView render_layer) {
-    auto name = render_layer.utf8();
+std::expected<EntityRenderLayer, StarException> parse_render_layer(StringView renderLayer) {
+    auto name = renderLayer.utf8();
     // '+' has priority even when '-' appears earlier in the spelling.
     auto separator = name.find('+');
     bool subtract = separator == std::string_view::npos;
@@ -56,7 +56,7 @@ std::expected<EntityRenderLayer, StarException> parse_render_layer(StringView re
             // Legacy delimiter searches diagnose malformed UTF-8 before a bad
             // number, but only if the searches actually traverse those bytes.
             for (StringView sign : {StringView("+"), StringView("-")}) {
-                if (auto found = render_layer.contains(sign); !found)
+                if (auto found = renderLayer.contains(sign); !found)
                     return std::unexpected(std::move(found.error()));
             }
             return std::unexpected(std::move(amount.error()));
@@ -66,43 +66,43 @@ std::expected<EntityRenderLayer, StarException> parse_render_layer(StringView re
             offset = 0u - offset;
         name = name.substr(0, separator);
     }
-    auto layer = enum_value<render_layer_names>(name);
+    auto layer = enum_value<RENDER_LAYER_NAMES>(name);
     if (!layer)
         return std::unexpected(std::move(layer.error()));
     return *layer + offset;
 }
 
-PreviewTile::PreviewTile(Vec2I const& position, bool foreground, MaterialId mat_id,
-                         MaterialHue hue_shift, bool update_mat_id)
+PreviewTile::PreviewTile(Vec2I const& position, bool foreground, MaterialId matId,
+                         MaterialHue hueShift, bool updateMatId)
     : position(position),
       foreground(foreground),
-      mat_id(mat_id),
-      hue_shift(hue_shift),
-      update_mat_id(update_mat_id) {}
+      matId(matId),
+      hueShift(hueShift),
+      updateMatId(updateMatId) {}
 
 PreviewTile::PreviewTile(Vec2I const& position, bool foreground, Vec3B const& light,
-                         bool update_light)
+                         bool updateLight)
     : position(position),
       foreground(foreground),
       light(light),
-      update_light(update_light) {}
+      updateLight(updateLight) {}
 
-PreviewTile::PreviewTile(Vec2I const& position, bool foreground, MaterialId mat_id,
-                         MaterialHue hue_shift, bool update_mat_id, Vec3B const& light,
-                         bool update_light, MaterialColorVariant color_variant)
+PreviewTile::PreviewTile(Vec2I const& position, bool foreground, MaterialId matId,
+                         MaterialHue hueShift, bool updateMatId, Vec3B const& light,
+                         bool updateLight, MaterialColorVariant colorVariant)
     : position(position),
       foreground(foreground),
-      mat_id(mat_id),
-      hue_shift(hue_shift),
-      update_mat_id(update_mat_id),
-      color_variant(color_variant),
+      matId(matId),
+      hueShift(hueShift),
+      updateMatId(updateMatId),
+      colorVariant(colorVariant),
       light(light),
-      update_light(update_light) {}
+      updateLight(updateLight) {}
 
-PreviewTile::PreviewTile(Vec2I const& position, LiquidId liq_id)
+PreviewTile::PreviewTile(Vec2I const& position, LiquidId liqId)
     : position(position),
       foreground(true),
-      liq_id(liq_id) {}
+      liqId(liqId) {}
 
 std::expected<OverheadBar, StarException> OverheadBar::create(Json const& json) {
     OverheadBar bar;
@@ -113,7 +113,7 @@ std::expected<OverheadBar, StarException> OverheadBar::create(Json const& json) 
         auto parsed = json_to_vec2f(**position);
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
-        bar.entity_position = *parsed;
+        bar.entityPosition = *parsed;
     }
     auto icon = json.opt_string("icon");
     if (!icon)
@@ -123,25 +123,24 @@ std::expected<OverheadBar, StarException> OverheadBar::create(Json const& json) 
     if (!percentage)
         return std::unexpected(std::move(percentage.error()));
     bar.percentage = *percentage;
-    auto color_config = json.get("color");
-    if (!color_config)
-        return std::unexpected(std::move(color_config.error()));
-    auto color = json_to_color(*color_config);
+    auto colorConfig = json.get("color");
+    if (!colorConfig)
+        return std::unexpected(std::move(colorConfig.error()));
+    auto color = json_to_color(*colorConfig);
     if (!color)
         return std::unexpected(std::move(color.error()));
     bar.color = std::move(*color);
-    auto detail_only = json.get_bool("detailOnly", false);
-    if (!detail_only)
-        return std::unexpected(std::move(detail_only.error()));
-    bar.detail_only = *detail_only;
+    auto detailOnly = json.get_bool("detailOnly", false);
+    if (!detailOnly)
+        return std::unexpected(std::move(detailOnly.error()));
+    bar.detailOnly = *detailOnly;
     return bar;
 }
 
-OverheadBar::OverheadBar(std::optional<String> icon, float percentage, Color color,
-                         bool detail_only)
+OverheadBar::OverheadBar(std::optional<String> icon, float percentage, Color color, bool detailOnly)
     : icon(std::move(icon)),
       percentage(percentage),
       color(std::move(color)),
-      detail_only(detail_only) {}
+      detailOnly(detailOnly) {}
 
 }  // namespace Star

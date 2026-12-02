@@ -42,13 +42,13 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<Stagehand>, StarException>
     create(Root& root, Json config);
     [[nodiscard]] static std::expected<std::shared_ptr<Stagehand>, StarException>
-    create(Root& root, ByteArray const& store_data, NetCompatibilityRules rules = {});
+    create(Root& root, ByteArray const& storeData, NetCompatibilityRules rules = {});
 
     [[nodiscard]] std::expected<Json, StarException> disk_store() const;
     [[nodiscard]] std::expected<ByteArray, StarException>
     net_store(NetCompatibilityRules rules = {}) const;
 
-    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entity_id,
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId,
                                                           EntityMode mode) override;
     [[nodiscard]] std::expected<void, StarException> uninit() override;
 
@@ -61,15 +61,15 @@ public:
     RectF meta_bound_box() const override;
 
     [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
-    write_net_state(std::uint64_t from_version = 0, NetCompatibilityRules rules = {}) override;
+    write_net_state(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {}) override;
     [[nodiscard]] std::expected<void, StarException>
-    read_net_state(ByteArray const& data, float interpolation_time = 0.0f,
+    read_net_state(ByteArray const& data, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {}) override;
 
     [[nodiscard]] std::expected<String, StarException> name() const override;
 
     [[nodiscard]] std::expected<void, StarException> update(float dt,
-                                                            std::uint64_t current_step) override;
+                                                            std::uint64_t currentStep) override;
 
     [[nodiscard]] std::expected<bool, StarException> should_destroy() const override;
 
@@ -85,15 +85,15 @@ public:
     [[nodiscard]] std::expected<Json, StarException> config_value(String const& name,
                                                                   Json const& def = Json()) const;
 
-    [[nodiscard]] MessageResponseResult receive_message(ConnectionId sending_connection,
+    [[nodiscard]] MessageResponseResult receive_message(ConnectionId sendingConnection,
                                                         String const& message,
                                                         JsonArray const& args) override;
 
     using Entity::set_unique_id;
 private:
     [[nodiscard]] static std::expected<std::shared_ptr<Stagehand>, StarException>
-    create_from_config(Root& root, Json&& config, ConfigSource source);
-    [[nodiscard]] std::expected<void, StarException> read_config();
+    create_from_config_(Root& root, Json&& config, ConfigSource source);
+    [[nodiscard]] std::expected<void, StarException> read_config_();
 
     struct ScriptHost final : LuaStoredEntityScript {
         using LuaStoredEntityScript::LuaStoredEntityScript;
@@ -105,37 +105,37 @@ private:
         [[nodiscard]] std::expected<void, StarException> context_shutdown() override;
     };
 
-    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_stagehand_callbacks();
-    [[nodiscard]] std::expected<void, StarException> init_script(World& world);
-    [[nodiscard]] std::expected<void, StarException> finish_script_uninit();
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_stagehand_callbacks_();
+    [[nodiscard]] std::expected<void, StarException> init_script_(World& world);
+    [[nodiscard]] std::expected<void, StarException> finish_script_uninit_();
 
     template <typename Function>
     requires std::invocable<Function&> &&
              std::same_as<typename std::invoke_result_t<Function&>::error_type, StarException>
-    [[nodiscard]] auto run_script(Function&& function) -> std::invoke_result_t<Function&>;
+    [[nodiscard]] auto run_script_(Function&& function) -> std::invoke_result_t<Function&>;
 
-    Json m_config;
+    Json config_;
 
-    RectF m_bound_box;
+    RectF boundBox_;
 
-    bool m_dead = false;
+    bool dead_ = false;
 
-    ClientEntityMode m_client_entity_mode;
+    ClientEntityMode clientEntityMode_;
 
-    NetElementTopGroup m_net_group;
+    NetElementTopGroup netGroup_;
 
-    NetElementFloat m_x_position;
-    NetElementFloat m_y_position;
+    NetElementFloat xPosition_;
+    NetElementFloat yPosition_;
 
-    NetElementData<std::optional<String>> m_unique_id_net_state;
+    NetElementData<std::optional<String>> uniqueIdNetState_;
 
-    bool m_scripted = false;
-    StringList m_scripts;
-    unsigned m_script_delta = 5;
-    std::optional<JsonObject> m_script_storage;
-    std::optional<ScriptHost> m_script;
-    bool m_executing_script = false;
-    bool m_script_uninit_pending = false;
+    bool scripted_ = false;
+    StringList scripts_;
+    unsigned scriptDelta_ = 5;
+    std::optional<JsonObject> scriptStorage_;
+    std::optional<ScriptHost> script_;
+    bool executingScript_ = false;
+    bool scriptUninitPending_ = false;
 };
 
 }  // namespace Star

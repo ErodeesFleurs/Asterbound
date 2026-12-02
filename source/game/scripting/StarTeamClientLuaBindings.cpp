@@ -15,17 +15,17 @@ import star.team_client;
 namespace Star {
 
 std::expected<LuaCallbacks, StarException>
-lua_bindings::makeTeamClientCallbacks(TeamClient& teamClient) {
+lua_bindings::make_team_client_callbacks(TeamClient& teamClient) {
     LuaCallbacks callbacks;
 
     if (auto result =
             callbacks.register_callback("isMemberOfTeam",
-                                        [&teamClient] { return teamClient.isMemberOfTeam(); });
+                                        [&teamClient] { return teamClient.is_member_of_team(); });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("invitePlayer",
                                                   [&teamClient](String const& name) {
-                                                      return teamClient.invitePlayer(name);
+                                                      return teamClient.invite_player(name);
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -36,22 +36,22 @@ lua_bindings::makeTeamClientCallbacks(TeamClient& teamClient) {
                                             auto uuid = Uuid::from_hex((inviterUuid).utf8());
                                             if (!uuid)
                                                 return std::unexpected(std::move(uuid.error()));
-                                            return teamClient.acceptInvitation(*uuid);
+                                            return teamClient.accept_invitation(*uuid);
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("hasInvitationPending",
                                                   [&teamClient] {
-                                                      return teamClient.hasInvitationPending();
+                                                      return teamClient.has_invitation_pending();
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback("pullInvitation",
                                         [&teamClient]() -> std::optional<Json> {
-                                            if (!teamClient.hasInvitationPending())
+                                            if (!teamClient.has_invitation_pending())
                                                 return {};
-                                            auto invitation = teamClient.pullInvitation();
+                                            auto invitation = teamClient.pull_invitation();
                                             return JsonObject{{"uuid", invitation.first.hex()},
                                                               {"name",
                                                                std::move(invitation.second)}};
@@ -60,7 +60,7 @@ lua_bindings::makeTeamClientCallbacks(TeamClient& teamClient) {
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback("members",
-                                        [&teamClient] { return teamClient.memberStatus(); });
+                                        [&teamClient] { return teamClient.member_status(); });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
@@ -71,7 +71,7 @@ lua_bindings::makeTeamClientCallbacks(TeamClient& teamClient) {
                                             auto uuid = Uuid::from_hex((playerUuid).utf8());
                                             if (!uuid)
                                                 return std::unexpected(std::move(uuid.error()));
-                                            return teamClient.memberPortrait(*uuid, knownRevision);
+                                            return teamClient.member_portrait(*uuid, knownRevision);
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -84,15 +84,15 @@ lua_bindings::makeTeamClientCallbacks(TeamClient& teamClient) {
                                                 auto uuid = Uuid::from_hex((*playerUuid).utf8());
                                                 if (!uuid)
                                                     return std::unexpected(std::move(uuid.error()));
-                                                return teamClient.isTeamLeader(*uuid);
+                                                return teamClient.is_team_leader(*uuid);
                                             }
-                                            return teamClient.isTeamLeader();
+                                            return teamClient.is_team_leader();
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("currentTeam",
                                                   [&teamClient]() -> std::optional<String> {
-                                                      auto teamUuid = teamClient.currentTeam();
+                                                      auto teamUuid = teamClient.current_team();
                                                       if (teamUuid)
                                                           return teamUuid->hex();
                                                       return {};
@@ -106,7 +106,7 @@ lua_bindings::makeTeamClientCallbacks(TeamClient& teamClient) {
                                             auto uuid = Uuid::from_hex((playerUuid).utf8());
                                             if (!uuid)
                                                 return std::unexpected(std::move(uuid.error()));
-                                            return teamClient.makeLeader(*uuid);
+                                            return teamClient.make_leader(*uuid);
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -117,7 +117,7 @@ lua_bindings::makeTeamClientCallbacks(TeamClient& teamClient) {
                                             auto uuid = Uuid::from_hex((playerUuid).utf8());
                                             if (!uuid)
                                                 return std::unexpected(std::move(uuid.error()));
-                                            return teamClient.removeFromTeam(*uuid);
+                                            return teamClient.remove_from_team(*uuid);
                                         });
         !result)
         return std::unexpected(std::move(result.error()));

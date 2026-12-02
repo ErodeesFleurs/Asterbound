@@ -99,21 +99,21 @@ protected:
     read_stored_data(Json const& diskStore) override;
     [[nodiscard]] std::expected<Json, StarException> write_stored_data() const override;
 private:
-    [[nodiscard]] std::expected<void, StarException> enterStage(int newStage);
+    [[nodiscard]] std::expected<void, StarException> enter_stage_(int newStage);
 
-    int m_stage;
-    int m_stageAlt;
-    double m_stageEnterTime;
-    double m_nextStageTime;
+    int stage_;
+    int stageAlt_;
+    double stageEnterTime_;
+    double nextStageTime_;
 
-    std::optional<SlidingWindow> m_immersion;
-    float m_min_immersion;
-    float m_max_immersion;
+    std::optional<SlidingWindow> immersion_;
+    float minImmersion_;
+    float maxImmersion_;
 
-    bool m_consumeSoilMoisture;
+    bool consumeSoilMoisture_;
 
-    JsonArray m_stages;
-    bool m_finalStage;
+    JsonArray stages_;
+    bool finalStage_;
 };
 
 }  // namespace Star

@@ -49,7 +49,7 @@ public:
 
     // Foot position for things teleporting onto this entity, relative to root
     // position.
-    [[nodiscard]] virtual std::expected<Vec2F, StarException> footPosition() const = 0;
+    [[nodiscard]] virtual std::expected<Vec2F, StarException> foot_position() const = 0;
 };
 
 }  // namespace Star

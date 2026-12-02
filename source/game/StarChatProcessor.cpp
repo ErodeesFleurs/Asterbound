@@ -16,200 +16,200 @@ import star.chat_processor;
 import star.algorithm;
 namespace Star {
 
-std::unique_lock<std::recursive_mutex> ChatProcessor::lock() const {
-    std::unique_lock guard(m_mutex, std::defer_lock);
+std::unique_lock<std::recursive_mutex> ChatProcessor::lock_() const {
+    std::unique_lock guard(mutex_, std::defer_lock);
     lock_with_diagnostics(guard);
     return guard;
 }
 
-String ChatProcessor::unique_nick(String nick, ConnectionId owner) const {
+String ChatProcessor::unique_nick_(String nick, ConnectionId owner) const {
     for (;;) {
-        auto taken = m_nicks.find(nick);
-        if (nick != server_nick && (taken == m_nicks.end() || taken->second == owner))
+        auto taken = nicks_.find(nick);
+        if (nick != SERVER_NICK && (taken == nicks_.end() || taken->second == owner))
             return nick;
         nick.append("_");
     }
 }
 
-std::expected<String, StarException> ChatProcessor::connect_client(ConnectionId client_id,
+std::expected<String, StarException> ChatProcessor::connect_client(ConnectionId clientId,
                                                                    String nick) {
-    auto guard = lock();
-    if (client_id == server_connection_id || m_clients.contains(client_id))
+    auto guard = lock_();
+    if (clientId == SERVER_CONNECTION_ID || clients_.contains(clientId))
         return std::unexpected(
-            StarException(Star::format("Chat connection {} is already in use", client_id)));
+            StarException(Star::format("Chat connection {} is already in use", clientId)));
     if (nick.empty())
-        nick = Star::format("Player_{}", client_id);
-    nick = unique_nick(std::move(nick), client_id);
+        nick = Star::format("Player_{}", clientId);
+    nick = unique_nick_(std::move(nick), clientId);
     auto session = std::make_shared<ClientInfo>(nick, List<ChatReceivedMessage>{});
-    m_clients.try_emplace(client_id, std::move(session));
-    m_nicks.try_emplace(nick, client_id);
-    if (m_clients.size() > 1) {
+    clients_.try_emplace(clientId, std::move(session));
+    nicks_.try_emplace(nick, clientId);
+    if (clients_.size() > 1) {
         ChatReceivedMessage notice{{MessageContext::Broadcast},
-                                   server_connection_id,
-                                   server_nick,
+                                   SERVER_CONNECTION_ID,
+                                   SERVER_NICK,
                                    Star::format("Player '{}' connected", nick)};
-        for (auto const& [peer, client] : m_clients)
-            if (peer != client_id)
-                client->pending_messages.push_back(notice);
+        for (auto const& [peer, client] : clients_)
+            if (peer != clientId)
+                client->pendingMessages.push_back(notice);
     }
     return nick;
 }
 
 std::expected<List<ChatReceivedMessage>, StarException>
-ChatProcessor::disconnect_client(ConnectionId client_id) {
+ChatProcessor::disconnect_client(ConnectionId clientId) {
     std::list<PendingCommand> retired;
-    auto guard = lock();
-    auto session = m_clients.extract_value(client_id);
+    auto guard = lock_();
+    auto session = clients_.extract_value(clientId);
     if (!session)
         return std::unexpected(std::move(session.error()));
     auto& client = **session;
-    m_nicks.remove(client.nick);
-    for (auto channel = m_channels.begin(); channel != m_channels.end();) {
-        channel->second.remove(client_id);
+    nicks_.remove(client.nick);
+    for (auto channel = channels_.begin(); channel != channels_.end();) {
+        channel->second.remove(clientId);
         if (channel->second.empty())
-            channel = m_channels.erase(channel);
+            channel = channels_.erase(channel);
         else
             ++channel;
     }
-    if (!m_clients.empty()) {
+    if (!clients_.empty()) {
         ChatReceivedMessage notice{{MessageContext::Broadcast},
-                                   server_connection_id,
-                                   server_nick,
+                                   SERVER_CONNECTION_ID,
+                                   SERVER_NICK,
                                    Star::format("Player '{}' disconnected", client.nick)};
-        for (auto const& peer : m_clients)
-            peer.second->pending_messages.push_back(notice);
+        for (auto const& peer : clients_)
+            peer.second->pendingMessages.push_back(notice);
     }
-    auto messages = std::move(client.pending_messages);
+    auto messages = std::move(client.pendingMessages);
     session->reset();
     // Detach all abandoned observations before releasing any callback captures:
     // capture destruction can itself enter the processor.
-    for (auto it = m_command_promises.begin(); it != m_command_promises.end();) {
+    for (auto it = commandPromises_.begin(); it != commandPromises_.end();) {
         auto entry = it++;
         if (entry->recipient.expired())
-            retired.splice(retired.end(), m_command_promises, entry);
+            retired.splice(retired.end(), commandPromises_, entry);
     }
     return messages;
 }
 
 List<ConnectionId> ChatProcessor::clients() const {
-    auto guard = lock();
-    return m_clients.keys();
+    auto guard = lock_();
+    return clients_.keys();
 }
 
-bool ChatProcessor::has_client(ConnectionId client_id) const {
-    auto guard = lock();
-    return m_clients.contains(client_id);
+bool ChatProcessor::has_client(ConnectionId clientId) const {
+    auto guard = lock_();
+    return clients_.contains(clientId);
 }
 
 void ChatProcessor::reset() {
     std::list<PendingCommand> retired;
-    auto guard = lock();
-    m_clients.clear();
-    m_nicks.clear();
-    m_channels.clear();
+    auto guard = lock_();
+    clients_.clear();
+    nicks_.clear();
+    channels_.clear();
     // Release callback captures only after the processor is in its reset state.
-    retired.swap(m_command_promises);
+    retired.swap(commandPromises_);
 }
 
 std::optional<ConnectionId> ChatProcessor::find_nick(String const& nick) const {
-    if (nick == server_nick)
-        return server_connection_id;
-    auto guard = lock();
-    return m_nicks.maybe(nick);
+    if (nick == SERVER_NICK)
+        return SERVER_CONNECTION_ID;
+    auto guard = lock_();
+    return nicks_.maybe(nick);
 }
 
-std::expected<String, StarException> ChatProcessor::connection_nick(ConnectionId client_id) const {
-    if (client_id == server_connection_id)
-        return server_nick;
-    auto guard = lock();
-    auto client = m_clients.get(client_id);
+std::expected<String, StarException> ChatProcessor::connection_nick(ConnectionId clientId) const {
+    if (clientId == SERVER_CONNECTION_ID)
+        return SERVER_NICK;
+    auto guard = lock_();
+    auto client = clients_.get(clientId);
     if (!client)
         return std::unexpected(std::move(client.error()));
     return client->get()->nick;
 }
 
-std::expected<String, StarException> ChatProcessor::renick(ConnectionId client_id,
+std::expected<String, StarException> ChatProcessor::renick(ConnectionId clientId,
                                                            String const& nick) {
-    auto guard = lock();
-    return renick_locked(client_id, nick);
+    auto guard = lock_();
+    return renick_locked_(clientId, nick);
 }
 
-std::expected<String, StarException> ChatProcessor::renick_locked(ConnectionId client_id,
-                                                                  String const& nick) {
-    auto client = m_clients.get(client_id);
+std::expected<String, StarException> ChatProcessor::renick_locked_(ConnectionId clientId,
+                                                                   String const& nick) {
+    auto client = clients_.get(clientId);
     if (!client)
         return std::unexpected(std::move(client.error()));
     auto& current = client->get()->nick;
     if (current == nick)
         return current;
-    auto available = unique_nick(nick, client_id);
+    auto available = unique_nick_(nick, clientId);
     if (available != current) {
-        m_nicks.try_emplace(available, client_id);
-        m_nicks.remove(current);
+        nicks_.try_emplace(available, clientId);
+        nicks_.remove(current);
         current = std::move(available);
     }
     return current;
 }
 
-bool ChatProcessor::join_channel(ConnectionId client_id, String const& channel_name) {
-    auto guard = lock();
-    return m_clients.contains(client_id) && m_channels[channel_name].add(client_id);
+bool ChatProcessor::join_channel(ConnectionId clientId, String const& channelName) {
+    auto guard = lock_();
+    return clients_.contains(clientId) && channels_[channelName].add(clientId);
 }
 
-bool ChatProcessor::leave_channel(ConnectionId client_id, String const& channel_name) {
-    auto guard = lock();
-    auto channel = m_channels.find(channel_name);
-    if (channel == m_channels.end() || !channel->second.remove(client_id))
+bool ChatProcessor::leave_channel(ConnectionId clientId, String const& channelName) {
+    auto guard = lock_();
+    auto channel = channels_.find(channelName);
+    if (channel == channels_.end() || !channel->second.remove(clientId))
         return false;
     if (channel->second.empty())
-        m_channels.erase(channel);
+        channels_.erase(channel);
     return true;
 }
 
-StringList ChatProcessor::client_channels(ConnectionId client_id) const {
-    auto guard = lock();
+StringList ChatProcessor::client_channels(ConnectionId clientId) const {
+    auto guard = lock_();
     StringList channels;
-    for (auto const& [name, members] : m_channels)
-        if (members.contains(client_id))
+    for (auto const& [name, members] : channels_)
+        if (members.contains(clientId))
             channels.push_back(name);
     return channels;
 }
 
 StringList ChatProcessor::active_channels() const {
-    auto guard = lock();
-    return m_channels.keys();
+    auto guard = lock_();
+    return channels_.keys();
 }
 
 std::expected<void, StarException> ChatProcessor::broadcast(ConnectionId source, String const& text,
                                                             JsonObject data) {
-    auto guard = lock();
-    return send_locked(Audience::All, source, {}, {MessageContext::Broadcast}, text,
-                       std::move(data));
+    auto guard = lock_();
+    return send_locked_(Audience::All, source, {}, {MessageContext::Broadcast}, text,
+                        std::move(data));
 }
 
 std::expected<void, StarException> ChatProcessor::message(ConnectionId source,
                                                           MessageContext::Mode mode,
-                                                          String const& channel_name,
+                                                          String const& channelName,
                                                           String const& text, JsonObject data) {
-    auto guard = lock();
-    return send_locked(Audience::Channel, source, {}, {mode, channel_name}, text, std::move(data));
+    auto guard = lock_();
+    return send_locked_(Audience::Channel, source, {}, {mode, channelName}, text, std::move(data));
 }
 
 std::expected<void, StarException> ChatProcessor::whisper(ConnectionId source, ConnectionId target,
                                                           String const& text, JsonObject data) {
-    auto guard = lock();
-    return send_locked(Audience::Whisper, source, target, {MessageContext::Whisper}, text,
-                       std::move(data));
+    auto guard = lock_();
+    return send_locked_(Audience::Whisper, source, target, {MessageContext::Whisper}, text,
+                        std::move(data));
 }
 
 std::expected<void, StarException>
-ChatProcessor::send_locked(Audience audience, ConnectionId source, ConnectionId target,
-                           MessageContext context, String const& text, JsonObject data) {
-    auto sender = source == server_connection_id ? m_clients.end() : m_clients.find(source);
-    if (source != server_connection_id && sender == m_clients.end())
+ChatProcessor::send_locked_(Audience audience, ConnectionId source, ConnectionId target,
+                            MessageContext context, String const& text, JsonObject data) {
+    auto sender = source == SERVER_CONNECTION_ID ? clients_.end() : clients_.find(source);
+    if (source != SERVER_CONNECTION_ID && sender == clients_.end())
         return std::unexpected(StarException(Star::format("Unknown chat sender {}", source)));
-    auto receiver = audience == Audience::Whisper ? m_clients.find(target) : m_clients.end();
-    if (audience == Audience::Whisper && receiver == m_clients.end())
+    auto receiver = audience == Audience::Whisper ? clients_.find(target) : clients_.end();
+    if (audience == Audience::Whisper && receiver == clients_.end())
         return std::unexpected(StarException(Star::format("Unknown whisper recipient {}", target)));
 
     // Preserve the original whole-message UTF-8 check, but classify the ASCII
@@ -222,35 +222,35 @@ ChatProcessor::send_locked(Audience audience, ConnectionId source, ConnectionId 
         bytes.remove_prefix(1);
         if (!bytes.starts_with('/')) {
             std::weak_ptr<ClientInfo> recipient;
-            if (sender != m_clients.end())
+            if (sender != clients_.end())
                 recipient = sender->second;
-            return handle_command(source, std::move(recipient), String(bytes));
+            return handle_command_(source, std::move(recipient), String(bytes));
         }
     }
     ChatReceivedMessage
         received{std::move(context),
                  source,
-                 sender == m_clients.end() ? String(server_nick) : sender->second->nick,
+                 sender == clients_.end() ? String(SERVER_NICK) : sender->second->nick,
                  String(bytes),
                  {},
                  std::move(data)};
     if (audience == Audience::Whisper) {
         // A whisper to oneself still has both the outgoing echo and the receipt.
-        if (sender != m_clients.end())
-            sender->second->pending_messages.push_back(received);
-        receiver->second->pending_messages.push_back(std::move(received));
+        if (sender != clients_.end())
+            sender->second->pendingMessages.push_back(received);
+        receiver->second->pendingMessages.push_back(std::move(received));
     } else if (audience == Audience::All) {
-        for (auto it = m_clients.begin(); it != m_clients.end();) {
-            auto& inbox = it->second->pending_messages;
-            if (++it == m_clients.end())
+        for (auto it = clients_.begin(); it != clients_.end();) {
+            auto& inbox = it->second->pendingMessages;
+            if (++it == clients_.end())
                 inbox.push_back(std::move(received));
             else
                 inbox.push_back(received);
         }
-    } else if (auto channel = m_channels.find_ref(received.context.channel_name)) {
+    } else if (auto channel = channels_.find_ref(received.context.channelName)) {
         auto const& members = channel->get();
         for (auto it = members.begin(); it != members.end();) {
-            auto& inbox = m_clients.find(*it)->second->pending_messages;
+            auto& inbox = clients_.find(*it)->second->pendingMessages;
             if (++it == members.end())
                 inbox.push_back(std::move(received));
             else
@@ -261,33 +261,33 @@ ChatProcessor::send_locked(Audience audience, ConnectionId source, ConnectionId 
 }
 
 std::expected<void, StarException> ChatProcessor::admin_broadcast(String const& text) {
-    return broadcast(server_connection_id, text, {});
+    return broadcast(SERVER_CONNECTION_ID, text, {});
 }
 
 std::expected<void, StarException> ChatProcessor::admin_message(MessageContext::Mode mode,
-                                                                String const& channel_name,
+                                                                String const& channelName,
                                                                 String const& text) {
-    return message(server_connection_id, mode, channel_name, text, {});
+    return message(SERVER_CONNECTION_ID, mode, channelName, text, {});
 }
 
 std::expected<void, StarException> ChatProcessor::admin_whisper(ConnectionId target,
                                                                 String const& text) {
-    return whisper(server_connection_id, target, text, {});
+    return whisper(SERVER_CONNECTION_ID, target, text, {});
 }
 
 std::expected<List<ChatReceivedMessage>, StarException>
-ChatProcessor::pull_pending_messages(ConnectionId client_id) {
-    auto guard = lock();
-    if (auto client = m_clients.find_ref(client_id))
-        return std::exchange(client->get()->pending_messages, {});
+ChatProcessor::pull_pending_messages(ConnectionId clientId) {
+    auto guard = lock_();
+    if (auto client = clients_.find_ref(clientId))
+        return std::exchange(client->get()->pendingMessages, {});
     return List<ChatReceivedMessage>{};
 }
 
 void ChatProcessor::set_command_handler(CommandHandler handler) {
     auto next = handler ? std::make_shared<CommandHandler const>(std::move(handler)) : nullptr;
     std::shared_ptr<CommandHandler const> retired;
-    auto guard = lock();
-    retired = std::exchange(m_command_handler, std::move(next));
+    auto guard = lock_();
+    retired = std::exchange(commandHandler_, std::move(next));
 }
 
 void ChatProcessor::clear_command_handler() {
@@ -295,41 +295,41 @@ void ChatProcessor::clear_command_handler() {
 }
 
 std::expected<void, StarException>
-ChatProcessor::handle_command(ConnectionId source, std::weak_ptr<ClientInfo> recipient,
-                              String command_line) {
-    auto command = command_line.extract();
+ChatProcessor::handle_command_(ConnectionId source, std::weak_ptr<ClientInfo> recipient,
+                               String commandLine) {
+    auto command = commandLine.extract();
     if (!command)
         return std::unexpected(std::move(command.error()));
     String response;
     if (*command == "nick") {
-        auto trimmed = command_line.trim();
+        auto trimmed = commandLine.trim();
         if (!trimmed)
             return std::unexpected(std::move(trimmed.error()));
-        auto nick = renick_locked(source, *trimmed);
+        auto nick = renick_locked_(source, *trimmed);
         if (!nick)
             return std::unexpected(std::move(nick.error()));
         response = Star::format("Nick changed to {}", *nick);
     } else if (*command == "w") {
-        auto target = command_line.extract();
+        auto target = commandLine.extract();
         if (!target)
             return std::unexpected(std::move(target.error()));
-        if (auto id = m_nicks.maybe(*target)) {
-            auto trimmed = command_line.trim();
+        if (auto id = nicks_.maybe(*target)) {
+            auto trimmed = commandLine.trim();
             if (!trimmed)
                 return std::unexpected(std::move(trimmed.error()));
-            return send_locked(Audience::Whisper, source, *id, {MessageContext::Whisper}, *trimmed,
-                               {});
+            return send_locked_(Audience::Whisper, source, *id, {MessageContext::Whisper}, *trimmed,
+                                {});
         }
         response = Star::format("No such nick {}", *target);
-    } else if (auto handler = m_command_handler) {
+    } else if (auto handler = commandHandler_) {
         // Pin the installed callable, not a copy of its mutable captures. It can
         // replace itself, disconnect its caller, and synchronously route messages.
-        auto result = (*handler)(source, std::move(*command), std::move(command_line));
+        auto result = (*handler)(source, std::move(*command), std::move(commandLine));
         if (!result)
             return std::unexpected(std::move(result.error()));
         if (std::holds_alternative<RpcPromise<String>>(*result)) {
             if (!recipient.expired())
-                m_command_promises.push_back(
+                commandPromises_.push_back(
                     {std::move(recipient), std::get<RpcPromise<String>>(std::move(*result))});
             return {};
         }
@@ -339,30 +339,30 @@ ChatProcessor::handle_command(ConnectionId source, std::weak_ptr<ClientInfo> rec
     }
     if (!response.empty()) {
         if (auto client = recipient.lock())
-            client->pending_messages.push_back({{MessageContext::CommandResult},
-                                                server_connection_id,
-                                                server_nick,
-                                                std::move(response)});
-        else if (source == server_connection_id)
+            client->pendingMessages.push_back({{MessageContext::CommandResult},
+                                               SERVER_CONNECTION_ID,
+                                               SERVER_NICK,
+                                               std::move(response)});
+        else if (source == SERVER_CONNECTION_ID)
             return std::unexpected(StarException("Server has no chat inbox for command results"));
     }
     return {};
 }
 
 std::expected<void, StarException> ChatProcessor::update_promises() {
-    auto guard = lock();
-    if (m_command_promises.empty() || m_polling)
+    auto guard = lock_();
+    if (commandPromises_.empty() || polling_)
         return {};
 
     // Polling may invoke a lazy transform that mutates clients, queues another
     // command, or calls update_promises again. Isolate this batch in O(1);
     // unfinished entries stay before newly enqueued ones for the next tick.
     std::list<PendingCommand> batch;
-    batch.swap(m_command_promises);
-    m_polling = true;
+    batch.swap(commandPromises_);
+    polling_ = true;
     auto restore = make_scope_exit([&] {
-        m_command_promises.splice(m_command_promises.begin(), batch);
-        m_polling = false;
+        commandPromises_.splice(commandPromises_.begin(), batch);
+        polling_ = false;
     });
     for (auto it = batch.begin(); it != batch.end();) {
         auto entry = it++;
@@ -384,10 +384,10 @@ std::expected<void, StarException> ChatProcessor::update_promises() {
                 auto response =
                     success ? std::move(**result) : String(Star::format("Error: {}", **result));
                 if (!response.empty())
-                    client->pending_messages.push_back({{MessageContext::CommandResult},
-                                                        server_connection_id,
-                                                        server_nick,
-                                                        std::move(response)});
+                    client->pendingMessages.push_back({{MessageContext::CommandResult},
+                                                       SERVER_CONNECTION_ID,
+                                                       SERVER_NICK,
+                                                       std::move(response)});
             }
         }
         batch.erase(entry);

@@ -177,7 +177,7 @@ test_root(GameTest& test, String const& directory,
     settings.logDirectory.reset();
     settings.logFile.reset();
     settings.includeUGC = false;
-    settings.mix_random_entropy = false;
+    settings.mixRandomEntropy = false;
     return Root::create(std::move(settings));
 }
 
@@ -343,7 +343,7 @@ const GameTestRegistration
             return;
         auto& root = **root_result;
         // Warm versioning before testing the descriptor stream rather than Root initialization.
-        auto versions = root.versioningDatabase();
+        auto versions = root.versioning_database();
         if (!check_result(test, versions, "load versioning database"))
             return;
         JsonObject const
@@ -373,14 +373,14 @@ const GameTestRegistration
         if (!check_result(test, arc, "parse mixed-form quest arc") ||
             !test.check(arc->quests.size() == 3, "arc order and size"))
             return;
-        test.check(arc->quests[0].quest_id == "short-form" &&
-                       arc->quests[0].template_id == "short-form" &&
+        test.check(arc->quests[0].questId == "short-form" &&
+                       arc->quests[0].templateId == "short-form" &&
                        arc->quests[0].seed == expected.next_u64(),
                    "string form consumes one seed");
-        test.check(arc->quests[1].quest_id == "implicit" &&
+        test.check(arc->quests[1].questId == "implicit" &&
                        arc->quests[1].seed == expected.next_u64(),
                    "implicit seed consumes the next draw");
-        test.check(arc->quests[2].quest_id == "explicit" && arc->quests[2].seed == 263u,
+        test.check(arc->quests[2].questId == "explicit" && arc->quests[2].seed == 263u,
                    "explicit seed is stored");
         (void)expected.next_u64();
         test.check(root.random().next_u64() == expected.next_u64(),
@@ -405,16 +405,16 @@ const GameTestRegistration
                    "opaque JSON preserves arbitrary keys but current metadata takes precedence");
         test.check(ordinary->query("quests[2].parameters.item.item.name") == Json("bandage"),
                    "ordinary JSON item is not wrapped");
-        auto disk_arc = VersionedJson::fromJson(*disk);
+        auto disk_arc = VersionedJson::from_json(*disk);
         if (!check_result(test, disk_arc, "read disk arc wrapper"))
             return;
-        auto disk_quest = disk_arc->content.query("quests[2]").and_then(VersionedJson::fromJson);
+        auto disk_quest = disk_arc->content.query("quests[2]").and_then(VersionedJson::from_json);
         if (!check_result(test, disk_quest, "read nested disk descriptor wrapper"))
             return;
         auto disk_item =
-            disk_quest->content.query("parameters.item.item").and_then(VersionedJson::fromJson);
-        auto disk_list_item =
-            disk_quest->content.query("parameters.list.items[1]").and_then(VersionedJson::fromJson);
+            disk_quest->content.query("parameters.item.item").and_then(VersionedJson::from_json);
+        auto disk_list_item = disk_quest->content.query("parameters.list.items[1]")
+                                  .and_then(VersionedJson::from_json);
         if (!check_result(test, disk_item, "read nested disk item wrapper") ||
             !check_result(test, disk_list_item, "read wrapped list item"))
             return;
@@ -583,7 +583,7 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
     if (!check_result(test, initial, "snapshot the supplied quest arc") ||
         !check_result(test, quest, "make quest from eligible descriptor"))
         return;
-    arc->quests.front().quest_id = "caller-edited";
+    arc->quests.front().questId = "caller-edited";
     arc->quests.back().seed = 1;
     if (!check_result(test, manager->offer(*quest), "start quest after editing the caller's arc"))
         return;
@@ -613,7 +613,7 @@ const GameTestRegistration runtime("QuestDescriptorTest", "LiveLuaAndPublisherIn
                    changed->get_string("value") == String("runtime changed"),
                "disk stores authoritative arc and current parameters independently");
 
-    auto items = root.itemDatabase();
+    auto items = root.item_database();
     if (!check_result(test, items, "load item database"))
         return;
     auto chair = (*objects)->create_object("woodenchair");
@@ -853,7 +853,7 @@ const GameTestRegistration
                         "rejected additions leave the accumulated total and item snapshot intact"))
             return;
 
-        auto record = (*quest)->disk_store().and_then(VersionedJson::fromJson);
+        auto record = (*quest)->disk_store().and_then(VersionedJson::from_json);
         if (!check_result(test, record, "read saved active quest payload"))
             return;
         auto saved_rewards = record->content.get_array("rewards");
@@ -865,7 +865,7 @@ const GameTestRegistration
         if (!check_result(test, legacy_content, "add a real legacy null slot"))
             return;
         record->content = std::move(*legacy_content);
-        auto legacy = Quest::disk_load(root, record->toJson());
+        auto legacy = Quest::disk_load(root, record->to_json());
         if (!check_result(test, legacy, "load quest record with historical null reward slot"))
             return;
         test.check((*legacy)->rewards().size() == 2 && (*legacy)->rewards()[0] &&
@@ -875,7 +875,7 @@ const GameTestRegistration
                        (*legacy)->rewards()[1]->descriptor() ==
                            (*quest)->rewards()[1]->descriptor(),
                    "legacy null is filtered without losing or reordering neighboring items");
-        auto versions = root.versioningDatabase();
+        auto versions = root.versioning_database();
         if (!check_result(test, versions, "load item versioning for the malformed reward"))
             return;
         auto encoded_null = ItemDescriptor{}.disk_store(**versions);
@@ -885,7 +885,7 @@ const GameTestRegistration
         if (!check_result(test, invalid_content, "replace rewards with a wrapped empty item"))
             return;
         record->content = std::move(*invalid_content);
-        test.check(!Quest::disk_load(root, record->toJson()),
+        test.check(!Quest::disk_load(root, record->to_json()),
                    "reject a non-null item record that resolves to null");
 
         auto bandage = ItemDescriptor::create("bandage", 1);
@@ -996,14 +996,14 @@ const GameTestRegistration
                    "a completion script edit persists on its own stage without changing the "
                    "follow-up");
 
-        auto finished = resumed->disk_store().and_then(VersionedJson::fromJson);
+        auto finished = resumed->disk_store().and_then(VersionedJson::from_json);
         if (!check_result(test, finished, "save the fully completed quest"))
             return;
         auto progress = finished->content.find("completionProgress");
         if (!check_result(test, progress, "inspect the finalized save shape") ||
             !test.check(!*progress, "finished quest uses the legacy completed shape"))
             return;
-        auto reloaded_complete = Quest::disk_load(root, finished->toJson());
+        auto reloaded_complete = Quest::disk_load(root, finished->to_json());
         if (!check_result(test, reloaded_complete, "load the legacy-shaped completed quest") ||
             !check_result(test, (*reloaded_complete)->init(**player, **world, {}),
                           "attach the completed quest"))
@@ -1034,10 +1034,10 @@ const GameTestRegistration manager_disk(
                               File::relative_to(*directory, "assets/versioning")),
                           "create private versioning asset directory"))
             return;
-        auto base_versions = test.root().versioningDatabase();
+        auto base_versions = test.root().versioning_database();
         if (!check_result(test, base_versions, "load baseline versioning"))
             return;
-        auto base_item = (*base_versions)->makeCurrentVersionedJson("Item", JsonObject{});
+        auto base_item = (*base_versions)->make_current_versioned_json("Item", JsonObject{});
         if (!check_result(test, base_item, "read existing Item version"))
             return;
         auto migration_script =
@@ -1065,17 +1065,17 @@ const GameTestRegistration manager_disk(
         if (!check_result(test, player, "create player"))
             return;
         auto manager = (*player)->quest_manager();
-        auto versions = root.versioningDatabase();
+        auto versions = root.versioning_database();
         if (!check_result(test, versions, "load fixture versioning"))
             return;
-        auto items = root.itemDatabase();
+        auto items = root.item_database();
         if (!check_result(test, items, "warm the Item database before recording RNG"))
             return;
 
         auto wrap = [&](String const& identifier, Json const& fields) {
             return (*versions)
-                ->makeCurrentVersionedJson(identifier, fields)
-                .transform(&VersionedJson::toJson);
+                ->make_current_versioned_json(identifier, fields)
+                .transform(&VersionedJson::to_json);
         };
         auto stage = [&](String const& id, String const& template_id, std::optional<Json> seed = {},
                          Json parameters = JsonObject{}) {
@@ -1165,7 +1165,7 @@ const GameTestRegistration manager_disk(
         auto const& arc = tracked->quest_arc_descriptor();
         if (!test.check(arc.quests.size() == 3, "restore all three arc stages"))
             return;
-        test.check(arc.stagehand_unique_id == String("fixture"), "restore the arc stagehand");
+        test.check(arc.stagehandUniqueId == String("fixture"), "restore the arc stagehand");
         test.check(arc.quests[0].seed == 723u, "preserve explicit seed");
         test.check(arc.quests[1].seed == implicit_seed, "absent seed takes the second-pass draw");
         test.check(arc.quests[2].seed == null_seed_draw, "null seed takes the second-pass draw");
@@ -1233,9 +1233,10 @@ const GameTestRegistration manager_disk(
         }
 
         auto legacy_item =
-            (*versions)->makeCurrentVersionedJson("Item", JsonObject{{"name", "bandage"},
-                                                                     {"count", 1},
-                                                                     {"parameters", JsonObject{}}});
+            (*versions)->make_current_versioned_json("Item",
+                                                     JsonObject{{"name", "bandage"},
+                                                                {"count", 1},
+                                                                {"parameters", JsonObject{}}});
         if (!check_result(test, legacy_item, "write current nested Item wrapper") ||
             !test.check(legacy_item->subVersions.value("questdiskproof") == 1u,
                         "fixture installs Item migration"))
@@ -1244,7 +1245,7 @@ const GameTestRegistration manager_disk(
         auto migrating_stage =
             stage("migration", "manager-disk", {},
                   JsonObject{
-                      {"probe", JsonObject{{"type", "item"}, {"item", legacy_item->toJson()}}}});
+                      {"probe", JsonObject{{"type", "item"}, {"item", legacy_item->to_json()}}}});
         if (!check_result(test, migrating_stage, "wrap stage containing legacy Item"))
             return;
         auto migrating_record = quest_record(JsonArray{*migrating_stage}, "Active");

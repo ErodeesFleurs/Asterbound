@@ -27,7 +27,7 @@ import star.tenant_database;
 
 namespace Star {
 
-bool Tenant::criteriaSatisfied(StringMap<unsigned> const& colonyTags) const {
+bool Tenant::criteria_satisfied(StringMap<unsigned> const& colonyTags) const {
     // Check whether colonyTags is a supermultiset of colonyTagCriteria
     for (auto const& entry : colonyTagCriteria) {
         if (colonyTags.value(entry.first, 0) < entry.second)
@@ -36,7 +36,7 @@ bool Tenant::criteriaSatisfied(StringMap<unsigned> const& colonyTags) const {
     return true;
 }
 
-TenantDatabase::TenantDatabase(Root& root) : m_root(root), m_tenantCache(root.random()) {}
+TenantDatabase::TenantDatabase(Root& root) : root_(root), tenantCache_(root.random()) {}
 
 std::expected<std::shared_ptr<TenantDatabase>, StarException> TenantDatabase::create(Root& root) {
     auto result = std::shared_ptr<TenantDatabase>(new TenantDatabase(root));
@@ -68,59 +68,59 @@ std::expected<std::shared_ptr<TenantDatabase>, StarException> TenantDatabase::cr
                 return std::unexpected(std::move(logged.error()));
             continue;
         }
-        if (result->m_paths.contains(*name)) {
+        if (result->paths_.contains(*name)) {
             auto logged =
                 root.logger().error("Tenant {} defined twice, second time from {}", *name, file);
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
         } else {
-            result->m_paths[*name] = file;
+            result->paths_[*name] = file;
         }
     }
     return result;
 }
 
 void TenantDatabase::cleanup() {
-    std::lock_guard locker(m_cacheMutex);
-    m_tenantCache.cleanup();
+    std::lock_guard locker(cacheMutex_);
+    tenantCache_.cleanup();
 }
 
 std::expected<std::shared_ptr<Tenant>, StarException>
-TenantDatabase::getTenant(String const& name) const {
-    std::lock_guard locker(m_cacheMutex);
+TenantDatabase::get_tenant(String const& name) const {
+    std::lock_guard locker(cacheMutex_);
     auto result =
-        m_tenantCache.get(name,
-                          [&database = *this](String const& name)
-                              -> std::expected<std::shared_ptr<Tenant>, StarException> {
-                              auto path = database.m_paths.find_ref(name);
-                              if (!path)
-                                  return std::unexpected(
-                                      TenantException::format("No such tenant named '{}'", name));
-                              auto assets = database.m_root.assets();
-                              if (!assets)
-                                  return std::unexpected(std::move(assets.error()));
-                              return readTenant(**assets, path->get());
-                          });
+        tenantCache_.get(name,
+                         [&database = *this](String const& name)
+                             -> std::expected<std::shared_ptr<Tenant>, StarException> {
+                             auto path = database.paths_.find_ref(name);
+                             if (!path)
+                                 return std::unexpected(
+                                     TenantException::format("No such tenant named '{}'", name));
+                             auto assets = database.root_.assets();
+                             if (!assets)
+                                 return std::unexpected(std::move(assets.error()));
+                             return read_tenant_(**assets, path->get());
+                         });
     if (!result)
         return std::unexpected(std::move(result.error()));
     return result->get();
 }
 
 std::expected<List<std::shared_ptr<Tenant>>, StarException>
-TenantDatabase::getMatchingTenants(StringMap<unsigned> const& colonyTags) const {
+TenantDatabase::get_matching_tenants(StringMap<unsigned> const& colonyTags) const {
     List<std::shared_ptr<Tenant>> matchingTenants;
-    for (auto const& entry : m_paths) {
-        auto tenant = getTenant(entry.first);
+    for (auto const& entry : paths_) {
+        auto tenant = get_tenant(entry.first);
         if (!tenant)
             return std::unexpected(std::move(tenant.error()));
-        if ((*tenant)->criteriaSatisfied(colonyTags))
+        if ((*tenant)->criteria_satisfied(colonyTags))
             matchingTenants.push_back(std::move(*tenant));
     }
     return matchingTenants;
 }
 
 std::expected<std::shared_ptr<Tenant>, StarException>
-TenantDatabase::readTenant(Assets const& assets, String const& path) {
+TenantDatabase::read_tenant_(Assets const& assets, String const& path) {
     auto parsed = [&]() -> std::expected<std::shared_ptr<Tenant>, StarException> {
         auto config = assets.json(path);
         if (!config)

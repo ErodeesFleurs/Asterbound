@@ -84,17 +84,17 @@ const GameTestRegistration
         Logger logger;
         auto storage = ModStorage::create(logger, *directory);
         ASSERT_TRUE(storage);
-        Json boundary(String(std::string(ModStorage::max_mod_data_size - 8, 'x')));
+        Json boundary(String(std::string(ModStorage::MAX_MOD_DATA_SIZE - 8, 'x')));
         ASSERT_TRUE((*storage)->set("quota", "k", boundary));
         EXPECT_FALSE((*storage)->set("quota", "extra", 1));
         EXPECT_FALSE((*storage)->set("quota", "k",
-                                     String(std::string(ModStorage::max_mod_data_size - 7, 'x'))));
+                                     String(std::string(ModStorage::MAX_MOD_DATA_SIZE - 7, 'x'))));
         EXPECT_EQ((*storage)->get("quota", "k"), boundary);
         EXPECT_EQ((*storage)->get("quota", "extra"), Json());
         ASSERT_TRUE((*storage)->flush());
         auto file = File::open(storagePath(*directory, "quota"), IOMode::Read);
         ASSERT_TRUE(file);
-        EXPECT_EQ((*file)->size(), ModStorage::max_mod_data_size);
+        EXPECT_EQ((*file)->size(), ModStorage::MAX_MOD_DATA_SIZE);
         ASSERT_TRUE((*file)->close());
         ASSERT_TRUE((*storage)->set("quota", "k", Json()));
         ASSERT_TRUE((*storage)->set("quota", "quote\"", 2));
@@ -149,7 +149,7 @@ const GameTestRegistration loadRecovery(
         ASSERT_TRUE(File::write_file(String("{\"value\":1}"), path));
         EXPECT_EQ((*storage)->get("broken", "value"), Json(1));
         auto oversized = storagePath(*directory, "oversized");
-        ASSERT_TRUE(File::write_file(String(std::string(ModStorage::max_mod_data_size + 1, ' ')),
+        ASSERT_TRUE(File::write_file(String(std::string(ModStorage::MAX_MOD_DATA_SIZE + 1, ' ')),
                                      oversized));
         EXPECT_FALSE((*storage)->get("oversized", "value"));
         ASSERT_TRUE(File::write_file(String("{}"), oversized));
@@ -248,7 +248,7 @@ std::expected<std::shared_ptr<LuaRoot>, StarException> storageLua(Root& root) {
     auto lua = LuaRoot::create(root);
     if (!lua)
         return std::unexpected(std::move(lua.error()));
-    auto callbacks = lua_bindings::makeRootCallbacks(root);
+    auto callbacks = lua_bindings::make_root_callbacks(root);
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     (*lua)->add_callbacks("root", *callbacks);

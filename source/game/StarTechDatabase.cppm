@@ -18,7 +18,7 @@ struct TechDatabaseExceptionTag {
 using TechDatabaseException = StarError<TechDatabaseExceptionTag, StarException>;
 
 enum class TechType { Head, Body, Legs };
-inline constexpr auto tech_type_names =
+inline constexpr auto TECH_TYPE_NAMES =
     sorted_enum_names(std::to_array<std::pair<TechType, std::string_view>>(
         {{TechType::Head, "Head"}, {TechType::Body, "Body"}, {TechType::Legs, "Legs"}}));
 
@@ -29,7 +29,7 @@ struct TechConfig {
     TechType type;
 
     StringList scripts;
-    std::optional<String> animation_config;
+    std::optional<String> animationConfig;
 
     String description;
     String icon;
@@ -53,7 +53,7 @@ public:
     std::expected<std::reference_wrapper<TechConfig const>, StarException>
     require_tech(String const&) const&& = delete;
 private:
-    StringMap<TechConfig> m_tech;
+    StringMap<TechConfig> tech_;
 };
 
 }  // namespace Star
@@ -65,6 +65,6 @@ using ::Star::TechDatabaseExceptionTag;
 using ::Star::TechDatabaseException;
 using ::Star::TechDatabase;
 using ::Star::TechType;
-using ::Star::tech_type_names;
+using ::Star::TECH_TYPE_NAMES;
 using ::Star::TechConfig;
 }  // namespace Star

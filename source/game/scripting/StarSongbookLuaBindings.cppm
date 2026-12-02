@@ -29,8 +29,8 @@ lua_bindings::make_songbook_callbacks(Songbook& songbook) {
     if (auto registration =
             callbacks.register_callback_with_signature<
                 void, Json, String>("play",
-                                    [&songbook](Json const& song, String const& time_source) {
-                                        return songbook.play(song, time_source);
+                                    [&songbook](Json const& song, String const& timeSource) {
+                                        return songbook.play(song, timeSource);
                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));

@@ -105,7 +105,7 @@ void with_species_assets(GameTest& fixture, Run&& run) {
     settings.logFile = {};
     settings.runtimeConfigFile = {};
     settings.includeUGC = false;
-    settings.mix_random_entropy = false;
+    settings.mixRandomEntropy = false;
     auto root = Root::create(std::move(settings));
     ASSERT_TRUE(root) << root.error().what();
     run(**root, overlay);
@@ -134,7 +134,7 @@ std::expected<std::shared_ptr<LuaRoot>, StarException> species_lua_root(Root& ro
     auto lua = LuaRoot::create(root);
     if (!lua)
         return std::unexpected(std::move(lua.error()));
-    auto callbacks = lua_bindings::makeRootCallbacks(root);
+    auto callbacks = lua_bindings::make_root_callbacks(root);
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     (*lua)->add_callbacks("root", *callbacks);
@@ -230,13 +230,13 @@ const GameTestRegistration species_native_genders(
             ASSERT_TRUE(database) << database.error().what();
             auto reversed = (*database)->species("reversed");
             ASSERT_TRUE(reversed) << reversed.error().what();
-            auto const& options = (*reversed)->options().gender_options;
+            auto const& options = (*reversed)->options().genderOptions;
             ASSERT_EQ(options.size(), 2u);
             EXPECT_EQ(options[0].gender, Gender::Female);
             EXPECT_EQ(options[1].gender, Gender::Male);
             auto unknown = (*database)->species("unknowngender");
             ASSERT_TRUE(unknown) << unknown.error().what();
-            EXPECT_FALSE((*unknown)->options().gender_options[0].gender);
+            EXPECT_FALSE((*unknown)->options().genderOptions[0].gender);
             EXPECT_FALSE((*database)->create_humanoid("Pilot", "unknowngender", 0, 0, 0, 0, 0, 0, 0,
                                                       0, 0, 0));
 
@@ -245,9 +245,9 @@ const GameTestRegistration species_native_genders(
             ASSERT_TRUE(created) << created.error().what();
             EXPECT_EQ(created->identity.species, "Reversed");
             EXPECT_EQ(created->identity.gender, Gender::Female);
-            EXPECT_EQ(created->identity.hair_group, "optionHair");
-            EXPECT_EQ(created->identity.hair_type, "femaleHair");
-            EXPECT_EQ(created->identity.body_directives.string(), "?replace;112233=778899");
+            EXPECT_EQ(created->identity.hairGroup, "optionHair");
+            EXPECT_EQ(created->identity.hairType, "femaleHair");
+            EXPECT_EQ(created->identity.bodyDirectives.string(), "?replace;112233=778899");
             EXPECT_EQ(Json(created->armor).query("chest.parameters.colorIndex"), Json(4));
             EXPECT_EQ(Json(created->armor).query("legs.parameters.colorIndex"), Json(8));
 
@@ -275,9 +275,9 @@ const GameTestRegistration species_native_genders(
                     ASSERT_TRUE(generated) << generated.error().what();
                     EXPECT_EQ(generated->identity.name, *expected_name);
                     EXPECT_EQ(generated->identity.gender, selected);
-                    EXPECT_EQ(generated->identity.hair_type,
+                    EXPECT_EQ(generated->identity.hairType,
                               male_selected ? String("maleHair") : String("femaleHair"));
-                    EXPECT_EQ(generated->identity.hair_group,
+                    EXPECT_EQ(generated->identity.hairGroup,
                               male_selected ? String("speciesHair") : String("optionHair"));
                     auto const armor = Json(generated->armor);
                     EXPECT_EQ(armor.query_string("chest.name"),
@@ -286,7 +286,7 @@ const GameTestRegistration species_native_genders(
                               male_selected ? String("malePants") : String("femalePants"));
                     EXPECT_EQ(armor.query("chest.parameters.colorIndex"), choices[6]);
                     EXPECT_EQ(armor.query("legs.parameters.colorIndex"), choices[8]);
-                    EXPECT_EQ(Json(generated->humanoid_parameters).get("choices"), Json(choices));
+                    EXPECT_EQ(Json(generated->humanoidParameters).get("choices"), Json(choices));
                 }
             }
         });
@@ -317,7 +317,7 @@ const GameTestRegistration species_lua_seed(
                 auto identity = expected->identity.to_json();
                 ASSERT_TRUE(identity) << identity.error().what();
                 EXPECT_EQ(std::get<0>(*actual), *identity);
-                EXPECT_EQ(Json(std::get<1>(*actual)), Json(expected->humanoid_parameters));
+                EXPECT_EQ(Json(std::get<1>(*actual)), Json(expected->humanoidParameters));
                 EXPECT_EQ(Json(std::get<2>(*actual)), Json(expected->armor));
             };
             for (std::string_view alias :
@@ -377,7 +377,7 @@ end
             ASSERT_TRUE(database) << database.error().what();
             auto definition = (*database)->species("scripted");
             ASSERT_TRUE(definition) << definition.error().what();
-            auto const& options = (*definition)->options().gender_options;
+            auto const& options = (*definition)->options().genderOptions;
             ASSERT_EQ(options.size(), 1u);
             EXPECT_EQ(options[0].name, "custom");
             EXPECT_EQ(options[0].gender, Gender::Male);
@@ -426,10 +426,10 @@ return identity.name == "Pilot" and identity.species == "sCrIpTeD" and identity.
                 EXPECT_EQ(generated->identity.name, *expected_name);
                 EXPECT_EQ(generated->identity.species, "sCrIpTeD");
                 EXPECT_EQ(generated->identity.gender, Gender::Female);
-                EXPECT_EQ(Json(generated->humanoid_parameters).get("option"),
+                EXPECT_EQ(Json(generated->humanoidParameters).get("option"),
                           Json(static_cast<unsigned>(gender)));
-                EXPECT_EQ(Json(generated->humanoid_parameters).get("calls"), Json(1));
-                EXPECT_EQ(Json(generated->humanoid_parameters).get("extras"), Json(0));
+                EXPECT_EQ(Json(generated->humanoidParameters).get("calls"), Json(1));
+                EXPECT_EQ(Json(generated->humanoidParameters).get("extras"), Json(0));
             }
         });
     });
@@ -505,8 +505,8 @@ const GameTestRegistration species_humanoid_reload(
 
 const GameTestRegistration emote_timing_contract(
     "HumanoidTimingTest", "EmoteDomainAndFrameBoundaries", [](GameTest& fixture) {
-        JsonArray cycles(emote_size, Json(2.0));
-        JsonArray frames(emote_size, Json(4));
+        JsonArray cycles(EMOTE_SIZE, Json(2.0));
+        JsonArray frames(EMOTE_SIZE, Json(4));
         frames[static_cast<std::size_t>(HumanoidEmote::Idle)] = 1;
         frames[static_cast<std::size_t>(HumanoidEmote::Blink)] = std::numeric_limits<int>::max();
         auto load = [&] {
@@ -560,14 +560,14 @@ TEST(HumanoidEmoteTest, WireAndAssetLayout) {
          {"Oh", "oh", false},         {"OOOH", "oooh", false},
          {"Blink", "blink", false},   {"Wink", "wink", false},
          {"Eat", "eat", true},        {"Sleep", "sleep", true}};
-    static_assert(std::size(expected) == emote_size);
-    ASSERT_TRUE(humanoid_emote_names);
-    for (std::size_t i = 0; i < emote_size; ++i) {
+    static_assert(std::size(expected) == EMOTE_SIZE);
+    ASSERT_TRUE(HUMANOID_EMOTE_NAMES);
+    for (std::size_t i = 0; i < EMOTE_SIZE; ++i) {
         auto emote = static_cast<HumanoidEmote>(i);
-        auto name = humanoid_emote_names->get_right(emote);
+        auto name = HUMANOID_EMOTE_NAMES->get_right(emote);
         ASSERT_TRUE(name);
         EXPECT_EQ(name->get().utf8(), expected[i].name);
-        EXPECT_EQ(emote_descriptions[i].frame, expected[i].frame);
+        EXPECT_EQ(EMOTE_DESCRIPTIONS[i].frame, expected[i].frame);
         EXPECT_EQ(Humanoid::HumanoidTiming::cyclic_emote_state(emote), expected[i].cyclic);
     }
 }

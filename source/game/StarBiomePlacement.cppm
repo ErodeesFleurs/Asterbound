@@ -47,7 +47,7 @@ std::expected<Json, StarException> variant_from_biome_item(BiomeItem const& item
 
 enum class BiomePlacementArea { Surface, Underground };
 enum class BiomePlacementMode { Floor, Ceiling, Background, Ocean };
-inline constexpr auto biome_placement_mode_names =
+inline constexpr auto BIOME_PLACEMENT_MODE_NAMES =
     sorted_enum_names(std::to_array<std::pair<BiomePlacementMode, std::string_view>>(
         {{BiomePlacementMode::Floor, "floor"},
          {BiomePlacementMode::Ceiling, "ceiling"},
@@ -69,7 +69,7 @@ class BiomeItemDistribution {
 public:
     [[nodiscard]]
     static std::expected<BiomeItemDistribution, StarException>
-    create(Root& root, Json const& config, std::uint64_t seed, float biome_hue_shift = 0.0f);
+    create(Root& root, Json const& config, std::uint64_t seed, float biomeHueShift = 0.0f);
     [[nodiscard]]
     static std::expected<BiomeItemDistribution, StarException> create(Assets const& assets,
                                                                       Json const& store);
@@ -78,10 +78,10 @@ public:
     std::expected<Json, StarException> to_json() const;
 
     BiomePlacementMode mode() const {
-        return m_mode;
+        return mode_;
     }
     float priority() const {
-        return m_priority;
+        return priority_;
     }
     std::size_t size() const;
     [[nodiscard]] bool can_place_micro_dungeon() const;
@@ -108,7 +108,7 @@ private:
         // periodic clumpy noise.
         Periodic
     };
-    inline static constexpr auto distribution_type_names =
+    inline static constexpr auto DISTRIBUTION_TYPE_NAMES =
         sorted_enum_names(std::to_array<std::pair<DistributionType, std::string_view>>(
             {{DistributionType::Random, "random"}, {DistributionType::Periodic, "periodic"}}));
 
@@ -125,23 +125,23 @@ private:
         PerlinF weight;
     };
 
-    BiomePlacementMode m_mode = BiomePlacementMode::Floor;
-    DistributionType m_distribution = DistributionType::Random;
-    float m_priority = 0.0f;
+    BiomePlacementMode mode_ = BiomePlacementMode::Floor;
+    DistributionType distribution_ = DistributionType::Random;
+    float priority_ = 0.0f;
 
     // Used if the distribution type is Random
 
-    float m_block_probability = 0.0f;
-    std::uint64_t m_block_seed = 0;
-    List<BiomeItem> m_random_items;
+    float blockProbability_ = 0.0f;
+    std::uint64_t blockSeed_ = 0;
+    List<BiomeItem> randomItems_;
 
     // Used if the distribution type is Periodic
 
-    PerlinF m_density_function;
-    PerlinF m_modulus_distortion;
-    int m_modulus = 1;
-    int m_modulus_offset = 0;
-    List<PeriodicWeightedItem> m_weighted_items;
+    PerlinF densityFunction_;
+    PerlinF modulusDistortion_;
+    int modulus_ = 1;
+    int modulusOffset_ = 0;
+    List<PeriodicWeightedItem> weightedItems_;
 };
 
 }  // namespace Star
@@ -161,6 +161,6 @@ using ::Star::variant_to_biome_item;
 using ::Star::variant_from_biome_item;
 using ::Star::BiomePlacementArea;
 using ::Star::BiomePlacementMode;
-using ::Star::biome_placement_mode_names;
+using ::Star::BIOME_PLACEMENT_MODE_NAMES;
 using ::Star::BiomeItemPlacement;
 }  // namespace Star

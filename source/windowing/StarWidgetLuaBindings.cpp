@@ -1629,7 +1629,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                                                 StarException> {
                                                                auto database = widget->context()
                                                                                    .root()
-                                                                                   .itemDatabase();
+                                                                                   .item_database();
                                                                if (!database)
                                                                    return std::unexpected(
                                                                        std::move(database.error()));
@@ -1781,7 +1781,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                                                 StarException> {
                                                                auto database = widget->context()
                                                                                    .root()
-                                                                                   .itemDatabase();
+                                                                                   .item_database();
                                                                if (!database)
                                                                    return std::unexpected(
                                                                        std::move(database.error()));

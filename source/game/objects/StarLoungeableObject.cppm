@@ -87,30 +87,30 @@ public:
            Json const& parameters = Json());
 
     [[nodiscard]] std::expected<void, StarException>
-    render(RenderCallback& render_callback) override;
+    render(RenderCallback& renderCallback) override;
 
     [[nodiscard]] std::expected<InteractAction, StarException>
     interact(InteractRequest const& request) override;
 
-    std::size_t anchorCount() const override;
+    std::size_t anchor_count() const override;
     [[nodiscard]] std::expected<std::shared_ptr<LoungeAnchor const>, StarException>
-    loungeAnchor(std::size_t positionIndex) const override;
+    lounge_anchor(std::size_t positionIndex) const override;
 protected:
     [[nodiscard]] std::expected<void, StarException>
     set_orientation_index(std::size_t orientationIndex) override;
 private:
-    List<Vec2F> m_sitPositions;
-    bool m_sitFlipDirection;
-    LoungeOrientation m_sitOrientation;
-    float m_sitAngle;
-    String m_sitCoverImage;
-    bool m_flipImages;
-    List<PersistentStatusEffect> m_sit_status_effects;
-    StringSet m_sit_effect_emitters;
-    std::optional<String> m_sitEmote;
-    std::optional<String> m_sitDance;
-    JsonObject m_sit_armor_cosmetic_overrides;
-    std::optional<String> m_sitCursorOverride;
+    List<Vec2F> sitPositions_;
+    bool sitFlipDirection_;
+    LoungeOrientation sitOrientation_;
+    float sitAngle_;
+    String sitCoverImage_;
+    bool flipImages_;
+    List<PersistentStatusEffect> sitStatusEffects_;
+    StringSet sitEffectEmitters_;
+    std::optional<String> sitEmote_;
+    std::optional<String> sitDance_;
+    JsonObject sitArmorCosmeticOverrides_;
+    std::optional<String> sitCursorOverride_;
 };
 
 }  // namespace Star

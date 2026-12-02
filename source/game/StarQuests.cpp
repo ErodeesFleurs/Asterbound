@@ -51,7 +51,7 @@ import star.world;
 
 namespace Star {
 
-extern std::expected<EnumMap<QuestState>, StarException> const quest_state_names =
+extern std::expected<EnumMap<QuestState>, StarException> const QUEST_STATE_NAMES =
     EnumMap<QuestState>::create({{QuestState::New, "New"},
                                  {QuestState::Offer, "Offer"},
                                  {QuestState::Active, "Active"},
@@ -75,37 +75,37 @@ std::expected<Json, StarException> full_portrait_json(PortraitEntity const& enti
 }  // namespace
 
 Quest::Quest(ConstructionKey, Root& root)
-    : m_root(root),
-      m_state(QuestState::New),
-      m_inited(false),
-      m_show_dialog(false),
-      m_arc_pos(0),
-      m_display_parameters{},
-      m_money(0),
-      m_last_updated_on(),
-      m_unread(true),
-      m_can_turn_in(false),
-      m_presentation_revision(next_quest_presentation_revision()),
-      m_portrait_revision(m_presentation_revision),
-      m_rewards_revision(m_presentation_revision),
-      m_state_revision(m_presentation_revision),
-      m_script_component(root) {}
+    : root_(root),
+      state_(QuestState::New),
+      inited_(false),
+      showDialog_(false),
+      arcPos_(0),
+      displayParameters_{},
+      money_(0),
+      lastUpdatedOn_(),
+      unread_(true),
+      canTurnIn_(false),
+      presentationRevision_(next_quest_presentation_revision()),
+      portraitRevision_(presentationRevision_),
+      rewardsRevision_(presentationRevision_),
+      stateRevision_(presentationRevision_),
+      scriptComponent_(root) {}
 
 Quest::DisplayParameters Quest::DisplayParameters::from_template(QuestTemplate const& config) {
     return {.ephemeral = config.ephemeral,
-            .show_in_log = config.show_in_log,
-            .show_accept_dialog = config.show_accept_dialog,
-            .show_complete_dialog = config.show_complete_dialog,
-            .show_fail_dialog = config.show_fail_dialog,
-            .main_quest = config.main_quest,
-            .hide_cross_server = config.hide_cross_server};
+            .showInLog = config.showInLog,
+            .showAcceptDialog = config.showAcceptDialog,
+            .showCompleteDialog = config.showCompleteDialog,
+            .showFailDialog = config.showFailDialog,
+            .mainQuest = config.mainQuest,
+            .hideCrossServer = config.hideCrossServer};
 }
 
 std::expected<Quest::IndicatorDefaults, StarException>
-Quest::load_indicator_defaults(Root& root,
-                               std::optional<std::reference_wrapper<DiskCatalogs>> catalogs) {
-    if (catalogs && catalogs->get().indicator_defaults)
-        return *catalogs->get().indicator_defaults;
+Quest::load_indicator_defaults_(Root& root,
+                                std::optional<std::reference_wrapper<DiskCatalogs>> catalogs) {
+    if (catalogs && catalogs->get().indicatorDefaults)
+        return *catalogs->get().indicatorDefaults;
 
     auto assets = root.assets();
     if (!assets)
@@ -113,62 +113,61 @@ Quest::load_indicator_defaults(Root& root,
     auto tracked = (*assets)->json("/quests/quests.config:trackedCustomIndicator");
     if (!tracked)
         return std::unexpected(std::move(tracked.error()));
-    auto tracked_string = tracked->to_string();
-    if (!tracked_string)
-        return std::unexpected(std::move(tracked_string.error()));
+    auto trackedString = tracked->to_string();
+    if (!trackedString)
+        return std::unexpected(std::move(trackedString.error()));
     auto untracked = (*assets)->json("/quests/quests.config:untrackedCustomIndicator");
     if (!untracked)
         return std::unexpected(std::move(untracked.error()));
-    auto untracked_string = untracked->to_string();
-    if (!untracked_string)
-        return std::unexpected(std::move(untracked_string.error()));
-    IndicatorDefaults defaults{std::move(*tracked_string), std::move(*untracked_string)};
+    auto untrackedString = untracked->to_string();
+    if (!untrackedString)
+        return std::unexpected(std::move(untrackedString.error()));
+    IndicatorDefaults defaults{std::move(*trackedString), std::move(*untrackedString)};
     if (catalogs)
-        catalogs->get().indicator_defaults = defaults;
+        catalogs->get().indicatorDefaults = defaults;
     return defaults;
 }
 
 std::expected<std::shared_ptr<Quest>, StarException>
-Quest::create(Root& root, QuestArcDescriptor arc, std::size_t arc_pos, Player& player) {
-    return create_from_arc(root, std::make_shared<QuestArcDescriptor const>(std::move(arc)),
-                           arc_pos, player);
+Quest::create(Root& root, QuestArcDescriptor arc, std::size_t arcPos, Player& player) {
+    return create_from_arc_(root, std::make_shared<QuestArcDescriptor const>(std::move(arc)),
+                            arcPos, player);
 }
 
 std::expected<std::shared_ptr<Quest>, StarException>
-Quest::create_from_arc(Root& root, std::shared_ptr<QuestArcDescriptor const> arc,
-                       std::size_t arc_pos, Player& player,
-                       std::optional<std::reference_wrapper<Json const>> portrait) {
+Quest::create_from_arc_(Root& root, std::shared_ptr<QuestArcDescriptor const> arc,
+                        std::size_t arcPos, Player& player,
+                        std::optional<std::reference_wrapper<Json const>> portrait) {
     auto quest = std::make_shared<Quest>(ConstructionKey{}, root);
-    auto defaults = load_indicator_defaults(root, {});
+    auto defaults = load_indicator_defaults_(root, {});
     if (!defaults)
         return std::unexpected(std::move(defaults.error()));
-    quest->m_indicator_defaults = std::move(*defaults);
-    quest->m_last_updated_on = std::chrono::time_point_cast<std::chrono::milliseconds>(
+    quest->indicatorDefaults_ = std::move(*defaults);
+    quest->lastUpdatedOn_ = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
-    if (arc_pos >= arc->quests.size())
-        return std::unexpected(
-            StarException::format("Quest arc position {} out of range", arc_pos));
-    quest->m_arc = std::move(arc);
-    quest->m_arc_pos = arc_pos;
-    auto items = root.itemDatabase();
+    if (arcPos >= arc->quests.size())
+        return std::unexpected(StarException::format("Quest arc position {} out of range", arcPos));
+    quest->arc_ = std::move(arc);
+    quest->arcPos_ = arcPos;
+    auto items = root.item_database();
     if (!items)
         return std::unexpected(std::move(items.error()));
     auto config = quest->get_template();
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto const& qt = **config;
-    quest->m_parameters = quest->quest_descriptor().parameters;
-    quest->m_display_parameters = DisplayParameters::from_template(qt);
-    auto parameter = quest->set_entity_parameter("player", player, portrait);
+    quest->parameters_ = quest->quest_descriptor().parameters;
+    quest->displayParameters_ = DisplayParameters::from_template(qt);
+    auto parameter = quest->set_entity_parameter_("player", player, portrait);
     if (!parameter)
         return std::unexpected(std::move(parameter.error()));
-    auto money = root.random().uniform_uint(qt.money_range[0], qt.money_range[1]);
+    auto money = root.random().uniform_uint(qt.moneyRange[0], qt.moneyRange[1]);
     if (!money)
         return std::unexpected(std::move(money.error()));
     if (!std::in_range<std::size_t>(*money))
         return std::unexpected(StarException::format("Quest '{}' money reward overflows the total",
                                                      quest->quest_id()));
-    quest->m_money = *money;
+    quest->money_ = *money;
     if (!qt.rewards.empty()) {
         auto rewards = root.random().sample_ref(qt.rewards);
         if (!rewards)
@@ -180,25 +179,25 @@ Quest::create_from_arc(Root& root, std::shared_ptr<QuestArcDescriptor const> arc
             if (!*item) {
                 return std::unexpected(
                     StarException::format("Quest '{}' reward at index {} resolved to null",
-                                          quest->quest_id(), quest->m_rewards.size()));
+                                          quest->quest_id(), quest->rewards_.size()));
             }
-            quest->m_rewards.push_back(std::move(*item));
+            quest->rewards_.push_back(std::move(*item));
         }
     }
-    for (auto const& name : qt.reward_parameters) {
-        auto parameter = quest->m_parameters.find_ref(name);
+    for (auto const& name : qt.rewardParameters) {
+        auto parameter = quest->parameters_.find_ref(name);
         if (!parameter)
             continue;
         if (std::holds_alternative<QuestItem>(parameter->get().detail)) {
             auto descriptor = std::get<QuestItem>(parameter->get().detail).descriptor();
             if (!descriptor)
                 return std::unexpected(std::move(descriptor.error()));
-            auto added = quest->add_reward(*descriptor);
+            auto added = quest->add_reward_(*descriptor);
             if (!added)
                 return std::unexpected(std::move(added.error()));
         } else if (std::holds_alternative<QuestItemList>(parameter->get().detail)) {
             for (auto const& item : std::get<QuestItemList>(parameter->get().detail)) {
-                auto added = quest->add_reward(item);
+                auto added = quest->add_reward_(item);
                 if (!added)
                     return std::unexpected(std::move(added.error()));
             }
@@ -207,52 +206,52 @@ Quest::create_from_arc(Root& root, std::shared_ptr<QuestArcDescriptor const> arc
                 StarException::format("Quest parameter {} cannot be used as a reward parameter",
                                       name));
     }
-    quest->m_title = qt.title;
-    quest->m_text = qt.text;
-    quest->m_completion_text = qt.completion_text;
-    quest->m_failure_text = qt.failure_text;
+    quest->title_ = qt.title;
+    quest->text_ = qt.text;
+    quest->completionText_ = qt.completionText;
+    quest->failureText_ = qt.failureText;
     return quest;
 }
 
 std::expected<std::shared_ptr<Quest>, StarException> Quest::disk_load(Root& root,
                                                                       Json const& record) {
-    return disk_load(root, record, std::nullopt);
+    return disk_load_(root, record, std::nullopt);
 }
 
 std::expected<std::shared_ptr<Quest>, StarException>
-Quest::disk_load(Root& root, Json const& record,
-                 std::optional<std::reference_wrapper<DiskCatalogs>> catalogs) {
-    auto read_record = [&record](VersioningDatabase const& versions,
-                                 std::optional<std::reference_wrapper<bool>> migration_used = {})
+Quest::disk_load_(Root& root, Json const& record,
+                  std::optional<std::reference_wrapper<DiskCatalogs>> catalogs) {
+    auto readRecord = [&record](VersioningDatabase const& versions,
+                                std::optional<std::reference_wrapper<bool>> migrationUsed = {})
         -> std::expected<Json, StarException> {
-        auto versioned = VersionedJson::fromJson(record);
+        auto versioned = VersionedJson::from_json(record);
         if (!versioned)
             return std::unexpected(std::move(versioned.error()));
-        return versions.loadVersionedJson(*versioned, "Quest", std::nullopt, migration_used);
+        return versions.load_versioned_json(*versioned, "Quest", std::nullopt, migrationUsed);
     };
 
     std::expected<Json, StarException> store;
-    std::optional<QuestArcDescriptor> inspected_arc;
-    List<std::size_t> default_seed_indices;
+    std::optional<QuestArcDescriptor> inspectedArc;
+    List<std::size_t> defaultSeedIndices;
     if (catalogs) {
-        bool migration_used = false;
-        store = read_record(catalogs->get().versions, std::ref(migration_used));
+        bool migrationUsed = false;
+        store = readRecord(catalogs->get().versions, std::ref(migrationUsed));
         if (!store)
             return std::unexpected(std::move(store.error()));
-        auto arc_json = store->get("arc");
-        if (!arc_json)
-            return std::unexpected(std::move(arc_json.error()));
+        auto arcJson = store->get("arc");
+        if (!arcJson)
+            return std::unexpected(std::move(arcJson.error()));
         auto arc =
-            QuestArcDescriptor::disk_load(root, *arc_json, default_seed_indices, migration_used);
+            QuestArcDescriptor::disk_load_(root, *arcJson, defaultSeedIndices, migrationUsed);
         if (!arc)
             return std::unexpected(std::move(arc.error()));
         // Preserve the legacy discard rule, but never discard an unsettled payout.
         for (auto const& descriptor : arc->quests) {
-            auto quest_template =
-                catalogs->get().templates.find_quest_template(descriptor.template_id);
-            if (!quest_template)
-                return std::unexpected(std::move(quest_template.error()));
-            if (!*quest_template) {
+            auto questTemplate =
+                catalogs->get().templates.find_quest_template(descriptor.templateId);
+            if (!questTemplate)
+                return std::unexpected(std::move(questTemplate.error()));
+            if (!*questTemplate) {
                 auto completion = store->opt("completionProgress");
                 if (!completion)
                     return std::unexpected(std::move(completion.error()));
@@ -262,102 +261,102 @@ Quest::disk_load(Root& root, Json const& record,
         }
         // Upgrade scripts can consult game RNG or return different data on each
         // invocation. Keep the legacy second read when any script ran.
-        if (!migration_used)
-            inspected_arc = std::move(*arc);
+        if (!migrationUsed)
+            inspectedArc = std::move(*arc);
     }
 
     auto quest = std::make_shared<Quest>(ConstructionKey{}, root);
-    auto defaults = load_indicator_defaults(root, catalogs);
+    auto defaults = load_indicator_defaults_(root, catalogs);
     if (!defaults)
         return std::unexpected(std::move(defaults.error()));
-    quest->m_indicator_defaults = std::move(*defaults);
-    if (!inspected_arc) {
-        auto versions = root.versioningDatabase();
+    quest->indicatorDefaults_ = std::move(*defaults);
+    if (!inspectedArc) {
+        auto versions = root.versioning_database();
         if (!versions)
             return std::unexpected(std::move(versions.error()));
-        store = read_record(**versions);
+        store = readRecord(**versions);
         if (!store)
             return std::unexpected(std::move(store.error()));
     }
-    auto state_name = store->get_string("state");
-    if (!state_name)
-        return std::unexpected(std::move(state_name.error()));
-    if (!quest_state_names)
-        return std::unexpected(quest_state_names.error());
-    auto state = quest_state_names->get_left(*state_name);
+    auto stateName = store->get_string("state");
+    if (!stateName)
+        return std::unexpected(std::move(stateName.error()));
+    if (!QUEST_STATE_NAMES)
+        return std::unexpected(QUEST_STATE_NAMES.error());
+    auto state = QUEST_STATE_NAMES->get_left(*stateName);
     if (!state)
         return std::unexpected(std::move(state.error()));
-    quest->m_state = state->get();
-    if (inspected_arc) {
+    quest->state_ = state->get();
+    if (inspectedArc) {
         // The second pass followed indicator/state validation and supplied the
         // final implicit seeds, while explicit seeds still consumed a draw.
-        auto next_default = default_seed_indices.begin();
-        for (std::size_t i = 0; i < inspected_arc->quests.size(); ++i) {
+        auto nextDefault = defaultSeedIndices.begin();
+        for (std::size_t i = 0; i < inspectedArc->quests.size(); ++i) {
             auto seed = root.random().next_u64();
-            if (next_default != default_seed_indices.end() && *next_default == i) {
-                inspected_arc->quests[i].seed = seed;
-                ++next_default;
+            if (nextDefault != defaultSeedIndices.end() && *nextDefault == i) {
+                inspectedArc->quests[i].seed = seed;
+                ++nextDefault;
             }
         }
-        quest->m_arc = std::make_shared<QuestArcDescriptor const>(std::move(*inspected_arc));
+        quest->arc_ = std::make_shared<QuestArcDescriptor const>(std::move(*inspectedArc));
     } else {
-        auto arc_json = store->get("arc");
-        if (!arc_json)
-            return std::unexpected(std::move(arc_json.error()));
-        auto arc = QuestArcDescriptor::disk_load(root, *arc_json);
+        auto arcJson = store->get("arc");
+        if (!arcJson)
+            return std::unexpected(std::move(arcJson.error()));
+        auto arc = QuestArcDescriptor::disk_load(root, *arcJson);
         if (!arc)
             return std::unexpected(std::move(arc.error()));
-        quest->m_arc = std::make_shared<QuestArcDescriptor const>(std::move(*arc));
+        quest->arc_ = std::make_shared<QuestArcDescriptor const>(std::move(*arc));
     }
     auto position = store->get_uint("arcPos");
     if (!position)
         return std::unexpected(std::move(position.error()));
-    if (*position >= quest->m_arc->quests.size())
+    if (*position >= quest->arc_->quests.size())
         return std::unexpected(
             StarException::format("Quest arc position {} out of range", *position));
-    quest->m_arc_pos = *position;
-    auto parameters_json = store->get("parameters");
-    if (!parameters_json)
-        return std::unexpected(std::move(parameters_json.error()));
-    auto parameters = quest_params_disk_load(root, *parameters_json);
+    quest->arcPos_ = *position;
+    auto parametersJson = store->get("parameters");
+    if (!parametersJson)
+        return std::unexpected(std::move(parametersJson.error()));
+    auto parameters = quest_params_disk_load(root, *parametersJson);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    quest->m_parameters = std::move(*parameters);
-    auto world_name = store->opt_string("worldId");
-    if (!world_name)
-        return std::unexpected(std::move(world_name.error()));
-    if (*world_name) {
-        auto world = parseWorldId(**world_name);
+    quest->parameters_ = std::move(*parameters);
+    auto worldName = store->opt_string("worldId");
+    if (!worldName)
+        return std::unexpected(std::move(worldName.error()));
+    if (*worldName) {
+        auto world = parse_world_id(**worldName);
         if (!world)
             return std::unexpected(std::move(world.error()));
-        quest->m_world_id = std::move(*world);
+        quest->worldId_ = std::move(*world);
     }
-    auto location_json = store->opt("location");
-    if (!location_json)
-        return std::unexpected(std::move(location_json.error()));
-    if (*location_json) {
-        auto system_json = (**location_json).get("system");
-        if (!system_json)
-            return std::unexpected(std::move(system_json.error()));
-        auto system = json_to_vec3i(*system_json);
+    auto locationJson = store->opt("location");
+    if (!locationJson)
+        return std::unexpected(std::move(locationJson.error()));
+    if (*locationJson) {
+        auto systemJson = (**locationJson).get("system");
+        if (!systemJson)
+            return std::unexpected(std::move(systemJson.error()));
+        auto system = json_to_vec3i(*systemJson);
         if (!system)
             return std::unexpected(std::move(system.error()));
-        auto value = (**location_json).get("location");
+        auto value = (**locationJson).get("location");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        auto location = jsonToSystemLocation(*value);
+        auto location = json_to_system_location(*value);
         if (!location)
             return std::unexpected(std::move(location.error()));
-        quest->m_location = std::make_pair(*system, std::move(*location));
+        quest->location_ = std::make_pair(*system, std::move(*location));
     }
-    auto uuid_string = store->opt_string("serverUuid");
-    if (!uuid_string)
-        return std::unexpected(std::move(uuid_string.error()));
-    if (*uuid_string) {
-        auto uuid = Uuid::from_hex((**uuid_string).utf8());
+    auto uuidString = store->opt_string("serverUuid");
+    if (!uuidString)
+        return std::unexpected(std::move(uuidString.error()));
+    if (*uuidString) {
+        auto uuid = Uuid::from_hex((**uuidString).utf8());
         if (!uuid)
             return std::unexpected(std::move(uuid.error()));
-        quest->m_server_uuid = std::move(*uuid);
+        quest->serverUuid_ = std::move(*uuid);
     }
     auto money = store->get_uint("money");
     if (!money)
@@ -365,8 +364,8 @@ Quest::disk_load(Root& root, Json const& record,
     if (!std::in_range<std::size_t>(*money))
         return std::unexpected(StarException::format("Quest '{}' money reward overflows the total",
                                                      quest->quest_id()));
-    quest->m_money = *money;
-    auto items = root.itemDatabase();
+    quest->money_ = *money;
+    auto items = root.item_database();
     if (!items)
         return std::unexpected(std::move(items.error()));
     auto rewards = store->get_array("rewards");
@@ -384,61 +383,61 @@ Quest::disk_load(Root& root, Json const& record,
             return std::unexpected(
                 StarException::format("Quest '{}' reward at index {} resolved to null",
                                       quest->quest_id(), index));
-        quest->m_rewards.push_back(std::move(*item));
+        quest->rewards_.push_back(std::move(*item));
     }
     auto updated = store->get_int("lastUpdatedOn");
     if (!updated)
         return std::unexpected(std::move(updated.error()));
-    quest->m_last_updated_on =
+    quest->lastUpdatedOn_ =
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>(
             std::chrono::milliseconds(*updated));
     auto unread = store->get_bool("unread", true);
     if (!unread)
         return std::unexpected(std::move(unread.error()));
-    quest->m_unread = *unread;
-    auto turn_in = store->get_bool("canTurnIn", false);
-    if (!turn_in)
-        return std::unexpected(std::move(turn_in.error()));
-    quest->m_can_turn_in = *turn_in;
-    auto indicators_json = store->get("indicators", JsonArray{});
-    if (!indicators_json)
-        return std::unexpected(std::move(indicators_json.error()));
-    auto indicators = json_to_string_set(*indicators_json);
+    quest->unread_ = *unread;
+    auto turnIn = store->get_bool("canTurnIn", false);
+    if (!turnIn)
+        return std::unexpected(std::move(turnIn.error()));
+    quest->canTurnIn_ = *turnIn;
+    auto indicatorsJson = store->get("indicators", JsonArray{});
+    if (!indicatorsJson)
+        return std::unexpected(std::move(indicatorsJson.error()));
+    auto indicators = json_to_string_set(*indicatorsJson);
     if (!indicators)
         return std::unexpected(std::move(indicators.error()));
-    quest->m_indicators = std::move(*indicators);
+    quest->indicators_ = std::move(*indicators);
     auto storage = store->get_object("scriptStorage", {});
     if (!storage)
         return std::unexpected(std::move(storage.error()));
-    auto set_storage = quest->m_script_component.set_script_storage(std::move(*storage));
-    if (!set_storage)
-        return std::unexpected(std::move(set_storage.error()));
+    auto setStorage = quest->scriptComponent_.set_script_storage(std::move(*storage));
+    if (!setStorage)
+        return std::unexpected(std::move(setStorage.error()));
     auto config = quest->get_template();
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto const& qt = **config;
-    quest->m_display_parameters = DisplayParameters::from_template(qt);
+    quest->displayParameters_ = DisplayParameters::from_template(qt);
     auto title = store->get_string("title", qt.title);
     if (!title)
         return std::unexpected(std::move(title.error()));
-    quest->m_title = std::move(*title);
+    quest->title_ = std::move(*title);
     auto text = store->get_string("text", qt.text);
     if (!text)
         return std::unexpected(std::move(text.error()));
-    quest->m_text = std::move(*text);
-    auto completion_text = store->get_string("completionText", qt.completion_text);
-    if (!completion_text)
-        return std::unexpected(std::move(completion_text.error()));
-    quest->m_completion_text = std::move(*completion_text);
-    auto failure = store->get_string("failureText", qt.failure_text);
+    quest->text_ = std::move(*text);
+    auto completionText = store->get_string("completionText", qt.completionText);
+    if (!completionText)
+        return std::unexpected(std::move(completionText.error()));
+    quest->completionText_ = std::move(*completionText);
+    auto failure = store->get_string("failureText", qt.failureText);
     if (!failure)
         return std::unexpected(std::move(failure.error()));
-    quest->m_failure_text = std::move(*failure);
-    auto portraits_json = store->get("portraits", JsonObject{});
-    if (!portraits_json)
-        return std::unexpected(std::move(portraits_json.error()));
+    quest->failureText_ = std::move(*failure);
+    auto portraitsJson = store->get("portraits", JsonObject{});
+    if (!portraitsJson)
+        return std::unexpected(std::move(portraitsJson.error()));
     auto portraits = json_to_map_v<
-        StringMap<List<Drawable>>>(*portraits_json,
+        StringMap<List<Drawable>>>(*portraitsJson,
                                    [&root](Json const& portrait)
                                        -> std::expected<List<Drawable>, StarException> {
                                        auto metadata = root.image_metadata_database();
@@ -458,55 +457,54 @@ Quest::disk_load(Root& root, Json const& record,
                                    });
     if (!portraits)
         return std::unexpected(std::move(portraits.error()));
-    quest->m_portraits = std::move(*portraits);
-    auto titles_json = store->get("portraitTitles", JsonObject{});
-    if (!titles_json)
-        return std::unexpected(std::move(titles_json.error()));
-    auto titles = json_to_map_v<StringMap<String>>(*titles_json, [](Json const& json) {
+    quest->portraits_ = std::move(*portraits);
+    auto titlesJson = store->get("portraitTitles", JsonObject{});
+    if (!titlesJson)
+        return std::unexpected(std::move(titlesJson.error()));
+    auto titles = json_to_map_v<StringMap<String>>(*titlesJson, [](Json const& json) {
         return json.to_string();
     });
     if (!titles)
         return std::unexpected(std::move(titles.error()));
-    quest->m_portrait_titles = std::move(*titles);
+    quest->portraitTitles_ = std::move(*titles);
     auto show = store->get_bool("showDialog", false);
     if (!show)
         return std::unexpected(std::move(show.error()));
-    quest->m_show_dialog = *show;
+    quest->showDialog_ = *show;
     auto completion = store->opt("completionProgress");
     if (!completion)
         return std::unexpected(std::move(completion.error()));
     if (*completion) {
         auto const& progress = **completion;
-        auto followup_index = progress.get_uint("followupIndex");
-        if (!followup_index)
-            return std::unexpected(std::move(followup_index.error()));
-        auto next_reward = progress.get_uint("nextReward");
-        if (!next_reward)
-            return std::unexpected(std::move(next_reward.error()));
-        auto money_delivered = progress.get_bool("moneyDelivered");
-        if (!money_delivered)
-            return std::unexpected(std::move(money_delivered.error()));
+        auto followupIndex = progress.get_uint("followupIndex");
+        if (!followupIndex)
+            return std::unexpected(std::move(followupIndex.error()));
+        auto nextReward = progress.get_uint("nextReward");
+        if (!nextReward)
+            return std::unexpected(std::move(nextReward.error()));
+        auto moneyDelivered = progress.get_bool("moneyDelivered");
+        if (!moneyDelivered)
+            return std::unexpected(std::move(moneyDelivered.error()));
         auto spill = progress.opt("spill");
         if (!spill)
             return std::unexpected(std::move(spill.error()));
         auto blocked = progress.opt_string("blocked");
         if (!blocked)
             return std::unexpected(std::move(blocked.error()));
-        if (quest->m_state != QuestState::Complete ||
-            *followup_index > quest->m_arc->quests.size() ||
-            rewards->size() != quest->m_rewards.size() || *next_reward > quest->m_rewards.size() ||
-            (*money_delivered && *next_reward != quest->m_rewards.size()) ||
-            (*spill && *next_reward == quest->m_rewards.size())) {
+        if (quest->state_ != QuestState::Complete || *followupIndex > quest->arc_->quests.size() ||
+            rewards->size() != quest->rewards_.size() || *nextReward > quest->rewards_.size() ||
+            (*moneyDelivered && *nextReward != quest->rewards_.size()) ||
+            (*spill && *nextReward == quest->rewards_.size())) {
             return std::unexpected(
                 StarException::format("Invalid completion progress for quest '{}'",
                                       quest->quest_id()));
         }
-        auto& journal = quest->m_completion.emplace();
-        journal.followup_index = static_cast<std::size_t>(*followup_index);
-        journal.next_reward = static_cast<std::size_t>(*next_reward);
-        journal.money_delivered = *money_delivered;
+        auto& journal = quest->completion_.emplace();
+        journal.followupIndex = static_cast<std::size_t>(*followupIndex);
+        journal.nextReward = static_cast<std::size_t>(*nextReward);
+        journal.moneyDelivered = *moneyDelivered;
         if (*spill) {
-            auto versions = root.versioningDatabase();
+            auto versions = root.versioning_database();
             if (!versions)
                 return std::unexpected(std::move(versions.error()));
             auto descriptor = ItemDescriptor::load_store(**versions, **spill);
@@ -524,98 +522,96 @@ Quest::disk_load(Root& root, Json const& record,
 }
 
 std::expected<Json, StarException> Quest::disk_store() const {
-    if (m_completion && m_terminal_in_flight)
+    if (completion_ && terminalInFlight_)
         return std::unexpected(
             StarException::format("Cannot save quest '{}' during completion", quest_id()));
-    auto versions = m_root.versioningDatabase();
+    auto versions = root_.versioning_database();
     if (!versions)
         return std::unexpected(std::move(versions.error()));
-    if (!quest_state_names)
-        return std::unexpected(quest_state_names.error());
-    auto state = quest_state_names->get_right(m_state);
+    if (!QUEST_STATE_NAMES)
+        return std::unexpected(QUEST_STATE_NAMES.error());
+    auto state = QUEST_STATE_NAMES->get_right(state_);
     if (!state)
         return std::unexpected(std::move(state.error()));
-    auto arc = m_arc->disk_store(m_root);
+    auto arc = arc_->disk_store(root_);
     if (!arc)
         return std::unexpected(std::move(arc.error()));
-    auto parameters = quest_params_disk_store(m_root, m_parameters);
+    auto parameters = quest_params_disk_store(root_, parameters_);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     JsonObject result{{"state", state->get()},
                       {"arc", *arc},
-                      {"arcPos", m_arc_pos},
+                      {"arcPos", arcPos_},
                       {"parameters", *parameters},
-                      {"money", m_money}};
-    auto world = json_from_optional(m_world_id, Star::print_world_id);
+                      {"money", money_}};
+    auto world = json_from_optional(worldId_, Star::print_world_id);
     if (!world)
         return std::unexpected(std::move(world.error()));
     result["worldId"] = std::move(*world);
     auto location =
-        json_from_optional(m_location,
-                           [](std::pair<Vec3I, SystemLocation> const& location) -> Json {
-                               return JsonObject{{"system", json_from_vec3i(location.first)},
-                                                 {"location",
-                                                  jsonFromSystemLocation(location.second)}};
-                           });
+        json_from_optional(location_, [](std::pair<Vec3I, SystemLocation> const& location) -> Json {
+            return JsonObject{{"system", json_from_vec3i(location.first)},
+                              {"location", json_from_system_location(location.second)}};
+        });
     if (!location)
         return std::unexpected(std::move(location.error()));
     result["location"] = std::move(*location);
-    result["serverUuid"] = json_from_optional(m_server_uuid.transform(std::mem_fn(&Uuid::hex)));
-    auto items = m_root.itemDatabase();
+    result["serverUuid"] = json_from_optional(serverUuid_.transform(std::mem_fn(&Uuid::hex)));
+    auto items = root_.item_database();
     if (!items)
         return std::unexpected(std::move(items.error()));
-    auto rewards = json_from_list(m_rewards, [&items](std::shared_ptr<Item const> const& item) {
+    auto rewards = json_from_list(rewards_, [&items](std::shared_ptr<Item const> const& item) {
         return (*items)->disk_store(item);
     });
     if (!rewards)
         return std::unexpected(std::move(rewards.error()));
     result["rewards"] = std::move(*rewards);
-    result["lastUpdatedOn"] = m_last_updated_on.time_since_epoch().count();
-    result["unread"] = m_unread;
-    result["canTurnIn"] = m_can_turn_in;
-    result["indicators"] = json_from_string_set(m_indicators);
-    auto storage = m_script_component.get_script_storage();
+    result["lastUpdatedOn"] = lastUpdatedOn_.time_since_epoch().count();
+    result["unread"] = unread_;
+    result["canTurnIn"] = canTurnIn_;
+    result["indicators"] = json_from_string_set(indicators_);
+    auto storage = scriptComponent_.get_script_storage();
     if (!storage)
         return std::unexpected(std::move(storage.error()));
     result["scriptStorage"] = std::move(*storage);
-    result["title"] = m_title;
-    result["text"] = m_text;
-    result["completionText"] = m_completion_text;
-    result["failureText"] = m_failure_text;
-    auto portraits = json_from_map_v(m_portraits, [](List<Drawable> const& portrait) {
+    result["title"] = title_;
+    result["text"] = text_;
+    result["completionText"] = completionText_;
+    result["failureText"] = failureText_;
+    auto portraits = json_from_map_v(portraits_, [](List<Drawable> const& portrait) {
         return json_from_list(portrait,
                               [](Drawable const& drawable) { return drawable.to_json(); });
     });
     if (!portraits)
         return std::unexpected(std::move(portraits.error()));
     result["portraits"] = std::move(*portraits);
-    auto titles = json_from_map(m_portrait_titles);
+    auto titles = json_from_map(portraitTitles_);
     if (!titles)
         return std::unexpected(std::move(titles.error()));
     result["portraitTitles"] = std::move(*titles);
-    result["showDialog"] = m_show_dialog;
-    if (m_completion) {
-        JsonObject progress{{"followupIndex", m_completion->followup_index},
-                            {"nextReward", m_completion->next_reward},
-                            {"moneyDelivered", m_completion->money_delivered}};
-        if (m_completion->spill) {
-            auto spill = m_completion->spill->disk_store(**versions);
+    result["showDialog"] = showDialog_;
+    if (completion_) {
+        JsonObject progress{{"followupIndex", completion_->followupIndex},
+                            {"nextReward", completion_->nextReward},
+                            {"moneyDelivered", completion_->moneyDelivered}};
+        if (completion_->spill) {
+            auto spill = completion_->spill->disk_store(**versions);
             if (!spill)
                 return std::unexpected(std::move(spill.error()));
             progress["spill"] = std::move(*spill);
         }
-        if (m_completion->blocked)
-            progress["blocked"] = *m_completion->blocked;
+        if (completion_->blocked)
+            progress["blocked"] = *completion_->blocked;
         result["completionProgress"] = std::move(progress);
     }
-    auto versioned = (*versions)->makeCurrentVersionedJson("Quest", result);
+    auto versioned = (*versions)->make_current_versioned_json("Quest", result);
     if (!versioned)
         return std::unexpected(std::move(versioned.error()));
-    return versioned->toJson();
+    return versioned->to_json();
 }
 
 std::expected<std::shared_ptr<QuestTemplate const>, StarException> Quest::get_template() const {
-    auto database = m_root.quest_template_database();
+    auto database = root_.quest_template_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto result = (*database)->quest_template(template_id());
@@ -630,211 +626,209 @@ std::expected<std::shared_ptr<QuestTemplate const>, StarException> Quest::get_te
 std::expected<void, StarException>
 Quest::init(Player& player, World& world,
             std::optional<std::reference_wrapper<UniverseClient>> client) {
-    m_player = player;
-    m_world = world;
-    m_client = client;
-    if (m_state == QuestState::Offer || m_state == QuestState::Active) {
-        auto result = init_script();
+    player_ = player;
+    world_ = world;
+    client_ = client;
+    if (state_ == QuestState::Offer || state_ == QuestState::Active) {
+        auto result = init_script_();
         if (!result)
-            detach_player();
+            detach_player_();
         return result;
     }
     return {};
 }
 std::expected<void, StarException> Quest::uninit() {
-    auto result = uninit_script();
-    detach_player();
+    auto result = uninit_script_();
+    detach_player_();
     return result;
 }
-void Quest::detach_player() {
-    m_player.reset();
-    m_world.reset();
-    m_client.reset();
+void Quest::detach_player_() {
+    player_.reset();
+    world_.reset();
+    client_.reset();
 }
-MessageResponseResult Quest::receive_message(String const& message, bool local_message,
+MessageResponseResult Quest::receive_message(String const& message, bool localMessage,
                                              JsonArray const& args) {
-    if (!m_inited)
+    if (!inited_)
         return std::optional<ChainableJsonMessageResponse>();
-    return recover_lua_script_error(
-        m_script_component.handle_message(message, local_message, args));
+    return recover_lua_script_error(scriptComponent_.handle_message(message, localMessage, args));
 }
 std::expected<std::optional<LuaValue>, StarException>
 Quest::call_script(String const& func, LuaVariadic<LuaValue> const& args) {
-    if (!m_inited)
+    if (!inited_)
         return std::optional<LuaValue>();
-    return recover_lua_script_error(m_script_component.invoke(func, args));
+    return recover_lua_script_error(scriptComponent_.invoke(func, args));
 }
 std::expected<void, StarException> Quest::update(float dt) {
-    if (!m_inited)
+    if (!inited_)
         return {};
-    auto result =
-        recover_lua_script_error(m_script_component.update(m_script_component.update_dt(dt)));
+    auto result = recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
     if (!result)
         return std::unexpected(std::move(result.error()));
     return {};
 }
 std::expected<void, StarException> Quest::offer() {
     auto target = show_accept_dialog() ? QuestState::Offer : QuestState::Active;
-    return prepare_offer(target).and_then([&] { return dispatch_offer(target); });
+    return prepare_offer_(target).and_then([&] { return dispatch_offer_(target); });
 }
-std::expected<void, StarException> Quest::prepare_offer(QuestState target) {
-    if (m_terminal_in_flight || m_state == QuestState::Complete || m_state == QuestState::Failed)
+std::expected<void, StarException> Quest::prepare_offer_(QuestState target) {
+    if (terminalInFlight_ || state_ == QuestState::Complete || state_ == QuestState::Failed)
         return {};
-    if (target == QuestState::Active && (!m_player || !m_world))
+    if (target == QuestState::Active && (!player_ || !world_))
         return std::unexpected(
             StarException("Cannot start a quest without an attached player world"));
-    auto previous_state = m_state;
-    auto previous_revision = m_state_revision;
-    auto previous_update = m_last_updated_on;
-    set_state(target);
-    auto revision = m_state_revision;
-    auto initialized = init_script();
-    if (!initialized && m_state_revision == revision) {
-        m_state = previous_state;
-        m_state_revision = previous_revision;
-        m_last_updated_on = previous_update;
+    auto previousState = state_;
+    auto previousRevision = stateRevision_;
+    auto previousUpdate = lastUpdatedOn_;
+    set_state_(target);
+    auto revision = stateRevision_;
+    auto initialized = init_script_();
+    if (!initialized && stateRevision_ == revision) {
+        state_ = previousState;
+        stateRevision_ = previousRevision;
+        lastUpdatedOn_ = previousUpdate;
     }
     return initialized;
 }
 std::expected<void, StarException> Quest::decline_offer() {
-    return dismiss_offer(true);
+    return dismiss_offer_(true);
 }
 
 std::expected<void, StarException> Quest::cancel_offer() {
-    return dismiss_offer(false);
+    return dismiss_offer_(false);
 }
 
-std::expected<void, StarException> Quest::dismiss_offer(bool declined) {
-    if (m_terminal_in_flight || (m_state != QuestState::Offer && m_state != QuestState::Active))
+std::expected<void, StarException> Quest::dismiss_offer_(bool declined) {
+    if (terminalInFlight_ || (state_ != QuestState::Offer && state_ != QuestState::Active))
         return {};
-    m_terminal_in_flight = true;
-    auto reset = make_scope_exit([&] { m_terminal_in_flight = false; });
-    set_state(QuestState::New);
-    return finish_terminal_script(recover_lua_script_error(
-        m_script_component.invoke(declined ? String("questDecline") : String("questCancel"))));
+    terminalInFlight_ = true;
+    auto reset = make_scope_exit([&] { terminalInFlight_ = false; });
+    set_state_(QuestState::New);
+    return finish_terminal_script_(recover_lua_script_error(
+        scriptComponent_.invoke(declined ? String("questDecline") : String("questCancel"))));
 }
 std::expected<void, StarException> Quest::start() {
-    return prepare_offer(QuestState::Active).and_then([&] {
-        return dispatch_offer(QuestState::Active);
+    return prepare_offer_(QuestState::Active).and_then([&] {
+        return dispatch_offer_(QuestState::Active);
     });
 }
-std::expected<void, StarException> Quest::dispatch_offer(QuestState target) {
+std::expected<void, StarException> Quest::dispatch_offer_(QuestState target) {
     // Initialization may itself start, complete or dismiss the candidate.
-    if (m_state != target || m_terminal_in_flight)
+    if (state_ != target || terminalInFlight_)
         return {};
     if (target == QuestState::Active) {
-        if (!m_player || !m_world)
+        if (!player_ || !world_)
             return std::unexpected(
                 StarException("Cannot start a quest without an attached player world"));
-        auto manager = m_player->get().quest_manager();
+        auto manager = player_->get().quest_manager();
         if (main_quest() || !manager->tracked_quest())
             manager->set_as_tracked(quest_id());
     }
     auto result = recover_lua_script_error(
-        m_script_component.invoke(target == QuestState::Active ? "questStart" : "questOffer"));
+        scriptComponent_.invoke(target == QuestState::Active ? "questStart" : "questOffer"));
     if (!result)
         return std::unexpected(std::move(result.error()));
     return {};
 }
-std::expected<void, StarException> Quest::complete(std::optional<std::size_t> followup_index) {
-    if (m_terminal_in_flight)
+std::expected<void, StarException> Quest::complete(std::optional<std::size_t> followupIndex) {
+    if (terminalInFlight_)
         return {};  // The outer call owns this transition.
-    if (m_state == QuestState::Failed || (m_state == QuestState::Complete && !m_completion))
+    if (state_ == QuestState::Failed || (state_ == QuestState::Complete && !completion_))
         return {};
-    if (m_completion && m_completion->blocked)
-        return std::unexpected(StarException(m_completion->blocked->utf8(), false));
+    if (completion_ && completion_->blocked)
+        return std::unexpected(StarException(completion_->blocked->utf8(), false));
 
     auto detached = [] {
         return std::unexpected(
             StarException("Cannot complete a quest without an attached player world"));
     };
-    if (!m_player || !m_world)
+    if (!player_ || !world_)
         return detached();
-    auto& player = m_player->get();
-    auto& world = m_world->get();
-    auto still_attached = [&] {
-        return m_player && m_world && std::addressof(m_player->get()) == std::addressof(player) &&
-               std::addressof(m_world->get()) == std::addressof(world);
+    auto& player = player_->get();
+    auto& world = world_->get();
+    auto stillAttached = [&] {
+        return player_ && world_ && std::addressof(player_->get()) == std::addressof(player) &&
+               std::addressof(world_->get()) == std::addressof(world);
     };
-    m_terminal_in_flight = true;
-    auto reset = make_scope_exit([&] { m_terminal_in_flight = false; });
+    terminalInFlight_ = true;
+    auto reset = make_scope_exit([&] { terminalInFlight_ = false; });
     auto block = [&](StarException error,
                      std::string_view stage) -> std::expected<void, StarException> {
         error = std::move(error).with_context(
             Star::format("Quest '{}' completion cannot safely retry {}", quest_id(), stage));
-        m_completion->blocked.emplace(error.what());
+        completion_->blocked.emplace(error.what());
         return std::unexpected(std::move(error));
     };
 
-    if (!m_completion) {
-        m_completion.emplace().followup_index =
-            std::min(followup_index.value_or(quest_arc_position() + 1), m_arc->quests.size());
-        set_state(QuestState::Complete);
-        m_show_dialog = show_complete_dialog();
-        m_accept_completion_rewards = true;
-        auto scripted = finish_terminal_script(
-            recover_lua_script_error(m_script_component.invoke("questComplete")));
-        m_accept_completion_rewards = false;
+    if (!completion_) {
+        completion_.emplace().followupIndex =
+            std::min(followupIndex.value_or(quest_arc_position() + 1), arc_->quests.size());
+        set_state_(QuestState::Complete);
+        showDialog_ = show_complete_dialog();
+        acceptCompletionRewards_ = true;
+        auto scripted = finish_terminal_script_(
+            recover_lua_script_error(scriptComponent_.invoke("questComplete")));
+        acceptCompletionRewards_ = false;
         if (!scripted)
             return block(std::move(scripted.error()), "script callbacks");
     }
 
-    auto& progress = *m_completion;
-    while (progress.next_reward < m_rewards.size()) {
-        if (!still_attached())
+    auto& progress = *completion_;
+    while (progress.nextReward < rewards_.size()) {
+        if (!stillAttached())
             return detached();
         if (!progress.spill) {
-            auto clone = m_rewards[progress.next_reward]->clone();
+            auto clone = rewards_[progress.nextReward]->clone();
             if (!clone)
                 return std::unexpected(std::move(clone.error()));
             if (!*clone)
                 return std::unexpected(
                     StarException::format("Quest '{}' reward at index {} cloned to null",
-                                          quest_id(), progress.next_reward));
-            bool effects_started = false;
-            auto picked_up = player.pickup_items_impl(*clone, false, std::ref(effects_started));
-            if (!picked_up) {
-                if (!effects_started)
-                    return std::unexpected(std::move(picked_up.error()));
-                return block(std::move(picked_up.error()),
-                             Star::format("reward at index {}", progress.next_reward));
+                                          quest_id(), progress.nextReward));
+            bool effectsStarted = false;
+            auto pickedUp = player.pickup_items_impl_(*clone, false, std::ref(effectsStarted));
+            if (!pickedUp) {
+                if (!effectsStarted)
+                    return std::unexpected(std::move(pickedUp.error()));
+                return block(std::move(pickedUp.error()),
+                             Star::format("reward at index {}", progress.nextReward));
             }
-            if (*picked_up)
-                progress.spill = (*picked_up)->descriptor();
+            if (*pickedUp)
+                progress.spill = (*pickedUp)->descriptor();
         }
         if (progress.spill) {
-            if (!still_attached())
+            if (!stillAttached())
                 return detached();
-            auto dropped = player.drop_item(*progress.spill);
+            auto dropped = player.drop_item_(*progress.spill);
             if (!dropped)
                 return std::unexpected(std::move(dropped.error()));
             progress.spill.reset();
         }
-        ++progress.next_reward;
+        ++progress.nextReward;
     }
 
-    if (!still_attached())
+    if (!stillAttached())
         return detached();
-    if (!progress.money_delivered) {
+    if (!progress.moneyDelivered) {
         auto currency = player.inventory()->add_currency("money", money());
         if (!currency)
             return std::unexpected(std::move(currency.error()));
-        progress.money_delivered = true;
+        progress.moneyDelivered = true;
     }
 
     auto manager = player.quest_manager();
     auto source = manager->find_quest(quest_id());
     bool track = source && std::addressof(*source) == this && manager->is_tracked(quest_id());
-    if (progress.followup_index < m_arc->quests.size()) {
-        auto followup = create_from_arc(m_root, m_arc, progress.followup_index, player, {});
+    if (progress.followupIndex < arc_->quests.size()) {
+        auto followup = create_from_arc_(root_, arc_, progress.followupIndex, player, {});
         if (!followup)
             return std::unexpected(std::move(followup.error()));
-        if (!still_attached())
+        if (!stillAttached())
             return detached();
         (*followup)->set_world_id(world_id());
         (*followup)->set_location(location());
         (*followup)->set_server_uuid(server_uuid());
-        auto offered = manager->publish_offer(*followup, std::cref(*this));
+        auto offered = manager->publish_offer_(*followup, std::cref(*this));
         if (!offered && offered.error().retryable)
             return std::unexpected(std::move(offered.error().error));
         // A callback may replace the candidate. Its quest ID is not a receipt.
@@ -848,32 +842,32 @@ std::expected<void, StarException> Quest::complete(std::optional<std::size_t> fo
         else
             manager->set_as_tracked({});
     }
-    m_completion.reset();
+    completion_.reset();
     return {};
 }
 
 std::expected<void, StarException> Quest::fail() {
-    return finish_failure(false);
+    return finish_failure_(false);
 }
 
 std::expected<void, StarException> Quest::abandon() {
-    return finish_failure(true);
+    return finish_failure_(true);
 }
 
-std::expected<void, StarException> Quest::finish_failure(bool abandoned) {
-    if (m_terminal_in_flight || m_state == QuestState::Complete || m_state == QuestState::Failed)
+std::expected<void, StarException> Quest::finish_failure_(bool abandoned) {
+    if (terminalInFlight_ || state_ == QuestState::Complete || state_ == QuestState::Failed)
         return {};
-    m_terminal_in_flight = true;
-    auto reset = make_scope_exit([&] { m_terminal_in_flight = false; });
-    set_state(QuestState::Failed);
-    m_show_dialog = !abandoned && show_fail_dialog();
-    return finish_terminal_script(
-        recover_lua_script_error(m_script_component.invoke("questFail", abandoned)));
+    terminalInFlight_ = true;
+    auto reset = make_scope_exit([&] { terminalInFlight_ = false; });
+    set_state_(QuestState::Failed);
+    showDialog_ = !abandoned && show_fail_dialog();
+    return finish_terminal_script_(
+        recover_lua_script_error(scriptComponent_.invoke("questFail", abandoned)));
 }
 
 std::expected<void, StarException>
-Quest::finish_terminal_script(std::expected<std::optional<LuaValue>, StarException> result) {
-    auto stopped = uninit_script();
+Quest::finish_terminal_script_(std::expected<std::optional<LuaValue>, StarException> result) {
+    auto stopped = uninit_script_();
     if (result)
         return stopped;
     auto error = std::move(result.error());
@@ -882,190 +876,189 @@ Quest::finish_terminal_script(std::expected<std::optional<LuaValue>, StarExcepti
     return std::unexpected(std::move(error));
 }
 std::expected<bool, StarException> Quest::interact_with_entity(EntityId entity) {
-    auto result =
-        recover_lua_script_error(m_script_component.invoke<bool>("questInteract", entity));
+    auto result = recover_lua_script_error(scriptComponent_.invoke<bool>("questInteract", entity));
     if (!result)
         return std::unexpected(std::move(result.error()));
     return result->value_or(false);
 }
 
 String const& Quest::quest_id() const {
-    return quest_descriptor().quest_id;
+    return quest_descriptor().questId;
 }
 
 String const& Quest::template_id() const {
-    return quest_descriptor().template_id;
+    return quest_descriptor().templateId;
 }
 
 StringMap<QuestParam> const& Quest::parameters() const {
-    return m_parameters;
+    return parameters_;
 }
 
 QuestState Quest::state() const {
-    return m_state;
+    return state_;
 }
 
 bool Quest::show_dialog() const {
-    return m_show_dialog;
+    return showDialog_;
 }
 
 void Quest::set_dialog_shown() {
-    m_show_dialog = false;
+    showDialog_ = false;
 }
 
 std::expected<void, StarException>
-Quest::set_entity_parameter(String const& param_name, std::shared_ptr<Entity const> const& entity) {
-    return set_entity_parameter(param_name, *entity);
+Quest::set_entity_parameter(String const& paramName, std::shared_ptr<Entity const> const& entity) {
+    return set_entity_parameter_(paramName, *entity);
 }
 
-void Quest::set_parameter(String const& param_name, QuestParam const& param_value) {
-    m_parameters[param_name] = param_value;
+void Quest::set_parameter(String const& paramName, QuestParam const& paramValue) {
+    parameters_[paramName] = paramValue;
 }
 
-Quest::PortraitRef Quest::portrait(String const& portrait_name) const& {
-    return m_portraits.find_ref(portrait_name);
+Quest::PortraitRef Quest::portrait(String const& portraitName) const& {
+    return portraits_.find_ref(portraitName);
 }
 
-std::optional<String> Quest::portrait_title(String const& portrait_name) const {
-    return m_portrait_titles.maybe(portrait_name);
+std::optional<String> Quest::portrait_title(String const& portraitName) const {
+    return portraitTitles_.maybe(portraitName);
 }
 
 QuestDescriptor const& Quest::quest_descriptor() const {
-    return m_arc->quests[m_arc_pos];
+    return arc_->quests[arcPos_];
 }
 
 QuestArcDescriptor const& Quest::quest_arc_descriptor() const {
-    return *m_arc;
+    return *arc_;
 }
 
 std::size_t Quest::quest_arc_position() const {
-    return m_arc_pos;
+    return arcPos_;
 }
 
 std::optional<WorldId> const& Quest::world_id() const& {
-    return m_world_id;
+    return worldId_;
 }
 
 std::optional<std::pair<Vec3I, SystemLocation>> Quest::location() const {
-    return m_location;
+    return location_;
 }
 
 std::optional<Uuid> Quest::server_uuid() const {
-    return m_server_uuid;
+    return serverUuid_;
 }
 
-void Quest::set_world_id(std::optional<WorldId> world_id) {
-    m_world_id = std::move(world_id);
+void Quest::set_world_id(std::optional<WorldId> worldId) {
+    worldId_ = std::move(worldId);
 }
 
 void Quest::set_location(std::optional<std::pair<Vec3I, SystemLocation>> location) {
-    m_location = std::move(location);
+    location_ = std::move(location);
 }
 
-void Quest::set_server_uuid(std::optional<Uuid> server_uuid) {
-    m_server_uuid = server_uuid;
+void Quest::set_server_uuid(std::optional<Uuid> serverUuid) {
+    serverUuid_ = serverUuid;
 }
 
 String Quest::title() const {
-    return m_title;
+    return title_;
 }
 
 String Quest::text() const {
-    return m_text;
+    return text_;
 }
 
 String Quest::completion_text() const {
-    return m_completion_text;
+    return completionText_;
 }
 
 String Quest::failure_text() const {
-    return m_failure_text;
+    return failureText_;
 }
 
 std::size_t Quest::money() const {
-    return m_money;
+    return money_;
 }
 
 List<std::shared_ptr<Item const>> const& Quest::rewards() const {
-    return m_rewards;
+    return rewards_;
 }
 
 std::uint64_t Quest::presentation_revision() const {
-    return m_presentation_revision;
+    return presentationRevision_;
 }
 
 std::uint64_t Quest::portrait_revision() const {
-    return m_portrait_revision;
+    return portraitRevision_;
 }
 
 std::uint64_t Quest::rewards_revision() const {
-    return m_rewards_revision;
+    return rewardsRevision_;
 }
 
 std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
 Quest::last_updated_on() const {
-    return m_last_updated_on;
+    return lastUpdatedOn_;
 }
 
 bool Quest::unread() const {
-    return m_unread;
+    return unread_;
 }
 
 void Quest::mark_as_read() {
-    m_unread = false;
+    unread_ = false;
 }
 
 bool Quest::can_turn_in() const {
-    return m_can_turn_in;
+    return canTurnIn_;
 }
 
 std::expected<String, StarException> Quest::quest_giver_indicator() const {
     auto config = get_template();
     if (!config)
         return std::unexpected(std::move(config.error()));
-    return (*config)->quest_giver_indicator;
+    return (*config)->questGiverIndicator;
 }
 std::expected<String, StarException> Quest::quest_receiver_indicator() const {
     auto config = get_template();
     if (!config)
         return std::unexpected(std::move(config.error()));
-    return (*config)->quest_receiver_indicator;
+    return (*config)->questReceiverIndicator;
 }
 std::expected<std::optional<String>, StarException>
 Quest::custom_indicator(std::shared_ptr<Entity> const& entity) const {
-    if (!m_inited || m_indicators.empty())
+    if (!inited_ || indicators_.empty())
         return std::nullopt;
     auto const object = as_ref<Object>(*entity);
     auto const drop = object ? std::nullopt : as_ref<ItemDrop>(*entity);
     auto const monster = object || drop ? std::nullopt : as_ref<Monster>(*entity);
     auto const item = drop ? drop->get().item() : std::shared_ptr<Item>{};
     auto const config = object ? object->get().config() : std::shared_ptr<ObjectConfig const>{};
-    auto matches_item = [&](ItemDescriptor const& descriptor) {
+    auto matchesItem = [&](ItemDescriptor const& descriptor) {
         if (item)
             return item->matches(descriptor, true);
-        return config && config->has_object_item && config->name == descriptor.name();
+        return config && config->hasObjectItem && config->name == descriptor.name();
     };
-    for (auto const& indicator : m_indicators) {
+    for (auto const& indicator : indicators_) {
         auto parameter = parameters().get(indicator);
         if (!parameter)
             return std::unexpected(std::move(parameter.error()));
         auto const& param = parameter->get();
         bool matches = false;
         if (std::holds_alternative<QuestEntity>(param.detail)) {
-            auto const& quest_entity = std::get<QuestEntity>(param.detail);
-            matches = quest_entity.unique_id && entity->uniqueId() == quest_entity.unique_id;
+            auto const& questEntity = std::get<QuestEntity>(param.detail);
+            matches = questEntity.uniqueId && entity->unique_id() == questEntity.uniqueId;
         } else if (std::holds_alternative<QuestItem>(param.detail)) {
-            auto const& quest_item = std::get<QuestItem>(param.detail);
+            auto const& questItem = std::get<QuestItem>(param.detail);
             // A placed object matches by name only. Invalid parameters still take the
             // descriptor path so this shortcut cannot hide an earlier asset error.
-            if (!item && (quest_item.parameters.is_null() ||
-                          quest_item.parameters.is_type(Json::Type::Object))) {
-                matches = config && config->has_object_item && config->name == quest_item.item_name;
+            if (!item && (questItem.parameters.is_null() ||
+                          questItem.parameters.is_type(Json::Type::Object))) {
+                matches = config && config->hasObjectItem && config->name == questItem.itemName;
             } else {
-                auto descriptor = quest_item.descriptor();
+                auto descriptor = questItem.descriptor();
                 if (!descriptor)
                     return std::unexpected(std::move(descriptor.error()));
-                matches = matches_item(*descriptor);
+                matches = matchesItem(*descriptor);
             }
         } else if (std::holds_alternative<QuestItemTag>(param.detail)) {
             if (item) {
@@ -1075,203 +1068,203 @@ Quest::custom_indicator(std::shared_ptr<Entity> const& entity) const {
                 matches = *tagged;
             }
         } else if (std::holds_alternative<QuestItemList>(param.detail)) {
-            matches = std::ranges::any_of(std::get<QuestItemList>(param.detail), matches_item);
+            matches = std::ranges::any_of(std::get<QuestItemList>(param.detail), matchesItem);
         } else if (std::holds_alternative<QuestMonsterType>(param.detail)) {
             if (monster) {
                 if (monster->get().type_name() ==
-                    std::get<QuestMonsterType>(param.detail).type_name) {
-                    auto team = monster->get().getTeam().type;
+                    std::get<QuestMonsterType>(param.detail).typeName) {
+                    auto team = monster->get().get_team().type;
                     matches = team == TeamType::Enemy || team == TeamType::Passive;
                 }
             }
         }
         if (matches)
             return param.indicator ? param.indicator
-                                   : std::optional<String>(default_custom_indicator());
+                                   : std::optional<String>(default_custom_indicator_());
     }
     return std::optional<String>();
 }
 
 std::optional<JsonArray> const& Quest::objective_list() const {
-    return m_objective_list;
+    return objectiveList_;
 }
 
 std::optional<float> Quest::progress() const {
-    return m_progress;
+    return progress_;
 }
 
 std::optional<float> Quest::compass_direction() const {
-    return m_compass_direction;
+    return compassDirection_;
 }
 
-void Quest::set_objective_list(std::optional<JsonArray> const& objective_list) {
-    m_objective_list = objective_list;
+void Quest::set_objective_list(std::optional<JsonArray> const& objectiveList) {
+    objectiveList_ = objectiveList;
 }
 
 void Quest::set_progress(std::optional<float> const& progress) {
-    m_progress = progress;
+    progress_ = progress;
 }
 
-void Quest::set_compass_direction(std::optional<float> const& compass_direction) {
-    m_compass_direction = compass_direction;
+void Quest::set_compass_direction(std::optional<float> const& compassDirection) {
+    compassDirection_ = compassDirection;
 }
 
 std::expected<std::optional<String>, StarException> Quest::completion_cinema() const {
     auto config = get_template();
     if (!config)
         return std::unexpected(std::move(config.error()));
-    return (*config)->completion_cinema;
+    return (*config)->completionCinema;
 }
 std::expected<bool, StarException> Quest::can_be_abandoned() const {
     auto config = get_template();
     if (!config)
         return std::unexpected(std::move(config.error()));
-    return (*config)->can_be_abandoned;
+    return (*config)->canBeAbandoned;
 }
 
 bool Quest::ephemeral() const {
-    return m_display_parameters.ephemeral;
+    return displayParameters_.ephemeral;
 }
 
 bool Quest::show_in_log() const {
-    return m_display_parameters.show_in_log;
+    return displayParameters_.showInLog;
 }
 
 bool Quest::show_accept_dialog() const {
-    return m_display_parameters.show_accept_dialog;
+    return displayParameters_.showAcceptDialog;
 }
 
 bool Quest::show_complete_dialog() const {
-    return m_display_parameters.show_complete_dialog;
+    return displayParameters_.showCompleteDialog;
 }
 
 bool Quest::show_fail_dialog() const {
-    return m_display_parameters.show_fail_dialog;
+    return displayParameters_.showFailDialog;
 }
 
 bool Quest::main_quest() const {
-    return m_display_parameters.main_quest;
+    return displayParameters_.mainQuest;
 }
 
 bool Quest::hide_cross_server() const {
-    return m_display_parameters.hide_cross_server;
+    return displayParameters_.hideCrossServer;
 }
 
-void Quest::set_state(QuestState state) {
-    m_state = state;
-    m_state_revision = next_quest_presentation_revision();
-    m_last_updated_on = std::chrono::time_point_cast<std::chrono::milliseconds>(
+void Quest::set_state_(QuestState state) {
+    state_ = state;
+    stateRevision_ = next_quest_presentation_revision();
+    lastUpdatedOn_ = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
 }
 
-std::expected<void, StarException> Quest::init_script() {
-    if (!m_player || !m_world || m_inited)
+std::expected<void, StarException> Quest::init_script_() {
+    if (!player_ || !world_ || inited_)
         return {};
-    auto result = init_script_bindings();
+    auto result = init_script_bindings_();
     if (!result) {
         auto error = std::move(result.error());
-        auto shutdown = uninit_script();
+        auto shutdown = uninit_script_();
         if (!shutdown)
             error = error.with_related(shutdown.error(), "Error rolling back quest script");
         return std::unexpected(std::move(error));
     }
     return {};
 }
-std::expected<void, StarException> Quest::init_script_bindings() {
+std::expected<void, StarException> Quest::init_script_bindings_() {
     auto config = get_template();
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto scripts = (*config)->script ? m_script_component.set_script(*(*config)->script)
-                                     : m_script_component.set_scripts(StringList{});
+    auto scripts = (*config)->script ? scriptComponent_.set_script(*(*config)->script)
+                                     : scriptComponent_.set_scripts(StringList{});
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
-    m_script_component.set_update_delta((*config)->update_delta);
-    auto quest = make_quest_callbacks(m_player->get());
+    scriptComponent_.set_update_delta((*config)->updateDelta);
+    auto quest = make_quest_callbacks_(player_->get());
     if (!quest)
         return std::unexpected(std::move(quest.error()));
-    auto added_quest = m_script_component.add_callbacks("quest", std::move(*quest));
-    if (!added_quest)
-        return std::unexpected(std::move(added_quest.error()));
-    if (m_client) {
-        auto celestial = lua_bindings::make_celestial_callbacks(m_root, m_client->get());
+    auto addedQuest = scriptComponent_.add_callbacks("quest", std::move(*quest));
+    if (!addedQuest)
+        return std::unexpected(std::move(addedQuest.error()));
+    if (client_) {
+        auto celestial = lua_bindings::make_celestial_callbacks(root_, client_->get());
         if (!celestial)
             return std::unexpected(std::move(celestial.error()));
-        auto added_celestial = m_script_component.add_callbacks("celestial", std::move(*celestial));
-        if (!added_celestial)
-            return std::unexpected(std::move(added_celestial.error()));
+        auto addedCelestial = scriptComponent_.add_callbacks("celestial", std::move(*celestial));
+        if (!addedCelestial)
+            return std::unexpected(std::move(addedCelestial.error()));
     }
-    auto player = lua_bindings::make_player_callbacks(m_root, m_player->get());
+    auto player = lua_bindings::make_player_callbacks(root_, player_->get());
     if (!player)
         return std::unexpected(std::move(player.error()));
-    auto added_player = m_script_component.add_callbacks("player", std::move(*player));
-    if (!added_player)
-        return std::unexpected(std::move(added_player.error()));
-    auto configuration = lua_bindings::makeConfigCallbacks(
+    auto addedPlayer = scriptComponent_.add_callbacks("player", std::move(*player));
+    if (!addedPlayer)
+        return std::unexpected(std::move(addedPlayer.error()));
+    auto configuration = lua_bindings::make_config_callbacks(
         [&quest = *this](String const& name,
                          Json const& def) -> std::expected<Json, StarException> {
             auto config = quest.get_template();
             if (!config)
                 return std::unexpected(std::move(config.error()));
-            return (*config)->script_config.query(name, def);
+            return (*config)->scriptConfig.query(name, def);
         });
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
-    auto added_config = m_script_component.add_callbacks("config", std::move(*configuration));
-    if (!added_config)
-        return std::unexpected(std::move(added_config.error()));
-    auto entity = lua_bindings::makeEntityCallbacks(m_player->get());
+    auto addedConfig = scriptComponent_.add_callbacks("config", std::move(*configuration));
+    if (!addedConfig)
+        return std::unexpected(std::move(addedConfig.error()));
+    auto entity = lua_bindings::make_entity_callbacks(player_->get());
     if (!entity)
         return std::unexpected(std::move(entity.error()));
-    auto added_entity = m_script_component.add_callbacks("entity", std::move(*entity));
-    if (!added_entity)
-        return std::unexpected(std::move(added_entity.error()));
+    auto addedEntity = scriptComponent_.add_callbacks("entity", std::move(*entity));
+    if (!addedEntity)
+        return std::unexpected(std::move(addedEntity.error()));
     auto status =
-        lua_bindings::make_status_controller_callbacks(m_player->get().status_controller());
+        lua_bindings::make_status_controller_callbacks(player_->get().status_controller());
     if (!status)
         return std::unexpected(std::move(status.error()));
-    auto added_status = m_script_component.add_callbacks("status", std::move(*status));
-    if (!added_status)
-        return std::unexpected(std::move(added_status.error()));
+    auto addedStatus = scriptComponent_.add_callbacks("status", std::move(*status));
+    if (!addedStatus)
+        return std::unexpected(std::move(addedStatus.error()));
     auto movement =
-        m_script_component.add_actor_movement_callbacks(m_player->get().movement_controller());
+        scriptComponent_.add_actor_movement_callbacks(player_->get().movement_controller());
     if (!movement)
         return std::unexpected(std::move(movement.error()));
-    m_inited = true;
-    return recover_lua_script_error(m_script_component.init(m_world->get()));
+    inited_ = true;
+    return recover_lua_script_error(scriptComponent_.init(world_->get()));
 }
-std::expected<void, StarException> Quest::uninit_script() {
+std::expected<void, StarException> Quest::uninit_script_() {
     std::optional<StarException> error;
-    auto uninitialized = recover_lua_script_error(m_script_component.uninit());
+    auto uninitialized = recover_lua_script_error(scriptComponent_.uninit());
     if (!uninitialized)
         error = std::move(uninitialized.error());
     for (String const& group : {String("quest"), String("celestial"), String("player"),
                                 String("config"), String("entity"), String("status")}) {
-        auto removed = m_script_component.remove_callbacks(group);
+        auto removed = scriptComponent_.remove_callbacks(group);
         if (!removed && !error)
             error = std::move(removed.error());
     }
-    auto movement = m_script_component.remove_actor_movement_callbacks();
+    auto movement = scriptComponent_.remove_actor_movement_callbacks();
     if (!movement && !error)
         error = std::move(movement.error());
-    m_inited = false;
+    inited_ = false;
     if (error)
         return std::unexpected(std::move(*error));
     return {};
 }
 
-std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& player) {
+std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks_(Player& player) {
     LuaCallbacks callbacks;
     if (auto r =
             callbacks.register_callback("context",
-                                        [&quest = *this]() { quest.m_script_component.context(); });
+                                        [&quest = *this]() { quest.scriptComponent_.context(); });
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r =
             callbacks.register_callback("state",
                                         [&quest = *this]() -> std::expected<String, StarException> {
-                                            if (!quest_state_names)
-                                                return std::unexpected(quest_state_names.error());
-                                            auto name = quest_state_names->get_right(quest.state());
+                                            if (!QUEST_STATE_NAMES)
+                                                return std::unexpected(QUEST_STATE_NAMES.error());
+                                            auto name = QUEST_STATE_NAMES->get_right(quest.state());
                                             if (!name)
                                                 return std::unexpected(std::move(name.error()));
                                             return name->get();
@@ -1299,10 +1292,9 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& p
                                              [&quest = *this]() { return quest.cancel_offer(); });
         !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("setCanTurnIn",
-                                             [&quest = *this](bool value) {
-                                                 quest.m_can_turn_in = value;
-                                             });
+    if (auto r =
+            callbacks.register_callback("setCanTurnIn",
+                                        [&quest = *this](bool value) { quest.canTurnIn_ = value; });
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r =
@@ -1332,16 +1324,16 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& p
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = callbacks.register_callback("questArcPosition",
-                                             [&quest = *this]() { return quest.m_arc_pos; });
+                                             [&quest = *this]() { return quest.arcPos_; });
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r =
             callbacks.register_callback("worldId",
                                         [&quest = *this]()
                                             -> std::expected<std::optional<String>, StarException> {
-                                            if (!quest.m_world_id)
+                                            if (!quest.worldId_)
                                                 return std::optional<String>();
-                                            auto name = Star::print_world_id(*quest.m_world_id);
+                                            auto name = Star::print_world_id(*quest.worldId_);
                                             if (!name)
                                                 return std::unexpected(std::move(name.error()));
                                             return std::optional<String>(*name);
@@ -1356,7 +1348,7 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& p
                                                 quest.set_world_id({});
                                                 return {};
                                             }
-                                            auto world = parseWorldId(*name);
+                                            auto world = parse_world_id(*name);
                                             if (!world)
                                                 return std::unexpected(std::move(world.error()));
                                             quest.set_world_id(std::move(*world));
@@ -1397,7 +1389,7 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& p
                                                 return JsonObject{{"system",
                                                                    json_from_vec3i(loc->first)},
                                                                   {"location",
-                                                                   jsonFromSystemLocation(
+                                                                   json_from_system_location(
                                                                        loc->second)}};
                                             }
                                             return Json();
@@ -1413,17 +1405,17 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& p
                                            quest.set_location({});
                                            return {};
                                        }
-                                       auto system_json = json.get("system");
-                                       if (!system_json)
-                                           return std::unexpected(std::move(system_json.error()));
-                                       auto system = json_to_vec3i(*system_json);
+                                       auto systemJson = json.get("system");
+                                       if (!systemJson)
+                                           return std::unexpected(std::move(systemJson.error()));
+                                       auto system = json_to_vec3i(*systemJson);
                                        if (!system)
                                            return std::unexpected(std::move(system.error()));
-                                       auto location_json = json.opt("location");
-                                       if (!location_json)
-                                           return std::unexpected(std::move(location_json.error()));
+                                       auto locationJson = json.opt("location");
+                                       if (!locationJson)
+                                           return std::unexpected(std::move(locationJson.error()));
                                        auto location =
-                                           jsonToSystemLocation(location_json->value_or(Json()));
+                                           json_to_system_location(locationJson->value_or(Json()));
                                        if (!location)
                                            return std::unexpected(std::move(location.error()));
                                        quest.set_location(
@@ -1445,14 +1437,14 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& p
                                                  if (!parameter)
                                                      return std::unexpected(
                                                          std::move(parameter.error()));
-                                                 quest.m_parameters[name] = std::move(*parameter);
+                                                 quest.parameters_[name] = std::move(*parameter);
                                                  return {};
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = callbacks.register_callback("setIndicators",
                                              [&quest = *this](StringList indicators) {
-                                                 quest.m_indicators = StringSet::from(indicators);
+                                                 quest.indicators_ = StringSet::from(indicators);
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -1477,9 +1469,9 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& p
         return std::unexpected(std::move(r.error()));
     if (auto r = callbacks.register_callback("setTitle",
                                              [&quest = *this](String const& value) {
-                                                 if (quest.m_title != value) {
-                                                     quest.m_title = value;
-                                                     quest.m_presentation_revision =
+                                                 if (quest.title_ != value) {
+                                                     quest.title_ = value;
+                                                     quest.presentationRevision_ =
                                                          next_quest_presentation_revision();
                                                  }
                                              });
@@ -1487,9 +1479,9 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& p
         return std::unexpected(std::move(r.error()));
     if (auto r = callbacks.register_callback("setText",
                                              [&quest = *this](String const& value) {
-                                                 if (quest.m_text != value) {
-                                                     quest.m_text = value;
-                                                     quest.m_presentation_revision =
+                                                 if (quest.text_ != value) {
+                                                     quest.text_ = value;
+                                                     quest.presentationRevision_ =
                                                          next_quest_presentation_revision();
                                                  }
                                              });
@@ -1497,13 +1489,13 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& p
         return std::unexpected(std::move(r.error()));
     if (auto r = callbacks.register_callback("setCompletionText",
                                              [&quest = *this](String const& value) {
-                                                 quest.m_completion_text = value;
+                                                 quest.completionText_ = value;
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = callbacks.register_callback("setFailureText",
                                              [&quest = *this](String const& value) {
-                                                 quest.m_failure_text = value;
+                                                 quest.failureText_ = value;
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -1513,14 +1505,14 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& p
                                                          std::optional<JsonArray> const& portrait)
                                             -> std::expected<void, StarException> {
                                             if (!portrait) {
-                                                if (quest.m_portraits.contains(name)) {
-                                                    quest.m_portraits.remove(name);
-                                                    quest.m_portrait_revision =
+                                                if (quest.portraits_.contains(name)) {
+                                                    quest.portraits_.remove(name);
+                                                    quest.portraitRevision_ =
                                                         next_quest_presentation_revision();
                                                 }
                                                 return {};
                                             }
-                                            auto metadata = quest.m_root.image_metadata_database();
+                                            auto metadata = quest.root_.image_metadata_database();
                                             if (!metadata)
                                                 return std::unexpected(std::move(metadata.error()));
                                             List<Drawable> result;
@@ -1532,11 +1524,11 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& p
                                                         std::move(drawable.error()));
                                                 result.push_back(std::move(*drawable));
                                             }
-                                            if (auto previous = quest.m_portraits.find_ref(name);
+                                            if (auto previous = quest.portraits_.find_ref(name);
                                                 previous && previous->get() == result)
                                                 return {};
-                                            quest.m_portraits[name] = std::move(result);
-                                            quest.m_portrait_revision =
+                                            quest.portraits_[name] = std::move(result);
+                                            quest.portraitRevision_ =
                                                 next_quest_presentation_revision();
                                             return {};
                                         });
@@ -1546,15 +1538,15 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& p
             callbacks.register_callback("setPortraitTitle",
                                         [&quest = *this](String const& name,
                                                          std::optional<String> const& title) {
-                                            auto previous = quest.m_portrait_titles.find_ref(name);
+                                            auto previous = quest.portraitTitles_.find_ref(name);
                                             if ((!previous && !title) ||
                                                 (previous && title && previous->get() == *title))
                                                 return;
                                             if (title)
-                                                quest.m_portrait_titles[name] = *title;
+                                                quest.portraitTitles_[name] = *title;
                                             else
-                                                quest.m_portrait_titles.remove(name);
-                                            quest.m_portrait_revision =
+                                                quest.portraitTitles_.remove(name);
+                                            quest.portraitRevision_ =
                                                 next_quest_presentation_revision();
                                         });
         !r)
@@ -1566,7 +1558,7 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& p
                                                  if (!descriptor)
                                                      return std::unexpected(
                                                          std::move(descriptor.error()));
-                                                 return quest.add_reward(*descriptor);
+                                                 return quest.add_reward_(*descriptor);
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -1574,25 +1566,25 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks(Player& p
 }
 
 std::expected<void, StarException>
-Quest::set_entity_parameter(String const& param_name, Entity const& entity,
-                            std::optional<std::reference_wrapper<Json const>> full_portrait) {
+Quest::set_entity_parameter_(String const& paramName, Entity const& entity,
+                             std::optional<std::reference_wrapper<Json const>> fullPortrait) {
     std::optional<Json> portrait;
     std::optional<String> name;
     std::optional<String> species;
     std::optional<Gender> gender;
-    if (auto portrait_entity = as_ref<PortraitEntity>(entity)) {
-        if (full_portrait) {
-            portrait = full_portrait->get();
+    if (auto portraitEntity = as_ref<PortraitEntity>(entity)) {
+        if (fullPortrait) {
+            portrait = fullPortrait->get();
         } else {
-            auto json = full_portrait_json(portrait_entity->get());
+            auto json = full_portrait_json(portraitEntity->get());
             if (!json)
                 return std::unexpected(std::move(json.error()));
             portrait = std::move(*json);
         }
-        auto entity_name = portrait_entity->get().name();
-        if (!entity_name)
-            return std::unexpected(std::move(entity_name.error()));
-        name = std::move(*entity_name);
+        auto entityName = portraitEntity->get().name();
+        if (!entityName)
+            return std::unexpected(std::move(entityName.error()));
+        name = std::move(*entityName);
     }
     if (auto npc = as_ref<Npc>(entity)) {
         species = npc->get().species();
@@ -1601,25 +1593,24 @@ Quest::set_entity_parameter(String const& param_name, Entity const& entity,
         species = player->get().species();
         gender = player->get().gender();
     }
-    m_parameters[param_name] =
-        QuestParam{QuestEntity{entity.uniqueId(), std::move(species), gender},
-                   std::move(name),
-                   std::move(portrait),
-                   {}};
+    parameters_[paramName] = QuestParam{QuestEntity{entity.unique_id(), std::move(species), gender},
+                                        std::move(name),
+                                        std::move(portrait),
+                                        {}};
     return {};
 }
-std::expected<void, StarException> Quest::add_reward(ItemDescriptor const& reward) {
-    if (m_state == QuestState::Complete && !m_accept_completion_rewards)
+std::expected<void, StarException> Quest::add_reward_(ItemDescriptor const& reward) {
+    if (state_ == QuestState::Complete && !acceptCompletionRewards_)
         return std::unexpected(
             StarException::format("Quest '{}' rewards are no longer editable", quest_id()));
     if (reward.name() == "money") {
-        if (reward.count() > std::numeric_limits<std::size_t>::max() - m_money)
+        if (reward.count() > std::numeric_limits<std::size_t>::max() - money_)
             return std::unexpected(
                 StarException::format("Quest '{}' money reward overflows the total", quest_id()));
-        m_money += reward.count();
+        money_ += reward.count();
         return {};
     }
-    auto database = m_root.itemDatabase();
+    auto database = root_.item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto item = (*database)->item(reward);
@@ -1628,24 +1619,24 @@ std::expected<void, StarException> Quest::add_reward(ItemDescriptor const& rewar
     if (!*item)
         return std::unexpected(
             StarException::format("Quest '{}' reward at index {} resolved to null", quest_id(),
-                                  m_rewards.size()));
-    m_rewards.push_back(std::move(*item));
-    m_rewards_revision = next_quest_presentation_revision();
+                                  rewards_.size()));
+    rewards_.push_back(std::move(*item));
+    rewardsRevision_ = next_quest_presentation_revision();
     return {};
 }
 
-String const& Quest::default_custom_indicator() const {
-    return m_player->get().quest_manager()->is_current(quest_id()) ? m_indicator_defaults.tracked
-                                                                   : m_indicator_defaults.untracked;
+String const& Quest::default_custom_indicator_() const {
+    return player_->get().quest_manager()->is_current(quest_id()) ? indicatorDefaults_.tracked
+                                                                  : indicatorDefaults_.untracked;
 }
 
 std::expected<std::shared_ptr<Quest>, StarException>
-create_preview_quest(Root& root, String const& template_id, String const& position,
-                     String const& quest_giver_species, Player& player) {
+create_preview_quest(Root& root, String const& templateId, String const& position,
+                     String const& questGiverSpecies, Player& player) {
     auto templates = root.quest_template_database();
     if (!templates)
         return std::unexpected(std::move(templates.error()));
-    auto config = (*templates)->find_quest_template(template_id);
+    auto config = (*templates)->find_quest_template(templateId);
     if (!config)
         return std::unexpected(std::move(config.error()));
     if (!*config)
@@ -1653,7 +1644,7 @@ create_preview_quest(Root& root, String const& template_id, String const& positi
     auto portrait = full_portrait_json(player);
     if (!portrait)
         return std::unexpected(std::move(portrait.error()));
-    auto const& examples = (**config).get().parameter_examples;
+    auto const& examples = (**config).get().parameterExamples;
     // Legacy preview decorates every example before it decodes any parameter.
     // Check the shape first, in the original example map's iteration order.
     for (auto const& [name, entry] : examples)
@@ -1673,42 +1664,42 @@ create_preview_quest(Root& root, String const& template_id, String const& positi
         if (!added)
             return std::unexpected(std::move(added.error()));
     }
-    QuestDescriptor descriptor{"preview", template_id, std::move(parameters),
+    QuestDescriptor descriptor{"preview", templateId, std::move(parameters),
                                root.random().next_u64()};
     auto next = position.equals_ignore_case("next");
     if (!next)
         return std::unexpected(std::move(next.error()));
-    bool is_last = false, is_first = false;
+    bool isLast = false, isFirst = false;
     if (!*next) {
         auto last = position.equals_ignore_case("last");
         if (!last)
             return std::unexpected(std::move(last.error()));
-        is_last = *last;
-        if (!is_last) {
+        isLast = *last;
+        if (!isLast) {
             auto first = position.equals_ignore_case("first");
             if (!first)
                 return std::unexpected(std::move(first.error()));
-            is_first = *first;
+            isFirst = *first;
         }
     }
     List<QuestDescriptor> quests;
-    bool const multi_stage = *next || is_last || is_first;
-    quests.reserve(multi_stage ? 3 : 1);
-    if (multi_stage) {
+    bool const multiStage = *next || isLast || isFirst;
+    quests.reserve(multiStage ? 3 : 1);
+    if (multiStage) {
         quests.push_back(descriptor);
         quests.push_back(descriptor);
     }
     quests.push_back(std::move(descriptor));
     auto arc =
         std::make_shared<QuestArcDescriptor const>(QuestArcDescriptor{std::move(quests), {}});
-    auto quest = Quest::create_from_arc(root, std::move(arc),
-                                        *next     ? 1
-                                        : is_last ? 2
+    auto quest = Quest::create_from_arc_(root, std::move(arc),
+                                         *next    ? 1
+                                         : isLast ? 2
                                                   : 0,
-                                        player, std::cref(*portrait));
+                                         player, std::cref(*portrait));
     if (!quest)
         return std::unexpected(std::move(quest.error()));
-    (*quest)->set_parameter("questGiver", QuestParam{QuestEntity{{}, quest_giver_species, {}},
+    (*quest)->set_parameter("questGiver", QuestParam{QuestEntity{{}, questGiverSpecies, {}},
                                                      {"Quest Giver"},
                                                      std::move(*portrait),
                                                      {}});

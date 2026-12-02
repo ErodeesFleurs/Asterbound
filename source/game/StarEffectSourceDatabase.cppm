@@ -20,9 +20,9 @@ class EffectSource {
     friend class EffectEmitter;
 public:
     EffectSource(ConstructionKey, Root& root, Json definition, bool loops, float duration,
-                 float variance, float timer, String spawn_location);
+                 float variance, float timer, String spawnLocation);
     [[nodiscard]] static std::expected<std::unique_ptr<EffectSource>, StarException>
-    create(Root& root, String const& suggested_spawn_location, Json definition);
+    create(Root& root, String const& suggestedSpawnLocation, Json definition);
     ~EffectSource();
     void tick(float dt);
     bool expired() const;
@@ -47,30 +47,30 @@ private:
         std::size_t entry = 0;
     };
     [[nodiscard]] std::expected<std::reference_wrapper<Json const>, StarException>
-    stage_config(std::size_t stage) const;
+    stage_config_(std::size_t stage) const;
     [[nodiscard]] std::expected<std::span<String const>, StarException>
-    select_particles(std::size_t stage, std::optional<std::size_t>& selection);
+    select_particles_(std::size_t stage, std::optional<std::size_t>& selection);
     [[nodiscard]] std::expected<void, StarException>
-    prepare_sounds(Stages const& stages, SoundBatch& batch, Vec2F offset);
-    Stages take_stages();
-    void finish_stages(Stages const& stages);
-    void stop_main_sounds();
+    prepare_sounds_(Stages const& stages, SoundBatch& batch, Vec2F offset);
+    Stages take_stages_();
+    void finish_stages_(Stages const& stages);
+    void stop_main_sounds_();
 
-    Root& m_root;
-    Json const m_config;
-    bool m_loops;
-    float m_loop_duration;
-    float m_duration_variance;
-    String m_effect_spawn_location;
+    Root& root_;
+    Json const config_;
+    bool loops_;
+    float loopDuration_;
+    float durationVariance_;
+    String effectSpawnLocation_;
 
-    Stages m_stages{true, false, false};  // start, loop, stop
-    float m_timer;
-    bool m_expired = false;
-    bool m_stop = false;
+    Stages stages_{true, false, false};  // start, loop, stop
+    float timer_;
+    bool expired_ = false;
+    bool stop_ = false;
 
-    List<std::shared_ptr<AudioInstance>> m_main_sounds;
+    List<std::shared_ptr<AudioInstance>> mainSounds_;
     // Options borrow from the owned definition or the shared empty default.
-    std::array<ParticleChoices, 3> m_particle_choices;
+    std::array<ParticleChoices, 3> particleChoices_;
 };
 
 class EffectSourceDatabase {
@@ -83,21 +83,21 @@ class EffectSourceDatabase {
     };
     friend class EffectEmitter;
 public:
-    explicit EffectSourceDatabase(ConstructionKey, Root& root) : m_root(root) {}
+    explicit EffectSourceDatabase(ConstructionKey, Root& root) : root_(root) {}
     [[nodiscard]] static std::expected<std::shared_ptr<EffectSourceDatabase>, StarException>
     create(Root& root);
 
     [[nodiscard]] std::expected<std::unique_ptr<EffectSource>, StarException>
-    create_source(String const& kind, String const& suggested_spawn_location) const;
+    create_source(String const& kind, String const& suggestedSpawnLocation) const;
 private:
     [[nodiscard]] static std::expected<CanonicalKind, StarException>
-    canonical_kind(String const& kind);
+    canonical_kind_(String const& kind);
     [[nodiscard]] std::expected<std::unique_ptr<EffectSource>, StarException>
-    create_source(CanonicalKind const& key, String const& spelling,
-                  String const& suggested_spawn_location) const;
+    create_source_(CanonicalKind const& key, String const& spelling,
+                   String const& suggestedSpawnLocation) const;
 
-    Root& m_root;
-    StringMap<Json> m_source_configs;
+    Root& root_;
+    StringMap<Json> sourceConfigs_;
 };
 
 [[nodiscard]] std::expected<List<Particle>, StarException>

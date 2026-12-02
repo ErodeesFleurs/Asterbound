@@ -43,92 +43,93 @@ public:
     // create new system world server
     [[nodiscard]] static std::expected<std::shared_ptr<SystemWorldServer>, StarException>
     create(Root& root, Vec3I location, std::shared_ptr<Clock const> universeClock,
-           std::shared_ptr<CelestialDatabase> celestial_database);
+           std::shared_ptr<CelestialDatabase> celestialDatabase);
     // load system world server from storage
     [[nodiscard]] static std::expected<std::shared_ptr<SystemWorldServer>, StarException>
     create(Root& root, Json const& diskStore, std::shared_ptr<Clock const> universeClock,
-           std::shared_ptr<CelestialDatabase> celestial_database);
+           std::shared_ptr<CelestialDatabase> celestialDatabase);
 
     [[nodiscard]] std::expected<void, StarException>
-    setClientDestination(ConnectionId const& clientId, SystemLocation const& destination);
+    set_client_destination(ConnectionId const& clientId, SystemLocation const& destination);
 
     // null while flying, system coordinate when in space or at a system object
     // planet coordinates while orbiting a planet
-    std::shared_ptr<SystemClientShip> clientShip(ConnectionId clientId) const;
+    std::shared_ptr<SystemClientShip> client_ship(ConnectionId clientId) const;
     [[nodiscard]] std::expected<SystemLocation, StarException>
-    clientShipLocation(ConnectionId clientId) const;
+    client_ship_location(ConnectionId clientId) const;
     [[nodiscard]] std::expected<std::optional<std::pair<WarpAction, WarpMode>>, StarException>
-    clientWarpAction(ConnectionId clientId) const;
+    client_warp_action(ConnectionId clientId) const;
     [[nodiscard]] std::expected<SkyParameters, StarException>
-    clientSkyParameters(ConnectionId clientId) const;
+    client_sky_parameters(ConnectionId clientId) const;
 
     List<ConnectionId> clients() const;
-    [[nodiscard]] std::expected<void, StarException> addClientShip(ConnectionId clientId,
-                                                                   Uuid const& uuid,
-                                                                   float shipSpeed,
-                                                                   SystemLocation location);
-    [[nodiscard]] std::expected<void, StarException> removeClientShip(ConnectionId clientId);
-    List<std::shared_ptr<SystemClientShip>> shipsAtLocation(SystemLocation const& location) const;
-    [[nodiscard]] std::expected<List<InstanceWorldId>, StarException> activeInstanceWorlds() const;
+    [[nodiscard]] std::expected<void, StarException> add_client_ship(ConnectionId clientId,
+                                                                     Uuid const& uuid,
+                                                                     float shipSpeed,
+                                                                     SystemLocation location);
+    [[nodiscard]] std::expected<void, StarException> remove_client_ship(ConnectionId clientId);
+    List<std::shared_ptr<SystemClientShip>> ships_at_location(SystemLocation const& location) const;
+    [[nodiscard]] std::expected<List<InstanceWorldId>, StarException>
+    active_instance_worlds() const;
 
     // removeObject queues up object for destruction, any ships at the location
     // are moved away
-    [[nodiscard]] std::expected<void, StarException> removeObject(Uuid objectUuid);
-    [[nodiscard]] std::expected<bool, StarException> addObject(std::shared_ptr<SystemObject> object,
-                                                               bool doRangeCheck = false);
+    [[nodiscard]] std::expected<void, StarException> remove_object(Uuid objectUuid);
+    [[nodiscard]] std::expected<bool, StarException>
+    add_object(std::shared_ptr<SystemObject> object, bool doRangeCheck = false);
 
     [[nodiscard]] std::expected<void, StarException> update(float dt);
 
     List<std::shared_ptr<SystemObject>> objects() const override;
-    List<Uuid> objectKeys() const override;
-    std::shared_ptr<SystemObject> getObject(Uuid const& uuid) const override;
+    List<Uuid> object_keys() const override;
+    std::shared_ptr<SystemObject> get_object(Uuid const& uuid) const override;
 
-    List<ConnectionId> pullShipFlights();
+    List<ConnectionId> pull_ship_flights();
 
     [[nodiscard]] std::expected<void, StarException>
-    handleIncomingPacket(ConnectionId clientId, std::shared_ptr<Packet> packet);
-    List<std::shared_ptr<Packet>> pullOutgoingPackets(ConnectionId clientId);
+    handle_incoming_packet(ConnectionId clientId, std::shared_ptr<Packet> packet);
+    List<std::shared_ptr<Packet>> pull_outgoing_packets(ConnectionId clientId);
 
-    bool triggeredStorage();
-    [[nodiscard]] std::expected<Json, StarException> diskStore();
+    bool triggered_storage();
+    [[nodiscard]] std::expected<Json, StarException> disk_store();
 private:
     SystemWorldServer(Root& root, std::shared_ptr<Clock const> universeClock,
-                      std::shared_ptr<CelestialDatabase> celestial_database);
+                      std::shared_ptr<CelestialDatabase> celestialDatabase);
     struct ClientNetVersions {
         HashMap<Uuid, std::uint64_t> ships;
         HashMap<Uuid, std::uint64_t> objects;
     };
 
-    [[nodiscard]] std::expected<void, StarException> queueUpdatePackets();
+    [[nodiscard]] std::expected<void, StarException> queue_update_packets_();
 
     // random position for new ships entering the system
-    [[nodiscard]] std::expected<void, StarException> placeInitialObjects();
-    [[nodiscard]] std::expected<void, StarException> spawnObjects();
+    [[nodiscard]] std::expected<void, StarException> place_initial_objects_();
+    [[nodiscard]] std::expected<void, StarException> spawn_objects_();
     [[nodiscard]] std::expected<Vec2F, StarException>
-    randomObjectSpawnPosition(RandomSource& rand) const;
+    random_object_spawn_position_(RandomSource& rand) const;
 
     [[nodiscard]] std::expected<SkyParameters, StarException>
-    location_sky_parameters(SystemLocation const& location) const;
+    location_sky_parameters_(SystemLocation const& location) const;
 
     // setting this to true asynchronously triggers storage from the server thread
-    bool m_triggerStorage{false};
+    bool triggerStorage_{false};
 
-    double m_lastSpawn;
-    double m_objectSpawnTime;
+    double lastSpawn_;
+    double objectSpawnTime_;
 
     // objects to be destroyed as soon as there are no ships at the location
-    List<Uuid> m_objectDestroyQueue;
+    List<Uuid> objectDestroyQueue_;
     // ships to be destroyed after update packets have been queued
-    List<Uuid> m_shipDestroyQueue;
+    List<Uuid> shipDestroyQueue_;
 
-    HashMap<ConnectionId, ClientNetVersions> m_clientNetVersions;
-    HashMap<ConnectionId, Uuid> m_clientShips;
-    HashMap<Uuid, std::shared_ptr<SystemObject>> m_objects;
-    HashMap<Uuid, std::shared_ptr<SystemClientShip>> m_ships;
+    HashMap<ConnectionId, ClientNetVersions> clientNetVersions_;
+    HashMap<ConnectionId, Uuid> clientShips_;
+    HashMap<Uuid, std::shared_ptr<SystemObject>> objects_;
+    HashMap<Uuid, std::shared_ptr<SystemClientShip>> ships_;
     // client ID and flight start position
-    List<ConnectionId> m_shipFlights;
+    List<ConnectionId> shipFlights_;
 
-    HashMap<ConnectionId, List<std::shared_ptr<Packet>>> m_outgoingPackets;
+    HashMap<ConnectionId, List<std::shared_ptr<Packet>>> outgoingPackets_;
 };
 
 }  // namespace Star

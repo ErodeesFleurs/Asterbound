@@ -659,7 +659,7 @@ const GameTestRegistration status_disk_predecode(
         if (!fixture.check(bool(npc), npc ? "create an NPC host" : npc.error().what()))
             return;
         (*npc)->set_position(Vec2F(100, 100));
-        if (!fixture.check(bool((*world)->addEntity(*npc)),
+        if (!fixture.check(bool((*world)->add_entity(*npc)),
                            "initialize the master NPC in the world"))
             return;
 
@@ -762,7 +762,7 @@ const GameTestRegistration ephemeral_lua_duration(
         };
         for (auto const& [script, duration] : accepted) {
             auto converted = context->eval<EphemeralStatusEffect>(String(script));
-            fixture.check(converted && converted->unique_effect == "probe" &&
+            fixture.check(converted && converted->uniqueEffect == "probe" &&
                               converted->duration == duration,
                           script);
         }

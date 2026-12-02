@@ -21,13 +21,13 @@ Rebuilder::~Rebuilder() = default;
 
 std::expected<std::shared_ptr<Rebuilder>, StarException>
 Rebuilder::create(Root& root, String const& id,
-                  std::optional<std::reference_wrapper<ItemDatabase const>> item_catalog) {
+                  std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) {
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto rebuilder = std::make_shared<Rebuilder>(ConstructionKey{});
-    std::optional<LuaCallbacks> root_callbacks;
-    std::optional<LuaCallbacks> utility_callbacks;
+    std::optional<LuaCallbacks> rootCallbacks;
+    std::optional<LuaCallbacks> utilityCallbacks;
 
     for (auto const& path : (*assets)->asset_sources()) {
         auto metadata = (*assets)->asset_source_metadata(path);
@@ -41,57 +41,57 @@ Rebuilder::create(Root& root, String const& id,
             return std::unexpected(std::move(paths.error()));
         if (!*paths || (*paths)->get().is_null())
             continue;
-        auto script_paths = (*paths)->get().iterate_array();
-        if (!script_paths)
-            return std::unexpected(std::move(script_paths.error()));
-        for (auto const& script_path : *script_paths) {
-            auto path_string = script_path.string_ptr();
-            if (!path_string)
-                return std::unexpected(std::move(path_string.error()));
-            if (!rebuilder->m_lua_root) {
-                auto lua_root = LuaRoot::create(root);
-                if (!lua_root)
-                    return std::unexpected(std::move(lua_root.error()));
-                rebuilder->m_lua_root = std::move(*lua_root);
+        auto scriptPaths = (*paths)->get().iterate_array();
+        if (!scriptPaths)
+            return std::unexpected(std::move(scriptPaths.error()));
+        for (auto const& scriptPath : *scriptPaths) {
+            auto pathString = scriptPath.string_ptr();
+            if (!pathString)
+                return std::unexpected(std::move(pathString.error()));
+            if (!rebuilder->luaRoot_) {
+                auto luaRoot = LuaRoot::create(root);
+                if (!luaRoot)
+                    return std::unexpected(std::move(luaRoot.error()));
+                rebuilder->luaRoot_ = std::move(*luaRoot);
             }
-            auto context = rebuilder->m_lua_root->create_context(**path_string);
+            auto context = rebuilder->luaRoot_->create_context(**pathString);
             if (!context)
                 return std::unexpected(std::move(context.error()));
-            if (!root_callbacks) {
-                auto callbacks = lua_bindings::makeRootCallbacks(root, item_catalog);
+            if (!rootCallbacks) {
+                auto callbacks = lua_bindings::make_root_callbacks(root, itemCatalog);
                 if (!callbacks)
                     return std::unexpected(std::move(callbacks.error()));
-                root_callbacks.emplace(std::move(*callbacks));
+                rootCallbacks.emplace(std::move(*callbacks));
             }
-            if (auto installed = context->set_callbacks("root", *root_callbacks); !installed)
+            if (auto installed = context->set_callbacks("root", *rootCallbacks); !installed)
                 return std::unexpected(std::move(installed.error()));
-            if (!utility_callbacks) {
+            if (!utilityCallbacks) {
                 auto callbacks = lua_bindings::make_utility_callbacks(root.random(), root.logger(),
-                                                                      root.logMap());
+                                                                      root.log_map());
                 if (!callbacks)
                     return std::unexpected(std::move(callbacks.error()));
-                utility_callbacks.emplace(std::move(*callbacks));
+                utilityCallbacks.emplace(std::move(*callbacks));
             }
-            if (auto installed = context->set_callbacks("sb", *utility_callbacks); !installed)
+            if (auto installed = context->set_callbacks("sb", *utilityCallbacks); !installed)
                 return std::unexpected(std::move(installed.error()));
-            rebuilder->m_contexts.push_back(std::move(*context));
+            rebuilder->contexts_.push_back(std::move(*context));
         }
     }
     return rebuilder;
 }
 
-std::expected<bool, StarException> Rebuilder::rebuild(Json store, StarException last_error,
+std::expected<bool, StarException> Rebuilder::rebuild(Json store, StarException lastError,
                                                       AttemptCallback attempt) const {
     if (!attempt)
         return std::unexpected(StarException("Cannot rebuild with an empty attempt callback"));
-    if (m_contexts.empty())
+    if (contexts_.empty())
         return false;
-    std::unique_lock locker(m_lua_mutex, std::defer_lock);
+    std::unique_lock locker(luaMutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    for (auto const& context : m_contexts) {
-        auto next = context.invoke_path<Json>("error", store,
-                                              Star::format("{}", Star::output_exception(last_error,
-                                                                                        false)));
+    for (auto const& context : contexts_) {
+        auto next =
+            context.invoke_path<Json>("error", store,
+                                      Star::format("{}", Star::output_exception(lastError, false)));
         if (!next)
             return std::unexpected(std::move(next.error()));
         if (!*next || *next == store)
@@ -100,7 +100,7 @@ std::expected<bool, StarException> Rebuilder::rebuild(Json store, StarException 
         auto result = attempt(store);
         if (result)
             return true;
-        last_error = std::move(result.error());
+        lastError = std::move(result.error());
     }
     return false;
 }

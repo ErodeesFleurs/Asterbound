@@ -29,7 +29,7 @@ struct QuestItem {
     bool operator==(QuestItem const&) const = default;
     [[nodiscard]] std::expected<ItemDescriptor, StarException> descriptor() const;
 
-    String item_name;
+    String itemName;
     Json parameters;
 };
 
@@ -58,7 +58,7 @@ struct QuestEntity {
 
     bool operator==(QuestEntity const&) const = default;
 
-    std::optional<String> unique_id;
+    std::optional<String> uniqueId;
     std::optional<String> species;
     std::optional<Gender> gender;
 };
@@ -71,7 +71,7 @@ struct QuestLocation {
     operator<<(DataStream& ds, QuestLocation const& param);
     bool operator==(QuestLocation const&) const = default;
 
-    std::optional<String> unique_id;
+    std::optional<String> uniqueId;
     RectF region;
 };
 
@@ -83,7 +83,7 @@ struct QuestMonsterType {
 
     bool operator==(QuestMonsterType const&) const = default;
 
-    String type_name;
+    String typeName;
     JsonObject parameters;
 };
 
@@ -96,7 +96,7 @@ struct QuestNpcType {
     bool operator==(QuestNpcType const&) const = default;
 
     String species;
-    String type_name;
+    String typeName;
     JsonObject parameters;
     std::optional<std::uint64_t> seed;
 };
@@ -155,8 +155,8 @@ struct QuestDescriptor {
 
     bool operator==(QuestDescriptor const&) const = default;
 
-    String quest_id;
-    String template_id;
+    String questId;
+    String templateId;
     StringMap<QuestParam> parameters;
     std::uint64_t seed;
 };
@@ -177,12 +177,12 @@ struct QuestArcDescriptor {
     bool operator==(QuestArcDescriptor const&) const = default;
 
     List<QuestDescriptor> quests;
-    std::optional<String> stagehand_unique_id;
+    std::optional<String> stagehandUniqueId;
 private:
     friend class Quest;
     [[nodiscard]] static std::expected<QuestArcDescriptor, StarException>
-    disk_load(Root& root, Json const& json, List<std::size_t>& default_seed_indices,
-              bool& migration_used);
+    disk_load_(Root& root, Json const& json, List<std::size_t>& defaultSeedIndices,
+               bool& migrationUsed);
 };
 
 [[nodiscard]] std::expected<StringMap<QuestParam>, StarException>

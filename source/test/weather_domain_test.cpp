@@ -91,7 +91,7 @@ makeGardenWorld(Root& root, std::shared_ptr<::Star::TerrestrialWorldParameters> 
 [[nodiscard]] static std::expected<
     std::optional<std::reference_wrapper<WorldTemplate::WeatherLayer const>>, StarException>
 layerAt(WorldTemplate const& world, int height) {
-    return world.weatherLayerAt({0, height});
+    return world.weather_layer_at({0, height});
 }
 
 }  // namespace
@@ -100,7 +100,7 @@ const GameTestRegistration weatherDomainDefaultTerrestrialOwnership(
     "WeatherDomainTest", "DefaultTerrestrialOwnership", [](GameTest& fixture) {
         std::uint64_t seed = 1234;
         auto parameters =
-            generateTerrestrialWorldParameters(fixture.root(), "garden", "small", seed);
+            generate_terrestrial_world_parameters(fixture.root(), "garden", "small", seed);
         ASSERT_TRUE(parameters);
         auto world = makeGardenWorld(fixture.root(), *parameters, seed);
         ASSERT_TRUE(world);
@@ -134,7 +134,7 @@ const GameTestRegistration weatherDomainDefaultTerrestrialOwnership(
             EXPECT_FALSE((*layer)->get().domain);
         }
 
-        auto surfaceDomain = (*world)->weatherDomain("surface");
+        auto surfaceDomain = (*world)->weather_domain("surface");
         ASSERT_TRUE(surfaceDomain);
         ASSERT_TRUE(*surfaceDomain);
         EXPECT_EQ((*surfaceDomain)->get().effectsMinHeight,
@@ -145,7 +145,7 @@ const GameTestRegistration weatherDomainExplicitLayerWeatherCreatesIndependentDo
     "WeatherDomainTest", "ExplicitLayerWeatherCreatesIndependentDomain", [](GameTest& fixture) {
         std::uint64_t seed = 5678;
         auto parameters =
-            generateTerrestrialWorldParameters(fixture.root(), "garden", "small", seed);
+            generate_terrestrial_world_parameters(fixture.root(), "garden", "small", seed);
         ASSERT_TRUE(parameters);
         (*parameters)->atmosphereLayer.primaryRegion.biome = "garden";
         auto world = makeGardenWorld(fixture.root(), *parameters, seed);
@@ -156,7 +156,7 @@ const GameTestRegistration weatherDomainExplicitLayerWeatherCreatesIndependentDo
         ASSERT_TRUE(*atmosphere);
         EXPECT_EQ((*atmosphere)->get().domain, std::optional<String>(String("atmosphere")));
 
-        auto atmosphereDomain = (*world)->weatherDomain("atmosphere");
+        auto atmosphereDomain = (*world)->weather_domain("atmosphere");
         ASSERT_TRUE(atmosphereDomain);
         ASSERT_TRUE(*atmosphereDomain);
         EXPECT_FALSE((*atmosphereDomain)->get().pool.empty());
@@ -179,26 +179,27 @@ const GameTestRegistration weatherDomainWeatherPropertyPresenceIsDistinctFromOmi
 const GameTestRegistration floating_track_overrides(
     "AmbientTest", "FloatingOverridesFollowWorldParameters", [](GameTest& fixture) {
         std::uint64_t seed = 1234;
-        auto garden = generateTerrestrialWorldParameters(fixture.root(), "garden", "small", seed);
+        auto garden =
+            generate_terrestrial_world_parameters(fixture.root(), "garden", "small", seed);
         ASSERT_TRUE(garden);
         auto world = makeGardenWorld(fixture.root(), *garden, seed);
         ASSERT_TRUE(world);
         int y = (*garden)->surfaceLayer.layerBaseHeight;
-        auto biome = (*world)->environmentBiome(0, y);
+        auto biome = (*world)->environment_biome(0, y);
         ASSERT_TRUE(biome && *biome);
 
         auto floating = std::make_shared<FloatingDungeonWorldParameters>();
-        floating->day_ambient_noises = "/sfx/day.ogg";
-        floating->night_music_track = "/music/night.ogg";
+        floating->dayAmbientNoises = "/sfx/day.ogg";
+        floating->nightMusicTrack = "/music/night.ogg";
         ASSERT_TRUE((*world)->set_world_parameters(std::move(floating)));
         auto ambient = (*world)->ambient_noises(0, y);
         auto music = (*world)->music_track(0, y);
         ASSERT_TRUE(ambient && *ambient);
         ASSERT_TRUE(music && *music);
-        EXPECT_EQ((*ambient)->day_sounds.tracks, StringList{"/sfx/day.ogg"});
-        EXPECT_TRUE((*ambient)->night_sounds.tracks.empty());
-        EXPECT_TRUE((*music)->day_sounds.tracks.empty());
-        EXPECT_EQ((*music)->night_sounds.tracks, StringList{"/music/night.ogg"});
+        EXPECT_EQ((*ambient)->daySounds.tracks, StringList{"/sfx/day.ogg"});
+        EXPECT_TRUE((*ambient)->nightSounds.tracks.empty());
+        EXPECT_TRUE((*music)->daySounds.tracks.empty());
+        EXPECT_EQ((*music)->nightSounds.tracks, StringList{"/music/night.ogg"});
         auto other_ambient = (*world)->ambient_noises(1, 0);
         auto other_music = (*world)->music_track(1, 0);
         ASSERT_TRUE(other_ambient);
@@ -207,28 +208,28 @@ const GameTestRegistration floating_track_overrides(
         EXPECT_EQ(*other_music, *music);
 
         auto replacement = std::make_shared<FloatingDungeonWorldParameters>();
-        replacement->night_ambient_noises = "/sfx/night.ogg";
+        replacement->nightAmbientNoises = "/sfx/night.ogg";
         ASSERT_TRUE((*world)->set_world_parameters(std::move(replacement)));
         auto next_ambient = (*world)->ambient_noises(0, y);
         ASSERT_TRUE(next_ambient && *next_ambient);
         EXPECT_NE(*next_ambient, *ambient);
-        EXPECT_TRUE((*next_ambient)->day_sounds.tracks.empty());
-        EXPECT_EQ((*next_ambient)->night_sounds.tracks, StringList{"/sfx/night.ogg"});
+        EXPECT_TRUE((*next_ambient)->daySounds.tracks.empty());
+        EXPECT_EQ((*next_ambient)->nightSounds.tracks, StringList{"/sfx/night.ogg"});
         auto biome_music = (*world)->music_track(0, y);
         ASSERT_TRUE(biome_music);
-        EXPECT_EQ(*biome_music, (*biome)->music_track);
+        EXPECT_EQ(*biome_music, (*biome)->musicTrack);
 
         ASSERT_TRUE((*world)->set_world_parameters(*garden));
         auto biome_ambient = (*world)->ambient_noises(0, y);
         ASSERT_TRUE(biome_ambient);
-        EXPECT_EQ(*biome_ambient, (*biome)->ambient_noises);
+        EXPECT_EQ(*biome_ambient, (*biome)->ambientNoises);
     });
 
 const GameTestRegistration invalid_weather_replacement(
     "WeatherDomainTest", "InvalidReplacementPreservesTemplateWeather", [](GameTest& fixture) {
         constexpr std::uint64_t seed = 1234;
         auto parameters =
-            generateTerrestrialWorldParameters(fixture.root(), "garden", "small", seed);
+            generate_terrestrial_world_parameters(fixture.root(), "garden", "small", seed);
         if (!fixture.check(bool(parameters),
                            parameters ? "generate garden parameters" : parameters.error().what()))
             return;
@@ -243,9 +244,9 @@ const GameTestRegistration invalid_weather_replacement(
         auto rejected = (*world)->set_world_parameters(replacement);
         if (!fixture.check(!rejected, "reject parameters with an unknown biome in the space layer"))
             return;
-        fixture.check((*world)->worldParameters() == *parameters,
+        fixture.check((*world)->world_parameters() == *parameters,
                       "keep the original world parameters");
-        fixture.check((*world)->weatherDomains().size() == 1,
+        fixture.check((*world)->weather_domains().size() == 1,
                       "keep the single existing weather domain");
         auto layer = layerAt(**world, height);
         if (!fixture.check(layer && *layer, "find the existing atmosphere layer"))
@@ -258,14 +259,14 @@ const GameTestRegistration invalid_weather_replacement(
         if (!fixture.check(bool(applied),
                            applied ? "apply the repaired parameters" : applied.error().what()))
             return;
-        fixture.check((*world)->worldParameters() == replacement,
+        fixture.check((*world)->world_parameters() == replacement,
                       "publish the repaired parameters");
         auto new_layer = layerAt(**world, height);
         if (!fixture.check(new_layer && *new_layer, "find the repaired atmosphere layer"))
             return;
         fixture.check((*new_layer)->get().domain == std::optional<String>("atmosphere"),
                       "atmosphere now has its own weather domain");
-        auto domain = (*world)->weatherDomain("atmosphere");
+        auto domain = (*world)->weather_domain("atmosphere");
         if (!fixture.check(domain && *domain, "find the new atmosphere weather domain"))
             return;
         fixture.check((*domain)->get().effectsMinHeight == height,
@@ -297,7 +298,7 @@ const GameTestRegistration terraform_retry(
         settings.runtimeConfigFile = {};
         settings.logFile = {};
         settings.includeUGC = false;
-        settings.mix_random_entropy = false;
+        settings.mixRandomEntropy = false;
         auto isolated = Root::create(std::move(settings));
         if (!fixture.check(bool(isolated),
                            isolated ? "create isolated game root" : isolated.error().what()))
@@ -309,7 +310,7 @@ const GameTestRegistration terraform_retry(
             return;
 
         constexpr std::uint64_t seed = 1234;
-        auto parameters = generateTerrestrialWorldParameters(root, "garden", "small", seed);
+        auto parameters = generate_terrestrial_world_parameters(root, "garden", "small", seed);
         if (!fixture.check(bool(parameters),
                            parameters ? "generate garden parameters" : parameters.error().what()))
             return;
@@ -332,7 +333,7 @@ const GameTestRegistration terraform_retry(
 
         auto clock = std::make_shared<Clock>(false);
         clock->set_time(345.0);
-        (*world)->setReferenceClock(clock);
+        (*world)->set_reference_clock(clock);
         auto old_sky = (*world)->sky();
         auto before = (*world_template)->store();
         if (!fixture.check(bool(before),
@@ -341,23 +342,23 @@ const GameTestRegistration terraform_retry(
 
         Vec2F surface(500, (*parameters)->surfaceLayer.layerMinHeight);
         Vec2F atmosphere(500, (*parameters)->atmosphereLayer.layerMinHeight);
-        auto surface_weather = (*world)->weatherList(surface);
-        auto atmosphere_weather = (*world)->weatherList(atmosphere);
+        auto surface_weather = (*world)->weather_list(surface);
+        auto atmosphere_weather = (*world)->weather_list(atmosphere);
         if (!fixture.check(surface_weather && !surface_weather->empty(),
                            "surface has a weather pool") ||
             !fixture.check(atmosphere_weather && !atmosphere_weather->empty(),
                            "atmosphere has a weather pool") ||
-            !fixture.check(bool((*world)->setWeather(surface, surface_weather->front(), true)),
+            !fixture.check(bool((*world)->set_weather(surface, surface_weather->front(), true)),
                            "force surface weather") ||
-            !fixture.check(bool(
-                               (*world)->setWeather(atmosphere, atmosphere_weather->front(), true)),
+            !fixture.check(bool((*world)->set_weather(atmosphere, atmosphere_weather->front(),
+                                                      true)),
                            "force atmosphere weather"))
             return;
 
-        std::array<ConnectionId, 2> const clients{min_client_connection_id,
-                                                  min_client_connection_id + 1};
+        std::array<ConnectionId, 2> const clients{MIN_CLIENT_CONNECTION_ID,
+                                                  MIN_CLIENT_CONNECTION_ID + 1};
         for (auto client : clients) {
-            auto added = (*world)->addClient(client, SpawnTargetPosition(surface), true);
+            auto added = (*world)->add_client(client, SpawnTargetPosition(surface), true);
             if (!fixture.check(added && *added, "join the live world at the surface"))
                 return;
         }
@@ -378,8 +379,8 @@ const GameTestRegistration terraform_retry(
         fixture.check((*world)->sky() == old_sky, "retain the active sky after failure");
         fixture.check((*world)->sky()->reference_clock() == clock,
                       "retain the active sky clock after failure");
-        fixture.check((*world)->epochTime() == 345.0, "retain the active sky time after failure");
-        fixture.check((*world_template)->worldParameters() == *parameters,
+        fixture.check((*world)->epoch_time() == 345.0, "retain the active sky time after failure");
+        fixture.check((*world_template)->world_parameters() == *parameters,
                       "retain the active template parameters after failure");
         auto after_failure = (*world_template)->store();
         if (!fixture.check(bool(after_failure), after_failure ? "store the template after failure"
@@ -387,10 +388,10 @@ const GameTestRegistration terraform_retry(
             return;
         fixture.check(*after_failure == *before,
                       "keep saved world and sky parameters unchanged after failure");
-        fixture.check(!(*world)->pullNewPlanetType(),
+        fixture.check(!(*world)->pull_new_planet_type(),
                       "do not notify the universe of a rejected planet type");
-        auto surface_after_failure = (*world)->activeWeather(surface);
-        auto atmosphere_after_failure = (*world)->activeWeather(atmosphere);
+        auto surface_after_failure = (*world)->active_weather(surface);
+        auto atmosphere_after_failure = (*world)->active_weather(atmosphere);
         if (!fixture.check(surface_after_failure && atmosphere_after_failure,
                            "read active weather after failure"))
             return;
@@ -400,7 +401,7 @@ const GameTestRegistration terraform_retry(
                           std::optional<String>(atmosphere_weather->front()),
                       "retain active atmosphere weather after failure");
         for (auto client : clients) {
-            auto packets = (*world)->getOutgoingPackets(client);
+            auto packets = (*world)->get_outgoing_packets(client);
             if (!fixture.check(bool(packets),
                                packets ? "drain packets after failure" : packets.error().what()) ||
                 !fixture.check(packets->size() == 2, "failure does not queue any new packets"))
@@ -419,7 +420,7 @@ const GameTestRegistration terraform_retry(
         if (!fixture.check(bool(applied), applied ? "retry the same terraforming request"
                                                   : applied.error().what()))
             return;
-        auto committed = as<TerrestrialWorldParameters>((*world_template)->worldParameters());
+        auto committed = as<TerrestrialWorldParameters>((*world_template)->world_parameters());
         if (!fixture.check(bool(committed), "the committed world parameters are terrestrial"))
             return;
         fixture.check(committed->typeName == target, "publish the new planet type");
@@ -428,7 +429,7 @@ const GameTestRegistration terraform_retry(
         auto replacement_sky = (*world)->sky();
         fixture.check(replacement_sky != old_sky, "replace the active sky on success");
         fixture.check(replacement_sky->reference_clock() == clock, "carry over the sky clock");
-        fixture.check((*world)->epochTime() == 345.0, "carry over the sky time");
+        fixture.check((*world)->epoch_time() == 345.0, "carry over the sky time");
         fixture.check(replacement_sky->seed() == (*world_template)->sky_parameters().seed,
                       "active and template sky seeds agree");
         auto after_retry = (*world_template)->store();
@@ -436,20 +437,20 @@ const GameTestRegistration terraform_retry(
                                                           : after_retry.error().what()))
             return;
         fixture.check(*after_retry != *before, "save the committed parameters after retry");
-        auto surface_after_retry = (*world)->activeWeather(surface);
-        auto atmosphere_after_retry = (*world)->activeWeather(atmosphere);
+        auto surface_after_retry = (*world)->active_weather(surface);
+        auto atmosphere_after_retry = (*world)->active_weather(atmosphere);
         if (!fixture.check(surface_after_retry && atmosphere_after_retry,
                            "read active weather after retry"))
             return;
         fixture.check(!*surface_after_retry, "replace the old surface weather on commit");
         fixture.check(*atmosphere_after_retry == std::optional<String>(atmosphere_weather->front()),
                       "keep the independent atmosphere weather on commit");
-        fixture.check((*world)->pullNewPlanetType() == std::optional(std::pair(target, target)),
+        fixture.check((*world)->pull_new_planet_type() == std::optional(std::pair(target, target)),
                       "notify the universe of the committed planet type");
 
         std::shared_ptr<WorldParametersUpdatePacket> shared_packet;
         for (auto client : clients) {
-            auto packets = (*world)->getOutgoingPackets(client);
+            auto packets = (*world)->get_outgoing_packets(client);
             if (!fixture.check(bool(packets),
                                packets ? "drain packets after retry" : packets.error().what()) ||
                 !fixture.check(packets->size() == 1, "queue one update per client after retry"))
@@ -462,7 +463,7 @@ const GameTestRegistration terraform_retry(
             else
                 fixture.check(packet == shared_packet, "both clients share the prepared packet");
         }
-        auto decoded = net_load_visitable_world_parameters(shared_packet->parameters_data);
+        auto decoded = net_load_visitable_world_parameters(shared_packet->parametersData);
         if (!fixture.check(bool(decoded), decoded ? "decode the queued world parameters"
                                                   : decoded.error().what()) ||
             !fixture.check(bool(*decoded), "the queued packet contains world parameters"))
@@ -477,10 +478,10 @@ const GameTestRegistration terraform_retry(
 
         fixture.check(bool((*world)->set_planet_type(target, target)),
                       "repeating the committed request succeeds");
-        fixture.check(!(*world)->pullNewPlanetType(),
+        fixture.check(!(*world)->pull_new_planet_type(),
                       "repeating the committed request does not notify the universe again");
         for (auto client : clients) {
-            auto packets = (*world)->getOutgoingPackets(client);
+            auto packets = (*world)->get_outgoing_packets(client);
             if (!fixture.check(bool(packets), packets ? "drain packets after repeating the request"
                                                       : packets.error().what()))
                 return;

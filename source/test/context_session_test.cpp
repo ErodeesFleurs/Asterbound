@@ -44,37 +44,37 @@ import star.world_storage;
 namespace Star {
 struct UniverseServerPersistenceTestAccess {
     static auto accept(UniverseServer& server, UniverseConnection connection) {
-        return server.acceptConnection(std::move(connection), {});
+        return server.accept_connection_(std::move(connection), {});
     }
     static auto context(UniverseServer& server, ConnectionId id) {
-        std::shared_lock lock(server.m_clientsLock);
-        return server.m_clients.value(id);
+        std::shared_lock lock(server.clientsLock_);
+        return server.clients_.value(id);
     }
     static auto create_ship(UniverseServer& server, WorldId const& id) {
-        std::lock_guard main_lock(server.m_mainLock);
-        std::shared_lock clients_lock(server.m_clientsLock);
-        return server.createWorld(id);
+        std::lock_guard main_lock(server.mainLock_);
+        std::shared_lock clients_lock(server.clientsLock_);
+        return server.create_world_(id);
     }
     static auto get_world(UniverseServer& server, WorldId const& id) {
-        std::lock_guard main_lock(server.m_mainLock);
-        std::shared_lock clients_lock(server.m_clientsLock);
-        return server.getWorld(id);
+        std::lock_guard main_lock(server.mainLock_);
+        std::shared_lock clients_lock(server.clientsLock_);
+        return server.get_world_(id);
     }
     static auto retire_worlds(UniverseServer& server) {
-        return server.shutdownInactiveWorlds();
+        return server.shutdown_inactive_worlds_();
     }
     static auto periodic(UniverseServer& server) {
-        return server.doTriggeredStorage();
+        return server.do_triggered_storage_();
     }
     static auto sync_candidate(UniverseServer& server,
                                std::shared_ptr<ServerClientContext> const& candidate) {
-        return server.sync_connected_client_storage(candidate);
+        return server.sync_connected_client_storage_(candidate);
     }
     static auto disconnect(UniverseServer& server, ConnectionId id) {
-        return server.doDisconnection(id, "context persistence test");
+        return server.do_disconnection_(id, "context persistence test");
     }
     static auto reap(UniverseServer& server) {
-        return server.reapConnections();
+        return server.reap_connections_();
     }
 };
 }  // namespace Star
@@ -107,20 +107,20 @@ std::expected<LocalContextPeer, StarException> connect_local_peer(UniverseServer
     });
     auto exchange = [&](std::shared_ptr<Packet> request)
         -> std::expected<std::shared_ptr<Packet>, StarException> {
-        if (auto queued = wire.pushSingle(std::move(request)); !queued)
+        if (auto queued = wire.push_single(std::move(request)); !queued)
             return std::unexpected(std::move(queued.error()));
-        auto sent = wire.sendAll(5000);
+        auto sent = wire.send_all(5000);
         if (!sent)
             return std::unexpected(std::move(sent.error()));
-        auto received = wire.receiveAny(5000);
+        auto received = wire.receive_any(5000);
         if (!received)
             return std::unexpected(std::move(received.error()));
         if (!*sent || !*received)
             return std::unexpected(
                 StarException("Timed out exchanging local context handshake packets"));
-        return wire.pullSingle();
+        return wire.pull_single();
     };
-    auto protocol = std::make_shared<ProtocolRequestPacket>(star_protocol_version);
+    auto protocol = std::make_shared<ProtocolRequestPacket>(STAR_PROTOCOL_VERSION);
     protocol->set_compression_mode(PacketCompressionMode::Enabled);
     auto response = exchange(std::move(protocol));
     if (!response)
@@ -140,7 +140,7 @@ std::expected<LocalContextPeer, StarException> connect_local_peer(UniverseServer
     auto success = as<ConnectSuccessPacket>(*response);
     if (!success)
         return std::unexpected(StarException("Local context login rejected"));
-    return LocalContextPeer{std::move(wire), success->client_id};
+    return LocalContextPeer{std::move(wire), success->clientId};
 }
 
 const GameTestRegistration
@@ -153,9 +153,9 @@ const GameTestRegistration
         auto close = make_scope_exit(
             [&] { fixture.check(bool((*universe)->close()), "close local universe"); });
         auto client = (*universe)->client();
-        auto player = client->mainPlayer();
+        auto player = client->main_player();
         auto session = client->client_context();
-        auto system = client->systemWorldClient();
+        auto system = client->system_world_client();
         auto storage = client->player_storage();
         auto original_id = player->uuid();
         if (!fixture.check(original_id && session && system, "player has a connected system world"))
@@ -170,7 +170,7 @@ const GameTestRegistration
                                                          List<ByteArray>{},
                                                          std::pair{*original_id,
                                                                    SystemLocation{Vec2F{0, 0}}});
-            auto handled = system->handleIncomingPacket(std::move(started));
+            auto handled = system->handle_incoming_packet(std::move(started));
             return fixture.check(handled && *handled,
                                  handled ? "system start handled" : handled.error().what());
         };
@@ -182,14 +182,14 @@ const GameTestRegistration
         });
         if (!fixture.check(bool(other), "prepare second character"))
             return;
-        auto switched = client->reloadPlayer(*other, second_id);
+        auto switched = client->reload_player(*other, second_id);
         if (!fixture.check(switched && *switched && player->uuid() == second_id,
                            switched ? "switch to second character" : switched.error().what()) ||
             !visit(second))
             return;
         // Fail after the incoming map section has been decoded, forcing the real restore path.
         auto broken = original->set("codexes", false);
-        if (!fixture.check(broken && !client->reloadPlayer(*broken, *original_id) &&
+        if (!fixture.check(broken && !client->reload_player(*broken, *original_id) &&
                                player->uuid() == second_id,
                            "late failure restores the second player") ||
             !visit(restored))
@@ -301,7 +301,7 @@ const GameTestRegistration stale_context_storage(
                            old_peer ? "connect old session" : old_peer.error().what()))
             return;
         // Local login grants administrator permission but leaves the active flag off.
-        auto granted = server.setAdmin(old_peer->id, true);
+        auto granted = server.set_admin(old_peer->id, true);
         if (!fixture.check(bool(granted),
                            granted ? "enable admin on the old session" : granted.error().what()))
             return;
@@ -347,7 +347,7 @@ const GameTestRegistration stale_context_storage(
             return;
         auto old_admin = old_final->content.get_bool("isAdmin");
         fixture.check(old_admin && *old_admin, "the old final save records administrator state");
-        auto changed = server.setAdmin(replacement->id, false);
+        auto changed = server.set_admin(replacement->id, false);
         if (!fixture.check(bool(changed), changed ? "change the replacement's admin state"
                                                   : changed.error().what()))
             return;
@@ -476,7 +476,7 @@ const GameTestRegistration unanimated_character_warp(
         ASSERT_TRUE(universe) << universe.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
         auto client = (*universe)->client();
-        auto original = client->mainPlayer();
+        auto original = client->main_player();
         auto until = [&](auto ready) -> std::expected<void, StarException> {
             auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
             while (!ready()) {
@@ -488,7 +488,7 @@ const GameTestRegistration unanimated_character_warp(
             }
             return {};
         };
-        ASSERT_TRUE(until([&] { return original->inWorld() && !original->is_teleporting(); }));
+        ASSERT_TRUE(until([&] { return original->in_world() && !original->is_teleporting(); }));
         auto uuid = Uuid(fixture.root().random());
         auto save = original->disk_store().and_then(
             [&](Json const& data) { return data.set("uuid", uuid.hex()); });
@@ -503,18 +503,18 @@ const GameTestRegistration unanimated_character_warp(
         ASSERT_EQ(add.succeeded(), true);
 
         auto destination = WorldId(InstanceWorldId("outpost"));
-        ASSERT_TRUE(client->warpPlayer(WarpToWorld(destination), false));
+        ASSERT_TRUE(client->warp_player(WarpToWorld(destination), false));
         auto stale = client->request_character(UniverseClient::CharacterOperation::Control, uuid);
         ASSERT_TRUE(until([&] { return stale.finished() == true; }));
         EXPECT_EQ(stale.succeeded(), false);
-        EXPECT_EQ(client->mainPlayer(), original);
+        EXPECT_EQ(client->main_player(), original);
         ASSERT_TRUE(until([&] {
-            return client->player_world() == destination && original->inWorld() &&
+            return client->player_world() == destination && original->in_world() &&
                    !original->is_teleporting();
         }));
         auto retry = client->request_character(UniverseClient::CharacterOperation::Control, uuid);
         ASSERT_TRUE(until([&] { return retry.finished() == true; }));
         EXPECT_EQ(retry.succeeded(), true);
-        EXPECT_EQ(client->mainPlayer()->uuid(), uuid);
+        EXPECT_EQ(client->main_player()->uuid(), uuid);
     });
 }  // namespace

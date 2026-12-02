@@ -32,9 +32,9 @@ public:
     [[nodiscard]] std::expected<List<Drawable>, StarException>
         drop_drawables(std::optional<std::reference_wrapper<TileDrawer>>) const override;
 private:
-    String m_codex_id;
-    Drawable m_icon;
-    Drawable m_world_drawable;
+    String codexId_;
+    Drawable icon_;
+    Drawable worldDrawable_;
 };
 
 }  // namespace Star

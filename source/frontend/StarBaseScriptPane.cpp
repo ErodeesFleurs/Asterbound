@@ -187,7 +187,7 @@ std::expected<void, StarException> BaseScriptPane::displayed() {
         auto widgetAdded = m_script.add_callbacks("widget", std::move(*widgetCallbacks));
         if (!widgetAdded)
             return std::unexpected(std::move(widgetAdded.error()));
-        auto configCallbacks = lua_bindings::makeConfigCallbacks(
+        auto configCallbacks = lua_bindings::make_config_callbacks(
             [this](String const& name, Json const& def) { return m_config.query(name, def); });
         if (!configCallbacks)
             return std::unexpected(std::move(configCallbacks.error()));
@@ -399,7 +399,7 @@ BaseScriptPane::shiftItemFromInventory(std::shared_ptr<Item> const& input) {
         return std::unexpected(std::move(result.error()));
     if (!*result || (**result).is_null())
         return std::optional<std::shared_ptr<Item>>{};
-    auto database = context().root().itemDatabase();
+    auto database = context().root().item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     ItemDescriptor descriptor;

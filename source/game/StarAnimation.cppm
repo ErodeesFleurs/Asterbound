@@ -47,7 +47,7 @@ public:
     void set_tag(String name, String value);
     void clear_tags();
 
-    [[nodiscard]] std::expected<Drawable, StarException> drawable(float pixel_size) const;
+    [[nodiscard]] std::expected<Drawable, StarException> drawable(float pixelSize) const;
 
     void update(float dt);
 
@@ -57,50 +57,50 @@ private:
     friend struct Particle;
     struct Preparation;
     [[nodiscard]] static std::expected<Preparation, StarException>
-    prepare(Root& root, Json config, String const& directory = {});
+    prepare_(Root& root, Json config, String const& directory = {});
 
-    explicit Animation(Root& root) : m_root(root) {}
+    explicit Animation(Root& root) : root_(root) {}
     enum class Mode { Stop, EndAndDisappear, LoopForever };
-    inline static constexpr auto mode_names =
+    inline static constexpr auto MODE_NAMES =
         sorted_enum_names(std::to_array<std::pair<Mode, std::string_view>>(
             {{Mode::Stop, "Stop"},
              {Mode::EndAndDisappear, "EndAndDisappear"},
              {Mode::LoopForever, "LoopForever"}}));
-    int frame_at(float timer) const;
-    float advance_timer(float timer, float elapsed) const;
-    void set_frame(int frame);
-    void refresh_image();
-    std::reference_wrapper<Root> m_root;
+    int frame_at_(float timer) const;
+    float advance_timer_(float timer, float elapsed) const;
+    void set_frame_(int frame);
+    void refresh_image_();
+    std::reference_wrapper<Root> root_;
 
-    Mode m_mode;
-    int m_frame_count;
-    int m_variant_offset = 0;
-    float m_cycle;
-    float m_frame_duration;
-    float m_duration;
-    float m_angle;
-    Vec2F m_offset;
-    bool m_centered;
-    DirectivesGroup m_processing;
-    Color m_color;
+    Mode mode_;
+    int frameCount_;
+    int variantOffset_ = 0;
+    float cycle_;
+    float frameDuration_;
+    float duration_;
+    float angle_;
+    Vec2F offset_;
+    bool centered_;
+    DirectivesGroup processing_;
+    Color color_;
 
     // A plain numbered sheet needs only its base path and the current sub-path.
     // Other paths retain the original template for non-recursive tag expansion.
-    String m_frame_template;
-    AssetPath m_image;
-    StringMap<String> m_tags;
-    bool m_append_frame = false;
-    bool m_automatic_index = true;
-    int m_frame = -1;
-    float m_timer = 0;
-    bool m_completed = false;
+    String frameTemplate_;
+    AssetPath image_;
+    StringMap<String> tags_;
+    bool appendFrame_ = false;
+    bool automaticIndex_ = true;
+    int frame_ = -1;
+    float timer_ = 0;
+    bool completed_ = false;
 };
 
 struct Animation::Preparation {
     explicit Preparation(Root& root) : animation(root) {}
 
     Animation animation;
-    std::uint64_t max_variant;
+    std::uint64_t maxVariant;
 
     void initialize_variant();
 };

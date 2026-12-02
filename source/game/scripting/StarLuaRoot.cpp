@@ -45,27 +45,27 @@ std::expected<std::reference_wrapper<Root>, StarException> lua_execution_root(Lu
 }
 
 LuaRoot::LuaRoot(Root& root)
-    : m_root(root),
-      m_scriptCache(std::make_shared<ScriptCache>(root)),
-      m_storageDirectory(root.toStoragePath("lua")) {}
+    : root_(root),
+      scriptCache_(std::make_shared<ScriptCache>(root)),
+      storageDirectory_(root.to_storage_path("lua")) {}
 
 std::expected<std::shared_ptr<LuaRoot>, StarException> LuaRoot::create(Root& root) {
     auto luaRoot = std::shared_ptr<LuaRoot>(new LuaRoot(root));
     if (auto result = luaRoot->restart(); !result)
         return std::unexpected(std::move(result.error()));
-    luaRoot->m_root_reload_listener = std::make_shared<CallbackListener>(
-        [cache = luaRoot->m_scriptCache]() -> std::expected<void, StarException> {
+    luaRoot->rootReloadListener_ = std::make_shared<CallbackListener>(
+        [cache = luaRoot->scriptCache_]() -> std::expected<void, StarException> {
             cache->clear();
             return {};
         });
-    luaRoot->m_root_reload_subscription = root.subscribe_reload(luaRoot->m_root_reload_listener);
+    luaRoot->rootReloadSubscription_ = root.subscribe_reload(luaRoot->rootReloadListener_);
     return luaRoot;
 }
 
 LuaRoot::~LuaRoot() {
     if (auto result = shutdown(); !result) {
-        if (auto logged = m_root.logger().error_exception("Error while shutting down Lua root",
-                                                          ExceptionDiagnostic(result.error()));
+        if (auto logged = root_.logger().error_exception("Error while shutting down Lua root",
+                                                         ExceptionDiagnostic(result.error()));
             !logged)
             EmergencyLog::error("Could not log Lua root shutdown failure: {}; original failure: {}",
                                 Star::output_exception(logged.error(), true),
@@ -74,18 +74,18 @@ LuaRoot::~LuaRoot() {
 }
 
 Root& LuaRoot::root() const {
-    return m_root;
+    return root_;
 }
 
 bool LuaRoot::script_loaded(String const& assetPath) const {
-    return m_scriptCache->script_loaded(assetPath);
+    return scriptCache_->script_loaded(assetPath);
 }
 
 std::expected<void, StarException> LuaRoot::restart() {
     if (auto result = shutdown(); !result)
         return std::unexpected(std::move(result.error()));
 
-    auto configuration = m_root.configuration();
+    auto configuration = root_.configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
     auto safeScripts = (*configuration)->get("safeScripts");
@@ -97,7 +97,7 @@ std::expected<void, StarException> LuaRoot::restart() {
     auto engine = LuaEngine::create(*safe);
     if (!engine)
         return std::unexpected(std::move(engine.error()));
-    (*engine)->set_execution_host(std::make_unique<LuaExecutionScope>(m_root));
+    (*engine)->set_execution_host(std::make_unique<LuaExecutionScope>(root_));
     auto sourceDiagnostics = std::make_shared<StringMap<String>>();
     (*engine)->set_source_resolver(
         [sourceDiagnostics](String const& source) -> std::expected<String, StarException> {
@@ -106,7 +106,7 @@ std::expected<void, StarException> LuaRoot::restart() {
             return String();
         });
     (*engine)->set_image_resolver(
-        [&root = m_root](
+        [&root = root_](
             String const& path) -> std::expected<std::shared_ptr<Image const>, StarException> {
             auto assets = root.assets();
             if (!assets)
@@ -142,21 +142,21 @@ std::expected<void, StarException> LuaRoot::restart() {
     (*engine)->set_instruction_limit(*instructionLimit);
     (*engine)->set_profiling_enabled(*profilingEnabled);
     (*engine)->set_instruction_measure_interval(*measureInterval);
-    m_luaEngine = std::move(*engine);
-    m_sourceDiagnostics = std::move(sourceDiagnostics);
-    if (m_generation != 0)
-        m_root.logger().reset_exception_repeats();
-    ++m_generation;
+    luaEngine_ = std::move(*engine);
+    sourceDiagnostics_ = std::move(sourceDiagnostics);
+    if (generation_ != 0)
+        root_.logger().reset_exception_repeats();
+    ++generation_;
     return {};
 }
 
 std::expected<void, StarException> LuaRoot::shutdown() {
-    m_scriptCache->clear();
-    if (!m_luaEngine)
+    scriptCache_->clear();
+    if (!luaEngine_)
         return {};
 
     // Detach even when writing the profile fails; no half-shutdown engine remains.
-    auto engine = std::move(m_luaEngine);
+    auto engine = std::move(luaEngine_);
     auto profile = engine->get_profile();
     if (profile.empty())
         return {};
@@ -186,13 +186,13 @@ std::expected<void, StarException> LuaRoot::shutdown() {
     auto summary = Json(profile.transformed(jsonFromProfileEntry)).repr(1);
     if (!summary)
         return std::unexpected(std::move(summary.error()));
-    auto directory = File::is_directory(m_storageDirectory);
+    auto directory = File::is_directory(storageDirectory_);
     if (!directory)
         return std::unexpected(std::move(directory.error()));
     if (!*directory) {
-        if (auto logged = m_root.logger().info("Creating lua storage directory"); !logged)
+        if (auto logged = root_.logger().info("Creating lua storage directory"); !logged)
             return std::unexpected(std::move(logged.error()));
-        if (auto result = File::create_directory(m_storageDirectory); !result)
+        if (auto result = File::create_directory(storageDirectory_); !result)
             return std::unexpected(std::move(result.error()));
     }
     auto timestamp = time::local_time(std::chrono::system_clock::now());
@@ -202,8 +202,8 @@ std::expected<void, StarException> LuaRoot::shutdown() {
     auto millis = *timestamp - wholeSeconds;
     String filename =
         Star::format("{:%Y-%m-%d-%H-%M-%S}-{:03d}.luaprofile", wholeSeconds, millis.count());
-    String path = File::relative_to(m_storageDirectory, filename);
-    if (auto logged = m_root.logger().info("Writing lua profile {}", filename); !logged)
+    String path = File::relative_to(storageDirectory_, filename);
+    if (auto logged = root_.logger().info("Writing lua profile {}", filename); !logged)
         return std::unexpected(std::move(logged.error()));
     return File::write_file(*summary, path);
 }
@@ -215,9 +215,9 @@ std::expected<LuaContext, StarException> LuaRoot::create_context(String const& s
 
 std::expected<LuaContext, StarException> LuaRoot::create_context(StringList const& scriptPaths,
                                                                  std::stop_token loadLifetime) {
-    if (!m_luaEngine)
+    if (!luaEngine_)
         return std::unexpected(LuaException("Cannot create a context from a shut down Lua root"));
-    LuaEnginePtr engine = m_luaEngine;
+    LuaEnginePtr engine = luaEngine_;
     auto previousLifetime = engine->set_promise_lifetime(loadLifetime);
     auto restored =
         make_scope_exit([&] { engine->set_promise_lifetime(std::move(previousLifetime)); });
@@ -225,8 +225,8 @@ std::expected<LuaContext, StarException> LuaRoot::create_context(StringList cons
     if (!created)
         return std::unexpected(std::move(created.error()));
     auto context = std::move(*created);
-    auto cache = m_scriptCache;
-    auto sourceDiagnostics = m_sourceDiagnostics;
+    auto cache = scriptCache_;
+    auto sourceDiagnostics = sourceDiagnostics_;
     if (auto required = context.set_require_function(
             [cache, sourceDiagnostics, revision = cache->revision(),
              loaded = HashSet<String, ValueHash<String>, std::equal_to<>>{},
@@ -266,7 +266,7 @@ std::expected<LuaContext, StarException> LuaRoot::create_context(StringList cons
             });
         !required)
         return std::unexpected(std::move(required.error()));
-    auto assets = m_root.assets();
+    auto assets = root_.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     if (!scriptPaths.empty()) {
@@ -284,13 +284,12 @@ std::expected<LuaContext, StarException> LuaRoot::create_context(StringList cons
                 if (auto result = require->invoke<void>(path); !result)
                     return std::unexpected(std::move(result.error()));
             } else {
-                if (auto logged = m_root.logger().error("Script '{}' does not exist", path);
-                    !logged)
+                if (auto logged = root_.logger().error("Script '{}' does not exist", path); !logged)
                     return std::unexpected(std::move(logged.error()));
             }
         }
     }
-    for (auto const& callbacks : m_luaCallbacks) {
+    for (auto const& callbacks : luaCallbacks_) {
         auto result = loadLifetime.stop_possible()
                           ? context.set_callbacks(callbacks.first,
                                                   callbacks.second.with_lifetime(loadLifetime))
@@ -302,35 +301,35 @@ std::expected<LuaContext, StarException> LuaRoot::create_context(StringList cons
 }
 
 std::expected<void, StarException> LuaRoot::collect_garbage(std::optional<unsigned> steps) {
-    if (m_luaEngine)
-        return m_luaEngine->collect_garbage(steps);
+    if (luaEngine_)
+        return luaEngine_->collect_garbage(steps);
     return {};
 }
 
 void LuaRoot::set_auto_garbage_collection(bool enabled) {
-    if (m_luaEngine)
-        m_luaEngine->set_auto_garbage_collection(enabled);
+    if (luaEngine_)
+        luaEngine_->set_auto_garbage_collection(enabled);
 }
 
 void LuaRoot::tune_auto_garbage_collection(float pause, float multiplier) {
-    if (m_luaEngine)
-        m_luaEngine->tune_auto_garbage_collection(pause, multiplier);
+    if (luaEngine_)
+        luaEngine_->tune_auto_garbage_collection(pause, multiplier);
 }
 
 std::size_t LuaRoot::lua_memory_usage() const {
-    return m_luaEngine ? m_luaEngine->memory_usage() : 0;
+    return luaEngine_ ? luaEngine_->memory_usage() : 0;
 }
 
 std::size_t LuaRoot::script_cache_memory_usage() const {
-    return m_luaEngine ? m_scriptCache->memory_usage() : 0;
+    return luaEngine_ ? scriptCache_->memory_usage() : 0;
 }
 
 void LuaRoot::add_callbacks(String const& groupName, LuaCallbacks const& callbacks) {
-    m_luaCallbacks[groupName] = callbacks;
+    luaCallbacks_[groupName] = callbacks;
 }
 
 LuaEngine& LuaRoot::lua_engine() const {
-    return *m_luaEngine;
+    return *luaEngine_;
 }
 
 std::expected<std::shared_ptr<ByteArray const>, StarException>
@@ -341,13 +340,13 @@ LuaRoot::ScriptCache::script(LuaEngine& engine, String const& path, std::uint64_
             format("Lua script cache changed before loading '{}'; recreate the context", path);
     };
     {
-        std::lock_guard locker(mutex);
-        if (m_revision != revision)
+        std::lock_guard locker(mutex_);
+        if (revision_ != revision)
             return std::unexpected(stale());
-        if (auto cached = scripts.find_ref(path))
+        if (auto cached = scripts_.find_ref(path))
             return cached->get();
     }
-    auto assets = m_root.assets();
+    auto assets = root_.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     // Capture the indexed provider before reading or compiling can fail.
@@ -392,34 +391,34 @@ LuaRoot::ScriptCache::script(LuaEngine& engine, String const& path, std::uint64_
         return std::unexpected(std::move(compiled.error()));
     auto script = std::make_shared<ByteArray const>(std::move(*compiled));
     {
-        std::lock_guard locker(mutex);
-        if (m_revision != revision)
+        std::lock_guard locker(mutex_);
+        if (revision_ != revision)
             return std::unexpected(stale());
-        scripts.set(path, script);
+        scripts_.set(path, script);
     }
     return script;
 }
 
 bool LuaRoot::ScriptCache::script_loaded(String const& path) const {
-    std::lock_guard locker(mutex);
-    return scripts.contains(path);
+    std::lock_guard locker(mutex_);
+    return scripts_.contains(path);
 }
 
 void LuaRoot::ScriptCache::clear() {
-    std::lock_guard locker(mutex);
-    ++m_revision;
-    scripts.clear();
+    std::lock_guard locker(mutex_);
+    ++revision_;
+    scripts_.clear();
 }
 
 std::uint64_t LuaRoot::ScriptCache::revision() const {
-    std::lock_guard locker(mutex);
-    return m_revision;
+    std::lock_guard locker(mutex_);
+    return revision_;
 }
 
 std::size_t LuaRoot::ScriptCache::memory_usage() const {
-    std::lock_guard locker(mutex);
+    std::lock_guard locker(mutex_);
     std::size_t total = 0;
-    for (auto const& p : scripts)
+    for (auto const& p : scripts_)
         total += p.second->size();
     return total;
 }

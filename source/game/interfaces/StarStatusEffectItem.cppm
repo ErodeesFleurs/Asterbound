@@ -23,7 +23,7 @@ public:
 
     virtual ~StatusEffectItem() = default;
     [[nodiscard]]
-    virtual std::expected<List<PersistentStatusEffect>, StarException> statusEffects() const = 0;
+    virtual std::expected<List<PersistentStatusEffect>, StarException> status_effects() const = 0;
 };
 
 }  // namespace Star

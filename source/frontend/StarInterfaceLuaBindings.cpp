@@ -562,7 +562,7 @@ lua_bindings::make_chat_callbacks(MainInterface& main_interface, UniverseClient&
                                                          GuiException("Interface is detached"));
                                                  ChatSendMode mode = ChatSendMode::Broadcast;
                                                  if (mode_name) {
-                                                     auto parsed = enum_value<chat_send_mode_names>(
+                                                     auto parsed = enum_value<CHAT_SEND_MODE_NAMES>(
                                                          *mode_name);
                                                      if (!parsed)
                                                          return std::unexpected(
@@ -620,7 +620,7 @@ lua_bindings::make_chat_callbacks(MainInterface& main_interface, UniverseClient&
                                                return std::unexpected(std::move(mode.error()));
                                            if (*mode) {
                                                auto parsed =
-                                                   enum_value<message_context_mode_names>(**mode);
+                                                   enum_value<MESSAGE_CONTEXT_MODE_NAMES>(**mode);
                                                if (!parsed)
                                                    return std::unexpected(
                                                        std::move(parsed.error()));
@@ -630,7 +630,7 @@ lua_bindings::make_chat_callbacks(MainInterface& main_interface, UniverseClient&
                                            if (!channel)
                                                return std::unexpected(std::move(channel.error()));
                                            if (*channel)
-                                               message.context.channel_name = std::move(**channel);
+                                               message.context.channelName = std::move(**channel);
                                            auto portrait = config->opt_string("portrait");
                                            if (!portrait)
                                                return std::unexpected(std::move(portrait.error()));
@@ -640,13 +640,13 @@ lua_bindings::make_chat_callbacks(MainInterface& main_interface, UniverseClient&
                                            if (!nickname)
                                                return std::unexpected(std::move(nickname.error()));
                                            if (*nickname)
-                                               message.from_nick = std::move(**nickname);
+                                               message.fromNick = std::move(**nickname);
                                            auto from_connection =
-                                               chat_connection_id(*config, message.from_connection);
+                                               chat_connection_id(*config, message.fromConnection);
                                            if (!from_connection)
                                                return std::unexpected(
                                                    std::move(from_connection.error()));
-                                           message.from_connection = *from_connection;
+                                           message.fromConnection = *from_connection;
                                            auto show = config->get_bool("showPane", true);
                                            if (!show)
                                                return std::unexpected(std::move(show.error()));

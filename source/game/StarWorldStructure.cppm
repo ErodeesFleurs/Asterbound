@@ -54,22 +54,22 @@ public:
     create(Root& root, String const& configPath);
     [[nodiscard]] static std::expected<WorldStructure, StarException> create(Json const& store);
 
-    [[nodiscard]] std::expected<Json, StarException> configValue(String const& name) const;
+    [[nodiscard]] std::expected<Json, StarException> config_value(String const& name) const;
 
-    List<Overlay> const& backgroundOverlays() const;
-    List<Overlay> const& foregroundOverlays() const;
+    List<Overlay> const& background_overlays() const;
+    List<Overlay> const& foreground_overlays() const;
 
-    List<Block> const& backgroundBlocks() const;
-    List<Block> const& foregroundBlocks() const;
+    List<Block> const& background_blocks() const;
+    List<Block> const& foreground_blocks() const;
 
     List<Object> const& objects() const;
 
-    List<Vec2I> flaggedBlocks(String const& flag) const;
+    List<Vec2I> flagged_blocks(String const& flag) const;
 
     RectI region() const;
-    Vec2I anchorPosition() const;
+    Vec2I anchor_position() const;
 
-    void setAnchorPosition(Vec2I const& anchorPosition);
+    void set_anchor_position(Vec2I const& anchorPosition);
     void translate(Vec2I const& distance);
 
     [[nodiscard]] std::expected<Json, StarException> store() const;
@@ -95,18 +95,18 @@ private:
         ModId backgroundMatMod;
     };
 
-    RectI m_region;
-    Vec2I m_anchorPosition;
-    Json m_config;
+    RectI region_;
+    Vec2I anchorPosition_;
+    Json config_;
 
-    List<Overlay> m_backgroundOverlays;
-    List<Overlay> m_foregroundOverlays;
+    List<Overlay> backgroundOverlays_;
+    List<Overlay> foregroundOverlays_;
 
-    List<Block> m_backgroundBlocks;
-    List<Block> m_foregroundBlocks;
+    List<Block> backgroundBlocks_;
+    List<Block> foregroundBlocks_;
 
-    List<Object> m_objects;
-    StringMap<List<Vec2I>> m_flaggedBlocks;
+    List<Object> objects_;
+    StringMap<List<Vec2I>> flaggedBlocks_;
 };
 
 }  // namespace Star

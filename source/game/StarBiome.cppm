@@ -29,12 +29,12 @@ struct BiomePlaceables {
     [[nodiscard]] std::optional<std::reference_wrapper<TreeVariant const>> first_tree() const&;
     std::optional<std::reference_wrapper<TreeVariant const>> first_tree() const&& = delete;
 
-    ModId grass_mod = no_mod_id;
-    float grass_mod_density = 0;
-    ModId ceiling_grass_mod = no_mod_id;
-    float ceiling_grass_mod_density = 0;
+    ModId grassMod = NO_MOD_ID;
+    float grassModDensity = 0;
+    ModId ceilingGrassMod = NO_MOD_ID;
+    float ceilingGrassModDensity = 0;
 
-    List<BiomeItemDistribution> item_distributions;
+    List<BiomeItemDistribution> itemDistributions;
 };
 
 struct Biome {
@@ -45,29 +45,29 @@ struct Biome {
     std::expected<Json, StarException> to_json() const;
 
     [[nodiscard]] MaterialHue hue_for_material(MaterialId material) const noexcept {
-        return material == main_block ? material_hue_shift : MaterialHue{};
+        return material == mainBlock ? materialHueShift : MaterialHue{};
     }
 
-    String base_name;
+    String baseName;
     String description;
 
-    MaterialId main_block = empty_material_id;
-    List<MaterialId> sub_blocks;
+    MaterialId mainBlock = EMPTY_MATERIAL_ID;
+    List<MaterialId> subBlocks;
     // Pairs the ore type with the commonality multiplier.
     List<std::pair<ModId, float>> ores;
 
-    float hue_shift = 0;
-    MaterialHue material_hue_shift = 0;
+    float hueShift = 0;
+    MaterialHue materialHueShift = 0;
 
-    BiomePlaceables surface_placeables;
-    BiomePlaceables underground_placeables;
+    BiomePlaceables surfacePlaceables;
+    BiomePlaceables undergroundPlaceables;
 
-    SpawnProfile spawn_profile;
+    SpawnProfile spawnProfile;
 
     std::shared_ptr<Parallax> parallax;
 
-    std::shared_ptr<AmbientNoisesDescription const> ambient_noises;
-    std::shared_ptr<AmbientNoisesDescription const> music_track;
+    std::shared_ptr<AmbientNoisesDescription const> ambientNoises;
+    std::shared_ptr<AmbientNoisesDescription const> musicTrack;
 };
 
 }  // namespace Star

@@ -38,18 +38,18 @@ TEST(ActorMovementWire, LegacyParametersAndNestedJumpProfiles) {
     ByteArray bytes({legacy, sizeof(legacy) - 1});
     DataStreamBuffer input(bytes);
     ActorMovementParameters p;
-    p.ground_movement_minimum_sustain = 3.0f;
-    p.ground_movement_maximum_sustain = 4.0f;
-    p.ground_movement_check_distance = 5.0f;
+    p.groundMovementMinimumSustain = 3.0f;
+    p.groundMovementMaximumSustain = 4.0f;
+    p.groundMovementCheckDistance = 5.0f;
     ASSERT_TRUE(input >> p);
     EXPECT_EQ(p.mass, 1.0f);
-    EXPECT_EQ(p.air_jump_profile.multi_jump, false);
-    EXPECT_EQ(p.liquid_jump_profile.collision_cancelled, true);
-    EXPECT_EQ(p.collision_enabled, false);
-    EXPECT_EQ(p.path_explore_rate, 2.0f);
-    EXPECT_EQ(p.ground_movement_minimum_sustain, 3.0f);
-    EXPECT_EQ(p.ground_movement_maximum_sustain, 4.0f);
-    EXPECT_EQ(p.ground_movement_check_distance, 5.0f);
+    EXPECT_EQ(p.airJumpProfile.multiJump, false);
+    EXPECT_EQ(p.liquidJumpProfile.collisionCancelled, true);
+    EXPECT_EQ(p.collisionEnabled, false);
+    EXPECT_EQ(p.pathExploreRate, 2.0f);
+    EXPECT_EQ(p.groundMovementMinimumSustain, 3.0f);
+    EXPECT_EQ(p.groundMovementMaximumSustain, 4.0f);
+    EXPECT_EQ(p.groundMovementCheckDistance, 5.0f);
     DataStreamBuffer output;
     ASSERT_TRUE(output << p);
     EXPECT_EQ(output.data(), bytes);
@@ -62,24 +62,24 @@ TEST(ActorMovementWire, ModifierFlagOrderAndTruncatedPrefix) {
     DataStreamBuffer input(bytes);
     ActorMovementModifiers m;
     ASSERT_TRUE(input >> m);
-    EXPECT_EQ(m.ground_movement_modifier, 1.0f);
-    EXPECT_EQ(m.liquid_movement_modifier, 2.0f);
-    EXPECT_EQ(m.speed_modifier, 3.0f);
-    EXPECT_EQ(m.air_jump_modifier, 4.0f);
-    EXPECT_EQ(m.liquid_jump_modifier, 5.0f);
-    EXPECT_TRUE(m.running_suppressed);
-    EXPECT_FALSE(m.jumping_suppressed);
-    EXPECT_TRUE(m.facing_suppressed);
-    EXPECT_FALSE(m.movement_suppressed);
+    EXPECT_EQ(m.groundMovementModifier, 1.0f);
+    EXPECT_EQ(m.liquidMovementModifier, 2.0f);
+    EXPECT_EQ(m.speedModifier, 3.0f);
+    EXPECT_EQ(m.airJumpModifier, 4.0f);
+    EXPECT_EQ(m.liquidJumpModifier, 5.0f);
+    EXPECT_TRUE(m.runningSuppressed);
+    EXPECT_FALSE(m.jumpingSuppressed);
+    EXPECT_TRUE(m.facingSuppressed);
+    EXPECT_FALSE(m.movementSuppressed);
     DataStreamBuffer output;
     ASSERT_TRUE(output << m);
     EXPECT_EQ(output.data(), bytes);
 
     DataStreamBuffer truncated(ByteArray({legacy, 8}));
-    m.liquid_movement_modifier = m.liquid_jump_modifier = -1.0f;
+    m.liquidMovementModifier = m.liquidJumpModifier = -1.0f;
     EXPECT_FALSE(truncated >> m);
-    EXPECT_EQ(m.liquid_movement_modifier, 2.0f);
-    EXPECT_EQ(m.liquid_jump_modifier, -1.0f);
+    EXPECT_EQ(m.liquidMovementModifier, 2.0f);
+    EXPECT_EQ(m.liquidJumpModifier, -1.0f);
 }
 
 // Exercise the real WorldServer collision query and tickMaster consumer rather
@@ -93,15 +93,16 @@ const GameTestRegistration movementTerrainContactPreservesPositionAndVelocity(
         ASSERT_TRUE(created) << created.error().what();
         auto world = *created;
         auto closeWorld = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
-        world->setSpawningEnabled(false);
+        world->set_spawning_enabled(false);
         world->set_tile_protection_enabled(false);
         Vec2I origin(1024, 1024);
-        ASSERT_TRUE(world->generateRegion(RectI::with_size(origin - Vec2I(16, 16), Vec2I(40, 40))));
-        ASSERT_TRUE(world->set_dungeon_gravity(no_dungeon_id, 60.0f));
+        ASSERT_TRUE(
+            world->generate_region(RectI::with_size(origin - Vec2I(16, 16), Vec2I(40, 40))));
+        ASSERT_TRUE(world->set_dungeon_gravity(NO_DUNGEON_ID, 60.0f));
         // Material placement marks constructed tiles with construction_dungeon_id.
         // gravity() rounds the final position, so the corner can sample the wall
         // rather than the neighboring empty tile. Keep both domain gravities fixed.
-        ASSERT_TRUE(world->set_dungeon_gravity(construction_dungeon_id, 60.0f));
+        ASSERT_TRUE(world->set_dungeon_gravity(CONSTRUCTION_DUNGEON_ID, 60.0f));
         auto materials = root.material_database();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
@@ -109,16 +110,16 @@ const GameTestRegistration movementTerrainContactPreservesPositionAndVelocity(
 
         auto place = [&](Vec2I position,
                          TileCollisionOverride collision) -> std::expected<void, StarException> {
-            auto tile = world->modifyServerTile(position, true);
+            auto tile = world->modify_server_tile(position, true);
             if (!tile)
                 return std::unexpected(std::move(tile.error()));
             if (!*tile)
                 return std::unexpected(StarException("Movement fixture tile is unavailable"));
-            (*tile)->get().background = structure_material_id;
-            auto placed = world->forceModifyTile(position,
-                                                 PlaceMaterial{TileLayer::Foreground, *dirt,
-                                                               MaterialHue(0), collision},
-                                                 true);
+            (*tile)->get().background = STRUCTURE_MATERIAL_ID;
+            auto placed = world->force_modify_tile(position,
+                                                   PlaceMaterial{TileLayer::Foreground, *dirt,
+                                                                 MaterialHue(0), collision},
+                                                   true);
             if (!placed)
                 return std::unexpected(std::move(placed.error()));
             if (!*placed)
@@ -156,21 +157,21 @@ const GameTestRegistration movementTerrainContactPreservesPositionAndVelocity(
         EXPECT_FALSE(*empty);
 
         MovementParameters parameters;
-        parameters.collision_poly = PolyF(RectF(-0.25f, -0.25f, 0.25f, 0.25f));
-        parameters.max_movement_per_step = 0.0f;
-        parameters.maximum_correction = 8.0f;
-        parameters.maximum_platform_correction = 1.0f;
-        parameters.maximum_platform_correction_velocity_factor = 0.0f;
-        parameters.gravity_enabled = true;
-        parameters.gravity_multiplier = 1.0f;
-        parameters.air_buoyancy = 0.0f;
-        parameters.liquid_buoyancy = 0.0f;
-        parameters.friction_enabled = false;
-        parameters.sticky_collision = false;
-        parameters.bounce_factor = 0.0f;
-        parameters.slope_sliding_factor = 0.0f;
-        parameters.ignore_platform_collision = false;
-        parameters.speed_limit = 1000.0f;
+        parameters.collisionPoly = PolyF(RectF(-0.25f, -0.25f, 0.25f, 0.25f));
+        parameters.maxMovementPerStep = 0.0f;
+        parameters.maximumCorrection = 8.0f;
+        parameters.maximumPlatformCorrection = 1.0f;
+        parameters.maximumPlatformCorrectionVelocityFactor = 0.0f;
+        parameters.gravityEnabled = true;
+        parameters.gravityMultiplier = 1.0f;
+        parameters.airBuoyancy = 0.0f;
+        parameters.liquidBuoyancy = 0.0f;
+        parameters.frictionEnabled = false;
+        parameters.stickyCollision = false;
+        parameters.bounceFactor = 0.0f;
+        parameters.slopeSlidingFactor = 0.0f;
+        parameters.ignorePlatformCollision = false;
+        parameters.speedLimit = 1000.0f;
 
         struct Contact {
             Vec2F position;
@@ -185,7 +186,7 @@ const GameTestRegistration movementTerrainContactPreservesPositionAndVelocity(
                         Contact{{7.5f, 2}, {37.5f, -60}, {7.75f, 1.25f}, {15, -46}, false, true},
                         Contact{{2.5f, 5}, {0, -60}, {2.5f, 4.25f}, {0, -46}, false, true},
                         Contact{{2.5f, 5}, {0, -60}, {2.5f, 4}, {0, -61}, true, false}}) {
-            parameters.ignore_platform_collision = contact.ignorePlatforms;
+            parameters.ignorePlatformCollision = contact.ignorePlatforms;
             auto made = MovementController::create(root, parameters);
             ASSERT_TRUE(made) << made.error().what();
             auto controller = *made;
@@ -206,8 +207,8 @@ const GameTestRegistration movementTerrainContactPreservesPositionAndVelocity(
 
         // Real high-speed movement must keep its substeps; a benchmark win must not
         // come from skipping collision work and tunnelling through the same floor.
-        parameters.ignore_platform_collision = false;
-        parameters.max_movement_per_step = 0.125f;
+        parameters.ignorePlatformCollision = false;
+        parameters.maxMovementPerStep = 0.125f;
         auto made = MovementController::create(root, parameters);
         ASSERT_TRUE(made) << made.error().what();
         auto controller = *made;
@@ -225,16 +226,16 @@ const GameTestRegistration movementTerrainContactPreservesPositionAndVelocity(
         // A scalar patch must restore the configured shape after a live override.
         controller->set_collision_poly(PolyF{});
         MovementParameters scalar;
-        scalar.gravity_enabled = false;
+        scalar.gravityEnabled = false;
         if (!fixture.check(bool(controller->apply_parameters(scalar)),
                            "apply scalar movement patch"))
             return;
-        if (!fixture.check(controller->collision_poly() == *parameters.collision_poly,
+        if (!fixture.check(controller->collision_poly() == *parameters.collisionPoly,
                            "restore configured collision shape"))
             return;
 
         MovementParameters bounce;
-        bounce.bounce_factor = 0.5f;
+        bounce.bounceFactor = 0.5f;
         if (!fixture.check(bool(controller->apply_parameters(bounce)),
                            "configure stationary bounce"))
             return;
@@ -248,11 +249,11 @@ const GameTestRegistration movementTerrainContactPreservesPositionAndVelocity(
             return;
 
         MovementParameters point;
-        point.collision_poly = PolyF{};
+        point.collisionPoly = PolyF{};
         if (!fixture.check(bool(controller->apply_parameters(point)), "configure point body"))
             return;
         auto tile = origin + Vec2I(4, 5);
-        if (!fixture.check(bool(world->setLiquid(tile, LiquidId(1), 0.75f, 1)),
+        if (!fixture.check(bool(world->set_liquid(tile, LiquidId(1), 0.75f, 1)),
                            "seed liquid at point body"))
             return;
         controller->set_position(Vec2F(tile) + Vec2F(0.25f, 0.25f));
@@ -271,7 +272,7 @@ const GameTestRegistration movementTerrainContactPreservesPositionAndVelocity(
                            "replica samples point liquid"))
             return;
 
-        point.max_movement_per_step = std::numeric_limits<float>::min();
+        point.maxMovementPerStep = std::numeric_limits<float>::min();
         if (!fixture.check(bool(controller->apply_parameters(point)),
                            "configure tiny positive movement step"))
             return;

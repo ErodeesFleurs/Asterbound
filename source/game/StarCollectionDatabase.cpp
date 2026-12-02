@@ -31,9 +31,9 @@ CollectionDatabase::create(Root& root) {
     auto queued = (*assets)->queue_jsons(files->get());
     if (!queued)
         return std::unexpected(std::move(queued.error()));
-    for (auto const& asset_file : files->get()) {
-        auto const& file = asset_file.string();
-        auto read_file = [&]() -> std::expected<void, StarException> {
+    for (auto const& assetFile : files->get()) {
+        auto const& file = assetFile.string();
+        auto readFile = [&]() -> std::expected<void, StarException> {
             auto config = (*assets)->json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
@@ -43,15 +43,15 @@ CollectionDatabase::create(Root& root) {
             auto title = config->get_string("title", *name);
             if (!title)
                 return std::unexpected(std::move(title.error()));
-            auto type_name = config->get_string("type", "generic");
-            if (!type_name)
-                return std::unexpected(std::move(type_name.error()));
-            auto type = maybe_enum_value<collection_type_names>(*type_name);
+            auto typeName = config->get_string("type", "generic");
+            if (!typeName)
+                return std::unexpected(std::move(typeName.error()));
+            auto type = maybe_enum_value<COLLECTION_TYPE_NAMES>(*typeName);
             if (!type)
                 return std::unexpected(std::move(type.error()));
             if (!*type)
                 return std::unexpected(CollectionDatabaseException(
-                    Star::format("Unknown collection type '{}'", *type_name)));
+                    Star::format("Unknown collection type '{}'", *typeName)));
             Group group{Collection{std::move(*name), std::move(*title), **type}, {}};
             auto configs = config->get("collectables").and_then([](Json const& value) {
                 return value.iterate_object();
@@ -73,10 +73,10 @@ CollectionDatabase::create(Root& root) {
                     entries->slots.try_emplace(id, Slot{value, {}});
                 group.entries = std::move(entries);
             }
-            result->m_groups[group.collection.name] = std::move(group);
+            result->groups_[group.collection.name] = std::move(group);
             return {};
         };
-        auto loaded = read_file();
+        auto loaded = readFile();
         if (!loaded)
             return std::unexpected((*assets)->with_asset_context(std::move(loaded.error()), file,
                                                                  "Loading collection"));
@@ -86,21 +86,21 @@ CollectionDatabase::create(Root& root) {
 
 List<Collection> CollectionDatabase::collections() const {
     List<Collection> result;
-    result.reserve(m_groups.size());
-    for (auto const& entry : m_groups)
+    result.reserve(groups_.size());
+    for (auto const& entry : groups_)
         result.push_back(entry.second.collection);
     return result;
 }
 
 std::expected<Collection, StarException> CollectionDatabase::collection(String const& name) const {
-    if (auto group = m_groups.find_ref(name))
+    if (auto group = groups_.find_ref(name))
         return group->get().collection;
     return std::unexpected(CollectionDatabaseException::format("Collection '{}' not found", name));
 }
 
 std::expected<List<Collectable>, StarException>
 CollectionDatabase::collectables(String const& name, ItemCatalog catalog) const {
-    auto found = m_groups.find_ref(name);
+    auto found = groups_.find_ref(name);
     if (!found)
         return std::unexpected(
             CollectionDatabaseException::format("Collection '{}' not found", name));
@@ -120,7 +120,7 @@ CollectionDatabase::collectables(String const& name, ItemCatalog catalog) const 
         if (complete) {
             result.push_back(*slot.published);
         } else {
-            auto value = resolve(group.collection, entries, id, slot, catalog);
+            auto value = resolve_(group.collection, entries, id, slot, catalog);
             if (!value)
                 return std::unexpected(std::move(value.error()));
             result.push_back(std::move(*value));
@@ -131,7 +131,7 @@ CollectionDatabase::collectables(String const& name, ItemCatalog catalog) const 
 
 std::expected<Collectable, StarException>
 CollectionDatabase::collectable(String const& name, String const& id, ItemCatalog catalog) const {
-    if (auto found = m_groups.find_ref(name)) {
+    if (auto found = groups_.find_ref(name)) {
         auto const& group = found->get();
         if (group.entries.index() == 0) {
             if (auto value = std::get<0>(group.entries).find_ref(id))
@@ -139,7 +139,7 @@ CollectionDatabase::collectable(String const& name, String const& id, ItemCatalo
         } else {
             auto const& entries = *std::get<1>(group.entries);
             if (auto slot = entries.slots.find_ref(id))
-                return resolve(group.collection, entries, id, slot->get(), catalog);
+                return resolve_(group.collection, entries, id, slot->get(), catalog);
         }
     }
     return std::unexpected(
@@ -148,15 +148,15 @@ CollectionDatabase::collectable(String const& name, String const& id, ItemCatalo
 }
 
 std::expected<Collectable, StarException>
-CollectionDatabase::resolve(Collection const& collection, LazyEntries const& entries,
-                            String const& id, Slot const& slot, ItemCatalog catalog) const {
+CollectionDatabase::resolve_(Collection const& collection, LazyEntries const& entries,
+                             String const& id, Slot const& slot, ItemCatalog catalog) const {
     {
         std::lock_guard lock(entries.mutex);
         if (slot.published)
             return *slot.published;
     }
-    auto value = collection.type == CollectionType::Item ? parse_item(id, slot.config, catalog)
-                                                         : parse_monster(id, slot.config);
+    auto value = collection.type == CollectionType::Item ? parse_item_(id, slot.config, catalog)
+                                                         : parse_monster_(id, slot.config);
     if (!value) {
         auto error = std::move(value.error());
         if (error.is<MapException>())
@@ -178,7 +178,7 @@ CollectionDatabase::resolve(Collection const& collection, LazyEntries const& ent
 }
 
 bool CollectionDatabase::contains(String const& name, String const& id) const {
-    auto group = m_groups.find_ref(name);
+    auto group = groups_.find_ref(name);
     if (!group)
         return false;
     auto const& entries = group->get().entries;
@@ -207,41 +207,41 @@ std::expected<Collectable, StarException> parse_generic(String const& name, Json
 }  // namespace
 
 std::expected<Collectable, StarException>
-CollectionDatabase::parse_monster(String const& name, Json const& config) const {
+CollectionDatabase::parse_monster_(String const& name, Json const& config) const {
     auto collectable = parse_generic(name, config);
     if (!collectable)
         return std::unexpected(std::move(collectable.error()));
-    auto monster_type = config.get_string("monsterType");
-    if (!monster_type)
-        return std::unexpected(std::move(monster_type.error()));
-    auto database = m_root.monster_database();
+    auto monsterType = config.get_string("monsterType");
+    if (!monsterType)
+        return std::unexpected(std::move(monsterType.error()));
+    auto database = root_.monster_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto variant = (*database)->monster_variant(*monster_type, 0);
+    auto variant = (*database)->monster_variant(*monsterType, 0);
     if (!variant)
         return std::unexpected(std::move(variant.error()));
-    collectable->title = std::move(variant->short_description).value_or("");
+    collectable->title = std::move(variant->shortDescription).value_or("");
     collectable->description = std::move(variant->description).value_or("");
     return std::move(*collectable);
 }
 
 std::expected<Collectable, StarException>
-CollectionDatabase::parse_item(String const& name, Json const& config, ItemCatalog catalog) const {
+CollectionDatabase::parse_item_(String const& name, Json const& config, ItemCatalog catalog) const {
     auto collectable = parse_generic(name, config);
     if (!collectable)
         return std::unexpected(std::move(collectable.error()));
-    std::shared_ptr<ItemDatabase const> catalog_owner;
+    std::shared_ptr<ItemDatabase const> catalogOwner;
     if (!catalog) {
-        auto loaded = m_root.itemDatabase();
+        auto loaded = root_.item_database();
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
-        catalog_owner = std::move(*loaded);
-        catalog = std::cref(*catalog_owner);
+        catalogOwner = std::move(*loaded);
+        catalog = std::cref(*catalogOwner);
     }
-    auto item_name = config.get_string("item");
-    if (!item_name)
-        return std::unexpected(std::move(item_name.error()));
-    auto descriptor = ItemDescriptor::create(*item_name, 1);
+    auto itemName = config.get_string("item");
+    if (!itemName)
+        return std::unexpected(std::move(itemName.error()));
+    auto descriptor = ItemDescriptor::create(*itemName, 1);
     if (!descriptor)
         return std::unexpected(std::move(descriptor.error()));
     auto item = catalog->get().item_shared(std::move(*descriptor));
@@ -252,16 +252,16 @@ CollectionDatabase::parse_item(String const& name, Json const& config, ItemCatal
             Star::format("Collectable '{}' refers to an empty item", name)));
     collectable->title = (*item)->friendly_name();
     collectable->description = (*item)->description();
-    auto configured_icon = config.find("icon");
-    if (!configured_icon)
-        return std::unexpected(std::move(configured_icon.error()));
-    if (!*configured_icon || (*configured_icon)->get().is_null()) {
-        auto inventory_icon = (*item)->instance_value("inventoryIcon", "");
-        if (!inventory_icon)
-            return std::unexpected(std::move(inventory_icon.error()));
-        if (inventory_icon->is_type(Json::Type::String)) {
+    auto configuredIcon = config.find("icon");
+    if (!configuredIcon)
+        return std::unexpected(std::move(configuredIcon.error()));
+    if (!*configuredIcon || (*configuredIcon)->get().is_null()) {
+        auto inventoryIcon = (*item)->instance_value("inventoryIcon", "");
+        if (!inventoryIcon)
+            return std::unexpected(std::move(inventoryIcon.error()));
+        if (inventoryIcon->is_type(Json::Type::String)) {
             // The resolved item owns its actual directory, including rebuilder replacements.
-            auto icon = inventory_icon->to_string();
+            auto icon = inventoryIcon->to_string();
             if (!icon)
                 return std::unexpected(std::move(icon.error()));
             collectable->icon = AssetPath::relative_to((*item)->directory(), *icon);

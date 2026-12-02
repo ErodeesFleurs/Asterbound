@@ -42,7 +42,7 @@ public:
     virtual ~RenderableItem() = default;
 
     [[nodiscard]]
-    virtual std::expected<void, StarException> render(RenderCallback& render_callback,
+    virtual std::expected<void, StarException> render(RenderCallback& renderCallback,
                                                       EntityRenderLayer renderLayer) = 0;
 };
 

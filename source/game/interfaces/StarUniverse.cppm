@@ -35,11 +35,11 @@ public:
 
     virtual std::shared_ptr<CelestialDatabase> celestial_database() = 0;
 
-    [[nodiscard]] virtual std::expected<void, StarException> passMessage(Message&& message) = 0;
+    [[nodiscard]] virtual std::expected<void, StarException> pass_message(Message&& message) = 0;
     // Sends a universe message to the target universe's main universe script context.
     [[nodiscard]] virtual std::expected<RpcPromise<Json>, StarException>
-    sendUniverseMessage(ConnectionId const& connectionId, String const& message,
-                        JsonArray const& args = {}) = 0;
+    send_universe_message(ConnectionId const& connectionId, String const& message,
+                          JsonArray const& args = {}) = 0;
 
     [[nodiscard]] virtual MessageResponseResult
     receive_message(String const& message, bool const& local, JsonArray const& args) = 0;

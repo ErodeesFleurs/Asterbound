@@ -228,13 +228,13 @@ setupBookmarkEntry(Widget& entry, TeleportBookmark const& bookmark) {
     auto nameWidget = entry.fetchChild<LabelWidget>("name");
     if (!nameWidget)
         return std::unexpected(std::move(nameWidget.error()));
-    auto name = (*nameWidget)->setText(bookmark.bookmark_name);
+    auto name = (*nameWidget)->setText(bookmark.bookmarkName);
     if (!name)
         return std::unexpected(std::move(name.error()));
     auto planetNameWidget = entry.fetchChild<LabelWidget>("planetName");
     if (!planetNameWidget)
         return std::unexpected(std::move(planetNameWidget.error()));
-    auto planetName = (*planetNameWidget)->setText(bookmark.target_name);
+    auto planetName = (*planetNameWidget)->setText(bookmark.targetName);
     if (!planetName)
         return std::unexpected(std::move(planetName.error()));
     auto iconWidget = entry.fetchChild<ImageWidget>("icon");
@@ -292,7 +292,7 @@ TeleportDialog::Request::parse(Json const& config) {
         auto warpText = dest.get_string("warpAction");
         if (!warpText)
             return std::unexpected(std::move(warpText.error()));
-        auto warp = parseWarpAction(*warpText);
+        auto warp = parse_warp_action(*warpText);
         if (!warp)
             return std::unexpected(std::move(warp.error()));
         auto deploy = dest.get_bool("deploy", false);
@@ -367,11 +367,11 @@ std::expected<void, StarException> TeleportDialog::initialize(Request request) {
                                         [this](Widget& button) { return editBookmark(button); });
     for (auto& dest : request.destinations) {
         if (dest.prerequisite &&
-            !m_client->mainPlayer()->quest_manager()->has_completed(*dest.prerequisite))
+            !m_client->main_player()->quest_manager()->has_completed(*dest.prerequisite))
             continue;
         if (auto alias = std::get_if<WarpAlias>(&dest.warp);
             alias && *alias == WarpAlias::OrbitedWorld) {
-            auto canBeamDown = m_client->canBeamDown(dest.deploy);
+            auto canBeamDown = m_client->can_beam_down(dest.deploy);
             if (!canBeamDown)
                 return std::unexpected(std::move(canBeamDown.error()));
             if (!*canBeamDown)
@@ -389,7 +389,7 @@ std::expected<void, StarException> TeleportDialog::initialize(Request request) {
                 auto const& warpToWorld = std::get<WarpToWorld>(dest.warp);
                 if (std::holds_alternative<InstanceWorldId>(warpToWorld.world)) {
                     auto const& worldId = std::get<InstanceWorldId>(warpToWorld.world);
-                    dest.warp = WarpToWorld(InstanceWorldId(worldId.instance, m_client->teamUuid(),
+                    dest.warp = WarpToWorld(InstanceWorldId(worldId.instance, m_client->team_uuid(),
                                                             worldId.level),
                                             warpToWorld.target);
                 }
@@ -426,7 +426,7 @@ std::expected<void, StarException> TeleportDialog::initialize(Request request) {
     if (!deployPartyMemberIcon)
         return std::unexpected(std::move(deployPartyMemberIcon.error()));
     if (request.includeParty) {
-        for (auto const& member : m_client->teamClient()->members()) {
+        for (auto const& member : m_client->team_client()->members()) {
             if (member.uuid == m_client->client_context()->player_uuid() ||
                 member.warpMode == WarpMode::None)
                 continue;
@@ -443,11 +443,11 @@ std::expected<void, StarException> TeleportDialog::initialize(Request request) {
         }
     }
     if (request.includeBookmarks) {
-        auto bookmarks = m_client->mainPlayer()->universe_map()->teleport_bookmarks();
+        auto bookmarks = m_client->main_player()->universe_map()->teleport_bookmarks();
         if (!bookmarks)
             return std::unexpected(std::move(bookmarks.error()));
         auto sorted = sort_by_key(*bookmarks, [](TeleportBookmark const& bookmark) {
-            return bookmark.bookmark_name.to_lower();
+            return bookmark.bookmarkName.to_lower();
         });
         if (!sorted)
             return std::unexpected(std::move(sorted.error()));
@@ -475,7 +475,7 @@ std::expected<void, StarException> TeleportDialog::initialize(Request request) {
 }
 
 std::expected<void, StarException> TeleportDialog::tick(float) {
-    auto reachable = m_client->worldClient()->playerCanReachEntity(m_sourceEntityId);
+    auto reachable = m_client->world_client()->player_can_reach_entity(m_sourceEntityId);
     if (!reachable)
         return std::unexpected(std::move(reachable.error()));
     if (!*reachable)
@@ -507,7 +507,7 @@ std::expected<void, StarException> TeleportDialog::teleport() {
         if (!text)
             return std::unexpected(std::move(text.error()));
         auto message =
-            m_client->worldClient()->send_entity_message(m_sourceEntityId, "onTeleport", {*text});
+            m_client->world_client()->send_entity_message(m_sourceEntityId, "onTeleport", {*text});
         if (!message)
             return std::unexpected(std::move(message.error()));
         bool deploy = selected.second;
@@ -515,8 +515,8 @@ std::expected<void, StarException> TeleportDialog::teleport() {
                     std::get<WarpAlias>(selected.first) == WarpAlias::OrbitedWorld;
         auto action = std::exchange(selected, {}).first;
         auto warped =
-            deploy ? m_client->warpPlayer(action, true, "deploy", true)
-                   : m_client->warpPlayer(action, true, beam ? String("beam") : String("default"));
+            deploy ? m_client->warp_player(action, true, "deploy", true)
+                   : m_client->warp_player(action, true, beam ? String("beam") : String("default"));
         if (!warped)
             return std::unexpected(std::move(warped.error()));
         dismiss();
@@ -530,8 +530,8 @@ std::expected<void, StarException> TeleportDialog::editBookmark(Widget& button) 
     // The clicked row owns its canonical target identity. Re-reading and sorting
     // the live bookmark set can map an old row to a different bookmark.
     JsonObject payload{{"bookmark", button.data()}, {"sourceEntityId", m_sourceEntityId}};
-    if (auto source = m_client->worldClient()->entity(m_sourceEntityId)) {
-        if (auto uniqueId = source->uniqueId())
+    if (auto source = m_client->world_client()->entity(m_sourceEntityId)) {
+        if (auto uniqueId = source->unique_id())
             payload["sourceUniqueId"] = *uniqueId;
     } else {
         dismiss();

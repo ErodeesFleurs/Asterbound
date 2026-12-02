@@ -5,22 +5,22 @@ import star.liquid_types;
 namespace Star {
 
 void LiquidLevel::drain(float amount) {
-    if (liquid == empty_liquid_id || amount <= 0.0f || !is_finite(amount))
+    if (liquid == EMPTY_LIQUID_ID || amount <= 0.0f || !is_finite(amount))
         return;
 
     level -= std::min(amount, level);
     if (level <= 0.0f)
-        liquid = empty_liquid_id;
+        liquid = EMPTY_LIQUID_ID;
 }
 
 LiquidStore LiquidStore::filled(LiquidId liquid, float level, std::optional<float> pressure) {
-    if (liquid == empty_liquid_id)
+    if (liquid == EMPTY_LIQUID_ID)
         return {};
     return LiquidStore(liquid, level, pressure.value_or(level), false);
 }
 
 LiquidStore LiquidStore::endless(LiquidId liquid, float pressure) {
-    if (liquid == empty_liquid_id)
+    if (liquid == EMPTY_LIQUID_ID)
         return {};
     return LiquidStore(liquid, 1.0f, pressure, true);
 }
@@ -38,11 +38,11 @@ bool LiquidStore::update(LiquidId liquid, float level, float pressure) {
     }
 
     if (level <= 0.0f) {
-        liquid = empty_liquid_id;
+        liquid = EMPTY_LIQUID_ID;
         pressure = 0.0f;
     }
 
-    bool wire_changed =
+    bool wireChanged =
         this->liquid != liquid ||
         (this->level != level && float_to_byte(this->level, true) != float_to_byte(level, true));
 
@@ -50,14 +50,14 @@ bool LiquidStore::update(LiquidId liquid, float level, float pressure) {
     this->level = level;
     this->pressure = pressure;
 
-    return wire_changed;
+    return wireChanged;
 }
 
 void LiquidStore::drain(float amount) {
-    if (source || liquid == empty_liquid_id)
+    if (source || liquid == EMPTY_LIQUID_ID)
         return;
     LiquidLevel::drain(amount);
-    if (liquid == empty_liquid_id)
+    if (liquid == EMPTY_LIQUID_ID)
         pressure = 0.0f;
 }
 

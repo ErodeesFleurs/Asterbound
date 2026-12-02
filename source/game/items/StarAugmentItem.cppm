@@ -44,13 +44,13 @@ public:
     std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
     [[nodiscard]]
-    std::expected<StringList, StarException> augmentScripts() const;
+    std::expected<StringList, StarException> augment_scripts() const;
 
     // Makes no change to the given item if the augment can't be applied.
     // Consumes itself and returns true if the augment is applied.
     // Has no effect if augmentation fails.
     [[nodiscard]]
-    std::expected<std::shared_ptr<Item>, StarException> applyTo(std::shared_ptr<Item> const item);
+    std::expected<std::shared_ptr<Item>, StarException> apply_to(std::shared_ptr<Item> const item);
 private:
     explicit AugmentItem(Root& root) : Item(root) {}
 };

@@ -68,7 +68,7 @@ const GameTestRegistration
                         "upgrade wire bytes retain the legacy field order");
 
         ShipUpgrades previous;
-        previous.ship_level = 9;
+        previous.shipLevel = 9;
         previous.capabilities.insert("old");
         auto decoded = previous;
         for (std::size_t size = 0; size < legacy.size(); ++size) {
@@ -92,8 +92,8 @@ const GameTestRegistration
                                    {"maxFuel", static_cast<double>(maximum)},
                                    {"crewSize", 10.0}};
         auto loaded = ShipUpgrades::create(boundary);
-        if (!GameTest::check(loaded && loaded->ship_level == maximum &&
-                                 loaded->max_fuel == maximum && loaded->crew_size == 10,
+        if (!GameTest::check(loaded && loaded->shipLevel == maximum && loaded->maxFuel == maximum &&
+                                 loaded->crewSize == 10,
                              "integer and exact float JSON values are accepted up to the unsigned "
                              "maximum"))
             return;
@@ -134,9 +134,9 @@ const GameTestRegistration
 const GameTestRegistration
     ship_upgrade_patch("ShipUpgrades", "ShipUpgradePatchChangesAtomically", [](GameTest&) {
         ShipUpgrades upgrades;
-        upgrades.ship_level = 3;
-        upgrades.max_fuel = 3000;
-        upgrades.crew_size = 4;
+        upgrades.shipLevel = 3;
+        upgrades.maxFuel = 3000;
+        upgrades.crewSize = 4;
         upgrades.capabilities.insert("existingShipCapability");
         auto previous = upgrades;
 
@@ -173,10 +173,10 @@ const GameTestRegistration
         auto changed = upgrades.apply(patch);
         GameTest::check(changed && *changed,
                         "applying new values and capabilities reports a change");
-        GameTest::check(upgrades.ship_level == 3 && upgrades.max_fuel == 1000 &&
-                            upgrades.crew_size == 5,
+        GameTest::check(upgrades.shipLevel == 3 && upgrades.maxFuel == 1000 &&
+                            upgrades.crewSize == 5,
                         "level and crew only increase, but fuel can be replaced");
-        GameTest::check(upgrades.fuel_efficiency == -0.5f && upgrades.ship_speed == -1.5f,
+        GameTest::check(upgrades.fuelEfficiency == -0.5f && upgrades.shipSpeed == -1.5f,
                         "signed fractional efficiency and speed are preserved");
         GameTest::check(upgrades.capabilities ==
                             StringSet{"existingShipCapability", "newShipCapability"},
@@ -385,7 +385,7 @@ const GameTestRegistration
         GameTest::
             check(same_teleport && loaded->has_teleport_bookmark(*same_teleport) == true &&
                       loaded->remove_teleport_bookmark(*same_teleport) == true && owned &&
-                      owned->size() == 1 && owned->front().bookmark_name == "First teleport",
+                      owned->size() == 1 && owned->front().bookmarkName == "First teleport",
                   "teleport membership is target-only and the UI snapshot outlives its removal");
         GameTest::check(!PlayerUniverseMap::create(JsonArray{}) &&
                             PlayerUniverseMap::create(Json()),
@@ -448,15 +448,15 @@ TEST(ContextLayout, FullRecordMatchesLegacySixFieldOrder) {
         WorldId world = InstanceWorldId("mission");
         EntityDamageTeam team(TeamType::PVP, 23);
         ShipUpgrades upgrades;
-        upgrades.max_fuel = 112;
+        upgrades.maxFuel = 112;
         upgrades.capabilities.insert("teleport");
         CelestialCoordinate coordinate(Vec3I(1, 2, 3), 4, 5);
-        sender.orbit_warp_action.set(orbit);
-        sender.player_world_id.set(world);
-        sender.is_admin.set(true);
+        sender.orbitWarpAction.set(orbit);
+        sender.playerWorldId.set(world);
+        sender.isAdmin.set(true);
         sender.team.set(team);
-        sender.ship_upgrades.set(upgrades);
-        sender.ship_coordinate.set(coordinate);
+        sender.shipUpgrades.set(upgrades);
+        sender.shipCoordinate.set(coordinate);
 
         DataStreamBuffer legacy;
         legacy.set_stream_compatibility_version(rules);
@@ -465,21 +465,21 @@ TEST(ContextLayout, FullRecordMatchesLegacySixFieldOrder) {
         ASSERT_TRUE(record);
         EXPECT_EQ(record->first, legacy.data());
         ASSERT_TRUE(scratch.stage_update(legacy.span(), rules));
-        EXPECT_FALSE(receiver.is_admin.get());
+        EXPECT_FALSE(receiver.isAdmin.get());
         scratch.publish_to(receiver);
-        EXPECT_EQ(receiver.orbit_warp_action.get(), orbit);
-        EXPECT_EQ(receiver.player_world_id.get(), world);
-        EXPECT_TRUE(receiver.is_admin.get());
+        EXPECT_EQ(receiver.orbitWarpAction.get(), orbit);
+        EXPECT_EQ(receiver.playerWorldId.get(), world);
+        EXPECT_TRUE(receiver.isAdmin.get());
         EXPECT_EQ(receiver.team.get(), team);
-        EXPECT_EQ(receiver.ship_upgrades.get(), upgrades);
-        EXPECT_EQ(receiver.ship_coordinate.get(), coordinate);
+        EXPECT_EQ(receiver.shipUpgrades.get(), upgrades);
+        EXPECT_EQ(receiver.shipCoordinate.get(), coordinate);
     }
 }
 
 TEST(ContextLayout, RejectedAndAbandonedFieldsDoNotLeakIntoSparseDelta) {
     ContextNetState scratch, receiver;
     ASSERT_TRUE(scratch.initialize());
-    receiver.ship_coordinate.set(CelestialCoordinate(Vec3I(-1, -2, -3)));
+    receiver.shipCoordinate.set(CelestialCoordinate(Vec3I(-1, -2, -3)));
     DataStreamBuffer admin;
     ASSERT_TRUE(admin << false);
     ASSERT_TRUE(admin.write_vlq_u(3));
@@ -508,9 +508,9 @@ TEST(ContextLayout, RejectedAndAbandonedFieldsDoNotLeakIntoSparseDelta) {
             scratch.publish_to(receiver);
         ASSERT_TRUE(scratch.stage_update(upgrade.span(), {}));
         scratch.publish_to(receiver);
-        EXPECT_FALSE(receiver.is_admin.get());
-        EXPECT_EQ(receiver.ship_upgrades.get(), upgrades);
-        EXPECT_EQ(receiver.ship_coordinate.get(), CelestialCoordinate(Vec3I(-1, -2, -3)));
+        EXPECT_FALSE(receiver.isAdmin.get());
+        EXPECT_EQ(receiver.shipUpgrades.get(), upgrades);
+        EXPECT_EQ(receiver.shipCoordinate.get(), CelestialCoordinate(Vec3I(-1, -2, -3)));
     }
 }
 
@@ -606,7 +606,7 @@ const GameTestRegistration projectile_template_contracts(
         settings.runtimeConfigFile = {};
         settings.logFile = {};
         settings.includeUGC = false;
-        settings.mix_random_entropy = false;
+        settings.mixRandomEntropy = false;
         auto isolated = Root::create(std::move(settings));
         if (!GameTest::check(isolated.has_value(), "create the isolated projectile Root"))
             return;
@@ -679,18 +679,18 @@ const GameTestRegistration projectile_template_contracts(
         auto const& override_movement = (*override)->movement_controller().parameters();
         auto const& null_movement = (*null_override)->movement_controller().parameters();
         GameTest::check(default_movement.mass == 2.0f &&
-                            default_movement.gravity_multiplier == 0.25f &&
-                            default_movement.physics_effect_categories == StringSet{"projectile"},
+                            default_movement.gravityMultiplier == 0.25f &&
+                            default_movement.physicsEffectCategories == StringSet{"projectile"},
                         "cached default movement includes asset values and the default projectile "
                         "category");
         GameTest::check(override_movement.mass == 2.0f &&
-                            override_movement.gravity_multiplier == 0.25f &&
-                            override_movement.physics_effect_categories &&
-                            override_movement.physics_effect_categories->empty(),
+                            override_movement.gravityMultiplier == 0.25f &&
+                            override_movement.physicsEffectCategories &&
+                            override_movement.physicsEffectCategories->empty(),
                         "raw merge preserves nested null inheritance and an explicitly empty "
                         "category override");
-        GameTest::check(null_movement.physics_effect_categories ==
-                            default_movement.physics_effect_categories,
+        GameTest::check(null_movement.physicsEffectCategories ==
+                            default_movement.physicsEffectCategories,
                         "null movement override takes the same settings as the default path");
 
         auto const& projectile = *master;
@@ -767,7 +767,7 @@ const GameTestRegistration projectile_template_contracts(
             return;
         auto suppressed = (*terrain_only)->damage_sources();
         GameTest::check(suppressed && suppressed->empty() &&
-                            !(*malformed)->hit_other(null_entity_id, DamageRequest{}),
+                            !(*malformed)->hit_other(NULL_ENTITY_ID, DamageRequest{}),
                         "terrain-only suppresses bad damage overrides, while hit still reports an "
                         "invalid piercing override");
 
@@ -779,12 +779,12 @@ const GameTestRegistration projectile_template_contracts(
             return;
         auto close_world = make_scope_exit(
             [&] { GameTest::check((*world)->close().has_value(), "close the damage test world"); });
-        if (!GameTest::check((*world)->addEntity(projectile).has_value() &&
-                                 (*world)->addEntity(*directional).has_value() &&
-                                 (*world)->addEntity(*malformed).has_value(),
+        if (!GameTest::check((*world)->add_entity(projectile).has_value() &&
+                                 (*world)->add_entity(*directional).has_value() &&
+                                 (*world)->add_entity(*malformed).has_value(),
                              "attach the live damage sources to the world"))
             return;
-        GameTest::check(projectile->hit_other(null_entity_id, DamageRequest{}).has_value() &&
+        GameTest::check(projectile->hit_other(NULL_ENTITY_ID, DamageRequest{}).has_value() &&
                             projectile->should_destroy() == false,
                         "a projectile with the type's piercing default does not expire on hit");
         auto default_sources = projectile->damage_sources();
@@ -792,11 +792,11 @@ const GameTestRegistration projectile_template_contracts(
                              "default projectile emits a polygon source"))
             return;
         auto const& baseline = default_sources->front();
-        GameTest::check(std::holds_alternative<PolyF>(baseline.damage_area) &&
+        GameTest::check(std::holds_alternative<PolyF>(baseline.damageArea) &&
                             std::holds_alternative<float>(baseline.knockback) &&
                             std::get<float>(baseline.knockback) == 2.0f &&
-                            baseline.status_effects.size() == 1 &&
-                            baseline.status_effects.front().unique_effect == "fixtureBaseEffect",
+                            baseline.statusEffects.size() == 1 &&
+                            baseline.statusEffects.front().uniqueEffect == "fixtureBaseEffect",
                         "default source borrows the type's effects and retains scalar knockback");
 
         (*directional)->set_power_multiplier(2);
@@ -813,10 +813,10 @@ const GameTestRegistration projectile_template_contracts(
                             std::abs(std::get<Vec2F>(source.knockback)[0]) < 0.001f &&
                             std::abs(std::get<Vec2F>(source.knockback)[1] - 4.0f) < 0.001f,
                         "damage uses live team, power multiplier and heading");
-        GameTest::check(source.status_effects.size() == 2 &&
-                            source.status_effects[0].unique_effect == "fixtureBaseEffect" &&
-                            source.status_effects[1].unique_effect == "fixtureAddedEffect" &&
-                            source.status_effects[1].duration == 2.0f,
+        GameTest::check(source.statusEffects.size() == 2 &&
+                            source.statusEffects[0].uniqueEffect == "fixtureBaseEffect" &&
+                            source.statusEffects[1].uniqueEffect == "fixtureAddedEffect" &&
+                            source.statusEffects[1].duration == 2.0f,
                         "instance status effects append to the unmodified type defaults");
         GameTest::
             check(!(*malformed)->damage_sources(),

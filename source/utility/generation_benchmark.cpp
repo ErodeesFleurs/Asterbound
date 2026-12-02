@@ -214,7 +214,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         return std::unexpected(std::move(createdTemplate.error()));
     auto worldTemplate = std::move(*createdTemplate);
 
-    auto rand = RandomSource(worldTemplate->worldSeed());
+    auto rand = RandomSource(worldTemplate->world_seed());
 
     auto storage = File::ephemeral_file(root->random());
     if (!storage)
@@ -255,7 +255,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         if (!y)
             return std::unexpected(std::move(y.error()));
         RectI region = RectI::with_center(Vec2I(*x, *y), Vec2I::filled(*region_size));
-        auto generated = worldServer.generateRegion(region);
+        auto generated = worldServer.generate_region(region);
         if (!generated)
             return std::unexpected(std::move(generated.error()));
     }

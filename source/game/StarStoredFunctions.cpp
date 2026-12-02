@@ -20,8 +20,8 @@ namespace Star {
 
 StoredFunction::StoredFunction(ConstructionKey, ParametricFunction<double, double> data,
                                Monotonicity monotonicity)
-    : m_monotonicity(monotonicity),
-      m_function(std::move(data)) {}
+    : monotonicity_(monotonicity),
+      function_(std::move(data)) {}
 
 #pragma float_control(precise, on, push)
 std::expected<std::shared_ptr<StoredFunction>, StarException>
@@ -50,33 +50,33 @@ StoredFunction::create(ParametricFunction<double, double> data) {
 #pragma float_control(pop)
 
 Monotonicity StoredFunction::monotonicity() const {
-    return m_monotonicity;
+    return monotonicity_;
 }
 
 std::expected<double, StarException> StoredFunction::evaluate(double input) const {
-    return m_function.interpolate(input);
+    return function_.interpolate(input);
 }
 
 #pragma float_control(precise, on, push)
 std::expected<StoredFunction::SearchResult, StarException>
-StoredFunction::search(double target_value, double value_tolerance) const {
-    if (m_function.empty())
+StoredFunction::search(double targetValue, double valueTolerance) const {
+    if (function_.empty())
         return std::unexpected(StoredFunctionException("Cannot search an empty StoredFunction"));
-    if (!is_finite(target_value) || !is_finite(value_tolerance) || value_tolerance < 0)
+    if (!is_finite(targetValue) || !is_finite(valueTolerance) || valueTolerance < 0)
         return std::unexpected(StoredFunctionException(
             "StoredFunction search requires a finite target and finite, nonnegative tolerance"));
-    if (m_monotonicity == Monotonicity::None)
+    if (monotonicity_ == Monotonicity::None)
         return std::unexpected(StoredFunctionException(
             "StoredFunction search requires samples that do not change direction"));
 
-    double first = m_function.index(0)->get();
-    if (!is_finite(first) || !is_finite(m_function.value(0)->get()))
+    double first = function_.index(0)->get();
+    if (!is_finite(first) || !is_finite(function_.value(0)->get()))
         return std::unexpected(StoredFunctionException(
             "StoredFunction search requires finite coordinates and samples"));
     double last = first;
-    for (std::size_t i = 1; i < m_function.size(); ++i) {
-        double input = m_function.index(i)->get();
-        if (!is_finite(input) || !is_finite(m_function.value(i)->get()))
+    for (std::size_t i = 1; i < function_.size(); ++i) {
+        double input = function_.index(i)->get();
+        if (!is_finite(input) || !is_finite(function_.value(i)->get()))
             return std::unexpected(StoredFunctionException(
                 "StoredFunction search requires finite coordinates and samples"));
         // Forward interpolation divides by the span to map into index space.
@@ -91,11 +91,11 @@ StoredFunction::search(double target_value, double value_tolerance) const {
     // Keep the overflow-avoiding arithmetic under this function's precise
     // floating-point rules, including when the standard library BMI is optimized.
     auto midpoint = [](double left, double right) {
-        constexpr double half_max = std::numeric_limits<double>::max() * 0.5;
-        return std::abs(left) > half_max || std::abs(right) > half_max ? left * 0.5 + right * 0.5
+        constexpr double HALF_MAX = std::numeric_limits<double>::max() * 0.5;
+        return std::abs(left) > HALF_MAX || std::abs(right) > HALF_MAX ? left * 0.5 + right * 0.5
                                                                        : (left + right) * 0.5;
     };
-    auto distance = [target_value](double value) { return std::abs(value - target_value); };
+    auto distance = [targetValue](double value) { return std::abs(value - targetValue); };
     auto probe = [&](double input) -> std::expected<SearchResult, StarException> {
         auto value = evaluate(input);
         if (!value)
@@ -103,8 +103,8 @@ StoredFunction::search(double target_value, double value_tolerance) const {
         if (!is_finite(*value))
             return std::unexpected(StoredFunctionException(
                 "StoredFunction evaluated to a nonfinite value during search"));
-        return SearchResult{target_value, value_tolerance, distance(*value) <= value_tolerance,
-                            input, *value};
+        return SearchResult{targetValue, valueTolerance, distance(*value) <= valueTolerance, input,
+                            *value};
     };
 
     auto low = probe(first);
@@ -115,12 +115,12 @@ StoredFunction::search(double target_value, double value_tolerance) const {
         return high;
     if (low->value > high->value)
         std::swap(*low, *high);
-    if (target_value < low->value)
+    if (targetValue < low->value)
         return low;
-    if (target_value > high->value)
+    if (targetValue > high->value)
         return high;
 
-    if (m_monotonicity == Monotonicity::Flat) {
+    if (monotonicity_ == Monotonicity::Flat) {
         auto middle = probe(midpoint(first, last));
         if (!middle || middle->found)
             return middle;
@@ -139,7 +139,7 @@ StoredFunction::search(double target_value, double value_tolerance) const {
         auto middle = probe(input);
         if (!middle || middle->found)
             return middle;
-        if (middle->value < target_value)
+        if (middle->value < targetValue)
             *low = *middle;
         else
             *high = *middle;
@@ -147,14 +147,14 @@ StoredFunction::search(double target_value, double value_tolerance) const {
 }
 #pragma float_control(pop)
 
-StoredFunction2::StoredFunction2(MultiTable2D table) : m_table(std::move(table)) {}
+StoredFunction2::StoredFunction2(MultiTable2D table) : table_(std::move(table)) {}
 
 std::expected<double, StarException> StoredFunction2::evaluate(double x, double y) const {
-    return m_table.interpolate({x, y});
+    return table_.interpolate({x, y});
 }
 
 StoredConfigFunction::StoredConfigFunction(ParametricTable<int, Json> data)
-    : m_data(std::move(data)) {}
+    : data_(std::move(data)) {}
 
 #pragma float_control(precise, on, push)
 namespace {
@@ -164,8 +164,8 @@ namespace {
         return std::unexpected(StoredFunctionException("StoredConfigFunction key must be finite"));
     double key = std::trunc(input);
     // The signed power-of-two endpoints are exact even if INT_MAX rounds up.
-    constexpr double lower = std::numeric_limits<int>::min();
-    if (key < lower || key >= -lower)
+    constexpr double LOWER = std::numeric_limits<int>::min();
+    if (key < LOWER || key >= -LOWER)
         return std::unexpected(
             StoredFunctionException("StoredConfigFunction key is outside the integer range"));
     return static_cast<int>(key);
@@ -177,7 +177,7 @@ std::expected<Json, StarException> StoredConfigFunction::get(double input) const
     auto key = config_index(input);
     if (!key)
         return std::unexpected(std::move(key.error()));
-    auto result = m_data.get(*key);
+    auto result = data_.get(*key);
     if (!result)
         return std::unexpected(std::move(result.error()));
     return result->get();
@@ -189,32 +189,32 @@ FunctionDatabase::create(Assets const& assets) {
     auto functions = assets.scan_extension("functions");
     if (!functions)
         return std::unexpected(std::move(functions.error()));
-    auto functions_2d = assets.scan_extension("2functions");
-    if (!functions_2d)
-        return std::unexpected(std::move(functions_2d.error()));
-    auto config_functions = assets.scan_extension("configfunctions");
-    if (!config_functions)
-        return std::unexpected(std::move(config_functions.error()));
+    auto functions2d = assets.scan_extension("2functions");
+    if (!functions2d)
+        return std::unexpected(std::move(functions2d.error()));
+    auto configFunctions = assets.scan_extension("configfunctions");
+    if (!configFunctions)
+        return std::unexpected(std::move(configFunctions.error()));
 
     // Queue every category before any registration can stop on a bad entry.
-    for (auto files : {*functions, *functions_2d, *config_functions}) {
+    for (auto files : {*functions, *functions2d, *configFunctions}) {
         if (auto queued = assets.queue_jsons(files.get()); !queued)
             return std::unexpected(std::move(queued.error()));
     }
 
-    auto register_files =
+    auto registerFiles =
         [&assets]<typename Map, typename Factory>(CaseInsensitiveStringSet const& files,
                                                   Map& catalog, std::string_view kind,
-                                                  Factory make_function)
+                                                  Factory makeFunction)
         -> std::expected<void, StarException>
     requires requires(Json const& descriptor) {
         {
-            make_function(descriptor)
+            makeFunction(descriptor)
         } -> std::same_as<std::expected<typename Map::mapped_type, StarException>>;
     }
     {
-        for (auto const& asset_file : files) {
-            auto const& file = asset_file.string();
+        for (auto const& assetFile : files) {
+            auto const& file = assetFile.string();
             auto config = assets.json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
@@ -232,7 +232,7 @@ FunctionDatabase::create(Assets const& assets) {
                         assets.with_asset_context(StarException::format("{} '{}' defined twice",
                                                                         kind, name),
                                                   file, "Registering stored function"));
-                auto function = make_function(descriptor);
+                auto function = makeFunction(descriptor);
                 if (!function)
                     return std::unexpected(
                         assets.with_asset_context(std::move(function.error()), file,
@@ -245,49 +245,49 @@ FunctionDatabase::create(Assets const& assets) {
 
     auto result = std::make_shared<FunctionDatabase>(ConstructionKey{});
     auto registered =
-        register_files(functions->get(), result->m_functions, "Named Function",
-                       [](Json const& descriptor) {
-                           return parse_curve(descriptor).and_then(StoredFunction::create);
-                       });
+        registerFiles(functions->get(), result->functions_, "Named Function",
+                      [](Json const& descriptor) {
+                          return parse_curve_(descriptor).and_then(StoredFunction::create);
+                      });
     if (!registered)
         return std::unexpected(std::move(registered.error()));
     registered =
-        register_files(functions_2d->get(), result->m_functions_2d, "Named 2-ary Function",
-                       [](Json const& descriptor) {
-                           return parse_grid(descriptor).transform([](MultiTable2D&& data) {
-                               return std::make_shared<StoredFunction2>(std::move(data));
-                           });
-                       });
+        registerFiles(functions2d->get(), result->functions2d_, "Named 2-ary Function",
+                      [](Json const& descriptor) {
+                          return parse_grid_(descriptor).transform([](MultiTable2D&& data) {
+                              return std::make_shared<StoredFunction2>(std::move(data));
+                          });
+                      });
     if (!registered)
         return std::unexpected(std::move(registered.error()));
     registered =
-        register_files(config_functions->get(), result->m_config_functions, "Named config function",
-                       [](Json const& descriptor) {
-                           return parse_config_table(descriptor)
-                               .transform([](ParametricTable<int, Json>&& data) {
-                                   return std::make_shared<StoredConfigFunction>(std::move(data));
-                               });
-                       });
+        registerFiles(configFunctions->get(), result->configFunctions_, "Named config function",
+                      [](Json const& descriptor) {
+                          return parse_config_table_(descriptor)
+                              .transform([](ParametricTable<int, Json>&& data) {
+                                  return std::make_shared<StoredConfigFunction>(std::move(data));
+                              });
+                      });
     if (!registered)
         return std::unexpected(std::move(registered.error()));
     return result;
 }
 
 StringList FunctionDatabase::named_functions() const {
-    return m_functions.keys();
+    return functions_.keys();
 }
 
 StringList FunctionDatabase::named_functions_2d() const {
-    return m_functions_2d.keys();
+    return functions2d_.keys();
 }
 
 StringList FunctionDatabase::named_config_functions() const {
-    return m_config_functions.keys();
+    return configFunctions_.keys();
 }
 
 std::expected<double, StarException> FunctionDatabase::evaluate(String const& name,
                                                                 double input) const {
-    auto function = m_functions.get(name);
+    auto function = functions_.get(name);
     if (!function)
         return std::unexpected(std::move(function.error()));
     return function->get()->evaluate(input);
@@ -295,7 +295,7 @@ std::expected<double, StarException> FunctionDatabase::evaluate(String const& na
 
 std::expected<double, StarException> FunctionDatabase::evaluate_2d(String const& name, double x,
                                                                    double y) const {
-    auto function = m_functions_2d.get(name);
+    auto function = functions2d_.get(name);
     if (!function)
         return std::unexpected(std::move(function.error()));
     return function->get()->evaluate(x, y);
@@ -303,51 +303,51 @@ std::expected<double, StarException> FunctionDatabase::evaluate_2d(String const&
 
 std::expected<std::shared_ptr<StoredFunction>, StarException>
 FunctionDatabase::named_function(String const& name) const {
-    auto function = m_functions.get(name);
+    auto function = functions_.get(name);
     if (!function)
         return std::unexpected(std::move(function.error()));
     return function->get();
 }
 
 std::expected<std::shared_ptr<StoredFunction>, StarException>
-FunctionDatabase::function(Json const& config_or_name) const {
-    if (config_or_name.is_type(Json::Type::String)) {
-        auto name = config_or_name.string_ref();
+FunctionDatabase::function(Json const& configOrName) const {
+    if (configOrName.is_type(Json::Type::String)) {
+        auto name = configOrName.string_ref();
         if (!name)
             return std::unexpected(std::move(name.error()));
         return named_function(name->get());
     }
-    return parse_curve(config_or_name).and_then(StoredFunction::create);
+    return parse_curve_(configOrName).and_then(StoredFunction::create);
 }
 
 std::expected<std::shared_ptr<StoredFunction2>, StarException>
-FunctionDatabase::function_2d(Json const& config_or_name) const {
-    if (config_or_name.is_type(Json::Type::String)) {
-        auto name = config_or_name.string_ref();
+FunctionDatabase::function_2d(Json const& configOrName) const {
+    if (configOrName.is_type(Json::Type::String)) {
+        auto name = configOrName.string_ref();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto value = m_functions_2d.get(name->get());
+        auto value = functions2d_.get(name->get());
         if (!value)
             return std::unexpected(std::move(value.error()));
         return value->get();
     }
-    return parse_grid(config_or_name).transform([](MultiTable2D&& data) {
+    return parse_grid_(configOrName).transform([](MultiTable2D&& data) {
         return std::make_shared<StoredFunction2>(std::move(data));
     });
 }
 
 std::expected<std::shared_ptr<StoredConfigFunction>, StarException>
-FunctionDatabase::config_function(Json const& config_or_name) const {
-    if (config_or_name.is_type(Json::Type::String)) {
-        auto name = config_or_name.string_ref();
+FunctionDatabase::config_function(Json const& configOrName) const {
+    if (configOrName.is_type(Json::Type::String)) {
+        auto name = configOrName.string_ref();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto value = m_config_functions.get(name->get());
+        auto value = configFunctions_.get(name->get());
         if (!value)
             return std::unexpected(std::move(value.error()));
         return value->get();
     }
-    return parse_config_table(config_or_name).transform([](ParametricTable<int, Json>&& data) {
+    return parse_config_table_(configOrName).transform([](ParametricTable<int, Json>&& data) {
         return std::make_shared<StoredConfigFunction>(std::move(data));
     });
 }
@@ -355,8 +355,8 @@ FunctionDatabase::config_function(Json const& config_or_name) const {
 namespace {
 
 struct CurveHeader {
-    String const& interpolation_name;
-    String const& bound_name;
+    String const& interpolationName;
+    String const& boundName;
     std::span<Json const> payload;
 };
 
@@ -409,10 +409,10 @@ std::expected<CurveModes, StarException> curve_modes(CurveHeader const& header) 
         {{"Clamp", BoundMode::Clamp},
          {"Extrapolate", BoundMode::Extrapolate},
          {"Wrap", BoundMode::Wrap}}};
-    auto interpolation = read_mode(header.interpolation_name, interpolations, "InterpolationMode");
+    auto interpolation = read_mode(header.interpolationName, interpolations, "InterpolationMode");
     if (!interpolation)
         return std::unexpected(std::move(interpolation.error()));
-    auto bound = read_mode(header.bound_name, bounds, "BoundMode");
+    auto bound = read_mode(header.boundName, bounds, "BoundMode");
     if (!bound)
         return std::unexpected(std::move(bound.error()));
     return CurveModes{*interpolation, *bound};
@@ -444,7 +444,7 @@ std::expected<int, StarException> config_threshold(Json const& key) {
 }  // namespace
 
 std::expected<ParametricFunction<double, double>, StarException>
-FunctionDatabase::parse_curve(Json const& descriptor) {
+FunctionDatabase::parse_curve_(Json const& descriptor) {
     auto parsed = [&]() -> std::expected<ParametricFunction<double, double>, StarException> {
         auto header = curve_header(descriptor);
         if (!header)
@@ -476,7 +476,7 @@ FunctionDatabase::parse_curve(Json const& descriptor) {
 }
 
 std::expected<ParametricTable<int, Json>, StarException>
-FunctionDatabase::parse_config_table(Json const& descriptor) {
+FunctionDatabase::parse_config_table_(Json const& descriptor) {
     auto parsed = [&]() -> std::expected<ParametricTable<int, Json>, StarException> {
         auto entries = descriptor.array_ref();
         if (!entries)
@@ -501,7 +501,7 @@ FunctionDatabase::parse_config_table(Json const& descriptor) {
     return parsed;
 }
 
-std::expected<MultiTable2D, StarException> FunctionDatabase::parse_grid(Json const& descriptor) {
+std::expected<MultiTable2D, StarException> FunctionDatabase::parse_grid_(Json const& descriptor) {
     auto parsed = [&]() -> std::expected<MultiTable2D, StarException> {
         auto header = curve_header(descriptor);
         if (!header)
@@ -514,18 +514,18 @@ std::expected<MultiTable2D, StarException> FunctionDatabase::parse_grid(Json con
         if (grid->get().empty())
             return std::unexpected(
                 StoredFunctionException("Function2 grid must contain an axis row"));
-        auto axis_row = grid->get().front().array_ref();
-        if (!axis_row)
-            return std::unexpected(std::move(axis_row.error()));
-        if (axis_row->get().empty())
+        auto axisRow = grid->get().front().array_ref();
+        if (!axisRow)
+            return std::unexpected(std::move(axisRow.error()));
+        if (axisRow->get().empty())
             return std::unexpected(
                 StoredFunctionException("Function2 axis row must contain a header"));
-        auto width = axis_row->get().size() - 1;
+        auto width = axisRow->get().size() - 1;
         auto height = grid->get().size() - 1;
         MultiTable2D::RangeArray ranges;
         ranges[0].reserve(width);
         for (std::size_t x = 0; x < width; ++x) {
-            auto value = axis_row->get()[x + 1].to_float();
+            auto value = axisRow->get()[x + 1].to_float();
             if (!value)
                 return std::unexpected(std::move(value.error()));
             ranges[0].push_back(*value);

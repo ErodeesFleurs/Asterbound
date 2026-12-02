@@ -23,9 +23,9 @@ public:
     // A successful empty optional means no placement; errors retain the dungeon
     // generation context and never become a skipped placement.
     [[nodiscard]] std::expected<std::optional<DungeonBuildResult>, StarException>
-    generate(RectI const& bounds, String const& dungeon_name, Vec2I const& position,
-             std::uint64_t seed, float threat_level, DungeonGeneratorWorldFacade& facade,
-             bool force_placement = false);
+    generate(RectI const& bounds, String const& dungeonName, Vec2I const& position,
+             std::uint64_t seed, float threatLevel, DungeonGeneratorWorldFacade& facade,
+             bool forcePlacement = false);
 private:
     bool generating_ = false;
 };

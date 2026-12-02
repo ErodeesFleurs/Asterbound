@@ -27,12 +27,12 @@ struct RemoteHitRequest {
     operator>>(DataStream& ds, RemoteHitRequest& request);
 
     [[nodiscard]] constexpr std::optional<ConnectionId> destination_connection() const {
-        return connection_for_entity(causing_entity_id);
+        return connection_for_entity(causingEntityId);
     }
 
-    EntityId causing_entity_id = null_entity_id;
-    EntityId target_entity_id = null_entity_id;
-    DamageRequest damage_request;
+    EntityId causingEntityId = NULL_ENTITY_ID;
+    EntityId targetEntityId = NULL_ENTITY_ID;
+    DamageRequest damageRequest;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -47,12 +47,12 @@ struct RemoteDamageRequest {
     operator>>(DataStream& ds, RemoteDamageRequest& request);
 
     [[nodiscard]] constexpr std::optional<ConnectionId> destination_connection() const {
-        return connection_for_entity(target_entity_id);
+        return connection_for_entity(targetEntityId);
     }
 
-    EntityId causing_entity_id = null_entity_id;
-    EntityId target_entity_id = null_entity_id;
-    DamageRequest damage_request;
+    EntityId causingEntityId = NULL_ENTITY_ID;
+    EntityId targetEntityId = NULL_ENTITY_ID;
+    DamageRequest damageRequest;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -66,8 +66,8 @@ struct RemoteDamageNotification {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator>>(DataStream& ds, RemoteDamageNotification& notification);
 
-    EntityId source_entity_id = null_entity_id;
-    DamageNotification damage_notification;
+    EntityId sourceEntityId = NULL_ENTITY_ID;
+    DamageNotification damageNotification;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -79,7 +79,7 @@ operator>>(DataStream& ds, RemoteDamageNotification& notification);
 // is applied within the damage cutoff time from the same causing entity.
 class DamageManager {
 public:
-    DamageManager(World& world, ConnectionId connection_id);
+    DamageManager(World& world, ConnectionId connectionId);
 
     // Notify entities that they have caused damage, apply damage to master
     // entities, produce damage notifications, and run down damage timeouts.
@@ -105,42 +105,42 @@ public:
     List<DamageNotification> pull_pending_notifications();
 private:
     struct EntityDamageEvent {
-        std::variant<EntityId, String> timeout_group;
+        std::variant<EntityId, String> timeoutGroup;
         float timeout;
     };
 
     struct PendingHit {
         std::shared_ptr<Entity> target;
-        EntityId target_id;
-        HitType hit_type;
+        EntityId targetId;
+        HitType hitType;
     };
 
-    [[nodiscard]] std::expected<void, StarException> update_entity(Entity& causing_entity);
+    [[nodiscard]] std::expected<void, StarException> update_entity_(Entity& causingEntity);
     [[nodiscard]] std::expected<SmallList<PendingHit, 4>, StarException>
-    query_hit(DamageSource const& source, EntityId causing_id) const;
-    bool is_authoritative(Entity const& causing_entity, Entity const& target_entity) const;
-    [[nodiscard]] std::expected<void, StarException> dispatch_hit(Entity& causing_entity,
-                                                                  Entity& target_entity,
-                                                                  DamageRequest& request,
-                                                                  bool last_hit);
-    [[nodiscard]] std::expected<void, StarException> apply_damage(Entity& target_entity,
-                                                                  DamageRequest const& request);
+    query_hit_(DamageSource const& source, EntityId causingId) const;
+    bool is_authoritative_(Entity const& causingEntity, Entity const& targetEntity) const;
+    [[nodiscard]] std::expected<void, StarException> dispatch_hit_(Entity& causingEntity,
+                                                                   Entity& targetEntity,
+                                                                   DamageRequest& request,
+                                                                   bool lastHit);
+    [[nodiscard]] std::expected<void, StarException> apply_damage_(Entity& targetEntity,
+                                                                   DamageRequest const& request);
     [[nodiscard]] std::expected<void, StarException>
-    notify_source(EntityId source_id, DamageNotification const& notification);
+    notify_source_(EntityId sourceId, DamageNotification const& notification);
     [[nodiscard]] std::expected<void, StarException>
-    add_damage_notification(EntityId source_id, DamageNotification notification);
+    add_damage_notification_(EntityId sourceId, DamageNotification notification);
 
-    std::reference_wrapper<World> m_world;
-    ConnectionId m_connection_id;
+    std::reference_wrapper<World> world_;
+    ConnectionId connectionId_;
 
     // Maps target entity to all of the recent damage events that entity has
     // received, to prevent rapidly repeating damage.
-    HashMap<EntityId, List<EntityDamageEvent>> m_recent_entity_damages;
+    HashMap<EntityId, List<EntityDamageEvent>> recentEntityDamages_;
 
-    List<RemoteHitRequest> m_pending_remote_hit_requests;
-    List<RemoteDamageRequest> m_pending_remote_damage_requests;
-    List<RemoteDamageNotification> m_pending_remote_notifications;
-    List<DamageNotification> m_pending_notifications;
+    List<RemoteHitRequest> pendingRemoteHitRequests_;
+    List<RemoteDamageRequest> pendingRemoteDamageRequests_;
+    List<RemoteDamageNotification> pendingRemoteNotifications_;
+    List<DamageNotification> pendingNotifications_;
 };
 
 }  // namespace Star

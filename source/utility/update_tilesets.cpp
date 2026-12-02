@@ -120,7 +120,7 @@ std::expected<void, StarException> scanMaterials(Root& root, TilesetUpdater& upd
         if (!tileset)
             return std::unexpected(std::move(tileset.error()));
         auto const& profile = render_profile->get();
-        auto image_path = profile.piece_image(profile.representative_piece, 0);
+        auto image_path = profile.piece_image(profile.representativePiece, 0);
         if (!image_path)
             return std::unexpected(std::move(image_path.error()));
         auto image = assets.image(*image_path);
@@ -157,8 +157,8 @@ Vec2U objectPositionPadding(Vec2I imagePosition) {
     int pixelsY = imagePosition.y();
 
     // Unsigned modulo operation gives the padding to use (in pixels)
-    unsigned padX = (unsigned)pixelsX % tile_pixels;
-    unsigned padY = (unsigned)pixelsY % tile_pixels;
+    unsigned padX = (unsigned)pixelsX % TILE_PIXELS;
+    unsigned padY = (unsigned)pixelsY % TILE_PIXELS;
     return Vec2U(padX, padY);
 }
 
@@ -185,7 +185,7 @@ std::expected<StringSet, StarException> categorizeObject(Root& root, String cons
         return std::unexpected(std::move(category.error()));
     if ((*config)->category != *category)
         categories.insert("objects-by-category/" + (*config)->category);
-    for (auto const& tag : (*config)->colony_tags)
+    for (auto const& tag : (*config)->colonyTags)
         categories.insert("objects-by-colonytag/" + tag);
     auto type = defaults->get_string("objectType");
     if (!type)
@@ -220,7 +220,7 @@ drawNodes(Assets const& assets, std::shared_ptr<::Star::Image> const& image, Vec
         auto position = json_to_vec2i(node);
         if (!position)
             return std::unexpected(std::move(position.error()));
-        Vec2I nodePos = *position * tile_pixels + Vec2I(0, tile_pixels - (*nodeImage)->height());
+        Vec2I nodePos = *position * TILE_PIXELS + Vec2I(0, TILE_PIXELS - (*nodeImage)->height());
         Vec2U nodeImagePos = Vec2U(nodePos - imagePosition);
         auto drawn = image->draw_into(nodeImagePos, **nodeImage);
         if (!drawn)
@@ -245,11 +245,11 @@ defineObjectOrientation(Root& root, TilesetUpdater& updater, String const& objec
 
     std::shared_ptr<::Star::ObjectOrientation> orientation = orientations[orientationIndex];
 
-    Vec2I imagePosition = Vec2I(orientation->image_position * tile_pixels);
+    Vec2I imagePosition = Vec2I(orientation->imagePosition * TILE_PIXELS);
 
     List<std::shared_ptr<::Star::Image const>> layers;
     unsigned width = 0, height = 0;
-    for (auto const& imageLayer : orientation->image_layers) {
+    for (auto const& imageLayer : orientation->imageLayers) {
         auto path = AssetPath::join(imageLayer.image_part().image);
         String imageName = path.replace_tags(StringMap<String>{}, true, "default");
         auto loaded = assets->image(imageName);
@@ -308,11 +308,11 @@ defineObjectOrientation(Root& root, TilesetUpdater& updater, String const& objec
                           {"imagePositionY", Star::to_string(imagePosition.y())},
                           {"//shortdescription", *shortDescription},
                           {"//description", *description}};
-    if (orientation->direction_affinity.has_value()) {
-        Direction direction = *orientation->direction_affinity;
-        if (orientation->flip_images)
+    if (orientation->directionAffinity.has_value()) {
+        Direction direction = *orientation->directionAffinity;
+        if (orientation->flipImages)
             direction = -direction;
-        auto directionName = enum_name<direction_names>(direction);
+        auto directionName = enum_name<DIRECTION_NAMES>(direction);
         if (!directionName)
             return std::unexpected(std::move(directionName.error()));
         properties["tilesetDirection"] = String(*directionName);
@@ -362,7 +362,7 @@ std::expected<void, StarException> scanObjects(Root& root, TilesetUpdater& updat
         if (!first)
             return std::unexpected(std::move(first.error()));
         for (unsigned i = 1; i < (*orientations)->size(); ++i) {
-            if (i >= 2 || orientation->image_position != (**orientations)[i]->image_position) {
+            if (i >= 2 || orientation->imagePosition != (**orientations)[i]->imagePosition) {
                 auto exported =
                     defineObjectOrientation(root, updater, objectName, **orientations, i);
                 if (!exported)
@@ -381,10 +381,10 @@ std::expected<void, StarException> scanLiquids(Root& root, TilesetUpdater& updat
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    Vec2U imageSize(tile_pixels, tile_pixels);
+    Vec2U imageSize(TILE_PIXELS, TILE_PIXELS);
     for (auto const& liquid : (*liquids)->all_liquid_settings()) {
         auto image = std::make_shared<Image>(imageSize, PixelFormat::RGBA32);
-        image->fill(liquid.liquid_color);
+        image->fill(liquid.liquidColor);
         auto asset_source = (*assets)->asset_source(liquid.path);
         if (!asset_source)
             return std::unexpected(std::move(asset_source.error()));

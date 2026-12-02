@@ -129,13 +129,13 @@ std::expected<WeatherType, StarException> WeatherType::create(Root& root, Json c
     if (!duration)
         return std::unexpected(std::move(duration.error()));
     result.duration = *duration;
-    auto noises_config = config.get("weatherNoises", JsonArray());
-    if (!noises_config)
-        return std::unexpected(std::move(noises_config.error()));
-    auto noises = json_to_string_list(*noises_config);
+    auto noisesConfig = config.get("weatherNoises", JsonArray());
+    if (!noisesConfig)
+        return std::unexpected(std::move(noisesConfig.error()));
+    auto noises = json_to_string_list(*noisesConfig);
     if (!noises)
         return std::unexpected(std::move(noises.error()));
-    result.weather_noises = std::move(*noises);
+    result.weatherNoises = std::move(*noises);
     auto effectsConfig = config.get("statusEffects", JsonArray());
     if (!effectsConfig)
         return std::unexpected(std::move(effectsConfig.error()));
@@ -155,7 +155,7 @@ std::expected<WeatherType, StarException> WeatherType::create(Root& root, Json c
     return result;
 }
 
-std::expected<Json, StarException> WeatherType::toJson() const {
+std::expected<Json, StarException> WeatherType::to_json() const {
     JsonArray particleConfigs;
     for (auto const& pc : particles) {
         auto particle = pc.particle.to_json();
@@ -179,7 +179,7 @@ std::expected<Json, StarException> WeatherType::toJson() const {
                       {"projectiles", std::move(projectileConfigs)},
                       {"maximumWind", maximumWind},
                       {"duration", json_from_vec2f(duration)},
-                      {"weatherNoises", json_from_string_list(weather_noises)},
+                      {"weatherNoises", json_from_string_list(weatherNoises)},
                       {"statusEffects", json_from_string_list(statusEffects)},
                       {"parallax", parallax ? Json(*parallax) : Json()}};
 }
@@ -215,7 +215,7 @@ operator>>(DataStream& ds, WeatherType& weatherType) {
     if (!projectiles)
         return std::unexpected(std::move(projectiles.error()));
     auto result = ds >> weatherType.maximumWind >> weatherType.duration >>
-                  weatherType.weather_noises >> weatherType.statusEffects;
+                  weatherType.weatherNoises >> weatherType.statusEffects;
     if (!result)
         return std::unexpected(std::move(result.error()));
     return std::ref(ds);
@@ -252,8 +252,8 @@ operator<<(DataStream& ds, WeatherType const& weatherType) {
                            });
     if (!projectiles)
         return std::unexpected(std::move(projectiles.error()));
-    auto result = ds << weatherType.maximumWind << weatherType.duration
-                     << weatherType.weather_noises << weatherType.statusEffects;
+    auto result = ds << weatherType.maximumWind << weatherType.duration << weatherType.weatherNoises
+                     << weatherType.statusEffects;
     if (!result)
         return std::unexpected(std::move(result.error()));
     return std::ref(ds);

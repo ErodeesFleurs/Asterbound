@@ -48,17 +48,17 @@ struct WorldServerTestAccess {
         // A newly created blank world has generated sectors but has never run
         // simulation. Check both scheduled liquid work and the actual tile data:
         // active_cells() alone does not include pending generation-region visits.
-        if (!world.m_liquid_engine || world.m_currentStep != 0 ||
-            world.m_liquid_engine->active_cells() != 0)
+        if (!world.liquidEngine_ || world.currentStep_ != 0 ||
+            world.liquidEngine_->active_cells() != 0)
             return std::unexpected(
                 StarException("Snapshot liquid seed requires a world without active simulation"));
-        auto sectors = world.m_tileArray->loaded_sectors();
+        auto sectors = world.tileArray_->loaded_sectors();
         for (auto const& sector : sectors) {
-            auto region = world.m_tileArray->sector_region(sector);
+            auto region = world.tileArray_->sector_region(sector);
             for (int x = region.x_min(); x < region.x_max(); ++x) {
                 for (int y = region.y_min(); y < region.y_max(); ++y) {
-                    auto const& liquid = world.m_tileArray->tile(Vec2I(x, y)).liquid;
-                    if (liquid.liquid != empty_liquid_id || liquid.level != 0.0f || liquid.source)
+                    auto const& liquid = world.tileArray_->tile(Vec2I(x, y)).liquid;
+                    if (liquid.liquid != EMPTY_LIQUID_ID || liquid.level != 0.0f || liquid.source)
                         return std::unexpected(
                             StarException("Snapshot liquid seed would discard generated liquid"));
                 }
@@ -75,12 +75,12 @@ struct WorldServerTestAccess {
                                                          (*database)->liquid_engine_parameters(),
                                                          std::move(*liquid_world));
         for (auto const& settings : (*database)->all_liquid_settings())
-            engine->set_liquid_tick_delta(settings.id, settings.tick_delta);
+            engine->set_liquid_tick_delta(settings.id, settings.tickDelta);
         // World generation schedules visits even for empty sectors. Replay those
         // visits so replacing the empty engine does not remove the queued scan.
         for (auto const& sector : sectors)
-            engine->visit_region(world.m_tileArray->sector_region(sector));
-        world.m_liquid_engine = std::move(engine);
+            engine->visit_region(world.tileArray_->sector_region(sector));
+        world.liquidEngine_ = std::move(engine);
         return {};
     }
 };
@@ -171,29 +171,28 @@ bool snapshotFieldsEqual(std::shared_ptr<Packet> const& before,
     if (auto expected = as<WorldStartPacket>(before)) {
         auto actual = as<WorldStartPacket>(after);
         return actual &&
-               std::tie(expected->template_data, expected->sky_data, expected->weather_data,
-                        expected->player_start, expected->player_respawn,
-                        expected->respawn_in_world, expected->world_properties,
-                        expected->dungeon_id_gravity, expected->dungeon_id_breathable,
-                        expected->protected_dungeon_ids, expected->client_id,
-                        expected->local_interpolation_mode) ==
-                   std::tie(actual->template_data, actual->sky_data, actual->weather_data,
-                            actual->player_start, actual->player_respawn, actual->respawn_in_world,
-                            actual->world_properties, actual->dungeon_id_gravity,
-                            actual->dungeon_id_breathable, actual->protected_dungeon_ids,
-                            actual->client_id, actual->local_interpolation_mode);
+               std::tie(expected->templateData, expected->skyData, expected->weatherData,
+                        expected->playerStart, expected->playerRespawn, expected->respawnInWorld,
+                        expected->worldProperties, expected->dungeonIdGravity,
+                        expected->dungeonIdBreathable, expected->protectedDungeonIds,
+                        expected->clientId, expected->localInterpolationMode) ==
+                   std::tie(actual->templateData, actual->skyData, actual->weatherData,
+                            actual->playerStart, actual->playerRespawn, actual->respawnInWorld,
+                            actual->worldProperties, actual->dungeonIdGravity,
+                            actual->dungeonIdBreathable, actual->protectedDungeonIds,
+                            actual->clientId, actual->localInterpolationMode);
     }
     if (auto expected = as<WorldLayoutUpdatePacket>(before)) {
         auto actual = as<WorldLayoutUpdatePacket>(after);
-        return actual && expected->layout_data == actual->layout_data;
+        return actual && expected->layoutData == actual->layoutData;
     }
     if (auto expected = as<CentralStructureUpdatePacket>(before)) {
         auto actual = as<CentralStructureUpdatePacket>(after);
-        return actual && expected->structure_data == actual->structure_data;
+        return actual && expected->structureData == actual->structureData;
     }
     if (auto expected = as<EntityUpdateSetPacket>(before)) {
         auto actual = as<EntityUpdateSetPacket>(after);
-        return actual && expected->for_connection == actual->for_connection &&
+        return actual && expected->forConnection == actual->forConnection &&
                expected->deltas == actual->deltas;
     }
     return sameBytes;
@@ -220,7 +219,7 @@ void digestSnapshotSource(SnapshotFixture& fixture, SnapshotClient const& client
 // used by WorldClient, without constructing a fake UniverseClient or renderer.
 std::expected<void, StarException> consumeSnapshot(Root& root, SnapshotFixture& fixture,
                                                    SnapshotClient& client) {
-    auto outgoing = fixture.world->getOutgoingPackets(client.id);
+    auto outgoing = fixture.world->get_outgoing_packets(client.id);
     if (!outgoing)
         return std::unexpected(std::move(outgoing.error()));
     if (outgoing->empty())
@@ -270,17 +269,17 @@ std::expected<void, StarException> consumeSnapshot(Root& root, SnapshotFixture& 
         ++fixture.packets;
         fixture.payloadBytes += before->size();
         if (auto create = as<EntityCreatePacket>(packet)) {
-            if (updateSetSeen || client.entities.contains(create->entity_id))
+            if (updateSetSeen || client.entities.contains(create->entityId))
                 return std::unexpected(StarException(
                     "Entity creation did not precede update sets or duplicated a visible entity"));
             auto entity =
-                (*factory)->net_load_entity(create->entity_type, create->store_data, client.rules);
+                (*factory)->net_load_entity(create->entityType, create->storeData, client.rules);
             if (!entity)
                 return std::unexpected(std::move(entity.error()));
-            auto read = (*entity)->read_net_state(create->first_net_state, 0.0f, client.rules);
+            auto read = (*entity)->read_net_state(create->firstNetState, 0.0f, client.rules);
             if (!read)
                 return std::unexpected(std::move(read.error()));
-            client.entities.emplace(create->entity_id, std::move(*entity));
+            client.entities.emplace(create->entityId, std::move(*entity));
             ++fixture.creates;
         } else if (auto update = as<EntityUpdateSetPacket>(packet)) {
             updateSetSeen = true;
@@ -294,7 +293,7 @@ std::expected<void, StarException> consumeSnapshot(Root& root, SnapshotFixture& 
                 ++fixture.deltas;
             }
         } else if (auto destroy = as<EntityDestroyPacket>(packet)) {
-            if (client.entities.erase(destroy->entity_id) != 1)
+            if (client.entities.erase(destroy->entityId) != 1)
                 return std::unexpected(
                     StarException("Entity destroy arrived for an unknown entity"));
             ++fixture.destroys;
@@ -312,14 +311,14 @@ std::expected<void, StarException> moveSnapshotWindow(SnapshotFixture& fixture,
     // Four heavily overlapping groups. The distant window forces real visibility
     // exits/re-entry; presence entities remain monitored outside the camera.
     int offset = phase % 2 ? 512 : 0;
-    client.state->setWindow(
+    client.state->set_window(
         RectI::with_size(Vec2I(960 + offset + int(client.id % 4) * 8, 960), Vec2I(128, 96)));
-    auto delta = client.state->writeDelta();
+    auto delta = client.state->write_delta();
     if (!delta)
         return std::unexpected(std::move(delta.error()));
-    return fixture.world->handleIncomingPackets(client.id,
-                                                {std::make_shared<WorldClientStateUpdatePacket>(
-                                                    std::move(*delta))});
+    return fixture.world->handle_incoming_packets(client.id,
+                                                  {std::make_shared<WorldClientStateUpdatePacket>(
+                                                      std::move(*delta))});
 }
 
 std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
@@ -352,12 +351,12 @@ std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
                                                                             0x4e45544c49515549ull);
     if (!seeded_liquid)
         return std::unexpected(std::move(seeded_liquid.error()));
-    fixture.world->setSpawningEnabled(false);
+    fixture.world->set_spawning_enabled(false);
     fixture.world->set_tile_protection_enabled(false);
-    auto fidelity = fixture.world->setFidelity(WorldServerFidelity::High);
+    auto fidelity = fixture.world->set_fidelity(WorldServerFidelity::High);
     if (!fidelity)
         return std::unexpected(std::move(fidelity.error()));
-    auto generated = fixture.world->generateRegion(RectI(896, 896, 1664, 1152));
+    auto generated = fixture.world->generate_region(RectI(896, 896, 1664, 1152));
     if (!generated)
         return std::unexpected(std::move(generated.error()));
     auto database = root.projectile_database();
@@ -377,19 +376,19 @@ std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
             return std::unexpected(std::move(projectile.error()));
         (*projectile)->set_initial_position(Vec2F(964 + int(i % 16) * 10, 972 + int(i / 16) * 16));
         (*projectile)->set_initial_velocity(Vec2F(1, 0));
-        (*projectile)->set_source_entity(null_entity_id, false);
-        auto added = fixture.world->addEntity(*projectile);
+        (*projectile)->set_source_entity(NULL_ENTITY_ID, false);
+        auto added = fixture.world->add_entity(*projectile);
         if (!added)
             return std::unexpected(std::move(added.error()));
         if (i < 4)
-            fixture.presence.push_back((*projectile)->entityId());
+            fixture.presence.push_back((*projectile)->entity_id());
     }
     fixture.clients.reserve(clientCount);
     for (unsigned i = 0; i < clientCount; ++i) {
-        ConnectionId id = min_client_connection_id + i;
+        ConnectionId id = MIN_CLIENT_CONNECTION_ID + i;
         NetCompatibilityRules rules(i % 2 ? LEGACY_VERSION : OPEN_PROTOCOL_VERSION);
-        auto added = fixture.world->addClient(id, SpawnTargetPosition(Vec2F(1024, 1024)), false,
-                                              false, rules);
+        auto added = fixture.world->add_client(id, SpawnTargetPosition(Vec2F(1024, 1024)), false,
+                                               false, rules);
         if (!added)
             return std::unexpected(std::move(added.error()));
         if (!*added)
@@ -397,9 +396,9 @@ std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
         auto state = WorldClientState::create(root);
         if (!state)
             return std::unexpected(std::move(state.error()));
-        (*state)->setNetCompatibilityRules(rules);
-        (*state)->setPlayer(fixture.presence[0]);
-        (*state)->setClientPresenceEntities(List<EntityId>::from(fixture.presence));
+        (*state)->set_net_compatibility_rules(rules);
+        (*state)->set_player(fixture.presence[0]);
+        (*state)->set_client_presence_entities(List<EntityId>::from(fixture.presence));
         auto transport = openSnapshotTransport(root, rules);
         if (!transport)
             return std::unexpected(std::move(transport.error()));
@@ -410,8 +409,8 @@ std::expected<SnapshotFixture, StarException> prepareSnapshotFixture(Root& root,
                                    std::move(transport->second),
                                    {}});
         auto acknowledged =
-            fixture.world->handleIncomingPackets(id,
-                                                 {std::make_shared<WorldStartAcknowledgePacket>()});
+            fixture.world
+                ->handle_incoming_packets(id, {std::make_shared<WorldStartAcknowledgePacket>()});
         if (!acknowledged)
             return std::unexpected(std::move(acknowledged.error()));
         auto moved = moveSnapshotWindow(fixture, fixture.clients.back(), 0);
@@ -473,7 +472,7 @@ void snapshotManyClients(benchmark::State& state, PerformanceBenchmarkSession& s
             if (!success)
                 break;
             auto liquid =
-                fixture.world->setLiquid(Vec2I(1024 + int(tick), 1024), LiquidId(1), 0.5f, 0.5f);
+                fixture.world->set_liquid(Vec2I(1024 + int(tick), 1024), LiquidId(1), 0.5f, 0.5f);
             if (!liquid) {
                 session.fail(state, liquid.error());
                 success = false;

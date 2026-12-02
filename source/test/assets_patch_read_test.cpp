@@ -44,7 +44,7 @@ patchTestAssets(GameTest& fixture, String const& directory, Logger& logger) {
     Assets::Settings settings{};
     settings.workerPoolSize = 1;
     settings.assetTimeToLive = 600;
-    return Assets::create(logger, fixture.root().random(), fixture.root().logMap(), settings,
+    return Assets::create(logger, fixture.root().random(), fixture.root().log_map(), settings,
                           {directory});
 }
 
@@ -509,7 +509,7 @@ const GameTestRegistration assetsLuaPatchProvider(
                 settings.workerPoolSize = 1;
                 settings.assetTimeToLive = 600;
                 auto assets =
-                    Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+                    Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                    settings, {*target, *failing, *shadow});
                 ASSERT_TRUE(assets) << assets.error().what();
                 auto descriptor = (*assets)->asset_descriptor(patchPath);
@@ -657,7 +657,7 @@ const GameTestRegistration assetsSourceSpecificPatchReplacement(
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
         settings.assetTimeToLive = 600;
-        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {base, original, shadow, repair});
         ASSERT_TRUE(assets) << assets.error().what();
         auto expected =
@@ -699,7 +699,7 @@ const GameTestRegistration assetsReplacePreviouslyFailedPatch(
         Logger logger;
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
-        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {base, repair});
         ASSERT_TRUE(assets) << assets.error().what();
         auto observed = (*assets)->json("/same-context.json");
@@ -736,7 +736,7 @@ const GameTestRegistration assetsReplacementPatchProvider(
         Logger logger;
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
-        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {base, replacement, shadow});
         ASSERT_TRUE(assets) << assets.error().what();
         auto origin = (*assets)->asset_descriptor("/replacement.lua");
@@ -789,7 +789,7 @@ const GameTestRegistration assetsSourceBytesReadFailure(
         Logger logger;
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
-        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {original, shadow});
         ASSERT_TRUE(assets) << assets.error().what();
         ASSERT_TRUE(File::remove(File::relative_to(original, "raw.txt")));
@@ -859,7 +859,7 @@ const GameTestRegistration assetsRetargetSourceSpecificPatch(
         Logger logger;
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
-        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {base, original, foreign, repair});
         ASSERT_TRUE(assets) << assets.error().what();
         auto expected = Json::parse_json(
@@ -939,7 +939,7 @@ const GameTestRegistration assetsLoadScriptReplacement(
         Logger logger;
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
-        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {original, shadow, repair});
         ASSERT_TRUE(assets) << assets.error().what();
         auto observed = (*assets)->json("/load-observed.json");
@@ -1018,7 +1018,7 @@ const GameTestRegistration assetsLoadScriptReplacementProvider(
             logger.add_sink(errors);
             Assets::Settings settings{};
             settings.workerPoolSize = 1;
-            auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+            auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                          settings, {original, replacement, shadow});
             ASSERT_TRUE(assets) << assets.error().what();
             EXPECT_NE(errors->messages.find("/replacement.lua"), std::string::npos);
@@ -1084,7 +1084,7 @@ const GameTestRegistration assetsPackedSourceBytes(
         ASSERT_TRUE(built) << built.error().what();
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
-        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {packed, shadow});
         ASSERT_TRUE(assets) << assets.error().what();
         auto observed = (*assets)->json("/packed-observed.json");
@@ -1165,7 +1165,7 @@ const GameTestRegistration guardedCollectionRepairs(
         Logger logger;
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
-        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {known, future, foreign, repair});
         ASSERT_TRUE(assets) << assets.error().what();
         auto accepted = (*assets)->json("/accepted.json");

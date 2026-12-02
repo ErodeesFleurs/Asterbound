@@ -36,10 +36,10 @@ enum class WorldParametersType : std::uint8_t {
     AsteroidsWorldParameters,
     FloatingDungeonWorldParameters
 };
-extern std::expected<EnumMap<WorldParametersType>, StarException> const WorldParametersTypeNames;
+extern std::expected<EnumMap<WorldParametersType>, StarException> const WORLD_PARAMETERS_TYPE_NAMES;
 
 enum class BeamUpRule : std::uint8_t { Nowhere, Surface, Anywhere, AnywhereWithWarning };
-extern std::expected<EnumMap<BeamUpRule>, StarException> const BeamUpRuleNames;
+extern std::expected<EnumMap<BeamUpRule>, StarException> const BEAM_UP_RULE_NAMES;
 
 enum class WorldEdgeForceRegionType : std::uint8_t { None, Top, Bottom, TopAndBottom };
 
@@ -79,7 +79,7 @@ struct VisitableWorldParameters {
     BeamUpRule beamUpRule;
     bool disableDeathDrops{false};
     bool terraformed{false};
-    WorldEdgeForceRegionType world_edge_force_regions{WorldEdgeForceRegionType::None};
+    WorldEdgeForceRegionType worldEdgeForceRegions{WorldEdgeForceRegionType::None};
 };
 
 struct TerrestrialWorldParameters : VisitableWorldParameters {
@@ -115,7 +115,7 @@ struct TerrestrialWorldParameters : VisitableWorldParameters {
         int layerBaseHeight;
 
         StringList dungeons;
-        int dungeon_x_variance;
+        int dungeonXVariance;
 
         TerrestrialRegion primaryRegion;
         TerrestrialRegion primarySubRegion;
@@ -209,22 +209,22 @@ struct FloatingDungeonWorldParameters : VisitableWorldParameters {
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    int dungeon_base_height;
-    int dungeon_surface_height;
-    int dungeon_underground_level;
-    String primary_dungeon;
-    Color ambient_light_level;
+    int dungeonBaseHeight;
+    int dungeonSurfaceHeight;
+    int dungeonUndergroundLevel;
+    String primaryDungeon;
+    Color ambientLightLevel;
     std::optional<String> biome;
-    std::optional<String> day_music_track;
-    std::optional<String> night_music_track;
-    std::optional<String> day_ambient_noises;
-    std::optional<String> night_ambient_noises;
+    std::optional<String> dayMusicTrack;
+    std::optional<String> nightMusicTrack;
+    std::optional<String> dayAmbientNoises;
+    std::optional<String> nightAmbientNoises;
 };
 
-[[nodiscard]] std::expected<Json, StarException> diskStoreVisitableWorldParameters(
+[[nodiscard]] std::expected<Json, StarException> disk_store_visitable_world_parameters(
     std::shared_ptr<VisitableWorldParameters const> const& parameters);
 [[nodiscard]] std::expected<std::shared_ptr<VisitableWorldParameters>, StarException>
-diskLoadVisitableWorldParameters(Json const& store);
+disk_load_visitable_world_parameters(Json const& store);
 
 [[nodiscard]] std::expected<ByteArray, StarException> net_store_visitable_world_parameters(
     std::shared_ptr<VisitableWorldParameters const> const& parameters);
@@ -232,12 +232,12 @@ diskLoadVisitableWorldParameters(Json const& store);
 net_load_visitable_world_parameters(ByteArray data);
 
 [[nodiscard]] std::expected<std::shared_ptr<TerrestrialWorldParameters>, StarException>
-generateTerrestrialWorldParameters(Root& root, String const& typeName, String const& sizeName,
-                                   std::uint64_t seed);
+generate_terrestrial_world_parameters(Root& root, String const& typeName, String const& sizeName,
+                                      std::uint64_t seed);
 [[nodiscard]] std::expected<std::shared_ptr<AsteroidsWorldParameters>, StarException>
-generateAsteroidsWorldParameters(Root& root, std::uint64_t seed);
+generate_asteroids_world_parameters(Root& root, std::uint64_t seed);
 [[nodiscard]] std::expected<std::shared_ptr<FloatingDungeonWorldParameters>, StarException>
-generate_floating_dungeon_world_parameters(Root& root, String const& dungeon_world_name);
+generate_floating_dungeon_world_parameters(Root& root, String const& dungeonWorldName);
 
 }  // namespace Star
 
@@ -245,16 +245,16 @@ export module star.world_parameters;
 
 export namespace Star {
 using ::Star::WorldParametersType;
-using ::Star::WorldParametersTypeNames;
+using ::Star::WORLD_PARAMETERS_TYPE_NAMES;
 using ::Star::BeamUpRule;
-using ::Star::BeamUpRuleNames;
+using ::Star::BEAM_UP_RULE_NAMES;
 using ::Star::WorldEdgeForceRegionType;
-using ::Star::diskStoreVisitableWorldParameters;
-using ::Star::diskLoadVisitableWorldParameters;
+using ::Star::disk_store_visitable_world_parameters;
+using ::Star::disk_load_visitable_world_parameters;
 using ::Star::net_store_visitable_world_parameters;
 using ::Star::net_load_visitable_world_parameters;
-using ::Star::generateTerrestrialWorldParameters;
-using ::Star::generateAsteroidsWorldParameters;
+using ::Star::generate_terrestrial_world_parameters;
+using ::Star::generate_asteroids_world_parameters;
 using ::Star::generate_floating_dungeon_world_parameters;
 using ::Star::VisitableWorldParameters;
 using ::Star::TerrestrialWorldParameters;

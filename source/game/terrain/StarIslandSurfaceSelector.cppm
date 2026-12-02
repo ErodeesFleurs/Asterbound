@@ -25,7 +25,7 @@ struct IslandColumn {
 };
 
 struct IslandSurfaceSelector : TerrainSelector {
-    static std::string_view const Name;
+    static std::string_view const NAME;
 
     [[nodiscard]] static std::expected<std::shared_ptr<IslandSurfaceSelector>, StarException>
     create(Json const& config, TerrainSelectorParameters const& parameters);
@@ -36,11 +36,11 @@ private:
 public:
     IslandSurfaceSelector(ConstructionKey, Json const& config,
                           TerrainSelectorParameters const& parameters)
-        : TerrainSelector(Name, config, parameters) {}
+        : TerrainSelector(NAME, config, parameters) {}
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
 
-    [[nodiscard]] std::expected<IslandColumn, StarException> generateColumn(int x) const;
+    [[nodiscard]] std::expected<IslandColumn, StarException> generate_column(int x) const;
 
     mutable HashLruCache<int, IslandColumn> columnCache;
 
@@ -59,7 +59,7 @@ public:
 
 namespace Star {
 
-std::string_view const IslandSurfaceSelector::Name = "islandSurface";
+std::string_view const IslandSurfaceSelector::NAME = "islandSurface";
 
 std::expected<std::shared_ptr<IslandSurfaceSelector>, StarException>
 IslandSurfaceSelector::create(Json const& config, TerrainSelectorParameters const& parameters) {
@@ -96,7 +96,7 @@ IslandSurfaceSelector::create(Json const& config, TerrainSelectorParameters cons
     return result;
 }
 
-std::expected<IslandColumn, StarException> IslandSurfaceSelector::generateColumn(int x) const {
+std::expected<IslandColumn, StarException> IslandSurfaceSelector::generate_column(int x) const {
     float noiseAngle = 2 * std::numbers::pi * x / worldWidth;
     float noiseX = (std::cos(noiseAngle) * worldWidth) / (2 * std::numbers::pi);
     float noiseY = (std::sin(noiseAngle) * worldWidth) / (2 * std::numbers::pi);
@@ -129,7 +129,7 @@ std::expected<IslandColumn, StarException> IslandSurfaceSelector::generateColumn
 
 std::expected<float, StarException> IslandSurfaceSelector::get(int x, int y) const {
     auto col =
-        columnCache.get(x, [this](int x) { return IslandSurfaceSelector::generateColumn(x); });
+        columnCache.get(x, [this](int x) { return IslandSurfaceSelector::generate_column(x); });
     if (!col)
         return std::unexpected(std::move(col.error()));
     return (col->get().topLevel - col->get().bottomLevel) / 2 -

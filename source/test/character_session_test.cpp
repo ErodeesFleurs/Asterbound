@@ -56,7 +56,7 @@ std::expected<void, StarException> update_until(TestUniverse& universe, char con
             return std::unexpected(std::move(reached.error()));
         if (*reached)
             return {};
-        if (!universe.client()->isConnected())
+        if (!universe.client()->is_connected())
             return std::unexpected(
                 StarException(Star::format("Disconnected while waiting for {}", observation)));
         if (std::chrono::steady_clock::now() >= deadline)
@@ -71,11 +71,11 @@ std::expected<void, StarException> warp_to(TestUniverse& universe, WorldId const
     auto const& client = universe.client();
     // The receive path releases the teleport-in animation only after a warp
     // result. Waiting for that animation and the destination observes both.
-    if (auto sent = client->warpPlayer(WarpToWorld(destination), true); !sent)
+    if (auto sent = client->warp_player(WarpToWorld(destination), true); !sent)
         return sent;
     return update_until(universe, "the focused player at the warp destination", [&] {
-        auto player = client->mainPlayer();
-        return universe.currentPlayerWorld() == destination && player && player->inWorld() &&
+        auto player = client->main_player();
+        return universe.currentPlayerWorld() == destination && player && player->in_world() &&
                !player->is_teleporting();
     });
 }
@@ -95,14 +95,14 @@ struct CharacterSession {
         if (!created)
             return std::unexpected(std::move(created.error()));
         universe = std::move(*created);
-        universe->client()->mainPlayer()->log().set_intro_complete(true);
+        universe->client()->main_player()->log().set_intro_complete(true);
         auto const ship = ClientShipWorldId(universe->client()->client_context()->player_uuid());
         // Login can already target the ship. Do not queue a second warp before
         // the initial server-selected world is known.
         if (auto arrived = update_until(*universe, "the initial login world",
                                         [&] {
-                                            auto player = universe->client()->mainPlayer();
-                                            return player && player->inWorld() &&
+                                            auto player = universe->client()->main_player();
+                                            return player && player->in_world() &&
                                                    !player->is_teleporting() &&
                                                    !std::holds_alternative<std::monostate>(
                                                        universe->currentPlayerWorld());
@@ -117,7 +117,7 @@ struct CharacterSession {
 
 std::expected<Uuid, StarException> save_character(UniverseClient& client, String const& name) {
     auto uuid = Uuid(client.root().random());
-    auto disk = client.mainPlayer()->disk_store().and_then(
+    auto disk = client.main_player()->disk_store().and_then(
         [&](Json const& data) { return data.set("uuid", uuid.hex()); });
     if (!disk)
         return std::unexpected(std::move(disk.error()));
@@ -169,13 +169,13 @@ std::expected<void, StarException> wait_for_server(TestUniverse& universe, char 
     return update_until(universe, observation, [&]() -> std::expected<bool, StarException> {
         bool matched = false;
         auto executed =
-            universe.server()->executeForClient(connection,
-                                                [&](WorldServer& world,
-                                                    std::shared_ptr<Player> focused)
-                                                    -> std::expected<void, StarException> {
-                                                    matched = matches(world, *focused);
-                                                    return {};
-                                                });
+            universe.server()->execute_for_client(connection,
+                                                  [&](WorldServer& world,
+                                                      std::shared_ptr<Player> focused)
+                                                      -> std::expected<void, StarException> {
+                                                      matched = matches(world, *focused);
+                                                      return {};
+                                                  });
         if (!executed)
             return std::unexpected(std::move(executed.error()));
         return *executed && matched;
@@ -184,7 +184,7 @@ std::expected<void, StarException> wait_for_server(TestUniverse& universe, char 
 
 bool has_server_replica(WorldServer& world, EntityId entity, Uuid const& uuid) {
     auto replica = as<Player>(world.entity(entity));
-    return replica && replica->isSlave() && replica->uuid() == uuid;
+    return replica && replica->is_slave() && replica->uuid() == uuid;
 }
 
 std::expected<String, StarException> saved_marker(TestUniverse const& universe, Uuid const& id) {
@@ -214,7 +214,7 @@ const GameTestRegistration create_temporary(
         ASSERT_TRUE(started) << started.error().what();
         auto& universe = *session.universe;
         auto client = universe.client();
-        auto original = client->mainPlayer();
+        auto original = client->main_player();
         auto original_uuid = client->client_context()->player_uuid();
         auto saved_count = client->player_storage()->player_count();
         auto identity = original->identity().to_json();
@@ -272,7 +272,7 @@ const GameTestRegistration create_temporary(
         ASSERT_TRUE(id) << id.error().what();
         auto temporary = secondary(*client, *id);
         ASSERT_TRUE(temporary);
-        EXPECT_TRUE(temporary->isMaster());
+        EXPECT_TRUE(temporary->is_master());
         EXPECT_TRUE(temporary->is_temporary());
         EXPECT_FALSE(temporary->has_item(*item, true));
         EXPECT_FALSE(temporary->log().intro_complete());
@@ -282,12 +282,13 @@ const GameTestRegistration create_temporary(
         auto created_identity = temporary->identity().to_json();
         ASSERT_TRUE(created_identity) << created_identity.error().what();
         EXPECT_EQ(*created_identity, *identity);
-        auto entity_id = temporary->entityId();
-        auto replicated = wait_for_server(universe, "the temporary Player slave",
-                                          [&](WorldServer& world, Player& selected) {
-                                              return selected.entityId() == original->entityId() &&
-                                                     has_server_replica(world, entity_id, *id);
-                                          });
+        auto entity_id = temporary->entity_id();
+        auto replicated =
+            wait_for_server(universe, "the temporary Player slave",
+                            [&](WorldServer& world, Player& selected) {
+                                return selected.entity_id() == original->entity_id() &&
+                                       has_server_replica(world, entity_id, *id);
+                            });
         ASSERT_TRUE(replicated) << replicated.error().what();
 
         auto removed = run_request(universe, Operation::Remove, *id);
@@ -298,7 +299,7 @@ const GameTestRegistration create_temporary(
         EXPECT_EQ(context->eval<bool>("return state(first:result().uuid) == nil and "
                                       "state(second:result().uuid).temporary"),
                   true);
-        EXPECT_FALSE(temporary->inWorld());
+        EXPECT_FALSE(temporary->in_world());
         EXPECT_EQ(client->player_storage()->player_count(), saved_count);
         expect_no_saved_character(universe, *id);
         auto despawned =
@@ -315,7 +316,7 @@ const GameTestRegistration control_temporary(
         ASSERT_TRUE(started) << started.error().what();
         auto& universe = *session.universe;
         auto client = universe.client();
-        auto original = client->mainPlayer();
+        auto original = client->main_player();
         auto original_uuid = client->client_context()->player_uuid();
         auto storage = client->player_storage();
         auto saved_count = storage->player_count();
@@ -340,10 +341,10 @@ const GameTestRegistration control_temporary(
         ASSERT_TRUE(controlled) << controlled.error().what();
         EXPECT_EQ(controlled->get_bool("controlled"), true);
         EXPECT_EQ(controlled->get_bool("temporary"), true);
-        EXPECT_EQ(client->mainPlayer(), temporary);
+        EXPECT_EQ(client->main_player(), temporary);
         EXPECT_EQ(client->client_context()->player_uuid(), original_uuid);
-        EXPECT_EQ(client->switchPlayer(original_uuid), true);
-        EXPECT_EQ(client->mainPlayer(), original);
+        EXPECT_EQ(client->switch_player(original_uuid), true);
+        EXPECT_EQ(client->main_player(), original);
         EXPECT_EQ(secondary(*client, *id), temporary);
         controlled = run_request(universe, Operation::Control, *id);
         ASSERT_TRUE(controlled) << controlled.error().what();
@@ -357,7 +358,7 @@ const GameTestRegistration control_temporary(
 
         auto arrival = warp_to(universe, InstanceWorldId("outpost"));
         ASSERT_TRUE(arrival) << arrival.error().what();
-        EXPECT_EQ(client->mainPlayer(), temporary);
+        EXPECT_EQ(client->main_player(), temporary);
         EXPECT_TRUE(temporary->is_temporary());
         expect_no_saved_character(universe, *id);
         original->set_generic_property("characterSessionMarker", "persistent while secondary");
@@ -366,14 +367,14 @@ const GameTestRegistration control_temporary(
         auto disconnected = client->disconnect();
         ASSERT_TRUE(disconnected) << disconnected.error().what();
         EXPECT_EQ(cancelled.status(), RpcPromiseStatus::Cancelled);
-        EXPECT_FALSE(client->mainPlayer());
+        EXPECT_FALSE(client->main_player());
         EXPECT_TRUE(client->secondary_players().empty());
-        EXPECT_FALSE(temporary->inWorld());
-        EXPECT_FALSE(client->setMainPlayer(temporary));
+        EXPECT_FALSE(temporary->in_world());
+        EXPECT_FALSE(client->set_main_player(temporary));
         std::weak_ptr<Player> retired = temporary;
         temporary.reset();
         EXPECT_TRUE(retired.expired());
-        EXPECT_FALSE(closed_world->inWorld());
+        EXPECT_FALSE(closed_world->in_world());
         EXPECT_EQ(storage->player_count(), saved_count);
         EXPECT_EQ(storage->get_metadata("order"), order);
         auto stored_metadata = File::read_file_string(metadata_path);
@@ -393,8 +394,8 @@ const GameTestRegistration add_control_remove(
         auto client = universe.client();
         auto context = client->client_context();
         auto original_uuid = context->player_uuid();
-        auto original = client->mainPlayer();
-        auto original_entity = original->entityId();
+        auto original = client->main_player();
+        auto original_entity = original->entity_id();
         auto alternate_uuid = save_character(*client, "Character session alternate");
         ASSERT_TRUE(alternate_uuid) << alternate_uuid.error().what();
 
@@ -407,15 +408,15 @@ const GameTestRegistration add_control_remove(
         ASSERT_TRUE(added) << added.error().what();
         auto alternate = secondary(*client, *alternate_uuid);
         ASSERT_TRUE(alternate);
-        auto alternate_entity = alternate->entityId();
+        auto alternate_entity = alternate->entity_id();
         EXPECT_EQ(added->get_int("entityId"), alternate_entity);
         EXPECT_NE(alternate_entity, original_entity);
-        EXPECT_TRUE(alternate->isMaster());
+        EXPECT_TRUE(alternate->is_master());
         EXPECT_EQ(universe.worldClient()->entity(alternate_entity), alternate);
         auto replicated =
             wait_for_server(universe, "the alternate slave beside the original",
                             [&](WorldServer& world, Player& focused) {
-                                return focused.entityId() == original_entity &&
+                                return focused.entity_id() == original_entity &&
                                        has_server_replica(world, alternate_entity, *alternate_uuid);
                             });
         ASSERT_TRUE(replicated) << replicated.error().what();
@@ -424,17 +425,17 @@ const GameTestRegistration add_control_remove(
         auto controlled = run_request(universe, Operation::Control, *alternate_uuid);
         ASSERT_TRUE(controlled) << controlled.error().what();
         EXPECT_EQ(controlled->get_bool("controlled"), true);
-        EXPECT_EQ(client->mainPlayer(), alternate);
+        EXPECT_EQ(client->main_player(), alternate);
         EXPECT_EQ(secondary(*client, original_uuid), original);
-        EXPECT_EQ(universe.worldClient()->clientState().playerId(), alternate_entity);
+        EXPECT_EQ(universe.worldClient()->client_state().player_id(), alternate_entity);
         EXPECT_EQ(client->client_context(), context);
         EXPECT_EQ(context->player_uuid(), original_uuid);
-        EXPECT_EQ(universe.server()->uuidForClient(context->connection_id()), original_uuid);
-        EXPECT_TRUE(client->playerOnOwnShip());
+        EXPECT_EQ(universe.server()->uuid_for_client(context->connection_id()), original_uuid);
+        EXPECT_TRUE(client->player_on_own_ship());
         auto focused =
             wait_for_server(universe, "the server selecting the alternate entity",
                             [&](WorldServer& world, Player& selected) {
-                                return selected.entityId() == alternate_entity &&
+                                return selected.entity_id() == alternate_entity &&
                                        has_server_replica(world, original_entity, original_uuid);
                             });
         ASSERT_TRUE(focused) << focused.error().what();
@@ -443,7 +444,7 @@ const GameTestRegistration add_control_remove(
         settled = update_until(universe, "the rejected removal", [&] { return reject.finished(); });
         ASSERT_TRUE(settled) << settled.error().what();
         EXPECT_EQ(reject.status(), RpcPromiseStatus::Failed);
-        EXPECT_EQ(client->mainPlayer(), alternate);
+        EXPECT_EQ(client->main_player(), alternate);
         EXPECT_EQ(universe.worldClient()->entity(alternate_entity), alternate);
 
         // This edit was made after Control persisted both characters. Removal must
@@ -451,11 +452,11 @@ const GameTestRegistration add_control_remove(
         original->set_generic_property("characterSessionMarker", "original edit after control");
         auto removed = run_request(universe, Operation::Remove, original_uuid);
         ASSERT_TRUE(removed) << removed.error().what();
-        EXPECT_FALSE(original->inWorld());
+        EXPECT_FALSE(original->in_world());
         EXPECT_FALSE(universe.worldClient()->entity(original_entity));
         auto despawned = wait_for_server(universe, "the server removing only the original entity",
                                          [&](WorldServer& world, Player& selected) {
-                                             return selected.entityId() == alternate_entity &&
+                                             return selected.entity_id() == alternate_entity &&
                                                     !world.entity(original_entity);
                                          });
         ASSERT_TRUE(despawned) << despawned.error().what();
@@ -471,8 +472,8 @@ const GameTestRegistration replace_current(
         ASSERT_TRUE(started) << started.error().what();
         auto& universe = *session.universe;
         auto client = universe.client();
-        auto original = client->mainPlayer();
-        auto original_entity = original->entityId();
+        auto original = client->main_player();
+        auto original_entity = original->entity_id();
         auto retained_uuid = save_character(*client, "Character session retained");
         ASSERT_TRUE(retained_uuid) << retained_uuid.error().what();
         auto replacement_uuid = save_character(*client, "Character session replacement");
@@ -481,24 +482,24 @@ const GameTestRegistration replace_current(
         ASSERT_TRUE(added) << added.error().what();
         auto retained = secondary(*client, *retained_uuid);
         ASSERT_TRUE(retained);
-        auto retained_entity = retained->entityId();
+        auto retained_entity = retained->entity_id();
         auto retained_epoch = retained->presentation_epoch();
 
         auto replaced = run_request(universe, Operation::Replace, *replacement_uuid);
         ASSERT_TRUE(replaced) << replaced.error().what();
-        auto replacement = client->mainPlayer();
+        auto replacement = client->main_player();
         ASSERT_TRUE(replacement);
         EXPECT_EQ(replacement->uuid(), *replacement_uuid);
-        EXPECT_FALSE(original->inWorld());
+        EXPECT_FALSE(original->in_world());
         EXPECT_EQ(secondary(*client, *retained_uuid), retained);
         EXPECT_EQ(retained->presentation_epoch(), retained_epoch);
         EXPECT_EQ(universe.worldClient()->entity(retained_entity), retained);
-        EXPECT_EQ(universe.worldClient()->clientState().playerId(), replacement->entityId());
-        auto replacement_entity = replacement->entityId();
+        EXPECT_EQ(universe.worldClient()->client_state().player_id(), replacement->entity_id());
+        auto replacement_entity = replacement->entity_id();
         auto replicated =
             wait_for_server(universe, "the replacement and retained server entities",
                             [&](WorldServer& world, Player& focused) {
-                                return focused.entityId() == replacement_entity &&
+                                return focused.entity_id() == replacement_entity &&
                                        focused.uuid() == *replacement_uuid &&
                                        has_server_replica(world, retained_entity, *retained_uuid) &&
                                        !world.entity(original_entity);
@@ -513,9 +514,9 @@ const GameTestRegistration replace_save_failure(
         ASSERT_TRUE(started) << started.error().what();
         auto& universe = *session.universe;
         auto client = universe.client();
-        auto original = client->mainPlayer();
+        auto original = client->main_player();
         auto original_uuid = client->client_context()->player_uuid();
-        auto original_entity = original->entityId();
+        auto original_entity = original->entity_id();
         auto candidate = save_character(*client, "Character session retry candidate");
         ASSERT_TRUE(candidate) << candidate.error().what();
 
@@ -524,13 +525,13 @@ const GameTestRegistration replace_save_failure(
             auto stage = File::relative_to(directory, original_uuid.hex() + ".player.new");
             bool collision_created = false;
             auto cleanup = make_scope_exit([&] {
-                client->playerReloadPreCallback() = {};
+                client->player_reload_pre_callback() = {};
                 if (collision_created)
                     EXPECT_TRUE(File::remove(stage));
             });
             // Inject after the periodic autosave and the initial preflight writes.
             // A real UI can mutate the outgoing player here by settling its cursor item.
-            client->playerReloadPreCallback() = [&](bool) -> std::expected<void, StarException> {
+            client->player_reload_pre_callback() = [&](bool) -> std::expected<void, StarException> {
                 auto occupied = File::write_file(String("owned staging collision"), stage);
                 if (!occupied)
                     return std::unexpected(std::move(occupied.error()));
@@ -546,16 +547,16 @@ const GameTestRegistration replace_save_failure(
             EXPECT_EQ(request.status(), RpcPromiseStatus::Failed);
             EXPECT_EQ(File::read_file_string(stage), String("owned staging collision"));
             EXPECT_EQ(saved_marker(universe, original_uuid), String(""));
-            EXPECT_EQ(client->mainPlayer(), original);
-            EXPECT_EQ(universe.worldClient()->clientState().playerId(), original_entity);
+            EXPECT_EQ(client->main_player(), original);
+            EXPECT_EQ(universe.worldClient()->client_state().player_id(), original_entity);
             EXPECT_EQ(universe.worldClient()->entity(original_entity), original);
             EXPECT_FALSE(secondary(*client, *candidate));
         }
 
         auto retried = run_request(universe, Operation::Replace, *candidate);
         ASSERT_TRUE(retried) << retried.error().what();
-        EXPECT_EQ(client->mainPlayer()->uuid(), *candidate);
-        EXPECT_FALSE(original->inWorld());
+        EXPECT_EQ(client->main_player()->uuid(), *candidate);
+        EXPECT_FALSE(original->in_world());
         EXPECT_EQ(saved_marker(universe, original_uuid), String("edit at cutover"));
     });
 
@@ -566,7 +567,7 @@ const GameTestRegistration reconnect_save_failure(
         ASSERT_TRUE(started) << started.error().what();
         auto& universe = *session.universe;
         auto client = universe.client();
-        auto original = client->mainPlayer();
+        auto original = client->main_player();
         auto uuid = original->uuid();
         ASSERT_TRUE(uuid) << uuid.error().what();
         auto stale = client->player_storage()->load_player(*uuid);
@@ -579,12 +580,12 @@ const GameTestRegistration reconnect_save_failure(
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove(stage)); });
         auto disconnected = client->disconnect();
         EXPECT_FALSE(disconnected);
-        EXPECT_FALSE(client->mainPlayer());
+        EXPECT_FALSE(client->main_player());
         ASSERT_TRUE(File::remove(stage));
         cleanup.release();
-        auto selected = client->setMainPlayer(*stale);
+        auto selected = client->set_main_player(*stale);
         ASSERT_TRUE(selected) << selected.error().what();
-        EXPECT_EQ(client->mainPlayer(), original);
+        EXPECT_EQ(client->main_player(), original);
         EXPECT_EQ(saved_marker(universe, *uuid), String("unsaved before disconnect"));
     });
 
@@ -595,7 +596,7 @@ const GameTestRegistration death_warp(
         ASSERT_TRUE(started) << started.error().what();
         auto& universe = *session.universe;
         auto client = universe.client();
-        auto original = client->mainPlayer();
+        auto original = client->main_player();
         auto ship = universe.currentPlayerWorld();
         auto alternate_uuid = save_character(*client, "Character session revived");
         ASSERT_TRUE(alternate_uuid) << alternate_uuid.error().what();
@@ -609,11 +610,11 @@ const GameTestRegistration death_warp(
         ASSERT_TRUE(departure) << departure.error().what();
         auto world = universe.worldClient();
         ASSERT_EQ(secondary(*client, *alternate_uuid), alternate);
-        ASSERT_TRUE(alternate->inWorld());
+        ASSERT_TRUE(alternate->in_world());
         EXPECT_GT(alternate->presentation_epoch(), ship_epoch);
-        EXPECT_EQ(world->entity(alternate->entityId()), alternate);
+        EXPECT_EQ(world->entity(alternate->entity_id()), alternate);
         // Pin this destination's death rule rather than relying on patched assets.
-        world->setRespawnInWorld(false);
+        world->set_respawn_in_world(false);
         auto killed = alternate->kill();
         ASSERT_TRUE(killed) << killed.error().what();
         auto control = client->request_character(Operation::Control, *alternate_uuid);
@@ -621,24 +622,24 @@ const GameTestRegistration death_warp(
                                     [&] { return control.finished(); });
         ASSERT_TRUE(settled) << settled.error().what();
         EXPECT_EQ(control.status(), RpcPromiseStatus::Failed);
-        EXPECT_EQ(client->mainPlayer(), original);
-        EXPECT_EQ(world->clientState().playerId(), original->entityId());
+        EXPECT_EQ(client->main_player(), original);
+        EXPECT_EQ(world->client_state().player_id(), original->entity_id());
         ASSERT_TRUE(alternate->is_dead());
-        ASSERT_FALSE(alternate->inWorld());
+        ASSERT_FALSE(alternate->in_world());
         auto dead_epoch = alternate->presentation_epoch();
 
         auto returned = warp_to(universe, ship);
         ASSERT_TRUE(returned) << returned.error().what();
         auto revived = update_until(universe, "the secondary reviving on the ship",
-                                    [&] { return alternate->inWorld() && !alternate->is_dead(); });
+                                    [&] { return alternate->in_world() && !alternate->is_dead(); });
         ASSERT_TRUE(revived) << revived.error().what();
         EXPECT_EQ(secondary(*client, *alternate_uuid), alternate);
         EXPECT_GT(alternate->presentation_epoch(), dead_epoch);
-        EXPECT_TRUE(alternate->isMaster());
-        EXPECT_EQ(universe.worldClient()->entity(alternate->entityId()), alternate);
+        EXPECT_TRUE(alternate->is_master());
+        EXPECT_EQ(universe.worldClient()->entity(alternate->entity_id()), alternate);
         auto retried = run_request(universe, Operation::Control, *alternate_uuid);
         ASSERT_TRUE(retried) << retried.error().what();
-        EXPECT_EQ(client->mainPlayer(), alternate);
+        EXPECT_EQ(client->main_player(), alternate);
     });
 
 const GameTestRegistration lua_requests(
@@ -649,7 +650,7 @@ const GameTestRegistration lua_requests(
         ASSERT_TRUE(started) << started.error().what();
         auto& universe = *session.universe;
         auto client = universe.client();
-        auto original = client->mainPlayer();
+        auto original = client->main_player();
         auto original_uuid = client->client_context()->player_uuid();
         auto candidate = save_character(*client, "Character session Lua candidate");
         ASSERT_TRUE(candidate) << candidate.error().what();
@@ -677,7 +678,7 @@ const GameTestRegistration lua_requests(
   )lua");
         ASSERT_EQ(queued, true) << (queued ? "The add must be queued until update"
                                            : queued.error().what());
-        EXPECT_EQ(client->mainPlayer(), original);
+        EXPECT_EQ(client->main_player(), original);
         auto settled = update_until(universe, "the Lua add promise", [&] {
             return context->eval<bool>("return adding:finished()");
         });
@@ -700,8 +701,8 @@ const GameTestRegistration lua_requests(
         ASSERT_TRUE(settled) << settled.error().what();
         EXPECT_EQ(scoped.status(), RpcPromiseStatus::Cancelled);
         EXPECT_EQ(missing.status(), RpcPromiseStatus::Failed);
-        EXPECT_EQ(client->mainPlayer(), original);
-        EXPECT_EQ(universe.worldClient()->clientState().playerId(), original->entityId());
+        EXPECT_EQ(client->main_player(), original);
+        EXPECT_EQ(universe.worldClient()->client_state().player_id(), original->entity_id());
 
         auto controlling = context->eval<bool>(R"lua(
     controlling = client.controlCharacter(candidate)
@@ -716,16 +717,16 @@ const GameTestRegistration lua_requests(
         EXPECT_EQ(context->eval<bool>(
                       "return controlling:succeeded() and candidateState().controlled"),
                   true);
-        EXPECT_EQ(client->mainPlayer(), alternate);
+        EXPECT_EQ(client->main_player(), alternate);
 
         auto pending = client->request_character(Operation::Control, original_uuid);
         EXPECT_EQ(pending.status(), RpcPromiseStatus::Pending);
         auto disconnected = client->disconnect();
         ASSERT_TRUE(disconnected) << disconnected.error().what();
         EXPECT_EQ(pending.status(), RpcPromiseStatus::Cancelled);
-        EXPECT_FALSE(client->mainPlayer());
-        EXPECT_FALSE(original->inWorld());
-        EXPECT_FALSE(alternate->inWorld());
+        EXPECT_FALSE(client->main_player());
+        EXPECT_FALSE(original->in_world());
+        EXPECT_FALSE(alternate->in_world());
     });
 
 const GameTestRegistration owned_refunds(
@@ -736,7 +737,7 @@ const GameTestRegistration owned_refunds(
         auto& universe = *session.universe;
         auto client = universe.client();
         auto world = universe.worldClient();
-        auto main = client->mainPlayer();
+        auto main = client->main_player();
         auto alternate_id = save_character(*client, "Character session placement owner");
         ASSERT_TRUE(alternate_id) << alternate_id.error().what();
         auto added = run_request(universe, Operation::Add, *alternate_id);
@@ -746,7 +747,7 @@ const GameTestRegistration owned_refunds(
 
         auto materials = fixture.root().material_database();
         auto liquids = fixture.root().liquids_database();
-        auto items = fixture.root().itemDatabase();
+        auto items = fixture.root().item_database();
         ASSERT_TRUE(materials) << materials.error().what();
         ASSERT_TRUE(liquids) << liquids.error().what();
         ASSERT_TRUE(items) << items.error().what();
@@ -759,7 +760,7 @@ const GameTestRegistration owned_refunds(
         ASSERT_TRUE(material) << material.error().what();
         ASSERT_TRUE(*material);
         ASSERT_TRUE(liquid);
-        ASSERT_TRUE(liquid->get().item_drop);
+        ASSERT_TRUE(liquid->get().itemDrop);
 
         std::array<TileModification, 2> edits{PlaceMaterial{.layer = TileLayer::Foreground,
                                                             .material = *dirt,
@@ -776,7 +777,7 @@ const GameTestRegistration owned_refunds(
                                      for (std::size_t i = 0; i != edits.size(); ++i) {
                                          if (positions[i] || positions[1 - i] == pos)
                                              continue;
-                                         auto valid = world->canModifyTile(pos, edits[i], true);
+                                         auto valid = world->can_modify_tile(pos, edits[i], true);
                                          if (!valid)
                                              return std::unexpected(std::move(valid.error()));
                                          if (*valid)
@@ -790,7 +791,7 @@ const GameTestRegistration owned_refunds(
                          });
         ASSERT_TRUE(ready) << ready.error().what();
 
-        std::array descriptors{material->singular(), liquid->get().item_drop.singular()};
+        std::array descriptors{material->singular(), liquid->get().itemDrop.singular()};
         std::array<std::uint64_t, 2> main_counts;
         std::array<std::uint64_t, 2> alternate_counts;
         for (std::size_t i = 0; i != edits.size(); ++i) {
@@ -806,7 +807,7 @@ const GameTestRegistration owned_refunds(
             auto item = (*items)->item(descriptors[i]);
             ASSERT_TRUE(item) << item.error().what();
             auto submitted = world->apply_tile_modifications({{*positions[i], edits[i]}}, true,
-                                                             alternate->entityId(), **item);
+                                                             alternate->entity_id(), **item);
             ASSERT_TRUE(submitted) << submitted.error().what();
             ASSERT_TRUE(submitted->empty());
             auto paid = alternate->take_item(descriptors[i], false, true);
@@ -820,28 +821,28 @@ const GameTestRegistration owned_refunds(
         constexpr DungeonId protected_area = 59;
         auto protected_tiles =
             universe.server()
-                ->executeForClient(client->client_context()->connection_id(),
-                                   [&](WorldServer& server, std::shared_ptr<Player>)
-                                       -> std::expected<void, StarException> {
-                                       server.set_tile_protection_enabled(true);
-                                       if (auto enabled =
-                                               server.set_tile_protection(protected_area, true);
-                                           !enabled)
-                                           return enabled;
-                                       for (auto const& pos : positions) {
-                                           if (auto set =
-                                                   server.set_dungeon_id(RectI::with_size(*pos,
-                                                                                          {1, 1}),
-                                                                         protected_area);
-                                               !set)
-                                               return set;
-                                           if (!server.isTileProtected(*pos))
-                                               return std::unexpected(
-                                                   StarException("Placement fixture tile was not "
-                                                                 "loaded on the server"));
-                                       }
-                                       return {};
-                                   });
+                ->execute_for_client(client->client_context()->connection_id(),
+                                     [&](WorldServer& server, std::shared_ptr<Player>)
+                                         -> std::expected<void, StarException> {
+                                         server.set_tile_protection_enabled(true);
+                                         if (auto enabled =
+                                                 server.set_tile_protection(protected_area, true);
+                                             !enabled)
+                                             return enabled;
+                                         for (auto const& pos : positions) {
+                                             if (auto set =
+                                                     server.set_dungeon_id(RectI::with_size(*pos,
+                                                                                            {1, 1}),
+                                                                           protected_area);
+                                                 !set)
+                                                 return set;
+                                             if (!server.is_tile_protected(*pos))
+                                                 return std::unexpected(
+                                                     StarException("Placement fixture tile was not "
+                                                                   "loaded on the server"));
+                                         }
+                                         return {};
+                                     });
         ASSERT_EQ(protected_tiles, true);
 
         auto refunded =
@@ -850,7 +851,7 @@ const GameTestRegistration owned_refunds(
                        alternate->has_count_of_item(descriptors[1], true) == alternate_counts[1];
             });
         ASSERT_TRUE(refunded) << refunded.error().what();
-        EXPECT_EQ(client->mainPlayer(), main);
+        EXPECT_EQ(client->main_player(), main);
         for (std::size_t i = 0; i != edits.size(); ++i)
             EXPECT_EQ(main->has_count_of_item(descriptors[i], true), main_counts[i]);
     });
@@ -863,7 +864,7 @@ const GameTestRegistration
         auto& universe = *session.universe;
         auto client = universe.client();
         auto world = universe.worldClient();
-        auto main = client->mainPlayer();
+        auto main = client->main_player();
         auto alternate_id = save_character(*client, "Character session pickup successor");
         ASSERT_TRUE(alternate_id) << alternate_id.error().what();
         auto added = run_request(universe, Operation::Add, *alternate_id);
@@ -876,25 +877,26 @@ const GameTestRegistration
         auto before_main = main->has_count_of_item(*pickup, true);
         auto before_alternate = alternate->has_count_of_item(*pickup, true);
 
-        EntityId drop_id = null_entity_id;
+        EntityId drop_id = NULL_ENTITY_ID;
         auto drop_position = main->position() + Vec2F(16, 0);
         auto spawned =
             universe.server()
-                ->executeForClient(client->client_context()->connection_id(),
-                                   [&](WorldServer& server, std::shared_ptr<Player>)
-                                       -> std::expected<void, StarException> {
-                                       auto drop =
-                                           ItemDrop::create_randomized_drop(server.root(), *pickup,
-                                                                            drop_position);
-                                       if (!drop)
-                                           return std::unexpected(std::move(drop.error()));
-                                       (*drop)->set_position(drop_position);
-                                       (*drop)->set_velocity({});
-                                       if (auto placed = server.addEntity(*drop); !placed)
-                                           return placed;
-                                       drop_id = (*drop)->entityId();
-                                       return {};
-                                   });
+                ->execute_for_client(client->client_context()->connection_id(),
+                                     [&](WorldServer& server, std::shared_ptr<Player>)
+                                         -> std::expected<void, StarException> {
+                                         auto drop =
+                                             ItemDrop::create_randomized_drop(server.root(),
+                                                                              *pickup,
+                                                                              drop_position);
+                                         if (!drop)
+                                             return std::unexpected(std::move(drop.error()));
+                                         (*drop)->set_position(drop_position);
+                                         (*drop)->set_velocity({});
+                                         if (auto placed = server.add_entity(*drop); !placed)
+                                             return placed;
+                                         drop_id = (*drop)->entity_id();
+                                         return {};
+                                     });
         ASSERT_EQ(spawned, true);
 
         std::shared_ptr<ItemDrop> visible;
@@ -916,14 +918,14 @@ const GameTestRegistration
         ASSERT_TRUE(requested) << requested.error().what();
         ASSERT_FALSE(visible->pickup_available());
         EXPECT_EQ(control.status(), RpcPromiseStatus::Pending);
-        EXPECT_EQ(client->mainPlayer(), main);
+        EXPECT_EQ(client->main_player(), main);
 
         auto switched = update_until(universe, "the real pickup reply before transfer of control",
                                      [&] { return control.finished(); });
         ASSERT_TRUE(switched) << switched.error().what();
         auto result = completed(control);
         ASSERT_TRUE(result) << result.error().what();
-        EXPECT_EQ(client->mainPlayer(), alternate);
+        EXPECT_EQ(client->main_player(), alternate);
         EXPECT_EQ(main->has_count_of_item(*pickup, true), before_main + pickup->count());
         EXPECT_EQ(alternate->has_count_of_item(*pickup, true), before_alternate);
     });

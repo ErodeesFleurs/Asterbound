@@ -47,12 +47,12 @@ struct SkyParameters {
     SkyParameters();
     [[nodiscard]] static std::expected<SkyParameters, StarException>
     create(Root& root, CelestialCoordinate const& coordinate,
-           std::shared_ptr<CelestialDatabase> const& celestial_database);
+           std::shared_ptr<CelestialDatabase> const& celestialDatabase);
     [[nodiscard]] static std::expected<SkyParameters, StarException>
-    create(Root& root, CelestialCoordinate const& coordinate, CelestialDatabase& celestial_database,
+    create(Root& root, CelestialCoordinate const& coordinate, CelestialDatabase& celestialDatabase,
            CelestialParameters const& body);
-    SkyParameters(SkyParameters const& old_sky_parameters,
-                  std::shared_ptr<VisitableWorldParameters const> new_visitable_parameters);
+    SkyParameters(SkyParameters const& oldSkyParameters,
+                  std::shared_ptr<VisitableWorldParameters const> newVisitableParameters);
     [[nodiscard]] static std::expected<SkyParameters, StarException> create(Json const& config);
 
     [[nodiscard]] std::expected<Json, StarException> to_json() const;
@@ -61,19 +61,19 @@ struct SkyParameters {
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const;
 
     void
-    read_visitable_parameters(std::shared_ptr<VisitableWorldParameters const> visitable_parameters);
+    read_visitable_parameters(std::shared_ptr<VisitableWorldParameters const> visitableParameters);
 
     std::uint64_t seed;
-    std::optional<float> day_length;
-    std::optional<SkyBody> nearby_planet;
-    List<SkyBody> nearby_moons;
-    List<std::pair<String, String>> horizon_images;
-    bool horizon_clouds = true;
-    SkyType sky_type = SkyType::Barren;
-    Either<SkyColoring, Color> sky_coloring;
-    std::optional<float> space_level;
-    std::optional<float> surface_level;
-    String sun_type;
+    std::optional<float> dayLength;
+    std::optional<SkyBody> nearbyPlanet;
+    List<SkyBody> nearbyMoons;
+    List<std::pair<String, String>> horizonImages;
+    bool horizonClouds = true;
+    SkyType skyType = SkyType::Barren;
+    Either<SkyColoring, Color> skyColoring;
+    std::optional<float> spaceLevel;
+    std::optional<float> surfaceLevel;
+    String sunType;
     Json settings;
 };
 

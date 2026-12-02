@@ -75,7 +75,7 @@ template <typename Visitor>
 requires std::invocable<Visitor&, String const&, float> &&
          std::same_as<std::invoke_result_t<Visitor&, String const&, float>,
                       std::expected<void, StarException>>
-std::expected<void, StarException> visit_ores(Root& root, Json const& config, float threat_level,
+std::expected<void, StarException> visit_ores(Root& root, Json const& config, float threatLevel,
                                               Visitor&& visit) {
     auto distribution = config.find("ores");
     if (!distribution)
@@ -88,7 +88,7 @@ std::expected<void, StarException> visit_ores(Root& root, Json const& config, fl
     auto function = (*functions)->config_function((*distribution)->get());
     if (!function)
         return std::unexpected(std::move(function.error()));
-    auto entries = (*function)->get(threat_level).and_then(&Json::iterate_array);
+    auto entries = (*function)->get(threatLevel).and_then(&Json::iterate_array);
     if (!entries)
         return std::unexpected(std::move(entries.error()));
     for (auto const& entry : *entries) {
@@ -109,14 +109,14 @@ std::expected<void, StarException> visit_ores(Root& root, Json const& config, fl
 
 std::expected<BiomePlaceables, StarException>
 read_placeables(Root& root, MaterialDatabase const& materials, Json const& config,
-                std::uint64_t seed, float biome_hue_shift) {
+                std::uint64_t seed, float biomeHueShift) {
     RandomSource random(seed);
-    auto pick_mod = [&](String const& key) -> std::expected<ModId, StarException> {
+    auto pickMod = [&](String const& key) -> std::expected<ModId, StarException> {
         auto options = optional_array(config, key);
         if (!options)
             return std::unexpected(std::move(options.error()));
         if (!*options || (*options)->empty())
-            return no_mod_id;
+            return NO_MOD_ID;
         auto choice = random.sample_ref(**options);
         if (!choice)
             return std::unexpected(std::move(choice.error()));
@@ -126,33 +126,33 @@ read_placeables(Root& root, MaterialDatabase const& materials, Json const& confi
         return materials.mod_id(**name);
     };
     BiomePlaceables result;
-    auto grass = pick_mod("grassMod");
+    auto grass = pickMod("grassMod");
     if (!grass)
         return std::unexpected(std::move(grass.error()));
-    result.grass_mod = *grass;
+    result.grassMod = *grass;
     auto density = config.get_float("grassModDensity", 0);
     if (!density)
         return std::unexpected(std::move(density.error()));
-    result.grass_mod_density = *density;
-    auto ceiling = pick_mod("ceilingGrassMod");
+    result.grassModDensity = *density;
+    auto ceiling = pickMod("ceilingGrassMod");
     if (!ceiling)
         return std::unexpected(std::move(ceiling.error()));
-    result.ceiling_grass_mod = *ceiling;
-    auto ceiling_density = config.get_float("ceilingGrassModDensity", 0);
-    if (!ceiling_density)
-        return std::unexpected(std::move(ceiling_density.error()));
-    result.ceiling_grass_mod_density = *ceiling_density;
+    result.ceilingGrassMod = *ceiling;
+    auto ceilingDensity = config.get_float("ceilingGrassModDensity", 0);
+    if (!ceilingDensity)
+        return std::unexpected(std::move(ceilingDensity.error()));
+    result.ceilingGrassModDensity = *ceilingDensity;
     auto items = optional_array(config, "items");
     if (!items)
         return std::unexpected(std::move(items.error()));
     if (*items) {
-        result.item_distributions.reserve((*items)->size());
+        result.itemDistributions.reserve((*items)->size());
         for (auto const& item : **items) {
             auto distribution =
-                BiomeItemDistribution::create(root, item, random.next_u64(), biome_hue_shift);
+                BiomeItemDistribution::create(root, item, random.next_u64(), biomeHueShift);
             if (!distribution)
                 return std::unexpected(std::move(distribution.error()));
-            result.item_distributions.push_back(std::move(*distribution));
+            result.itemDistributions.push_back(std::move(*distribution));
         }
     }
     return result;
@@ -165,8 +165,7 @@ std::expected<std::shared_ptr<BiomeDatabase>, StarException> BiomeDatabase::crea
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto scan_files = [&](String const& type,
-                          ConfigMap& map) -> std::expected<void, StarException> {
+    auto scanFiles = [&](String const& type, ConfigMap& map) -> std::expected<void, StarException> {
         auto files = (*assets)->scan_extension(type);
         if (!files)
             return std::unexpected(std::move(files.error()));
@@ -175,7 +174,7 @@ std::expected<std::shared_ptr<BiomeDatabase>, StarException> BiomeDatabase::crea
             return std::unexpected(std::move(queued.error()));
         for (auto const& file : files->get()) {
             auto const& path = file.string();
-            auto read_file = [&]() -> std::expected<void, StarException> {
+            auto readFile = [&]() -> std::expected<void, StarException> {
                 auto parameters = (*assets)->json(path);
                 if (!parameters)
                     return std::unexpected(std::move(parameters.error()));
@@ -191,7 +190,7 @@ std::expected<std::shared_ptr<BiomeDatabase>, StarException> BiomeDatabase::crea
                         Star::format("Duplicate {} generator name '{}'", type, entry->first)));
                 return {};
             };
-            auto loaded = read_file();
+            auto loaded = readFile();
             if (!loaded)
                 return std::unexpected((*assets)->with_asset_context(std::move(loaded.error()),
                                                                      path,
@@ -199,39 +198,38 @@ std::expected<std::shared_ptr<BiomeDatabase>, StarException> BiomeDatabase::crea
         }
         return {};
     };
-    auto biomes = scan_files("biome", result->m_biomes);
+    auto biomes = scanFiles("biome", result->biomes_);
     if (!biomes)
         return std::unexpected(std::move(biomes.error()));
-    auto weathers = scan_files("weather", result->m_weathers);
+    auto weathers = scanFiles("weather", result->weathers_);
     if (!weathers)
         return std::unexpected(std::move(weathers.error()));
     return result;
 }
 
 StringList BiomeDatabase::biome_names() const {
-    return m_biomes.keys();
+    return biomes_.keys();
 }
 
-std::expected<float, StarException> BiomeDatabase::biome_hue_shift(String const& biome_name,
+std::expected<float, StarException> BiomeDatabase::biome_hue_shift(String const& biomeName,
                                                                    std::uint64_t seed) const {
-    auto config = m_biomes.get(biome_name);
+    auto config = biomes_.get(biomeName);
     if (!config)
         return std::unexpected(std::move(config.error()));
     return pick_hue_shift(config->get().parameters, seed);
 }
 
-std::expected<bool, StarException>
-BiomeDatabase::biome_has_weather(String const& biome_name) const {
-    auto config = m_biomes.get(biome_name);
+std::expected<bool, StarException> BiomeDatabase::biome_has_weather(String const& biomeName) const {
+    auto config = biomes_.get(biomeName);
     if (!config)
         return std::unexpected(std::move(config.error()));
     return config->get().parameters.contains("weather");
 }
 
-std::expected<WeatherPool, StarException> BiomeDatabase::biome_weathers(String const& biome_name,
+std::expected<WeatherPool, StarException> BiomeDatabase::biome_weathers(String const& biomeName,
                                                                         std::uint64_t seed,
-                                                                        float threat_level) const {
-    auto config = m_biomes.get(biome_name);
+                                                                        float threatLevel) const {
+    auto config = biomes_.get(biomeName);
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto weather = config->get().parameters.find("weather");
@@ -239,7 +237,7 @@ std::expected<WeatherPool, StarException> BiomeDatabase::biome_weathers(String c
         return std::unexpected(std::move(weather.error()));
     if (!*weather)
         return WeatherPool();
-    auto bin = binned_choice_from_json((*weather)->get(), threat_level);
+    auto bin = binned_choice_from_json((*weather)->get(), threatLevel);
     if (!bin)
         return std::unexpected(std::move(bin.error()));
     if (bin->is_null())
@@ -252,25 +250,25 @@ std::expected<WeatherPool, StarException> BiomeDatabase::biome_weathers(String c
     auto path = static_random_from(**options, seed, "WeatherPool");
     if (!path)
         return std::unexpected(std::move(path.error()));
-    auto assets = m_root.assets();
+    auto assets = root_.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto pool_config = (*assets)->fetch_json(path->get());
-    if (!pool_config)
-        return std::unexpected(std::move(pool_config.error()));
-    return json_to_weighted_pool<String>(*pool_config);
+    auto poolConfig = (*assets)->fetch_json(path->get());
+    if (!poolConfig)
+        return std::unexpected(std::move(poolConfig.error()));
+    return json_to_weighted_pool<String>(*poolConfig);
 }
 
-std::expected<bool, StarException> BiomeDatabase::biome_is_airless(String const& biome_name) const {
-    auto config = m_biomes.get(biome_name);
+std::expected<bool, StarException> BiomeDatabase::biome_is_airless(String const& biomeName) const {
+    auto config = biomes_.get(biomeName);
     if (!config)
         return std::unexpected(std::move(config.error()));
     return config->get().parameters.get_bool("airless", false);
 }
 
 std::expected<SkyColoring, StarException>
-BiomeDatabase::biome_sky_coloring(String const& biome_name, std::uint64_t seed) const {
-    auto config = m_biomes.get(biome_name);
+BiomeDatabase::biome_sky_coloring(String const& biomeName, std::uint64_t seed) const {
+    auto config = biomes_.get(biomeName);
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto options = optional_array(config->get().parameters, "skyOptions");
@@ -285,16 +283,16 @@ BiomeDatabase::biome_sky_coloring(String const& biome_name, std::uint64_t seed) 
 }
 
 std::expected<String, StarException>
-BiomeDatabase::biome_friendly_name(String const& biome_name) const {
-    auto config = m_biomes.get(biome_name);
+BiomeDatabase::biome_friendly_name(String const& biomeName) const {
+    auto config = biomes_.get(biomeName);
     if (!config)
         return std::unexpected(std::move(config.error()));
     return config->get().parameters.get_string("friendlyName");
 }
 
 std::expected<StringList, StarException>
-BiomeDatabase::biome_status_effects(String const& biome_name) const {
-    auto config = m_biomes.get(biome_name);
+BiomeDatabase::biome_status_effects(String const& biomeName) const {
+    auto config = biomes_.get(biomeName);
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto effects = config->get().parameters.opt("statusEffects");
@@ -305,13 +303,13 @@ BiomeDatabase::biome_status_effects(String const& biome_name) const {
     return StringList();
 }
 
-std::expected<StringList, StarException> BiomeDatabase::biome_ores(String const& biome_name,
-                                                                   float threat_level) const {
+std::expected<StringList, StarException> BiomeDatabase::biome_ores(String const& biomeName,
+                                                                   float threatLevel) const {
     StringList result;
-    auto config = m_biomes.get(biome_name);
+    auto config = biomes_.get(biomeName);
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto parsed = visit_ores(m_root, config->get().parameters, threat_level,
+    auto parsed = visit_ores(root_, config->get().parameters, threatLevel,
                              [&](String const& name, float) -> std::expected<void, StarException> {
                                  result.push_back(name);
                                  return {};
@@ -322,14 +320,14 @@ std::expected<StringList, StarException> BiomeDatabase::biome_ores(String const&
 }
 
 StringList BiomeDatabase::weather_names() const {
-    return m_weathers.keys();
+    return weathers_.keys();
 }
 
 std::expected<WeatherType, StarException> BiomeDatabase::weather_type(String const& name) const {
-    auto config = m_weathers.find(name);
-    if (config == m_weathers.end())
+    auto config = weathers_.find(name);
+    if (config == weathers_.end())
         return std::unexpected(BiomeException(Star::format("No such weather type '{}'", name)));
-    auto result = WeatherType::create(m_root, config->second.parameters, config->second.path);
+    auto result = WeatherType::create(root_, config->second.parameters, config->second.path);
     if (!result && result.error().is<MapException>())
         return std::unexpected(
             BiomeException(Star::format("Required key not found in weather config {}",
@@ -339,12 +337,12 @@ std::expected<WeatherType, StarException> BiomeDatabase::weather_type(String con
 }
 
 std::expected<std::shared_ptr<Biome>, StarException>
-BiomeDatabase::create_biome(String const& biome_name, std::uint64_t seed, float vertical_mid_point,
-                            float threat_level) const {
-    auto config = m_biomes.find(biome_name);
-    if (config == m_biomes.end())
-        return std::unexpected(BiomeException(Star::format("No such biome '{}'", biome_name)));
-    auto materials = m_root.material_database();
+BiomeDatabase::create_biome(String const& biomeName, std::uint64_t seed, float verticalMidPoint,
+                            float threatLevel) const {
+    auto config = biomes_.find(biomeName);
+    if (config == biomes_.end())
+        return std::unexpected(BiomeException(Star::format("No such biome '{}'", biomeName)));
+    auto materials = root_.material_database();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
     auto parse = [&]() -> std::expected<std::shared_ptr<Biome>, StarException> {
@@ -354,12 +352,12 @@ BiomeDatabase::create_biome(String const& biome_name, std::uint64_t seed, float 
         auto hue = pick_hue_shift(parameters, seed);
         if (!hue)
             return std::unexpected(std::move(hue.error()));
-        auto material_hue = material_hue_from_degrees(*hue);
-        if (!material_hue)
-            return std::unexpected(std::move(material_hue.error()));
-        biome->hue_shift = *hue;
-        biome->material_hue_shift = *material_hue;
-        biome->base_name = biome_name;
+        auto materialHue = material_hue_from_degrees(*hue);
+        if (!materialHue)
+            return std::unexpected(std::move(materialHue.error()));
+        biome->hueShift = *hue;
+        biome->materialHueShift = *materialHue;
+        biome->baseName = biomeName;
         {
             auto value = parameters.get_string("description", "");
             if (!value)
@@ -373,24 +371,24 @@ BiomeDatabase::create_biome(String const& biome_name, std::uint64_t seed, float 
             auto value = (*materials)->material_id(**main);
             if (!value)
                 return std::unexpected(std::move(value.error()));
-            biome->main_block = *value;
+            biome->mainBlock = *value;
         }
-        auto sub_blocks = optional_array(parameters, "subBlocks");
-        if (!sub_blocks)
-            return std::unexpected(std::move(sub_blocks.error()));
-        if (*sub_blocks) {
-            biome->sub_blocks.reserve((*sub_blocks)->size());
-            for (auto const& entry : **sub_blocks) {
+        auto subBlocks = optional_array(parameters, "subBlocks");
+        if (!subBlocks)
+            return std::unexpected(std::move(subBlocks.error()));
+        if (*subBlocks) {
+            biome->subBlocks.reserve((*subBlocks)->size());
+            for (auto const& entry : **subBlocks) {
                 auto name = entry.string_ptr();
                 if (!name)
                     return std::unexpected(std::move(name.error()));
                 auto id = (*materials)->material_id(**name);
                 if (!id)
                     return std::unexpected(std::move(id.error()));
-                biome->sub_blocks.push_back(*id);
+                biome->subBlocks.push_back(*id);
             }
         }
-        auto ores = visit_ores(m_root, parameters, threat_level,
+        auto ores = visit_ores(root_, parameters, threatLevel,
                                [&](String const& name,
                                    float density) -> std::expected<void, StarException> {
                                    auto id = (*materials)->mod_id(name);
@@ -405,27 +403,27 @@ BiomeDatabase::create_biome(String const& biome_name, std::uint64_t seed, float 
             auto value = optional_object(parameters, key);
             if (!value)
                 return std::unexpected(std::move(value.error()));
-            auto placement_seed = random.next_u64();
+            auto placementSeed = random.next_u64();
             if (!*value)
                 return BiomePlaceables{};
-            return read_placeables(m_root, **materials, (*value)->get(), placement_seed, *hue);
+            return read_placeables(root_, **materials, (*value)->get(), placementSeed, *hue);
         };
         auto surface = placeables("surfacePlaceables");
         if (!surface)
             return std::unexpected(std::move(surface.error()));
-        biome->surface_placeables = std::move(*surface);
+        biome->surfacePlaceables = std::move(*surface);
         auto underground = placeables("undergroundPlaceables");
         if (!underground)
             return std::unexpected(std::move(underground.error()));
-        biome->underground_placeables = std::move(*underground);
+        biome->undergroundPlaceables = std::move(*underground);
         auto parallax = parameters.opt_string("parallax");
         if (!parallax)
             return std::unexpected(std::move(parallax.error()));
         if (*parallax) {
             auto path = AssetPath::relative_to(config->second.path, **parallax);
-            auto tree = biome->surface_placeables.first_tree();
+            auto tree = biome->surfacePlaceables.first_tree();
             auto value =
-                Parallax::create(m_root, path, seed, vertical_mid_point, *hue,
+                Parallax::create(root_, path, seed, verticalMidPoint, *hue,
                                  tree.transform([](std::reference_wrapper<TreeVariant const> ref) {
                                      return ref.get();
                                  }));
@@ -449,40 +447,39 @@ BiomeDatabase::create_biome(String const& biome_name, std::uint64_t seed, float 
         auto music = ambient("musicTrack");
         if (!music)
             return std::unexpected(std::move(music.error()));
-        biome->music_track = std::move(*music);
+        biome->musicTrack = std::move(*music);
         auto noises = ambient("ambientNoises");
         if (!noises)
             return std::unexpected(std::move(noises.error()));
-        biome->ambient_noises = std::move(*noises);
-        auto spawn_config = optional_object(parameters, "spawnProfile");
-        if (!spawn_config)
-            return std::unexpected(std::move(spawn_config.error()));
-        if (*spawn_config) {
-            auto assets = m_root.assets();
+        biome->ambientNoises = std::move(*noises);
+        auto spawnConfig = optional_object(parameters, "spawnProfile");
+        if (!spawnConfig)
+            return std::unexpected(std::move(spawnConfig.error()));
+        if (*spawnConfig) {
+            auto assets = root_.assets();
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
-            auto value = construct_spawn_profile(*assets, (*spawn_config)->get(), seed,
-                                                 m_spawn_profile_cache);
+            auto value =
+                construct_spawn_profile(*assets, (*spawnConfig)->get(), seed, spawnProfileCache_);
             if (!value)
                 return std::unexpected(std::move(value.error()));
-            biome->spawn_profile = std::move(*value);
+            biome->spawnProfile = std::move(*value);
         }
         return biome;
     };
     auto result = parse();
     if (!result)
         return std::unexpected(
-            BiomeException(Star::format("Failed to parse biome: '{}'", biome_name),
-                           result.error()));
+            BiomeException(Star::format("Failed to parse biome: '{}'", biomeName), result.error()));
     return result;
 }
 
-std::expected<Json, StarException> BiomeDatabase::biome_config(String const& biome_name) const {
-    auto config = m_biomes.get(biome_name);
+std::expected<Json, StarException> BiomeDatabase::biome_config(String const& biomeName) const {
+    auto config = biomes_.get(biomeName);
     if (!config)
         return std::unexpected(std::move(config.error()));
     return JsonObject{{"config", config->get().parameters},
-                      {"name", biome_name},
+                      {"name", biomeName},
                       {"path", config->get().path}};
 }
 

@@ -20,7 +20,7 @@ class SpeciesDatabase;
 
 struct SpeciesCharCreationTooltip {
     String title;
-    String sub_title;
+    String subTitle;
     String description;
 };
 
@@ -29,36 +29,36 @@ struct SpeciesGenderOption {
     std::optional<Gender> gender;
     String name;
     String image;
-    String character_image;
-    StringList hair_options;
-    String hair_group;
-    StringList shirt_options;
-    StringList pants_options;
-    String facial_hair_group;
-    StringList facial_hair_options;
-    String facial_mask_group;
-    StringList facial_mask_options;
+    String characterImage;
+    StringList hairOptions;
+    String hairGroup;
+    StringList shirtOptions;
+    StringList pantsOptions;
+    String facialHairGroup;
+    StringList facialHairOptions;
+    String facialMaskGroup;
+    StringList facialMaskOptions;
 };
 
 struct SpeciesOption {
     String species;
-    bool head_option_as_hair_color = false;
-    bool head_option_as_facialhair = false;
-    bool alt_option_as_undy_color = false;
-    bool alt_option_as_hair_color = false;
-    bool alt_option_as_facial_mask = false;
-    bool hair_color_as_body_sub_color = false;
-    bool body_color_as_facial_mask_sub_color = false;
-    bool alt_color_as_facial_mask_sub_color = false;
-    List<SpeciesGenderOption> gender_options;
-    StringList body_color_directives;
-    StringList undy_color_directives;
-    StringList hair_color_directives;
+    bool headOptionAsHairColor = false;
+    bool headOptionAsFacialhair = false;
+    bool altOptionAsUndyColor = false;
+    bool altOptionAsHairColor = false;
+    bool altOptionAsFacialMask = false;
+    bool hairColorAsBodySubColor = false;
+    bool bodyColorAsFacialMaskSubColor = false;
+    bool altColorAsFacialMaskSubColor = false;
+    List<SpeciesGenderOption> genderOptions;
+    StringList bodyColorDirectives;
+    StringList undyColorDirectives;
+    StringList hairColorDirectives;
 };
 
 struct CharacterCreationResult {
     HumanoidIdentity identity;
-    JsonObject humanoid_parameters;
+    JsonObject humanoidParameters;
     JsonObject armor;
 };
 
@@ -67,7 +67,7 @@ class SpeciesDefinition {
         explicit ConstructionKey() = default;
     };
 public:
-    SpeciesDefinition(ConstructionKey, Root& root) : m_root(root) {}
+    SpeciesDefinition(ConstructionKey, Root& root) : root_(root) {}
     [[nodiscard]] static std::expected<std::shared_ptr<SpeciesDefinition const>, StarException>
     create(Root& root, Json const& config);
 
@@ -88,26 +88,26 @@ public:
 
     SpeciesCharCreationTooltip const& tooltip() const;
 private:
-    [[nodiscard]] std::expected<void, StarException> init(Json const& config);
-    Root& m_root;
-    String m_kind;
-    SpeciesCharCreationTooltip m_tooltip;
-    Json m_config;
-    String m_humanoid_config;
-    Json m_humanoid_overrides;  // Null represents missing, null or empty object overrides.
-    List<Personality> m_personalities;
-    StringList m_name_gen;
-    StringList m_ouch_noises;
-    SpeciesOption m_options;
-    List<ItemDescriptor> m_default_items;
-    List<ItemDescriptor> m_default_blueprints;
-    StringList m_char_gen_text_labels;
-    String m_skull;
-    List<PersistentStatusEffect> m_status_effects;
-    String m_effect_directives;
+    [[nodiscard]] std::expected<void, StarException> init_(Json const& config);
+    Root& root_;
+    String kind_;
+    SpeciesCharCreationTooltip tooltip_;
+    Json config_;
+    String humanoidConfig_;
+    Json humanoidOverrides_;  // Null represents missing, null or empty object overrides.
+    List<Personality> personalities_;
+    StringList nameGen_;
+    StringList ouchNoises_;
+    SpeciesOption options_;
+    List<ItemDescriptor> defaultItems_;
+    List<ItemDescriptor> defaultBlueprints_;
+    StringList charGenTextLabels_;
+    String skull_;
+    List<PersistentStatusEffect> statusEffects_;
+    String effectDirectives_;
 
-    StringList m_build_scripts;
-    StringList m_creation_scripts;
+    StringList buildScripts_;
+    StringList creationScripts_;
 
     friend class SpeciesDatabase;
 };
@@ -117,47 +117,43 @@ class SpeciesDatabase {
         explicit ConstructionKey() = default;
     };
 public:
-    SpeciesDatabase(ConstructionKey, Root& root, std::shared_ptr<LuaRoot> lua_root)
-        : m_root(root),
-          m_lua_root(std::move(lua_root)) {}
+    SpeciesDatabase(ConstructionKey, Root& root, std::shared_ptr<LuaRoot> luaRoot)
+        : root_(root),
+          luaRoot_(std::move(luaRoot)) {}
     [[nodiscard]] static std::expected<std::shared_ptr<SpeciesDatabase>, StarException>
     create(Root& root);
 
     [[nodiscard]] std::expected<std::shared_ptr<SpeciesDefinition const>, StarException>
     species(String const& kind) const;
     StringMap<std::shared_ptr<SpeciesDefinition const>> const& all_species() const& {
-        return m_species;
+        return species_;
     }
     StringMap<std::shared_ptr<SpeciesDefinition const>> const& all_species() const&& = delete;
 
-    [[nodiscard]] std::expected<Json, StarException>
-    humanoid_config(HumanoidIdentity const& identity, JsonObject parameters = {}, Json config = {},
-                    std::optional<std::reference_wrapper<ItemDatabase const>> item_catalog =
-                        std::nullopt) const;
-    [[nodiscard]] std::expected<CharacterCreationResult, StarException>
-    create_humanoid(String name, String const& species_choice, std::size_t gender_choice,
-                    std::size_t body_color, std::size_t alty, std::size_t hair_choice,
-                    std::size_t heady, std::size_t shirt_choice, std::size_t shirt_color,
-                    std::size_t pants_choice, std::size_t pants_color, std::size_t personality,
-                    LuaVariadic<LuaValue> const& ext = {},
-                    std::optional<std::reference_wrapper<ItemDatabase const>> item_catalog =
-                        std::nullopt) const;
+    [[nodiscard]] std::expected<Json, StarException> humanoid_config(
+        HumanoidIdentity const& identity, JsonObject parameters = {}, Json config = {},
+        std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog = std::nullopt) const;
+    [[nodiscard]] std::expected<CharacterCreationResult, StarException> create_humanoid(
+        String name, String const& speciesChoice, std::size_t genderChoice, std::size_t bodyColor,
+        std::size_t alty, std::size_t hairChoice, std::size_t heady, std::size_t shirtChoice,
+        std::size_t shirtColor, std::size_t pantsChoice, std::size_t pantsColor,
+        std::size_t personality, LuaVariadic<LuaValue> const& ext = {},
+        std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog = std::nullopt) const;
 
-    [[nodiscard]] std::expected<CharacterCreationResult, StarException>
-    generate_humanoid(String const& species, std::int64_t seed, std::optional<Gender> gender = {},
-                      std::optional<std::reference_wrapper<ItemDatabase const>> item_catalog =
-                          std::nullopt) const;
+    [[nodiscard]] std::expected<CharacterCreationResult, StarException> generate_humanoid(
+        String const& species, std::int64_t seed, std::optional<Gender> gender = {},
+        std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog = std::nullopt) const;
 private:
     struct HumanoidChoices {
         std::size_t gender;
-        std::size_t body_color;
+        std::size_t bodyColor;
         std::size_t alty;
         std::size_t hair;
         std::size_t heady;
         std::size_t shirt;
-        std::size_t shirt_color;
+        std::size_t shirtColor;
         std::size_t pants;
-        std::size_t pants_color;
+        std::size_t pantsColor;
         std::size_t personality;
     };
 
@@ -167,23 +163,23 @@ private:
         LuaContext context;
     };
 
-    [[nodiscard]] std::expected<ScriptContext, StarException> create_script_context(
+    [[nodiscard]] std::expected<ScriptContext, StarException> create_script_context_(
         StringList const& scripts,
-        std::optional<std::reference_wrapper<ItemDatabase const>> item_catalog) const;
-    [[nodiscard]] std::expected<CharacterCreationResult, StarException> create_scripted_humanoid(
-        String const& name, String const& species_choice, StringList const& scripts,
+        std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const;
+    [[nodiscard]] std::expected<CharacterCreationResult, StarException> create_scripted_humanoid_(
+        String const& name, String const& speciesChoice, StringList const& scripts,
         HumanoidChoices const& choices, LuaVariadic<LuaValue> const& ext,
-        std::optional<std::reference_wrapper<ItemDatabase const>> item_catalog) const;
+        std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const;
     [[nodiscard]] static std::expected<CharacterCreationResult, StarException>
-    create_native_humanoid(String name, SpeciesDefinition const& definition,
-                           SpeciesGenderOption const& gender, HumanoidChoices const& choices);
+    create_native_humanoid_(String name, SpeciesDefinition const& definition,
+                            SpeciesGenderOption const& gender, HumanoidChoices const& choices);
 
-    Root& m_root;
+    Root& root_;
 
-    StringMap<std::shared_ptr<SpeciesDefinition const>> m_species;
+    StringMap<std::shared_ptr<SpeciesDefinition const>> species_;
 
-    mutable std::recursive_mutex m_lua_mutex;
-    std::shared_ptr<LuaRoot> m_lua_root;
+    mutable std::recursive_mutex luaMutex_;
+    std::shared_ptr<LuaRoot> luaRoot_;
 };
 
 }  // namespace Star

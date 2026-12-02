@@ -44,7 +44,7 @@ public:
 
     // The x/y region of usable worlds.
     RectI xy_range() const;
-    Vec2I chunk_index_for(Vec2I const& system_xy) const;
+    Vec2I chunk_index_for(Vec2I const& systemXy) const;
 
     // The maximum number of bodies that can orbit a single system center /
     // planetary body.  Orbital numbers are up to this number of levels
@@ -75,7 +75,7 @@ public:
     // from the top in 2d.  The z-coordinate is there simply as a validation
     // parameter.
     [[nodiscard]] virtual std::expected<List<CelestialCoordinate>, StarException>
-    scan_systems(RectI const& region, std::optional<StringSet> const& included_types = {}) = 0;
+    scan_systems(RectI const& region, std::optional<StringSet> const& includedTypes = {}) = 0;
     [[nodiscard]] virtual std::expected<List<std::pair<Vec2I, Vec2I>>, StarException>
     scan_constellation_lines(RectI const& region) = 0;
 
@@ -109,11 +109,11 @@ protected:
     }
 
     // Returns the region of the given chunk.
-    [[nodiscard]] std::expected<RectI, StarException> chunk_region(Vec2I const& chunk_index) const;
+    [[nodiscard]] std::expected<RectI, StarException> chunk_region(Vec2I const& chunkIndex) const;
 
-    // m_base_information should only be modified in the constructor, as it is not
+    // baseInformation should only be modified in the constructor, as it is not
     // thread protected.
-    CelestialBaseInformation m_base_information;
+    CelestialBaseInformation baseInformation;
 };
 
 class CelestialMasterDatabase : public CelestialDatabase {
@@ -131,7 +131,7 @@ public:
     }
 
     [[nodiscard]] static std::expected<std::shared_ptr<CelestialMasterDatabase>, StarException>
-    create(Root& root, std::optional<String> database_file = {});
+    create(Root& root, std::optional<String> databaseFile = {});
 
     CelestialBaseInformation base_information() const;
     [[nodiscard]] std::expected<CelestialResponse, StarException>
@@ -152,7 +152,7 @@ public:
     // anything, though with the defaults this is vanishingly unlikely.
     [[nodiscard]] std::expected<std::optional<CelestialCoordinate>, StarException>
     find_random_world(
-        unsigned tries = 10, unsigned try_spatial_range = 50,
+        unsigned tries = 10, unsigned trySpatialRange = 50,
         std::function<std::expected<bool, StarException>(CelestialCoordinate)> filter = {},
         std::optional<std::uint64_t> seed = {});
 
@@ -172,7 +172,7 @@ public:
     child_orbits(CelestialCoordinate const& coordinate) override;
 
     [[nodiscard]] std::expected<List<CelestialCoordinate>, StarException>
-    scan_systems(RectI const& region, std::optional<StringSet> const& included_types = {}) override;
+    scan_systems(RectI const& region, std::optional<StringSet> const& includedTypes = {}) override;
     [[nodiscard]] std::expected<List<std::pair<Vec2I, Vec2I>>, StarException>
     scan_constellation_lines(RectI const& region) override;
 
@@ -187,48 +187,48 @@ public:
     mark_persistent(CelestialCoordinate const& coordinate);
 private:
     struct SatelliteType {
-        Json base_parameters;
-        JsonArray variation_parameters;
-        JsonObject orbit_parameters;
+        Json baseParameters;
+        JsonArray variationParameters;
+        JsonObject orbitParameters;
     };
 
     struct PlanetaryType {
-        float satellite_probability;
-        std::size_t max_satellite_count;
-        Json base_parameters;
-        JsonArray variation_parameters;
+        float satelliteProbability;
+        std::size_t maxSatelliteCount;
+        Json baseParameters;
+        JsonArray variationParameters;
     };
 
     struct SystemType {
-        Json base_parameters;
-        JsonArray variation_parameters;
-        List<CelestialOrbitRegion> orbit_regions;
+        Json baseParameters;
+        JsonArray variationParameters;
+        List<CelestialOrbitRegion> orbitRegions;
     };
 
     struct GenerationInformation {
-        float system_probability;
-        float constellation_probability;
-        Vec2U constellation_line_count_range;
-        unsigned constellation_max_tries;
-        float maximum_constellation_line_length;
-        float minimum_constellation_line_length;
-        float minimum_constellation_magnitude;
-        float minimum_constellation_line_closeness;
+        float systemProbability;
+        float constellationProbability;
+        Vec2U constellationLineCountRange;
+        unsigned constellationMaxTries;
+        float maximumConstellationLineLength;
+        float minimumConstellationLineLength;
+        float minimumConstellationMagnitude;
+        float minimumConstellationLineCloseness;
 
-        Map<String, SystemType> system_types;
+        Map<String, SystemType> systemTypes;
 
-        PerlinD system_type_perlin;
-        Json system_type_bins;
+        PerlinD systemTypePerlin;
+        Json systemTypeBins;
 
-        StringMap<PlanetaryType> planetary_types;
-        StringMap<SatelliteType> satellite_types;
+        StringMap<PlanetaryType> planetaryTypes;
+        StringMap<SatelliteType> satelliteTypes;
 
-        StringList planetary_suffixes;
-        StringList satellite_suffixes;
+        StringList planetarySuffixes;
+        StringList satelliteSuffixes;
 
-        WeightedPool<String> system_prefix_names;
-        WeightedPool<String> system_names;
-        WeightedPool<String> system_suffix_names;
+        WeightedPool<String> systemPrefixNames;
+        WeightedPool<String> systemNames;
+        WeightedPool<String> systemSuffixNames;
     };
 
     using PlanetMap = HashMap<int, CelestialPlanet>;
@@ -241,43 +241,43 @@ private:
         std::variant<SystemRef, PlanetRef, SatelliteRef> body;
     };
     [[nodiscard]] std::expected<std::optional<ResolvedCoordinate>, StarException>
-    resolve_locked(CelestialCoordinate const& coordinate);
+    resolve_locked_(CelestialCoordinate const& coordinate);
     [[nodiscard]] std::expected<ResolvedCoordinate, StarException>
-    require_locked(CelestialCoordinate const& coordinate);
+    require_locked_(CelestialCoordinate const& coordinate);
     [[nodiscard]] std::expected<std::reference_wrapper<CelestialParameters const>, StarException>
-    parameters_locked(CelestialCoordinate const& coordinate);
+    parameters_locked_(CelestialCoordinate const& coordinate);
     [[nodiscard]] std::expected<std::reference_wrapper<CelestialChunk>, StarException>
-    get_chunk_locked(
-        Vec2I const& chunk_index,
-        std::optional<std::reference_wrapper<std::unique_lock<std::mutex>>> generation_lock = {});
-    [[nodiscard]] std::expected<void, StarException> persist_chunk_locked(Vec2I const& chunk_index,
-                                                                          CelestialChunk& chunk);
+    get_chunk_locked_(
+        Vec2I const& chunkIndex,
+        std::optional<std::reference_wrapper<std::unique_lock<std::mutex>>> generationLock = {});
+    [[nodiscard]] std::expected<void, StarException> persist_chunk_locked_(Vec2I const& chunkIndex,
+                                                                           CelestialChunk& chunk);
     [[nodiscard]] std::expected<void, StarException>
-    store_versioned_chunk(Vec2I const& chunk_index, VersionedJson const& chunk);
+    store_versioned_chunk_(Vec2I const& chunkIndex, VersionedJson const& chunk);
     [[nodiscard]] std::expected<void, StarException>
-    init(std::optional<String> const& database_file);
+    init_(std::optional<String> const& databaseFile);
 
     [[nodiscard]] std::expected<CelestialChunk, StarException>
-    produce_chunk(Vec2I const& chunk_location) const;
+    produce_chunk_(Vec2I const& chunkLocation) const;
     [[nodiscard]] std::expected<
         std::optional<std::pair<CelestialParameters, HashMap<int, CelestialPlanet>>>, StarException>
-    produce_system(RandomSource& random, Vec3I const& location) const;
+    produce_system_(RandomSource& random, Vec3I const& location) const;
     [[nodiscard]] std::expected<List<CelestialConstellation>, StarException>
-    produce_constellations(RandomSource& random, List<Vec2I> const& constellation_candidates) const;
+    produce_constellations_(RandomSource& random, List<Vec2I> const& constellationCandidates) const;
 
-    Root& m_root;
-    GenerationInformation m_generation_information;
+    Root& root_;
+    GenerationInformation generationInformation_;
 
-    bool m_chunks_always_persistent = false;
+    bool chunksAlwaysPersistent_ = false;
 
-    std::mutex m_mutex;
+    std::mutex mutex_;
 
-    HashTtlCache<Vec2I, CelestialChunk> m_chunk_cache;
-    BTreeSha256Database m_database;
-    bool m_close_attempted = false;
+    HashTtlCache<Vec2I, CelestialChunk> chunkCache_;
+    BTreeSha256Database database_;
+    bool closeAttempted_ = false;
 
-    float m_commit_interval;
-    Timer m_commit_timer;
+    float commitInterval_;
+    Timer commitTimer_;
 };
 
 class CelestialSlaveDatabase : public CelestialDatabase {
@@ -295,7 +295,7 @@ public:
 
     [[nodiscard]] static std::expected<std::shared_ptr<CelestialSlaveDatabase>, StarException>
     create(std::shared_ptr<Assets const> const& assets, RandomService& random,
-           CelestialBaseInformation base_information);
+           CelestialBaseInformation baseInformation);
 
     // Signal that the given region should be requested from the master database.
     [[nodiscard]] std::expected<void, StarException> signal_region(RectI const& region);
@@ -327,7 +327,7 @@ public:
     child_orbits(CelestialCoordinate const& coordinate) override;
 
     [[nodiscard]] std::expected<List<CelestialCoordinate>, StarException>
-    scan_systems(RectI const& region, std::optional<StringSet> const& included_types = {}) override;
+    scan_systems(RectI const& region, std::optional<StringSet> const& includedTypes = {}) override;
     [[nodiscard]] std::expected<List<std::pair<Vec2I, Vec2I>>, StarException>
     scan_constellation_lines(RectI const& region) override;
 
@@ -337,45 +337,45 @@ public:
     void invalidate_cache_for(CelestialCoordinate const& coordinate);
 private:
     using SystemPlanets = HashMap<int, CelestialPlanet>;
-    // Callers hold m_mutex while using any of these cache borrows.
+    // Callers hold mutex_ while using any of these cache borrows.
     [[nodiscard]] std::expected<std::optional<std::reference_wrapper<CelestialChunk const>>,
                                 StarException>
-    find_or_request_chunk(Vec2I const& index);
+    find_or_request_chunk_(Vec2I const& index);
     [[nodiscard]] std::expected<std::optional<std::reference_wrapper<SystemPlanets const>>,
                                 StarException>
-    find_or_request_objects(CelestialCoordinate const& coordinate);
+    find_or_request_objects_(CelestialCoordinate const& coordinate);
     [[nodiscard]] std::expected<std::optional<std::reference_wrapper<CelestialParameters const>>,
                                 StarException>
-    find_or_request_parameters(CelestialCoordinate const& coordinate);
+    find_or_request_parameters_(CelestialCoordinate const& coordinate);
 
     template <celestial_visitor<CelestialChunk> Visitor>
-    [[nodiscard]] std::expected<bool, StarException> scan_chunks(RectI const& region,
-                                                                 Visitor&& visit) {
-        std::unique_lock locker(m_mutex, std::defer_lock);
+    [[nodiscard]] std::expected<bool, StarException> scan_chunks_(RectI const& region,
+                                                                  Visitor&& visit) {
+        std::unique_lock locker(mutex_, std::defer_lock);
         lock_with_diagnostics(locker);
-        bool fully_loaded = true;
+        bool fullyLoaded = true;
         auto result =
             for_each_chunk_index(region,
                                  [&](Vec2I const& index) -> std::expected<void, StarException> {
-                                     auto chunk = find_or_request_chunk(index);
+                                     auto chunk = find_or_request_chunk_(index);
                                      if (!chunk)
                                          return std::unexpected(std::move(chunk.error()));
                                      if (*chunk)
                                          return visit((*chunk)->get());
-                                     fully_loaded = false;
+                                     fullyLoaded = false;
                                      return {};
                                  });
         if (!result)
             return std::unexpected(std::move(result.error()));
-        return fully_loaded;
+        return fullyLoaded;
     }
 
-    float m_request_timeout;
+    float requestTimeout_;
 
-    std::mutex m_mutex;
-    HashTtlCache<Vec2I, CelestialChunk> m_chunk_cache;
-    HashMap<Vec2I, Timer> m_pending_chunk_requests;
-    HashMap<Vec3I, Timer> m_pending_system_requests;
+    std::mutex mutex_;
+    HashTtlCache<Vec2I, CelestialChunk> chunkCache_;
+    HashMap<Vec2I, Timer> pendingChunkRequests_;
+    HashMap<Vec3I, Timer> pendingSystemRequests_;
 };
 
 }  // namespace Star

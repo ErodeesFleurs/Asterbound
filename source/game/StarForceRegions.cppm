@@ -56,10 +56,10 @@ struct DirectionalForceRegion {
     bool operator==(DirectionalForceRegion const&) const = default;
 
     PolyF region;
-    std::optional<float> x_target_velocity;
-    std::optional<float> y_target_velocity;
-    float control_force = 0;
-    PhysicsCategoryFilter category_filter;
+    std::optional<float> xTargetVelocity;
+    std::optional<float> yTargetVelocity;
+    float controlForce = 0;
+    PhysicsCategoryFilter categoryFilter;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -82,11 +82,11 @@ struct RadialForceRegion {
     bool operator==(RadialForceRegion const&) const = default;
 
     Vec2F center;
-    float outer_radius = 0;
-    float inner_radius = 0;
-    float target_radial_velocity = 0;
-    float control_force = 0;
-    PhysicsCategoryFilter category_filter;
+    float outerRadius = 0;
+    float innerRadius = 0;
+    float targetRadialVelocity = 0;
+    float controlForce = 0;
+    PhysicsCategoryFilter categoryFilter;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -110,9 +110,9 @@ struct GradientForceRegion {
 
     PolyF region;
     Line2F gradient;
-    float base_target_velocity = 0;
-    float base_control_force = 0;
-    PhysicsCategoryFilter category_filter;
+    float baseTargetVelocity = 0;
+    float baseControlForce = 0;
+    PhysicsCategoryFilter categoryFilter;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>

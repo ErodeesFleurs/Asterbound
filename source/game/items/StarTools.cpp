@@ -150,7 +150,7 @@ MiningTool::create(Root& root, Json const& config, String const& directory,
     auto initialized = item->initialize(config, directory, parameters);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto swingable = item->initializeSwingable(config);
+    auto swingable = item->initialize_swingable(config);
     if (!swingable)
         return std::unexpected(std::move(swingable.error()));
     auto assets = root.assets();
@@ -160,37 +160,37 @@ MiningTool::create(Root& root, Json const& config, String const& directory,
         item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
     if (!image)
         return std::unexpected(std::move(image.error()));
-    item->m_image = AssetPath::relative_to(directory, *image);
+    item->image_ = AssetPath::relative_to(directory, *image);
     auto frames = item->instance_value("frames", 1).and_then([](Json const& value) {
         return value.to_int();
     });
     if (!frames)
         return std::unexpected(std::move(frames.error()));
-    item->m_frames = *frames;
+    item->frames_ = *frames;
     auto cycle = item->instance_value("animationCycle", 1.0f).and_then([](Json const& value) {
         return value.to_float();
     });
     if (!cycle)
         return std::unexpected(std::move(cycle.error()));
-    item->m_frameCycle = *cycle;
-    item->m_frameTiming = 0;
-    for (std::size_t i = 0; i < static_cast<std::size_t>(item->m_frames); i++) {
-        auto frame = item->m_image.replace("{frame}", Star::to_string(i));
+    item->frameCycle_ = *cycle;
+    item->frameTiming_ = 0;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(item->frames_); i++) {
+        auto frame = item->image_.replace("{frame}", Star::to_string(i));
         if (!frame)
             return std::unexpected(std::move(frame.error()));
-        item->m_animationFrame.push_back(std::move(*frame));
+        item->animationFrame_.push_back(std::move(*frame));
     }
-    auto idle = item->m_image.replace("{frame}", "idle");
+    auto idle = item->image_.replace("{frame}", "idle");
     if (!idle)
         return std::unexpected(std::move(idle.error()));
-    item->m_idleFrame = std::move(*idle);
+    item->idleFrame_ = std::move(*idle);
     auto position = item->instance_value("handPosition").and_then(json_to_vec2f);
     if (!position)
         return std::unexpected(std::move(position.error()));
-    item->m_handPosition = *position;
+    item->handPosition_ = *position;
     for (auto const& [key, target] :
-         {std::pair{std::string_view("blockRadius"), std::ref(item->m_blockRadius)},
-          std::pair{std::string_view("altBlockRadius"), std::ref(item->m_altBlockRadius)}}) {
+         {std::pair{std::string_view("blockRadius"), std::ref(item->blockRadius_)},
+          std::pair{std::string_view("altBlockRadius"), std::ref(item->altBlockRadius_)}}) {
         auto value =
             item->instance_value(key).and_then([](Json const& value) { return value.to_float(); });
         if (!value)
@@ -200,23 +200,23 @@ MiningTool::create(Root& root, Json const& config, String const& directory,
     auto sounds = item->instance_value("strikeSounds").and_then(json_to_string_list);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
-    item->m_strikeSounds = std::move(*sounds);
+    item->strikeSounds_ = std::move(*sounds);
     auto breakSound = item->instance_value("breakSound", "").and_then([](Json const& value) {
         return value.to_string();
     });
     if (!breakSound)
         return std::unexpected(std::move(breakSound.error()));
-    item->m_breakSound = std::move(*breakSound);
+    item->breakSound_ = std::move(*breakSound);
     auto pointable = item->instance_value("pointable", false).and_then([](Json const& value) {
         return value.to_bool();
     });
     if (!pointable)
         return std::unexpected(std::move(pointable.error()));
-    item->m_pointable = *pointable;
+    item->pointable_ = *pointable;
     for (auto const& [path, target] :
-         {std::pair{std::string_view("/sfx.config:miningToolVolume"), std::ref(item->m_toolVolume)},
+         {std::pair{std::string_view("/sfx.config:miningToolVolume"), std::ref(item->toolVolume_)},
           std::pair{std::string_view("/sfx.config:miningBlockVolume"),
-                    std::ref(item->m_blockVolume)}}) {
+                    std::ref(item->blockVolume_)}}) {
         auto volume =
             (*assets)->json(path).and_then([](Json const& value) { return value.to_float(); });
         if (!volume)
@@ -235,21 +235,20 @@ std::expected<List<Drawable>, StarException> MiningTool::drawables() const {
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto const& image =
-        m_frameTiming == 0
-            ? m_idleFrame
-            : m_animationFrame[std::max(0,
-                                        std::min(m_frames - 1,
-                                                 static_cast<int>(std::floor(
-                                                     (m_frameTiming / m_frameCycle) * m_frames))))];
-    auto drawable = Drawable::make_image(**metadata, image, 1.0f / tile_pixels, true,
-                                         -handPosition() / tile_pixels);
+        frameTiming_ == 0
+            ? idleFrame_
+            : animationFrame_[std::max(0, std::min(frames_ - 1,
+                                                   static_cast<int>(std::floor(
+                                                       (frameTiming_ / frameCycle_) * frames_))))];
+    auto drawable = Drawable::make_image(**metadata, image, 1.0f / TILE_PIXELS, true,
+                                         -hand_position() / TILE_PIXELS);
     if (!drawable)
         return std::unexpected(std::move(drawable.error()));
     return List<Drawable>{std::move(*drawable)};
 }
 
-Vec2F MiningTool::handPosition() const {
-    return m_handPosition;
+Vec2F MiningTool::hand_position() const {
+    return handPosition_;
 }
 
 std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting,
@@ -257,9 +256,9 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
     if (!ready())
         return {};
 
-    auto material_database = root().material_database();
-    if (!material_database)
-        return std::unexpected(std::move(material_database.error()));
+    auto materialDatabase = root().material_database();
+    if (!materialDatabase)
+        return std::unexpected(std::move(materialDatabase.error()));
 
     if (initialized()) {
         auto itemOwner = owner();
@@ -269,7 +268,7 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
         if (!itemWorld)
             return std::unexpected(std::move(itemWorld.error()));
         bool used = false;
-        int radius = !shifting ? m_blockRadius : m_altBlockRadius;
+        int radius = !shifting ? blockRadius_ : altBlockRadius_;
         String blockSound;
         List<Vec2I> brushArea;
 
@@ -287,7 +286,7 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
                 return std::unexpected(std::move(aimPosition.error()));
             brushArea = tile_area_brush(radius, *aimPosition, true);
             for (auto pos : brushArea) {
-                auto sound = (*material_database)
+                auto sound = (*materialDatabase)
                                  ->mining_sound(itemWorld->get().material(pos, layer),
                                                 itemWorld->get().mod(pos, layer));
                 if (!sound)
@@ -298,7 +297,7 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
             }
             if (blockSound.empty()) {
                 for (auto pos : brushArea) {
-                    auto sound = (*material_database)
+                    auto sound = (*materialDatabase)
                                      ->footstep_sound(itemWorld->get().material(pos, layer),
                                                       itemWorld->get().mod(pos, layer));
                     if (!sound)
@@ -327,13 +326,13 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
                 });
             if (!damageTypeName)
                 return std::unexpected(std::move(damageTypeName.error()));
-            if (!tile_damage_type_names)
-                return std::unexpected(tile_damage_type_names.error());
-            auto damageType = tile_damage_type_names->get_left(*damageTypeName);
+            if (!TILE_DAMAGE_TYPE_NAMES)
+                return std::unexpected(TILE_DAMAGE_TYPE_NAMES.error());
+            auto damageType = TILE_DAMAGE_TYPE_NAMES->get_left(*damageTypeName);
             if (!damageType)
                 return std::unexpected(std::move(damageType.error()));
             damage.type = damageType->get();
-            auto status = durabilityStatus();
+            auto status = durability_status();
             if (!status)
                 return std::unexpected(std::move(status.error()));
             auto amount = (*status == 0 ? instance_value("tileDamageBlunted", 0.1f)
@@ -347,10 +346,10 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
             });
             if (!harvest)
                 return std::unexpected(std::move(harvest.error()));
-            damage.harvest_level = *harvest;
+            damage.harvestLevel = *harvest;
             auto damageResult =
-                itemWorld->get().damageTiles(brushArea, layer, itemOwner->get().position(), damage,
-                                             itemOwner->get().entityId());
+                itemWorld->get().damage_tiles(brushArea, layer, itemOwner->get().position(), damage,
+                                              itemOwner->get().entity_id());
             if (!damageResult)
                 return std::unexpected(std::move(damageResult.error()));
             if (*damageResult != TileDamageResult::None) {
@@ -362,7 +361,7 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
                         });
                     if (!perUse)
                         return std::unexpected(std::move(perUse.error()));
-                    auto changed = changeDurability(*perUse);
+                    auto changed = change_durability_(*perUse);
                     if (!changed)
                         return std::unexpected(std::move(changed.error()));
                 }
@@ -381,27 +380,27 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
         }
 
         if (used) {
-            auto selectedSound = root().random().sample_value(m_strikeSounds);
+            auto selectedSound = root().random().sample_value(strikeSounds_);
             if (!selectedSound)
                 return std::unexpected(std::move(selectedSound.error()));
-            auto strike = itemOwner->get().add_sound(*selectedSound, m_toolVolume);
+            auto strike = itemOwner->get().add_sound(*selectedSound, toolVolume_);
             if (!strike)
                 return std::unexpected(std::move(strike.error()));
-            auto sound = itemOwner->get().add_sound(blockSound, m_blockVolume);
+            auto sound = itemOwner->get().add_sound(blockSound, blockVolume_);
             if (!sound)
                 return std::unexpected(std::move(sound.error()));
             List<Particle> miningParticles;
             for (auto pos : brushArea) {
-                auto mining_particle_config =
-                    (*material_database)
+                auto miningParticleConfig =
+                    (*materialDatabase)
                         ->mining_particle(itemWorld->get().material(pos, layer),
                                           itemWorld->get().mod(pos, layer));
-                if (!mining_particle_config)
-                    return std::unexpected(std::move(mining_particle_config.error()));
-                if (*mining_particle_config) {
-                    auto mining_particle = (*mining_particle_config)->instance();
-                    mining_particle.position += Vec2F(pos);
-                    miningParticles.push_back(std::move(mining_particle));
+                if (!miningParticleConfig)
+                    return std::unexpected(std::move(miningParticleConfig.error()));
+                if (*miningParticleConfig) {
+                    auto miningParticle = (*miningParticleConfig)->instance();
+                    miningParticle.position += Vec2F(pos);
+                    miningParticles.push_back(std::move(miningParticle));
                 }
             }
             auto particles = itemOwner->get().add_particles(miningParticles);
@@ -419,14 +418,14 @@ std::expected<void, StarException> MiningTool::update(float dt, FireMode mode, b
     if (!updated)
         return std::unexpected(std::move(updated.error()));
 
-    if (!ready() && !coolingDown())
-        m_frameTiming = std::fmod((m_frameTiming + dt), m_frameCycle);
+    if (!ready() && !cooling_down())
+        frameTiming_ = std::fmod((frameTiming_ + dt), frameCycle_);
     else
-        m_frameTiming = 0;
+        frameTiming_ = 0;
     return {};
 }
 
-std::expected<float, StarException> MiningTool::durabilityStatus() {
+std::expected<float, StarException> MiningTool::durability_status() {
     auto hit = instance_value("durabilityHit", 0.0f).and_then([](Json const& value) {
         return value.to_float();
     });
@@ -439,13 +438,13 @@ std::expected<float, StarException> MiningTool::durabilityStatus() {
     return std::clamp(1.0f - *hit / *durability, 0.0f, 1.0f);
 }
 
-std::expected<float, StarException> MiningTool::getAngle(float aimAngle) {
-    if ((!ready() && !coolingDown()) || !m_pointable)
-        return SwingableItem::getAngle(aimAngle);
+std::expected<float, StarException> MiningTool::get_angle(float aimAngle) {
+    if ((!ready() && !cooling_down()) || !pointable_)
+        return SwingableItem::get_angle(aimAngle);
     return aimAngle;
 }
 
-std::expected<void, StarException> MiningTool::changeDurability(float amount) {
+std::expected<void, StarException> MiningTool::change_durability_(float amount) {
     auto hit = instance_value("durabilityHit", 0.0f).and_then([](Json const& value) {
         return value.to_float();
     });
@@ -458,7 +457,7 @@ std::expected<void, StarException> MiningTool::changeDurability(float amount) {
     auto stored = set_instance_value("durabilityHit", clamp(*hit + amount, 0.0f, *durability));
     if (!stored)
         return std::unexpected(std::move(stored.error()));
-    auto status = durabilityStatus();
+    auto status = durability_status();
     if (!status)
         return std::unexpected(std::move(status.error()));
     if (*status == 0.0f) {
@@ -471,7 +470,7 @@ std::expected<void, StarException> MiningTool::changeDurability(float amount) {
             auto itemOwner = owner();
             if (!itemOwner)
                 return std::unexpected(std::move(itemOwner.error()));
-            auto sound = itemOwner->get().add_sound(m_breakSound);
+            auto sound = itemOwner->get().add_sound(breakSound_);
             if (!sound)
                 return std::unexpected(std::move(sound.error()));
             consume(1);
@@ -487,7 +486,7 @@ HarvestingTool::create(Root& root, Json const& config, String const& directory,
     auto initialized = item->initialize(config, directory, parameters);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto swingable = item->initializeSwingable(config);
+    auto swingable = item->initialize_swingable(config);
     if (!swingable)
         return std::unexpected(std::move(swingable.error()));
     auto assets = root.assets();
@@ -497,50 +496,50 @@ HarvestingTool::create(Root& root, Json const& config, String const& directory,
         item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
     if (!image)
         return std::unexpected(std::move(image.error()));
-    item->m_image = AssetPath::relative_to(directory, *image);
+    item->image_ = AssetPath::relative_to(directory, *image);
     auto frames = item->instance_value("frames", 1).and_then([](Json const& value) {
         return value.to_int();
     });
     if (!frames)
         return std::unexpected(std::move(frames.error()));
-    item->m_frames = *frames;
+    item->frames_ = *frames;
     auto cycle = item->instance_value("animationCycle", 1.0f).and_then([](Json const& value) {
         return value.to_float();
     });
     if (!cycle)
         return std::unexpected(std::move(cycle.error()));
-    item->m_frameCycle = *cycle;
-    for (std::size_t i = 0; i < static_cast<std::size_t>(item->m_frames); i++) {
-        auto frame = item->m_image.replace("{frame}", Star::to_string(i));
+    item->frameCycle_ = *cycle;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(item->frames_); i++) {
+        auto frame = item->image_.replace("{frame}", Star::to_string(i));
         if (!frame)
             return std::unexpected(std::move(frame.error()));
-        item->m_animationFrame.push_back(std::move(*frame));
+        item->animationFrame_.push_back(std::move(*frame));
     }
-    auto idle = item->m_image.replace("{frame}", "idle");
+    auto idle = item->image_.replace("{frame}", "idle");
     if (!idle)
         return std::unexpected(std::move(idle.error()));
-    item->m_idleFrame = std::move(*idle);
+    item->idleFrame_ = std::move(*idle);
     auto position = item->instance_value("handPosition").and_then(json_to_vec2f);
     if (!position)
         return std::unexpected(std::move(position.error()));
-    item->m_handPosition = *position;
+    item->handPosition_ = *position;
     auto sounds = item->instance_value("strikeSounds").and_then(json_to_string_list);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
-    item->m_strikeSounds = std::move(*sounds);
+    item->strikeSounds_ = std::move(*sounds);
     auto volume = (*assets)->json("/sfx.config:harvestToolVolume").and_then([](Json const& value) {
         return value.to_float();
     });
     if (!volume)
         return std::unexpected(std::move(volume.error()));
-    item->m_toolVolume = *volume;
+    item->toolVolume_ = *volume;
     auto power = item->instance_value("harvestPower", 1.0f).and_then([](Json const& value) {
         return value.to_float();
     });
     if (!power)
         return std::unexpected(std::move(power.error()));
-    item->m_harvestPower = *power;
-    item->m_frameTiming = 0;
+    item->harvestPower_ = *power;
+    item->frameTiming_ = 0;
     return item;
 }
 
@@ -553,21 +552,20 @@ std::expected<List<Drawable>, StarException> HarvestingTool::drawables() const {
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto const& image =
-        m_frameTiming == 0
-            ? m_idleFrame
-            : m_animationFrame[std::max(0,
-                                        std::min(m_frames - 1,
-                                                 static_cast<int>(std::floor(
-                                                     (m_frameTiming / m_frameCycle) * m_frames))))];
-    auto drawable = Drawable::make_image(**metadata, image, 1.0f / tile_pixels, true,
-                                         -handPosition() / tile_pixels);
+        frameTiming_ == 0
+            ? idleFrame_
+            : animationFrame_[std::max(0, std::min(frames_ - 1,
+                                                   static_cast<int>(std::floor(
+                                                       (frameTiming_ / frameCycle_) * frames_))))];
+    auto drawable = Drawable::make_image(**metadata, image, 1.0f / TILE_PIXELS, true,
+                                         -hand_position() / TILE_PIXELS);
     if (!drawable)
         return std::unexpected(std::move(drawable.error()));
     return List<Drawable>{std::move(*drawable)};
 }
 
-Vec2F HarvestingTool::handPosition() const {
-    return m_handPosition;
+Vec2F HarvestingTool::hand_position() const {
+    return handPosition_;
 }
 
 std::expected<void, StarException> HarvestingTool::fire(FireMode mode, bool shifting,
@@ -593,18 +591,18 @@ std::expected<void, StarException> HarvestingTool::fire(FireMode mode, bool shif
         auto aimPosition = itemOwner->get().aim_position();
         if (!aimPosition)
             return std::unexpected(std::move(aimPosition.error()));
-        auto damaged = itemWorld->get().damageTile(Vec2I::floor(*aimPosition), layer,
-                                                   itemOwner->get().position(),
-                                                   {TileDamageType::Plantish, m_harvestPower});
+        auto damaged = itemWorld->get().damage_tile(Vec2I::floor(*aimPosition), layer,
+                                                    itemOwner->get().position(),
+                                                    {TileDamageType::Plantish, harvestPower_});
         if (!damaged)
             return std::unexpected(std::move(damaged.error()));
         used = *damaged != TileDamageResult::None;
     }
     if (used) {
-        auto selectedSound = root().random().sample_value(m_strikeSounds);
+        auto selectedSound = root().random().sample_value(strikeSounds_);
         if (!selectedSound)
             return std::unexpected(std::move(selectedSound.error()));
-        auto sound = itemOwner->get().add_sound(*selectedSound, m_toolVolume);
+        auto sound = itemOwner->get().add_sound(*selectedSound, toolVolume_);
         if (!sound)
             return std::unexpected(std::move(sound.error()));
         return SwingableItem::fire(mode, shifting, edgeTriggered);
@@ -619,16 +617,16 @@ std::expected<void, StarException> HarvestingTool::update(float dt, FireMode fir
     if (!updated)
         return std::unexpected(std::move(updated.error()));
 
-    if (!ready() && !coolingDown())
-        m_frameTiming = std::fmod((m_frameTiming + dt), m_frameCycle);
+    if (!ready() && !cooling_down())
+        frameTiming_ = std::fmod((frameTiming_ + dt), frameCycle_);
     else
-        m_frameTiming = 0;
+        frameTiming_ = 0;
     return {};
 }
 
-std::expected<float, StarException> HarvestingTool::getAngle(float aimAngle) {
-    if (!ready() && !coolingDown())
-        return SwingableItem::getAngle(aimAngle);
+std::expected<float, StarException> HarvestingTool::get_angle(float aimAngle) {
+    if (!ready() && !cooling_down())
+        return SwingableItem::get_angle(aimAngle);
     return aimAngle;
 }
 
@@ -638,7 +636,7 @@ WireTool::create(Root& root, Json const& config, String const& directory, Json c
     auto initialized = item->initialize(config, directory, parameters);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto fireable = item->initializeFireable(config);
+    auto fireable = item->initialize_fireable(config);
     if (!fireable)
         return std::unexpected(std::move(fireable.error()));
     auto overrides = parameters.to_object();
@@ -647,7 +645,7 @@ WireTool::create(Root& root, Json const& config, String const& directory, Json c
     auto merged = config.set_all(*overrides);
     if (!merged)
         return std::unexpected(std::move(merged.error()));
-    auto beam = item->initializeBeam(std::move(*merged));
+    auto beam = item->initialize_beam(std::move(*merged));
     if (!beam)
         return std::unexpected(std::move(beam.error()));
     auto assets = root.assets();
@@ -656,19 +654,19 @@ WireTool::create(Root& root, Json const& config, String const& directory, Json c
     auto position = item->instance_value("handPosition").and_then(json_to_vec2f);
     if (!position)
         return std::unexpected(std::move(position.error()));
-    item->m_handPosition = *position;
+    item->handPosition_ = *position;
     auto sounds = item->instance_value("strikeSounds").and_then(json_to_string_list);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
-    item->m_strikeSounds = std::move(*sounds);
+    item->strikeSounds_ = std::move(*sounds);
     auto volume = (*assets)->json("/sfx.config:miningToolVolume").and_then([](Json const& value) {
         return value.to_float();
     });
     if (!volume)
         return std::unexpected(std::move(volume.error()));
-    item->m_toolVolume = *volume;
-    item->m_wireConnector = std::nullopt;
-    item->m_endType = EndType::Wire;
+    item->toolVolume_ = *volume;
+    item->wireConnector_ = std::nullopt;
+    item->endType = EndType::Wire;
     return item;
 }
 
@@ -683,12 +681,12 @@ std::expected<void, StarException> WireTool::init(ToolUserEntity& owner, ToolHan
     auto beam = BeamItem::init(owner, hand);
     if (!beam)
         return std::unexpected(std::move(beam.error()));
-    m_wireConnector = std::nullopt;
+    wireConnector_ = std::nullopt;
     return {};
 }
 
 std::expected<void, StarException> WireTool::uninit() {
-    m_wireConnector.reset();
+    wireConnector_.reset();
     return FireableItem::uninit();
 }
 
@@ -704,16 +702,16 @@ std::expected<List<Drawable>, StarException> WireTool::drawables() const {
     return BeamItem::drawables();
 }
 
-bool WireTool::beamActive() const {
-    return m_wireConnector && m_wireConnector->get().connecting();
+bool WireTool::beam_active() const {
+    return wireConnector_ && wireConnector_->get().connecting();
 }
 
-void WireTool::setEnd(EndType) {
-    m_endType = EndType::Wire;
+void WireTool::set_end(EndType) {
+    endType = EndType::Wire;
 }
 
-Vec2F WireTool::handPosition() const {
-    return m_handPosition;
+Vec2F WireTool::hand_position() const {
+    return handPosition_;
 }
 
 std::expected<void, StarException> WireTool::fire(FireMode mode, bool shifting,
@@ -726,7 +724,7 @@ std::expected<void, StarException> WireTool::fire(FireMode mode, bool shifting,
     auto worldp = world();
     if (!worldp)
         return std::unexpected(std::move(worldp.error()));
-    if (m_wireConnector) {
+    if (wireConnector_) {
         auto aimPosition = ownerp->get().aim_position();
         if (!aimPosition)
             return std::unexpected(std::move(aimPosition.error()));
@@ -739,14 +737,14 @@ std::expected<void, StarException> WireTool::fire(FireMode mode, bool shifting,
             inRange = *range;
         }
         if (inRange) {
-            auto swingResult = m_wireConnector->get().swing(worldp->get().geometry(), pos, mode);
+            auto swingResult = wireConnector_->get().swing(worldp->get().geometry(), pos, mode);
             if (!swingResult)
                 return std::unexpected(std::move(swingResult.error()));
             if (*swingResult == WireConnector::Connect) {
-                auto selectedSound = root().random().sample_value(m_strikeSounds);
+                auto selectedSound = root().random().sample_value(strikeSounds_);
                 if (!selectedSound)
                     return std::unexpected(std::move(selectedSound.error()));
-                auto sound = ownerp->get().add_sound(*selectedSound, m_toolVolume);
+                auto sound = ownerp->get().add_sound(*selectedSound, toolVolume_);
                 if (!sound)
                     return std::unexpected(std::move(sound.error()));
                 return FireableItem::fire(mode, shifting, edgeTriggered);
@@ -761,7 +759,7 @@ std::expected<void, StarException> WireTool::fire(FireMode mode, bool shifting,
                     });
                 if (!wireErrorSound)
                     return std::unexpected(std::move(wireErrorSound.error()));
-                auto sound = ownerp->get().add_sound(*wireErrorSound, m_toolVolume);
+                auto sound = ownerp->get().add_sound(*wireErrorSound, toolVolume_);
                 if (!sound)
                     return std::unexpected(std::move(sound.error()));
                 return FireableItem::fire(mode, shifting, edgeTriggered);
@@ -771,12 +769,12 @@ std::expected<void, StarException> WireTool::fire(FireMode mode, bool shifting,
     return {};
 }
 
-std::expected<float, StarException> WireTool::getAngle(float aimAngle) {
-    return BeamItem::getAngle(aimAngle);
+std::expected<float, StarException> WireTool::get_angle(float aimAngle) {
+    return BeamItem::get_angle(aimAngle);
 }
 
-void WireTool::setConnector(std::optional<std::reference_wrapper<WireConnector>> connector) {
-    m_wireConnector = connector;
+void WireTool::set_connector(std::optional<std::reference_wrapper<WireConnector>> connector) {
+    wireConnector_ = connector;
 }
 
 std::expected<std::shared_ptr<BeamMiningTool>, StarException>
@@ -786,7 +784,7 @@ BeamMiningTool::create(Root& root, Json const& config, String const& directory,
     auto initialized = item->initialize(config, directory, directoryParameters);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto fireable = item->initializeFireable(config);
+    auto fireable = item->initialize_fireable(config);
     if (!fireable)
         return std::unexpected(std::move(fireable.error()));
     auto overrides = directoryParameters.to_object();
@@ -795,15 +793,15 @@ BeamMiningTool::create(Root& root, Json const& config, String const& directory,
     auto merged = config.set_all(*overrides);
     if (!merged)
         return std::unexpected(std::move(merged.error()));
-    auto beam = item->initializeBeam(std::move(*merged));
+    auto beam = item->initialize_beam(std::move(*merged));
     if (!beam)
         return std::unexpected(std::move(beam.error()));
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     for (auto const& [key, target] :
-         {std::pair{std::string_view("blockRadius"), std::ref(item->m_blockRadius)},
-          std::pair{std::string_view("altBlockRadius"), std::ref(item->m_altBlockRadius)}}) {
+         {std::pair{std::string_view("blockRadius"), std::ref(item->blockRadius_)},
+          std::pair{std::string_view("altBlockRadius"), std::ref(item->altBlockRadius_)}}) {
         auto value =
             item->instance_value(key).and_then([](Json const& value) { return value.to_float(); });
         if (!value)
@@ -815,34 +813,34 @@ BeamMiningTool::create(Root& root, Json const& config, String const& directory,
     });
     if (!damage)
         return std::unexpected(std::move(damage.error()));
-    item->m_tileDamage = *damage;
+    item->tileDamage_ = *damage;
     auto harvest = item->instance_value("harvestLevel", 1).and_then([](Json const& value) {
         return value.to_uint();
     });
     if (!harvest)
         return std::unexpected(std::move(harvest.error()));
-    item->m_harvestLevel = *harvest;
+    item->harvestLevel_ = *harvest;
     auto collect = item->instance_value("canCollectLiquid", false).and_then([](Json const& value) {
         return value.to_bool();
     });
     if (!collect)
         return std::unexpected(std::move(collect.error()));
-    item->m_canCollectLiquid = *collect;
+    item->canCollectLiquid_ = *collect;
     auto sounds = item->instance_value("strikeSounds").and_then(json_to_string_list);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
-    item->m_strikeSounds = std::move(*sounds);
+    item->strikeSounds_ = std::move(*sounds);
     for (auto const& [path, target] :
-         {std::pair{std::string_view("/sfx.config:miningToolVolume"), std::ref(item->m_toolVolume)},
+         {std::pair{std::string_view("/sfx.config:miningToolVolume"), std::ref(item->toolVolume_)},
           std::pair{std::string_view("/sfx.config:miningBlockVolume"),
-                    std::ref(item->m_blockVolume)}}) {
+                    std::ref(item->blockVolume_)}}) {
         auto volume =
             (*assets)->json(path).and_then([](Json const& value) { return value.to_float(); });
         if (!volume)
             return std::unexpected(std::move(volume.error()));
         target.get() = *volume;
     }
-    item->m_endType = EndType::Object;
+    item->endType = EndType::Object;
     auto rateValue = item->instance_value("scaleRate");
     if (!rateValue)
         return std::unexpected(std::move(rateValue.error()));
@@ -850,8 +848,8 @@ BeamMiningTool::create(Root& root, Json const& config, String const& directory,
         auto rate = rateValue->to_float();
         if (!rate)
             return std::unexpected(std::move(rate.error()));
-        item->m_tileDamage /= *rate;
-        item->m_cooldownTime /= *rate;
+        item->tileDamage_ /= *rate;
+        item->cooldownTime /= *rate;
     }
     auto effects =
         item->instance_value("inhandStatusEffects", JsonArray()).and_then([](Json const& value) {
@@ -863,7 +861,7 @@ BeamMiningTool::create(Root& root, Json const& config, String const& directory,
         auto effect = json_to_persistent_status_effect(value);
         if (!effect)
             return std::unexpected(std::move(effect.error()));
-        item->m_inhandStatusEffects.push_back(std::move(*effect));
+        item->inhandStatusEffects_.push_back(std::move(*effect));
     }
     return item;
 }
@@ -876,8 +874,8 @@ std::expected<List<Drawable>, StarException> BeamMiningTool::drawables() const {
     return BeamItem::drawables();
 }
 
-void BeamMiningTool::setEnd(EndType) {
-    m_endType = EndType::Object;
+void BeamMiningTool::set_end(EndType) {
+    endType = EndType::Object;
 }
 
 std::expected<List<PreviewTile>, StarException> BeamMiningTool::preview_tiles(bool shifting) const {
@@ -900,18 +898,18 @@ std::expected<List<PreviewTile>, StarException> BeamMiningTool::preview_tiles(bo
         if (!ready())
             lightColor *= Color::rgba_f(0.75f, 0.75f, 0.75f, 1.0f);
         Vec3B light = lightColor.to_rgb();
-        int radius = !shifting ? m_blockRadius : m_altBlockRadius;
+        int radius = !shifting ? blockRadius_ : altBlockRadius_;
         auto aimPosition = ownerp->get().aim_position();
         if (!aimPosition)
             return std::unexpected(std::move(aimPosition.error()));
         for (auto pos : tile_area_brush(radius, *aimPosition, true)) {
-            auto foreground = worldp->get().tileIsOccupied(pos, TileLayer::Foreground, true);
+            auto foreground = worldp->get().tile_is_occupied(pos, TileLayer::Foreground, true);
             if (!foreground)
                 return std::unexpected(std::move(foreground.error()));
             if (*foreground) {
                 result.push_back({pos, true, light, true});
             } else {
-                auto background = worldp->get().tileIsOccupied(pos, TileLayer::Background, true);
+                auto background = worldp->get().tile_is_occupied(pos, TileLayer::Background, true);
                 if (!background)
                     return std::unexpected(std::move(background.error()));
                 if (*background)
@@ -938,12 +936,12 @@ std::expected<void, StarException> BeamMiningTool::update(float dt, FireMode fir
     return BeamItem::update(dt, fireMode, shifting, moves);
 }
 
-std::expected<List<PersistentStatusEffect>, StarException> BeamMiningTool::statusEffects() const {
-    return m_inhandStatusEffects;
+std::expected<List<PersistentStatusEffect>, StarException> BeamMiningTool::status_effects() const {
+    return inhandStatusEffects_;
 }
 
-bool BeamMiningTool::beamActive() const {
-    return !ready() && !coolingDown();
+bool BeamMiningTool::beam_active() const {
+    return !ready() && !cooling_down();
 }
 
 std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shifting,
@@ -954,7 +952,7 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
     auto database = root().material_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto const& material_database = **database;
+    auto const& materialDatabase = **database;
     auto worldResult = world();
     if (!worldResult)
         return std::unexpected(std::move(worldResult.error()));
@@ -965,7 +963,7 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
     auto& ownerp = ownerResult->get();
     {
         bool used = false;
-        int radius = !shifting ? m_blockRadius : m_altBlockRadius;
+        int radius = !shifting ? blockRadius_ : altBlockRadius_;
         String blockSound;
         List<Vec2I> brushArea;
 
@@ -988,8 +986,8 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
             auto aimPosition = Vec2I(*tileAimPosition);
 
             for (auto pos : brushArea) {
-                auto sound = material_database.mining_sound(worldp.material(pos, layer),
-                                                            worldp.mod(pos, layer));
+                auto sound = materialDatabase.mining_sound(worldp.material(pos, layer),
+                                                           worldp.mod(pos, layer));
                 if (!sound)
                     return std::unexpected(std::move(sound.error()));
                 blockSound = std::move(*sound);
@@ -998,8 +996,8 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
             }
             if (blockSound.empty()) {
                 for (auto pos : brushArea) {
-                    auto sound = material_database.footstep_sound(worldp.material(pos, layer),
-                                                                  worldp.mod(pos, layer));
+                    auto sound = materialDatabase.footstep_sound(worldp.material(pos, layer),
+                                                                 worldp.mod(pos, layer));
                     if (!sound)
                         return std::unexpected(std::move(sound.error()));
                     blockSound = std::move(*sound);
@@ -1020,9 +1018,9 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
             }
 
             auto damageResult =
-                worldp.damageTiles(List<Vec2I>{brushArea}, layer, ownerp.position(),
-                                   {TileDamageType::Beamish, m_tileDamage, m_harvestLevel},
-                                   ownerp.entityId());
+                worldp.damage_tiles(List<Vec2I>{brushArea}, layer, ownerp.position(),
+                                    {TileDamageType::Beamish, tileDamage_, harvestLevel_},
+                                    ownerp.entity_id());
             if (!damageResult)
                 return std::unexpected(std::move(damageResult.error()));
             used = *damageResult != TileDamageResult::None;
@@ -1039,18 +1037,18 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
                 blockSound = std::move(*ding);
             }
 
-            if (!used && m_canCollectLiquid && layer == TileLayer::Foreground &&
-                worldp.material(aimPosition, TileLayer::Foreground) == empty_material_id) {
-                auto targetLiquid = worldp.liquidLevel(aimPosition).liquid;
+            if (!used && canCollectLiquid_ && layer == TileLayer::Foreground &&
+                worldp.material(aimPosition, TileLayer::Foreground) == EMPTY_MATERIAL_ID) {
+                auto targetLiquid = worldp.liquid_level(aimPosition).liquid;
                 List<Vec2I> drainTiles;
                 float totalLiquid = 0;
                 for (auto pos : brushArea) {
-                    if (worldp.isTileProtected(pos))
+                    if (worldp.is_tile_protected(pos))
                         continue;
 
-                    auto liquid = worldp.liquidLevel(pos);
-                    if (liquid.liquid != empty_liquid_id) {
-                        if (targetLiquid == empty_liquid_id)
+                    auto liquid = worldp.liquid_level(pos);
+                    if (liquid.liquid != EMPTY_LIQUID_ID) {
+                        if (targetLiquid == EMPTY_LIQUID_ID)
                             targetLiquid = liquid.liquid;
 
                         if (liquid.liquid == targetLiquid) {
@@ -1063,14 +1061,14 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
                 auto assets = root().assets();
                 if (!assets)
                     return std::unexpected(std::move(assets.error()));
-                auto bucket_size = load_liquid_bucket_size(**assets);
-                if (!bucket_size)
-                    return std::unexpected(std::move(bucket_size.error()));
-                if (totalLiquid >= *bucket_size) {
+                auto bucketSize = load_liquid_bucket_size(**assets);
+                if (!bucketSize)
+                    return std::unexpected(std::move(bucketSize.error()));
+                if (totalLiquid >= *bucketSize) {
                     auto clientWorld = as_ref<WorldClient>(worldp);
                     if (clientWorld) {
-                        auto collected = clientWorld->get().collectLiquid(drainTiles, targetLiquid,
-                                                                          ownerp.entityId());
+                        auto collected = clientWorld->get().collect_liquid(drainTiles, targetLiquid,
+                                                                           ownerp.entity_id());
                         if (!collected)
                             return std::unexpected(std::move(collected.error()));
                         used = *collected;
@@ -1089,26 +1087,26 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
         }
 
         if (used) {
-            auto selectedSound = root().random().sample_value(m_strikeSounds);
+            auto selectedSound = root().random().sample_value(strikeSounds_);
             if (!selectedSound)
                 return std::unexpected(std::move(selectedSound.error()));
-            auto strike = ownerp.add_sound(*selectedSound, m_toolVolume);
+            auto strike = ownerp.add_sound(*selectedSound, toolVolume_);
             if (!strike)
                 return std::unexpected(std::move(strike.error()));
-            auto sound = ownerp.add_sound(blockSound, m_blockVolume);
+            auto sound = ownerp.add_sound(blockSound, blockVolume_);
             if (!sound)
                 return std::unexpected(std::move(sound.error()));
             List<Particle> miningParticles;
             for (auto pos : brushArea) {
-                auto mining_particle_config =
-                    material_database.mining_particle(worldp.material(pos, layer),
-                                                      worldp.mod(pos, layer));
-                if (!mining_particle_config)
-                    return std::unexpected(std::move(mining_particle_config.error()));
-                if (*mining_particle_config) {
-                    auto mining_particle = (*mining_particle_config)->instance();
-                    mining_particle.position += Vec2F(pos);
-                    miningParticles.push_back(std::move(mining_particle));
+                auto miningParticleConfig =
+                    materialDatabase.mining_particle(worldp.material(pos, layer),
+                                                     worldp.mod(pos, layer));
+                if (!miningParticleConfig)
+                    return std::unexpected(std::move(miningParticleConfig.error()));
+                if (*miningParticleConfig) {
+                    auto miningParticle = (*miningParticleConfig)->instance();
+                    miningParticle.position += Vec2F(pos);
+                    miningParticles.push_back(std::move(miningParticle));
                 }
             }
             auto particles = ownerp.add_particles(miningParticles);
@@ -1120,8 +1118,8 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
     return {};
 }
 
-std::expected<float, StarException> BeamMiningTool::getAngle(float angle) {
-    return BeamItem::getAngle(angle);
+std::expected<float, StarException> BeamMiningTool::get_angle(float angle) {
+    return BeamItem::get_angle(angle);
 }
 
 std::expected<std::shared_ptr<PaintingBeamTool>, StarException>
@@ -1131,18 +1129,18 @@ PaintingBeamTool::create(Root& root, Json const& config, String const& directory
     auto initialized = item->initialize(config, directory, parameters);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto fireable = item->initializeFireable(config);
+    auto fireable = item->initialize_fireable(config);
     if (!fireable)
         return std::unexpected(std::move(fireable.error()));
-    auto beam = item->initializeBeam(config);
+    auto beam = item->initialize_beam(config);
     if (!beam)
         return std::unexpected(std::move(beam.error()));
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     for (auto const& [key, target] :
-         {std::pair{std::string_view("blockRadius"), std::ref(item->m_blockRadius)},
-          std::pair{std::string_view("altBlockRadius"), std::ref(item->m_altBlockRadius)}}) {
+         {std::pair{std::string_view("blockRadius"), std::ref(item->blockRadius_)},
+          std::pair{std::string_view("altBlockRadius"), std::ref(item->altBlockRadius_)}}) {
         auto value =
             item->instance_value(key).and_then([](Json const& value) { return value.to_float(); });
         if (!value)
@@ -1152,18 +1150,18 @@ PaintingBeamTool::create(Root& root, Json const& config, String const& directory
     auto sounds = item->instance_value("strikeSounds").and_then(json_to_string_list);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
-    item->m_strikeSounds = std::move(*sounds);
+    item->strikeSounds_ = std::move(*sounds);
     for (auto const& [path, target] :
-         {std::pair{std::string_view("/sfx.config:miningToolVolume"), std::ref(item->m_toolVolume)},
+         {std::pair{std::string_view("/sfx.config:miningToolVolume"), std::ref(item->toolVolume_)},
           std::pair{std::string_view("/sfx.config:miningBlockVolume"),
-                    std::ref(item->m_blockVolume)}}) {
+                    std::ref(item->blockVolume_)}}) {
         auto volume =
             (*assets)->json(path).and_then([](Json const& value) { return value.to_float(); });
         if (!volume)
             return std::unexpected(std::move(volume.error()));
         target.get() = *volume;
     }
-    item->m_endType = EndType::Object;
+    item->endType = EndType::Object;
     auto colors = item->instance_value("colorNumbers").and_then([](Json const& value) {
         return value.to_array();
     });
@@ -1173,19 +1171,19 @@ PaintingBeamTool::create(Root& root, Json const& config, String const& directory
         auto value = json_to_color(color);
         if (!value)
             return std::unexpected(std::move(value.error()));
-        item->m_colors.push_back(*value);
+        item->colors_.push_back(*value);
     }
     auto keys = item->instance_value("colorKeys").and_then(json_to_string_list);
     if (!keys)
         return std::unexpected(std::move(keys.error()));
-    item->m_colorKeys = std::move(*keys);
+    item->colorKeys_ = std::move(*keys);
     auto index = item->instance_value("colorIndex", 0).and_then([](Json const& value) {
         return value.to_int();
     });
     if (!index)
         return std::unexpected(std::move(index.error()));
-    item->m_colorIndex = *index;
-    item->m_color = item->m_colors[item->m_colorIndex];
+    item->colorIndex_ = *index;
+    item->color = item->colors_[item->colorIndex_];
     return item;
 }
 
@@ -1200,7 +1198,7 @@ std::expected<List<Drawable>, StarException> PaintingBeamTool::drawables() const
     for (auto& entry : *result) {
         if (entry.is_image()) {
             auto& image = entry.image_part().image;
-            auto& color = m_colorKeys[m_colorIndex];
+            auto& color = colorKeys_[colorIndex_];
             auto directivesStart = color.find('?');
             if (!directivesStart)
                 return std::unexpected(std::move(directivesStart.error()));
@@ -1221,9 +1219,9 @@ std::expected<List<Drawable>, StarException> PaintingBeamTool::drawables() const
     return result;
 }
 
-void PaintingBeamTool::setEnd(EndType type) {
+void PaintingBeamTool::set_end(EndType type) {
     ((void)(type));
-    m_endType = EndType::Object;
+    endType = EndType::Object;
 }
 
 std::expected<void, StarException> PaintingBeamTool::update(float dt, FireMode fireMode,
@@ -1255,23 +1253,23 @@ PaintingBeamTool::preview_tiles(bool shifting) const {
         inRange = *range;
     }
     if (inRange) {
-        int radius = !shifting ? m_blockRadius : m_altBlockRadius;
+        int radius = !shifting ? blockRadius_ : altBlockRadius_;
         auto aimPosition = ownerp.aim_position();
         if (!aimPosition)
             return std::unexpected(std::move(aimPosition.error()));
         for (auto pos : tile_area_brush(radius, *aimPosition, true)) {
             for (auto const& [layer, color] :
-                 {std::pair{TileLayer::Foreground, static_cast<MaterialColorVariant>(m_colorIndex)},
-                  std::pair{TileLayer::Background, static_cast<MaterialColorVariant>(m_colorIndex)},
-                  std::pair{TileLayer::Foreground, default_material_color_variant},
-                  std::pair{TileLayer::Background, default_material_color_variant}}) {
+                 {std::pair{TileLayer::Foreground, static_cast<MaterialColorVariant>(colorIndex_)},
+                  std::pair{TileLayer::Background, static_cast<MaterialColorVariant>(colorIndex_)},
+                  std::pair{TileLayer::Foreground, DEFAULT_MATERIAL_COLOR_VARIANT},
+                  std::pair{TileLayer::Background, DEFAULT_MATERIAL_COLOR_VARIANT}}) {
                 auto placeable =
-                    worldp.canModifyTile(pos, PlaceMaterialColor{.layer = layer, .color = color},
-                                         true);
+                    worldp.can_modify_tile(pos, PlaceMaterialColor{.layer = layer, .color = color},
+                                           true);
                 if (!placeable)
                     return std::unexpected(std::move(placeable.error()));
                 if (*placeable) {
-                    result.push_back({pos, layer == TileLayer::Foreground, null_material_id,
+                    result.push_back({pos, layer == TileLayer::Foreground, NULL_MATERIAL_ID,
                                       MaterialHue(), false, light, true, color});
                     break;
                 }
@@ -1288,12 +1286,12 @@ std::expected<void, StarException> PaintingBeamTool::init(ToolUserEntity& owner,
     auto beam = BeamItem::init(owner, hand);
     if (!beam)
         return std::unexpected(std::move(beam.error()));
-    m_color = m_colors[m_colorIndex];
+    color = colors_[colorIndex_];
     return {};
 }
 
-bool PaintingBeamTool::beamActive() const {
-    return !coolingDown();
+bool PaintingBeamTool::beam_active() const {
+    return !cooling_down();
 }
 
 std::expected<void, StarException> PaintingBeamTool::fire(FireMode mode, bool shifting,
@@ -1302,9 +1300,9 @@ std::expected<void, StarException> PaintingBeamTool::fire(FireMode mode, bool sh
         return {};
 
     if (mode == FireMode::Alt && edgeTriggered) {
-        m_colorIndex = (m_colorIndex + 1) % m_colors.size();
-        m_color = m_colors[m_colorIndex];
-        return set_instance_value("colorIndex", m_colorIndex);
+        colorIndex_ = (colorIndex_ + 1) % colors_.size();
+        color = colors_[colorIndex_];
+        return set_instance_value("colorIndex", colorIndex_);
     }
 
     if (mode == FireMode::Primary) {
@@ -1318,7 +1316,7 @@ std::expected<void, StarException> PaintingBeamTool::fire(FireMode mode, bool sh
         auto& ownerp = ownerResult->get();
         {
             bool used = false;
-            int radius = !shifting ? m_blockRadius : m_altBlockRadius;
+            int radius = !shifting ? blockRadius_ : altBlockRadius_;
 
             bool inRange = ownerp.is_admin();
             if (!inRange) {
@@ -1335,11 +1333,11 @@ std::expected<void, StarException> PaintingBeamTool::fire(FireMode mode, bool sh
                     TileModificationList modifications =
                         {{pos, PlaceMaterialColor{.layer = TileLayer::Foreground,
                                                   .color = static_cast<MaterialColorVariant>(
-                                                      m_colorIndex)}},
+                                                      colorIndex_)}},
                          {pos, PlaceMaterialColor{.layer = TileLayer::Background,
                                                   .color = static_cast<MaterialColorVariant>(
-                                                      m_colorIndex)}}};
-                    auto failed = worldp.applyTileModifications(modifications, true);
+                                                      colorIndex_)}}};
+                    auto failed = worldp.apply_tile_modifications(modifications, true);
                     if (!failed)
                         return std::unexpected(std::move(failed.error()));
                     if (failed->size() < 2)
@@ -1348,10 +1346,10 @@ std::expected<void, StarException> PaintingBeamTool::fire(FireMode mode, bool sh
             }
 
             if (used) {
-                auto selectedSound = root().random().sample_value(m_strikeSounds);
+                auto selectedSound = root().random().sample_value(strikeSounds_);
                 if (!selectedSound)
                     return std::unexpected(std::move(selectedSound.error()));
-                auto sound = ownerp.add_sound(*selectedSound, m_toolVolume);
+                auto sound = ownerp.add_sound(*selectedSound, toolVolume_);
                 if (!sound)
                     return std::unexpected(std::move(sound.error()));
                 return FireableItem::fire(mode, shifting, edgeTriggered);
@@ -1361,8 +1359,8 @@ std::expected<void, StarException> PaintingBeamTool::fire(FireMode mode, bool sh
     return {};
 }
 
-std::expected<float, StarException> PaintingBeamTool::getAngle(float angle) {
-    return BeamItem::getAngle(angle);
+std::expected<float, StarException> PaintingBeamTool::get_angle(float angle) {
+    return BeamItem::get_angle(angle);
 }
 
 }  // namespace Star

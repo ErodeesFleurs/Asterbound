@@ -33,7 +33,7 @@ enum class EquipmentSlot : std::uint8_t {
     Cosmetic11,
     Cosmetic12
 };
-inline constexpr auto equipment_slot_names =
+inline constexpr auto EQUIPMENT_SLOT_NAMES =
     sorted_enum_names(std::to_array<std::pair<EquipmentSlot, std::string_view>>(
         {{EquipmentSlot::Head, "head"},
          {EquipmentSlot::Chest, "chest"},
@@ -57,7 +57,7 @@ inline constexpr auto equipment_slot_names =
          {EquipmentSlot::Cosmetic12, "cosmetic12"}}));
 
 struct BagSlot {
-    String bag_name;
+    String bagName;
     std::uint8_t index{};
     auto operator<=>(BagSlot const&) const = default;
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -123,7 +123,7 @@ enum class EssentialItem : std::uint8_t {
     PaintTool = 2,
     InspectionTool = 3
 };
-inline constexpr auto essential_item_names =
+inline constexpr auto ESSENTIAL_ITEM_NAMES =
     sorted_enum_names(std::to_array<std::pair<EssentialItem, std::string_view>>(
         {{EssentialItem::BeamAxe, "beamaxe"},
          {EssentialItem::WireTool, "wiretool"},
@@ -142,14 +142,14 @@ json_to_selected_action_bar_location(Json const& json);
 [[nodiscard]] std::expected<Json, StarException>
 json_from_selected_action_bar_location(SelectedActionBarLocation const& location);
 
-inline constexpr auto essential_item_count = essential_item_names.size();
+inline constexpr auto ESSENTIAL_ITEM_COUNT = ESSENTIAL_ITEM_NAMES.size();
 }  // namespace Star
 
 export module star.inventory_types;
 
 export namespace Star {
 using ::Star::EquipmentSlot;
-using ::Star::equipment_slot_names;
+using ::Star::EQUIPMENT_SLOT_NAMES;
 using ::Star::BagSlot;
 using ::Star::SwapSlot;
 using ::Star::TrashSlot;
@@ -157,7 +157,7 @@ using ::Star::InventorySlot;
 using ::Star::json_to_inventory_slot;
 using ::Star::json_from_inventory_slot;
 using ::Star::EssentialItem;
-using ::Star::essential_item_names;
+using ::Star::ESSENTIAL_ITEM_NAMES;
 using ::Star::CustomBarIndex;
 using ::Star::SelectedActionBarLocation;
 using ::Star::json_to_selected_action_bar_location;
@@ -165,6 +165,6 @@ using ::Star::json_from_selected_action_bar_location;
 using ::Star::CustomBarLink;
 using ::Star::inventory_index;
 using ::Star::is_reserved_bag_name;
-using ::Star::essential_item_count;
+using ::Star::ESSENTIAL_ITEM_COUNT;
 using ::Star::write_text;
 }  // namespace Star

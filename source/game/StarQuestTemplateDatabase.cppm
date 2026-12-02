@@ -28,44 +28,44 @@ public:
     create(Json const& config);
 
     Json config;
-    String template_id;
+    String templateId;
     String title;
     String text;
-    String completion_text;
-    String failure_text;
-    StringMap<ParameterExample> parameter_examples;
-    Vec2U money_range;
+    String completionText;
+    String failureText;
+    StringMap<ParameterExample> parameterExamples;
+    Vec2U moneyRange;
     List<List<ItemDescriptor>> rewards;
-    List<String> reward_parameters;
-    std::optional<String> completion_cinema;
-    bool can_be_abandoned;
+    List<String> rewardParameters;
+    std::optional<String> completionCinema;
+    bool canBeAbandoned;
     // Whether the quest is cleared from the quest log when it is
     // completed/failed.
     bool ephemeral;
     // determine whether to show the quest in the quest log
-    bool show_in_log;
+    bool showInLog;
     // whether to show the quest accept, quest complete, and/or quest fail popups
-    bool show_accept_dialog;
-    bool show_complete_dialog;
-    bool show_fail_dialog;
+    bool showAcceptDialog;
+    bool showCompleteDialog;
+    bool showFailDialog;
     // main quests are listed separately in the quest log
-    bool main_quest;
+    bool mainQuest;
     // hide from log when the quest server uuid doesn't match the current client context server uuid
-    bool hide_cross_server;
-    String quest_giver_indicator;
-    String quest_receiver_indicator;
+    bool hideCrossServer;
+    String questGiverIndicator;
+    String questReceiverIndicator;
 
-    List<String> prerequisite_quests;
-    std::optional<unsigned> required_ship_level;
-    List<ItemDescriptor> required_items;
+    List<String> prerequisiteQuests;
+    std::optional<unsigned> requiredShipLevel;
+    List<ItemDescriptor> requiredItems;
 
-    unsigned update_delta;
+    unsigned updateDelta;
     std::optional<String> script;
-    Json script_config;
+    Json scriptConfig;
 
-    std::optional<String> new_quest_gui_config;
-    std::optional<String> quest_complete_gui_config;
-    std::optional<String> quest_failed_gui_config;
+    std::optional<String> newQuestGuiConfig;
+    std::optional<String> questCompleteGuiConfig;
+    std::optional<String> questFailedGuiConfig;
 };
 
 // Stores the published templates for one asset generation.
@@ -75,7 +75,7 @@ class QuestTemplateDatabase {
     };
     using TemplateMap = StringMap<std::shared_ptr<QuestTemplate const>>;
 public:
-    explicit QuestTemplateDatabase(ConstructionKey, Logger& logger) : m_logger(logger) {}
+    explicit QuestTemplateDatabase(ConstructionKey, Logger& logger) : logger_(logger) {}
     [[nodiscard]] static std::expected<std::shared_ptr<QuestTemplateDatabase>, StarException>
     create(Assets const& assets, Logger& logger);
 
@@ -92,10 +92,10 @@ public:
     find_quest_template(String const&) const&& = delete;
 private:
     [[nodiscard]] std::expected<TemplateMap::const_iterator, StarException>
-    lookup_template(String const& id) const;
+    lookup_template_(String const& id) const;
 
-    Logger& m_logger;
-    TemplateMap m_templates;
+    Logger& logger_;
+    TemplateMap templates_;
 };
 
 }  // namespace Star

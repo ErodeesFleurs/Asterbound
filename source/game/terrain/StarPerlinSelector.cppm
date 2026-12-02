@@ -14,7 +14,7 @@ import star.terrain_database;
 export namespace Star {
 
 struct PerlinSelector : TerrainSelector {
-    static std::string_view const Name;
+    static std::string_view const NAME;
 
     [[nodiscard]] static std::expected<std::shared_ptr<PerlinSelector>, StarException>
     create(Json const& config, TerrainSelectorParameters const& parameters);
@@ -25,7 +25,7 @@ private:
 public:
     PerlinSelector(ConstructionKey, Json const& config, TerrainSelectorParameters const& parameters,
                    PerlinF value, float x, float y)
-        : TerrainSelector(Name, config, parameters),
+        : TerrainSelector(NAME, config, parameters),
           function(std::move(value)),
           xInfluence(x),
           yInfluence(y) {}
@@ -42,15 +42,15 @@ public:
 
 namespace Star {
 
-std::string_view const PerlinSelector::Name = "perlin";
+std::string_view const PerlinSelector::NAME = "perlin";
 
 std::expected<std::shared_ptr<PerlinSelector>, StarException>
 PerlinSelector::create(Json const& config, TerrainSelectorParameters const& parameters) {
     RandomSource random(parameters.seed);
-    auto function_name = config.get_string("function");
-    if (!function_name)
-        return std::unexpected(std::move(function_name.error()));
-    auto type = enum_value<PERLIN_TYPE_NAMES>(StringView(*function_name));
+    auto functionName = config.get_string("function");
+    if (!functionName)
+        return std::unexpected(std::move(functionName.error()));
+    auto type = enum_value<PERLIN_TYPE_NAMES>(StringView(*functionName));
     if (!type)
         return std::unexpected(std::move(type.error()));
     auto octaves = config.get_double("octaves");

@@ -152,9 +152,9 @@ std::expected<Assets::Settings, StarException> decode_assets_settings(Json const
     auto ttl = read_seconds(settings, "assetTimeToLive");
     if (!ttl)
         return std::unexpected(std::move(ttl.error()));
-    auto reference_ttl = read_seconds(settings, "referenceImageTimeToLive");
-    if (!reference_ttl)
-        return std::unexpected(std::move(reference_ttl.error()));
+    auto referenceTtl = read_seconds(settings, "referenceImageTimeToLive");
+    if (!referenceTtl)
+        return std::unexpected(std::move(referenceTtl.error()));
     auto budget = read_count<std::uint64_t>(settings, "referenceImagePixelBudget");
     if (!budget)
         return std::unexpected(std::move(budget.error()));
@@ -183,18 +183,18 @@ std::expected<Assets::Settings, StarException> decode_assets_settings(Json const
                             .missingAudio = std::move(*audio),
                             .pathIgnore = std::move(*paths),
                             .digestIgnore = std::move(*digests),
-                            .referenceImageTimeToLive = *reference_ttl,
+                            .referenceImageTimeToLive = *referenceTtl,
                             .referenceImagePixelBudget = *budget};
 }
 
 std::expected<Root::Settings, StarException>
 decode_boot_settings(Json const& boot, RootLoader::Defaults const& defaults,
                      OptionParser::Options const& options) {
-    auto extra_assets = boot.get("assetsSettings", {});
-    if (!extra_assets)
-        return std::unexpected(std::move(extra_assets.error()).with_context("assetsSettings"));
+    auto extraAssets = boot.get("assetsSettings", {});
+    if (!extraAssets)
+        return std::unexpected(std::move(extraAssets.error()).with_context("assetsSettings"));
     auto assets = decode_assets_settings(
-        json_merge(base_assets_settings(), defaults.additional_assets_settings, *extra_assets));
+        json_merge(base_assets_settings(), defaults.additionalAssetsSettings, *extraAssets));
     if (!assets)
         return std::unexpected(std::move(assets.error()).with_context("assetsSettings"));
     auto directories = read_string_list(boot, "assetDirectories", false);
@@ -203,16 +203,16 @@ decode_boot_settings(Json const& boot, RootLoader::Defaults const& defaults,
     auto sources = read_string_list(boot, "assetSources", false);
     if (!sources)
         return std::unexpected(std::move(sources.error()));
-    auto extra_defaults = boot.get("defaultConfiguration", {});
-    if (!extra_defaults)
+    auto extraDefaults = boot.get("defaultConfiguration", {});
+    if (!extraDefaults)
         return std::unexpected(
-            std::move(extra_defaults.error()).with_context("defaultConfiguration"));
+            std::move(extraDefaults.error()).with_context("defaultConfiguration"));
     auto storage = boot.get_string("storageDirectory");
     if (!storage)
         return std::unexpected(std::move(storage.error()).with_context("storageDirectory"));
-    auto log_directory = boot.opt_string("logDirectory");
-    if (!log_directory)
-        return std::unexpected(std::move(log_directory.error()).with_context("logDirectory"));
+    auto logDirectory = boot.opt_string("logDirectory");
+    if (!logDirectory)
+        return std::unexpected(std::move(logDirectory.error()).with_context("logDirectory"));
     Root::Settings result;
     auto backups = read_count<unsigned>(boot, "logFileBackups", 10);
     if (!backups)
@@ -227,16 +227,16 @@ decode_boot_settings(Json const& boot, RootLoader::Defaults const& defaults,
     result.assetDirectories = std::move(*directories);
     result.assetSources = std::move(*sources);
     result.defaultConfiguration =
-        json_merge(base_default_configuration(), defaults.additional_default_configuration,
-                   *extra_defaults);
+        json_merge(base_default_configuration(), defaults.additionalDefaultConfiguration,
+                   *extraDefaults);
     result.storageDirectory = std::move(*storage);
-    result.logDirectory = std::move(*log_directory);
+    result.logDirectory = std::move(*logDirectory);
     result.logFileBackups = *backups;
     result.logFileSizeLimit = *limit;
     result.includeUGC = *ugc;
     auto logfile = options.first_parameter("logfile");
-    result.logFile = logfile ? logfile->get() : defaults.log_file;
-    result.logLevel = defaults.log_level;
+    result.logFile = logfile ? logfile->get() : defaults.logFile;
+    result.logLevel = defaults.logLevel;
     if (auto level = options.first_parameter("loglevel")) {
         auto parsed = enum_value<LOG_LEVEL_NAMES>(level->get());
         if (!parsed)
@@ -246,13 +246,13 @@ decode_boot_settings(Json const& boot, RootLoader::Defaults const& defaults,
     result.quiet = options.switches.contains("quiet") ||
                    (defaults.quiet && !options.switches.contains("verbose"));
     auto runtime = options.first_parameter("runtimeconfig");
-    result.runtimeConfigFile = runtime ? runtime->get() : defaults.runtime_config_file;
+    result.runtimeConfigFile = runtime ? runtime->get() : defaults.runtimeConfigFile;
     return result;
 }
 
 }  // namespace
 
-RootLoader::RootLoader(Defaults defaults) : m_defaults(std::move(defaults)) {}
+RootLoader::RootLoader(Defaults defaults) : defaults_(std::move(defaults)) {}
 
 std::expected<RootLoader, StarException> RootLoader::create(Defaults defaults) {
     RootLoader loader(std::move(defaults));
@@ -267,32 +267,32 @@ std::expected<RootLoader, StarException> RootLoader::create(Defaults defaults) {
         loader.add_parameter("logfile", "logfile", Optional,
                              Star::format("Log to the given filename in the configured log "
                                           "directory, defaults to {}",
-                                          loader.m_defaults.log_file ? *loader.m_defaults.log_file
-                                                                     : "no log file"));
+                                          loader.defaults_.logFile ? *loader.defaults_.logFile
+                                                                   : "no log file"));
     if (!logfile)
         return std::unexpected(std::move(logfile.error()));
-    auto level_name = enum_name<LOG_LEVEL_NAMES>(loader.m_defaults.log_level);
-    if (!level_name)
-        return std::unexpected(std::move(level_name.error()));
+    auto levelName = enum_name<LOG_LEVEL_NAMES>(loader.defaults_.logLevel);
+    if (!levelName)
+        return std::unexpected(std::move(levelName.error()));
     auto loglevel = loader.add_parameter("loglevel", "level", Optional,
                                          Star::format("Sets the logging level "
                                                       "(debug|info|warn|error), defaults to {}",
-                                                      *level_name));
+                                                      *levelName));
     if (!loglevel)
         return std::unexpected(std::move(loglevel.error()));
     auto quiet = loader.add_switch("quiet", Star::format("Do not log to stdout, defaults to {}",
-                                                         loader.m_defaults.quiet));
+                                                         loader.defaults_.quiet));
     if (!quiet)
         return std::unexpected(std::move(quiet.error()));
     auto verbose = loader.add_switch("verbose", Star::format("Log to stdout, defaults to {}",
-                                                             !loader.m_defaults.quiet));
+                                                             !loader.defaults_.quiet));
     if (!verbose)
         return std::unexpected(std::move(verbose.error()));
     auto runtime = loader.add_parameter("runtimeconfig", "path", Optional,
                                         Star::format("Sets the runtime configuration file relative "
                                                      "to the storage directory, defaults to {}",
-                                                     loader.m_defaults.runtime_config_file
-                                                         ? *loader.m_defaults.runtime_config_file
+                                                     loader.defaults_.runtimeConfigFile
+                                                         ? *loader.defaults_.runtimeConfigFile
                                                          : "no storage file"));
     if (!runtime)
         return std::unexpected(std::move(runtime.error()));
@@ -304,11 +304,11 @@ RootLoader::parse_or_die(std::span<String const> arguments) const {
     auto options = VersionOptionParser::parse_or_die(arguments);
     if (!options)
         return std::unexpected(std::move(options.error()));
-    static String const default_path = "sbinit.config";
+    static String const defaultPath = "sbinit.config";
     auto selected = options->first_parameter("bootconfig");
-    auto const& path = selected ? selected->get() : default_path;
+    auto const& path = selected ? selected->get() : defaultPath;
     auto settings = read_boot_config(path).and_then(
-        [&](Json const& boot) { return decode_boot_settings(boot, m_defaults, *options); });
+        [&](Json const& boot) { return decode_boot_settings(boot, defaults_, *options); });
     if (!settings)
         return std::unexpected(
             std::move(settings.error())

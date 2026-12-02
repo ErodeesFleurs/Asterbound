@@ -56,75 +56,75 @@ class ToolUser : public NetElementSyncGroup {
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<ToolUser>, StarException> create(Root& root);
 
-    [[nodiscard]] std::expected<Json, StarException> diskStore() const;
-    [[nodiscard]] std::expected<void, StarException> diskLoad(Json const& diskStore);
+    [[nodiscard]] std::expected<Json, StarException> disk_store() const;
+    [[nodiscard]] std::expected<void, StarException> disk_load(Json const& diskStore);
 
     [[nodiscard]] std::expected<void, StarException> init(ToolUserEntity& user);
     [[nodiscard]] std::expected<void, StarException> uninit();
 
-    std::shared_ptr<Item> primaryHandItem() const;
-    std::shared_ptr<Item> altHandItem() const;
-    ItemDescriptor primaryHandItemDescriptor() const;
-    ItemDescriptor altHandItemDescriptor() const;
+    std::shared_ptr<Item> primary_hand_item() const;
+    std::shared_ptr<Item> alt_hand_item() const;
+    ItemDescriptor primary_hand_item_descriptor() const;
+    ItemDescriptor alt_hand_item_descriptor() const;
 
     [[nodiscard]] std::expected<void, StarException>
     append_light_sources(List<LightSource>& lights, float interpolation = 1.0f) const;
     [[nodiscard]] std::expected<void, StarException> effects(EffectEmitter& emitter) const;
-    [[nodiscard]] std::expected<List<PersistentStatusEffect>, StarException> statusEffects() const;
+    [[nodiscard]] std::expected<List<PersistentStatusEffect>, StarException> status_effects() const;
 
-    [[nodiscard]] std::expected<std::optional<float>, StarException> toolRadius() const;
+    [[nodiscard]] std::expected<std::optional<float>, StarException> tool_radius() const;
     // FIXME: There is a render method in ToolUser, why can't this be rendered
     // with the rest of everything else, there are TILE previews and OBJECT
     // previews, but of course one has to go through the render method and the
     // other has to be rendered separately.
     [[nodiscard]] std::expected<List<Drawable>, StarException>
-    render_object_previews(Vec2F aim_position, Direction walking_direction, bool in_tool_range,
-                           Color favorite_color);
+    render_object_previews(Vec2F aimPosition, Direction walkingDirection, bool inToolRange,
+                           Color favoriteColor);
     // Returns the facing override direction if there is one.
     [[nodiscard]] std::expected<std::optional<Direction>, StarException>
-    setupHumanoidHandItems(Humanoid& humanoid, Vec2F position, Vec2F aimPosition) const;
+    setup_humanoid_hand_items(Humanoid& humanoid, Vec2F position, Vec2F aimPosition) const;
     [[nodiscard]] std::expected<void, StarException>
-    setupHumanoidHandItemDrawables(Humanoid& humanoid, float interpolation = 1.0f) const;
+    setup_humanoid_hand_item_drawables(Humanoid& humanoid, float interpolation = 1.0f) const;
 
     [[nodiscard]] std::expected<bool, StarException>
-    queryShieldHit(DamageSource const& source) const;
+    query_shield_hit(DamageSource const& source) const;
 
     [[nodiscard]] std::expected<void, StarException> tick(float dt, bool shifting,
                                                           HashSet<MoveControlType> const& moves);
 
-    void beginPrimaryFire();
-    void beginAltFire();
-    void endPrimaryFire();
-    void endAltFire();
+    void begin_primary_fire();
+    void begin_alt_fire();
+    void end_primary_fire();
+    void end_alt_fire();
 
-    bool firingPrimary() const;
-    bool firingAlt() const;
+    bool firing_primary() const;
+    bool firing_alt() const;
 
-    [[nodiscard]] std::expected<List<DamageSource>, StarException> damageSources() const;
+    [[nodiscard]] std::expected<List<DamageSource>, StarException> damage_sources() const;
     [[nodiscard]] std::expected<List<PhysicsForceRegion>, StarException> force_regions() const;
 
     [[nodiscard]] std::expected<void, StarException>
-    collectRenderEvents(RenderCallback& render_callback);
+    collect_render_events(RenderCallback& renderCallback);
 
-    [[nodiscard]] std::expected<void, StarException> render(RenderCallback& render_callback,
+    [[nodiscard]] std::expected<void, StarException> render(RenderCallback& renderCallback,
                                                             bool inToolRange, bool shifting,
                                                             EntityRenderLayer renderLayer);
 
-    [[nodiscard]] std::expected<void, StarException> setItems(std::shared_ptr<Item> primaryHandItem,
-                                                              std::shared_ptr<Item> altHandItem);
+    [[nodiscard]] std::expected<void, StarException>
+    set_items(std::shared_ptr<Item> primaryHandItem, std::shared_ptr<Item> altHandItem);
 
-    void suppressItems(bool suppress);
+    void suppress_items(bool suppress);
 
-    [[nodiscard]] MessageResponseResult receive_message(String const& message, bool local_message,
+    [[nodiscard]] MessageResponseResult receive_message(String const& message, bool localMessage,
                                                         JsonArray const& args = {});
 
-    [[nodiscard]] std::expected<float, StarException> beamGunRadius() const;
+    [[nodiscard]] std::expected<float, StarException> beam_gun_radius() const;
 private:
     template <std::derived_from<NetElement>>
     friend class NetElementTop;
     explicit ToolUser(Root& root);
-    [[nodiscard]] std::expected<void, StarException> initialize();
-    void setupHumanoidHandItemPose(Humanoid& humanoid) const;
+    [[nodiscard]] std::expected<void, StarException> initialize_();
+    void setup_humanoid_hand_item_pose_(Humanoid& humanoid) const;
 
     class NetItem : public NetElement {
     public:
@@ -139,7 +139,7 @@ private:
         net_load(DataStream& ds, NetCompatibilityRules rules) override;
 
         [[nodiscard]] std::expected<void, StarException>
-        enable_net_interpolation(float extrapolation_hint = 0.0f) override;
+        enable_net_interpolation(float extrapolationHint = 0.0f) override;
         [[nodiscard]] std::expected<void, StarException> disable_net_interpolation() override;
         [[nodiscard]] std::expected<void, StarException> tick_net_interpolation(float dt) override;
 
@@ -155,55 +155,56 @@ private:
         std::shared_ptr<Item> const& get() const;
         [[nodiscard]] std::expected<void, StarException> set(std::shared_ptr<Item> item);
 
-        bool pullNewItem();
+        bool pull_new_item();
     private:
-        void updateItemDescriptor();
+        void update_item_descriptor_();
 
-        std::reference_wrapper<Root> m_root;
-        NetElementData<ItemDescriptor> m_itemDescriptor;
-        std::shared_ptr<Item> m_item;
-        std::optional<std::reference_wrapper<NetElementVersion const>> m_netVersion;
-        bool m_netInterpolationEnabled = false;
-        float m_netExtrapolationHint = 0;
-        bool m_newItem = false;
-        mutable DataStreamBuffer m_buffer;
+        std::reference_wrapper<Root> root_;
+        NetElementData<ItemDescriptor> itemDescriptor_;
+        std::shared_ptr<Item> item_;
+        std::optional<std::reference_wrapper<NetElementVersion const>> netVersion_;
+        bool netInterpolationEnabled_ = false;
+        float netExtrapolationHint_ = 0;
+        bool newItem_ = false;
+        mutable DataStreamBuffer buffer_;
     };
 
-    [[nodiscard]] std::expected<void, StarException> initPrimaryHandItem();
-    [[nodiscard]] std::expected<void, StarException> initAltHandItem();
-    [[nodiscard]] std::expected<void, StarException> uninitItem(std::shared_ptr<Item> const& item);
+    [[nodiscard]] std::expected<void, StarException> init_primary_hand_item_();
+    [[nodiscard]] std::expected<void, StarException> init_alt_hand_item_();
+    [[nodiscard]] std::expected<void, StarException>
+    uninit_item_(std::shared_ptr<Item> const& item);
 
     [[nodiscard]] std::expected<void, StarException> net_elements_need_load(bool full) override;
     [[nodiscard]] std::expected<void, StarException> net_elements_need_store() override;
 
     // Borrowed for this tool user's lifetime; catalog lookups remain reload-aware.
-    std::reference_wrapper<Root> m_root;
+    std::reference_wrapper<Root> root_;
 
-    float m_beamGunRadius;
-    unsigned m_beamGunGlowBorder;
-    float m_object_preview_inner_alpha;
-    float m_object_preview_outer_alpha;
+    float beamGunRadius_;
+    unsigned beamGunGlowBorder_;
+    float objectPreviewInnerAlpha_;
+    float objectPreviewOuterAlpha_;
 
-    std::optional<std::reference_wrapper<ToolUserEntity>> m_user;
+    std::optional<std::reference_wrapper<ToolUserEntity>> user_;
 
-    NetItem m_primaryHandItem;
-    NetItem m_altHandItem;
+    NetItem primaryHandItem_;
+    NetItem altHandItem_;
 
-    bool m_fireMain;
-    bool m_fireAlt;
-    bool m_edgeTriggeredMain;
-    bool m_edgeTriggeredAlt;
-    bool m_edgeSuppressedMain;
-    bool m_edgeSuppressedAlt;
+    bool fireMain_;
+    bool fireAlt_;
+    bool edgeTriggeredMain_;
+    bool edgeTriggeredAlt_;
+    bool edgeSuppressedMain_;
+    bool edgeSuppressedAlt_;
 
-    NetElementBool m_suppress;
+    NetElementBool suppress_;
 
-    NetElementFloat m_primaryFireTimerNetState;
-    NetElementFloat m_altFireTimerNetState;
-    NetElementFloat m_primaryTimeFiringNetState;
-    NetElementFloat m_altTimeFiringNetState;
-    NetElementBool m_primaryItemActiveNetState;
-    NetElementBool m_altItemActiveNetState;
+    NetElementFloat primaryFireTimerNetState_;
+    NetElementFloat altFireTimerNetState_;
+    NetElementFloat primaryTimeFiringNetState_;
+    NetElementFloat altTimeFiringNetState_;
+    NetElementBool primaryItemActiveNetState_;
+    NetElementBool altItemActiveNetState_;
 };
 
 }  // namespace Star

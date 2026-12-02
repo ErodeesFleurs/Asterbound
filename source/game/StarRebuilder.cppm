@@ -28,13 +28,13 @@ class Rebuilder {
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<Rebuilder>, StarException>
     create(Root& root, String const& id,
-           std::optional<std::reference_wrapper<ItemDatabase const>> item_catalog = {});
+           std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog = {});
     explicit Rebuilder(ConstructionKey);
     ~Rebuilder();
 
     using AttemptCallback = std::function<std::expected<void, StarException>(Json const&)>;
     [[nodiscard]]
-    std::expected<bool, StarException> rebuild(Json store, StarException last_error,
+    std::expected<bool, StarException> rebuild(Json store, StarException lastError,
                                                AttemptCallback attempt) const;
 
     template <repair_loader Loader>
@@ -55,9 +55,9 @@ public:
         return result;
     }
 private:
-    std::shared_ptr<LuaRoot> m_lua_root;
-    mutable std::recursive_mutex m_lua_mutex;
-    std::vector<LuaContext> m_contexts;
+    std::shared_ptr<LuaRoot> luaRoot_;
+    mutable std::recursive_mutex luaMutex_;
+    std::vector<LuaContext> contexts_;
 };
 
 }  // namespace Star

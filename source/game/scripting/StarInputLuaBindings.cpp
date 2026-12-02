@@ -33,36 +33,36 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_input_callbacks(In
     if (auto registration =
             callbacks.register_callback_with_signature<
                 std::optional<unsigned>, String, String>("bindDown",
-                                                         [&input](String const& category_id,
-                                                                  String const& bind_id) {
-                                                             return input.bind_down(category_id,
-                                                                                    bind_id);
+                                                         [&input](String const& categoryId,
+                                                                  String const& bindId) {
+                                                             return input.bind_down(categoryId,
+                                                                                    bindId);
                                                          });
         !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             callbacks.register_callback_with_signature<
                 bool, String, String>("bindHeld",
-                                      [&input](String const& category_id, String const& bind_id) {
-                                          return input.bind_held(category_id, bind_id);
+                                      [&input](String const& categoryId, String const& bindId) {
+                                          return input.bind_held(categoryId, bindId);
                                       });
         !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             callbacks.register_callback_with_signature<
                 bool, String, String>("bind",
-                                      [&input](String const& category_id, String const& bind_id) {
-                                          return input.bind_held(category_id, bind_id);
+                                      [&input](String const& categoryId, String const& bindId) {
+                                          return input.bind_held(categoryId, bindId);
                                       });
         !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             callbacks.register_callback_with_signature<std::optional<unsigned>, String,
                                                        String>("bindUp",
-                                                               [&input](String const& category_id,
-                                                                        String const& bind_id) {
-                                                                   return input.bind_up(category_id,
-                                                                                        bind_id);
+                                                               [&input](String const& categoryId,
+                                                                        String const& bindId) {
+                                                                   return input.bind_up(categoryId,
+                                                                                        bindId);
                                                                });
         !registration)
         return std::unexpected(std::move(registration.error()));
@@ -70,17 +70,17 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_input_callbacks(In
     if (auto registration =
             callbacks
                 .register_callback("keyDown",
-                                   [&input](String const& key_name,
-                                            std::optional<StringList> const& mod_names)
+                                   [&input](String const& keyName,
+                                            std::optional<StringList> const& modNames)
                                        -> std::expected<std::optional<unsigned>, StarException> {
-                                       auto key = enum_value<KEY_NAMES>(key_name);
+                                       auto key = enum_value<KEY_NAMES>(keyName);
                                        if (!key)
                                            return std::unexpected(std::move(key.error()));
                                        std::optional<KeyMod> mod;
-                                       if (mod_names) {
+                                       if (modNames) {
                                            mod = KeyMod::NoMod;
-                                           for (auto& mod_name : *mod_names) {
-                                               auto modifier = enum_value<KEY_MOD_NAMES>(mod_name);
+                                           for (auto& modName : *modNames) {
+                                               auto modifier = enum_value<KEY_MOD_NAMES>(modName);
                                                if (!modifier)
                                                    return std::unexpected(
                                                        std::move(modifier.error()));
@@ -91,22 +91,22 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_input_callbacks(In
                                    });
         !registration)
         return std::unexpected(std::move(registration.error()));
-    auto key_held = [&input](String const& key_name) -> std::expected<bool, StarException> {
-        auto key = enum_value<KEY_NAMES>(key_name);
+    auto keyHeld = [&input](String const& keyName) -> std::expected<bool, StarException> {
+        auto key = enum_value<KEY_NAMES>(keyName);
         if (!key)
             return std::unexpected(std::move(key.error()));
         return input.key_held(*key);
     };
-    if (auto registration = callbacks.register_callback("keyHeld", key_held); !registration)
+    if (auto registration = callbacks.register_callback("keyHeld", keyHeld); !registration)
         return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("key", key_held); !registration)
+    if (auto registration = callbacks.register_callback("key", keyHeld); !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             callbacks
                 .register_callback("keyUp",
-                                   [&input](String const& key_name)
+                                   [&input](String const& keyName)
                                        -> std::expected<std::optional<unsigned>, StarException> {
-                                       auto key = enum_value<KEY_NAMES>(key_name);
+                                       auto key = enum_value<KEY_NAMES>(keyName);
                                        if (!key)
                                            return std::unexpected(std::move(key.error()));
                                        return input.key_up(*key);
@@ -117,9 +117,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_input_callbacks(In
     if (auto registration =
             callbacks
                 .register_callback("mouseDown",
-                                   [&input](String const& button_name)
+                                   [&input](String const& buttonName)
                                        -> std::expected<std::optional<List<Vec2F>>, StarException> {
-                                       auto button = enum_value<MOUSE_BUTTON_NAMES>(button_name);
+                                       auto button = enum_value<MOUSE_BUTTON_NAMES>(buttonName);
                                        if (!button)
                                            return std::unexpected(std::move(button.error()));
                                        return snapshot_positions(input.mouse_down(*button));
@@ -127,22 +127,22 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_input_callbacks(In
         !registration)
         return std::unexpected(std::move(registration.error()));
 
-    auto mouse_held = [&input](String const& button_name) -> std::expected<bool, StarException> {
-        auto button = enum_value<MOUSE_BUTTON_NAMES>(button_name);
+    auto mouseHeld = [&input](String const& buttonName) -> std::expected<bool, StarException> {
+        auto button = enum_value<MOUSE_BUTTON_NAMES>(buttonName);
         if (!button)
             return std::unexpected(std::move(button.error()));
         return input.mouse_held(*button);
     };
-    if (auto registration = callbacks.register_callback("mouseHeld", mouse_held); !registration)
+    if (auto registration = callbacks.register_callback("mouseHeld", mouseHeld); !registration)
         return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("mouse", mouse_held); !registration)
+    if (auto registration = callbacks.register_callback("mouse", mouseHeld); !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             callbacks
                 .register_callback("mouseUp",
-                                   [&input](String const& button_name)
+                                   [&input](String const& buttonName)
                                        -> std::expected<std::optional<List<Vec2F>>, StarException> {
-                                       auto button = enum_value<MOUSE_BUTTON_NAMES>(button_name);
+                                       auto button = enum_value<MOUSE_BUTTON_NAMES>(buttonName);
                                        if (!button)
                                            return std::unexpected(std::move(button.error()));
                                        return snapshot_positions(input.mouse_up(*button));
@@ -153,33 +153,33 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_input_callbacks(In
     if (auto registration =
             callbacks.register_callback_with_signature<
                 void, String, String>("resetBinds",
-                                      [&input](String const& category_id, String const& bind_id) {
-                                          return input.reset_binds(category_id, bind_id);
+                                      [&input](String const& categoryId, String const& bindId) {
+                                          return input.reset_binds(categoryId, bindId);
                                       });
         !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             callbacks.register_callback_with_signature<
                 void, String, String, Json>("setBinds",
-                                            [&input](String const& category_id,
-                                                     String const& bind_id, Json const& binds) {
-                                                return input.set_binds(category_id, bind_id, binds);
+                                            [&input](String const& categoryId, String const& bindId,
+                                                     Json const& binds) {
+                                                return input.set_binds(categoryId, bindId, binds);
                                             });
         !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             callbacks.register_callback_with_signature<
                 Json, String, String>("getDefaultBinds",
-                                      [&input](String const& category_id, String const& bind_id) {
-                                          return input.get_default_binds(category_id, bind_id);
+                                      [&input](String const& categoryId, String const& bindId) {
+                                          return input.get_default_binds(categoryId, bindId);
                                       });
         !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             callbacks.register_callback_with_signature<
                 Json, String, String>("getBinds",
-                                      [&input](String const& category_id, String const& bind_id) {
-                                          return input.get_binds(category_id, bind_id);
+                                      [&input](String const& categoryId, String const& bindId) {
+                                          return input.get_binds(categoryId, bindId);
                                       });
         !registration)
         return std::unexpected(std::move(registration.error()));
@@ -190,8 +190,8 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_input_callbacks(In
                                             JsonArray result;
                                             auto const& events = input.input_events_this_frame();
                                             result.reserve(events.size());
-                                            for (auto const& [input_event, processed] : events) {
-                                                auto event = Input::input_event_to_json(input_event,
+                                            for (auto const& [inputEvent, processed] : events) {
+                                                auto event = Input::input_event_to_json(inputEvent,
                                                                                         processed);
                                                 if (!event)
                                                     return std::unexpected(

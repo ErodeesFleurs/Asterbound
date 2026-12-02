@@ -53,11 +53,11 @@ public:
 
     [[nodiscard]] static std::expected<std::shared_ptr<Sky>, StarException> create(Root& root);
     [[nodiscard]] static std::expected<std::shared_ptr<Sky>, StarException>
-    create(Root& root, SkyParameters const& sky_parameters, bool in_orbit);
+    create(Root& root, SkyParameters const& skyParameters, bool inOrbit);
 
     // Controls the space sky "flight" system
     [[nodiscard]] std::expected<void, StarException>
-    start_flying(bool enter_hyperspace, bool start_in_warp, Json settings = {});
+    start_flying(bool enterHyperspace, bool startInWarp, Json settings = {});
     // Stops flying animation copying the new pertinant sky data from the given
     // sky, as though the sky as moved to a new world.
     [[nodiscard]] std::expected<void, StarException>
@@ -66,7 +66,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> jump_to(SkyParameters parameters);
 
     [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
-    write_update(std::uint64_t from_version = 0, NetCompatibilityRules rules = {});
+    write_update(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {});
     [[nodiscard]] std::expected<void, StarException> read_update(ByteArray const& data,
                                                                  NetCompatibilityRules rules = {});
 
@@ -89,7 +89,7 @@ public:
 
     // Total time since the 0th day for this world.
     double epoch_time() const;
-    void set_epoch_time(double epoch_time);
+    void set_epoch_time(double epochTime);
 
     // Altitude is used to determine, in Atmospheric skies, the percentage of the
     // atmosphere to draw and how much like space it should appear.
@@ -98,7 +98,7 @@ public:
 
     // If a reference clock is set, then the epoch time is driven by the
     // reference clock rather than an internal timer
-    void set_reference_clock(std::shared_ptr<Clock const> const& reference_clock);
+    void set_reference_clock(std::shared_ptr<Clock const> const& referenceClock);
     std::shared_ptr<Clock const> reference_clock() const;
 
     [[nodiscard]] std::expected<String, StarException> ambient_noise() const;
@@ -138,52 +138,52 @@ public:
     [[nodiscard]] SkyRenderData render_data(float interpolation) const;
     void reset_presentation();
 private:
-    static constexpr float default_day_length = 1000.0f;
+    static constexpr float DEFAULT_DAY_LENGTH = 1000.0f;
     [[nodiscard]] static std::expected<std::shared_ptr<Sky>, StarException>
-    create_with_parameters(Root& root, SkyParameters parameters, SkyType type);
+    create_with_parameters_(Root& root, SkyParameters parameters, SkyType type);
 
-    [[nodiscard]] std::expected<void, StarException> write_net_states();
-    [[nodiscard]] std::expected<void, StarException> read_net_states(bool parameters_updated);
+    [[nodiscard]] std::expected<void, StarException> write_net_states_();
+    [[nodiscard]] std::expected<void, StarException> read_net_states_(bool parametersUpdated);
 
     struct WireState {
         std::int64_t type;
         double time;
-        std::uint64_t flying_type;
-        bool enter_hyperspace;
-        bool start_in_warp;
-        Vec2F world_move_offset;
-        Vec2F star_move_offset;
-        std::int64_t warp_phase;
-        float flying_timer;
+        std::uint64_t flyingType;
+        bool enterHyperspace;
+        bool startInWarp;
+        Vec2F worldMoveOffset;
+        Vec2F starMoveOffset;
+        std::int64_t warpPhase;
+        float flyingTimer;
     };
-    WireState wire_state() const;
-    void set_wire_state(WireState const& state);
+    WireState wire_state_() const;
+    void set_wire_state_(WireState const& state);
 
-    void apply_flight_transitions(bool local);
-    void enter_hyperspace();
-    void exit_hyperspace();
+    void apply_flight_transitions_(bool local);
+    void enter_hyperspace_();
+    void exit_hyperspace_();
 
-    Vec2F get_star_offset() const;
-    float get_star_rotation() const;
-    Vec2F get_world_offset() const;
-    float get_world_rotation() const;
-    float speedup_time() const;
-    float slowdown_time() const;
+    Vec2F get_star_offset_() const;
+    float get_star_rotation_() const;
+    Vec2F get_world_offset_() const;
+    float get_world_rotation_() const;
+    float speedup_time_() const;
+    float slowdown_time_() const;
 
     struct NumericSettings {
-        float fly_max_velocity;
-        float star_velocity_factor;
-        float correction_power;
-        float flying_timer;
-        std::optional<float> enter_hyperspace_audio_lead_in;
-        std::optional<float> exit_hyperspace_audio_lead_in;
-        float day_transition_time;
-        float sky_level_exponent;
-        float flash_timer;
-        float hyperspace_speedup_time;
-        float speedup_time;
-        float hyperspace_slowdown_time;
-        float slowdown_time;
+        float flyMaxVelocity;
+        float starVelocityFactor;
+        float correctionPower;
+        float flyingTimer;
+        std::optional<float> enterHyperspaceAudioLeadIn;
+        std::optional<float> exitHyperspaceAudioLeadIn;
+        float dayTransitionTime;
+        float skyLevelExponent;
+        float flashTimer;
+        float hyperspaceSpeedupTime;
+        float speedupTime;
+        float hyperspaceSlowdownTime;
+        float slowdownTime;
     };
 
     struct PathPose {
@@ -191,7 +191,7 @@ private:
         float rotation;
     };
     struct PathKeyframe {
-        float end_time;
+        float endTime;
         PathPose pose;
     };
     struct FlightPath {
@@ -207,90 +207,90 @@ private:
     };
     struct PreparedSky {
         std::shared_ptr<SkyRenderDefinition const> definition;
-        NumericSettings numeric_settings;
+        NumericSettings numericSettings;
         FlightPaths paths;
     };
 
     [[nodiscard]] std::expected<PreparedSky, StarException>
-    prepare_sky(SkyParameters parameters) const;
+    prepare_sky_(SkyParameters parameters) const;
     [[nodiscard]] static std::expected<void, StarException>
-    prepare_flight_path(SkyRenderDefinition const& definition, NumericSettings const& numeric,
-                        FlightPaths& paths, FlyingType flying_type, WarpPhase warp_phase);
-    void activate_sky(PreparedSky&& prepared);
+    prepare_flight_path_(SkyRenderDefinition const& definition, NumericSettings const& numeric,
+                         FlightPaths& paths, FlyingType flyingType, WarpPhase warpPhase);
+    void activate_sky_(PreparedSky&& prepared);
 
-    Root& m_root;
-    std::shared_ptr<SkyRenderDefinition const> m_definition;
-    NumericSettings m_numeric_settings{};
-    FlightPaths m_flight_paths;
-    bool m_sky_parameters_updated = false;
+    Root& root_;
+    std::shared_ptr<SkyRenderDefinition const> definition_;
+    NumericSettings numericSettings_{};
+    FlightPaths flightPaths_;
+    bool skyParametersUpdated_ = false;
 
-    SkyType m_sky_type = SkyType::Orbital;
+    SkyType skyType_ = SkyType::Orbital;
 
-    double m_time = 0.0;
+    double time_ = 0.0;
 
     struct PresentationMotion {
         double time;
-        Vec2F star_offset;
-        float star_rotation;
-        Vec2F world_offset;
-        float world_rotation;
+        Vec2F starOffset;
+        float starRotation;
+        Vec2F worldOffset;
+        float worldRotation;
     };
-    std::optional<PresentationMotion> m_previous_motion;
+    std::optional<PresentationMotion> previousMotion_;
 
-    std::shared_ptr<Clock const> m_reference_clock;
-    std::optional<double> m_clock_tracking_time;
+    std::shared_ptr<Clock const> referenceClock_;
+    std::optional<double> clockTrackingTime_;
 
-    float m_altitude = 0.0f;
+    float altitude_ = 0.0f;
 
-    FlyingType m_flying_type = FlyingType::None;
-    FlyingType m_last_flying_type = FlyingType::None;
-    double m_flying_timer = 0.0;
+    FlyingType flyingType_ = FlyingType::None;
+    FlyingType lastFlyingType_ = FlyingType::None;
+    double flyingTimer_ = 0.0;
 
-    bool m_enter_hyperspace = false;
-    bool m_start_in_warp = false;
+    bool enterHyperspace_ = false;
+    bool startInWarp_ = false;
 
-    WarpPhase m_warp_phase = WarpPhase::Maintain;
-    WarpPhase m_last_warp_phase = WarpPhase::Maintain;
+    WarpPhase warpPhase_ = WarpPhase::Maintain;
+    WarpPhase lastWarpPhase_ = WarpPhase::Maintain;
 
-    double m_flash_timer = 0.0;
+    double flashTimer_ = 0.0;
 
     // The star and world offsets and rotations must be different for two
     // reasons: #1, the stars rotate over time, meaning that if they're not
     // different then the world will fly off in a random direction when we leave
     // #2, the stars move at a different, slower rate, controlled by JSON
     // "starVelocityFactor", because they're farther away
-    Vec2F m_star_offset;
-    double m_star_rotation = 0.0;
-    Vec2F m_star_move_offset;
+    Vec2F starOffset_;
+    double starRotation_ = 0.0;
+    Vec2F starMoveOffset_;
 
-    Vec2F m_world_offset;
-    float m_world_rotation = 0.0f;
-    Vec2F m_world_move_offset;
+    Vec2F worldOffset_;
+    float worldRotation_ = 0.0f;
+    Vec2F worldMoveOffset_;
 
     // Finally, these are the offsets for the disembark and arrival paths they
     // are applied to BOTH world and star offsets governed by the
     // starVelocityFactor in the latter case
 
-    Vec2F m_path_offset;
-    float m_path_rotation = 0.0f;
+    Vec2F pathOffset_;
+    float pathRotation_ = 0.0f;
 
-    bool m_sent_sfx = false;
+    bool sentSfx_ = false;
 
-    std::optional<PreparedSky> m_dest_world;
+    std::optional<PreparedSky> destWorld_;
 
-    bool m_net_init = false;
-    NetElementTop<NetElementGroup> m_net_group;
+    bool netInit_ = false;
+    NetElementTop<NetElementGroup> netGroup_;
 
-    NetElementBytes m_sky_parameters_net_state;
-    NetElementInt m_sky_type_net_state;
-    NetElementDouble m_time_net_state;
-    NetElementUInt m_flying_type_net_state;
-    NetElementBool m_enter_hyperspace_net_state;
-    NetElementBool m_start_in_warp_net_state;
-    NetElementInt m_warp_phase_net_state;
-    NetElementData<Vec2F> m_world_move_net_state;
-    NetElementData<Vec2F> m_star_move_net_state;
-    NetElementFloat m_flying_timer_net_state;
+    NetElementBytes skyParametersNetState_;
+    NetElementInt skyTypeNetState_;
+    NetElementDouble timeNetState_;
+    NetElementUInt flyingTypeNetState_;
+    NetElementBool enterHyperspaceNetState_;
+    NetElementBool startInWarpNetState_;
+    NetElementInt warpPhaseNetState_;
+    NetElementData<Vec2F> worldMoveNetState_;
+    NetElementData<Vec2F> starMoveNetState_;
+    NetElementFloat flyingTimerNetState_;
 };
 
 }  // namespace Star

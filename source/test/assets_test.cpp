@@ -348,7 +348,7 @@ effect_test_root(GameTest& fixture, String const& directory,
     settings.runtimeConfigFile = {};
     settings.logFile = {};
     settings.includeUGC = false;
-    settings.mix_random_entropy = false;
+    settings.mixRandomEntropy = false;
     settings.assetsSettings.missingAudio = {};
     return Root::create(std::move(settings));
 }
@@ -412,7 +412,7 @@ const GameTestRegistration
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         // Zero workers: every published ID remains observable, including partial batches.
         auto created = Assets::create(fixture.root().logger(), fixture.root().random(),
-                                      fixture.root().logMap(), Assets::Settings{}, {*directory});
+                                      fixture.root().log_map(), Assets::Settings{}, {*directory});
         ASSERT_TRUE(created) << created.error().what();
         auto& assets = **created;
         ASSERT_TRUE(assets.queue_jsons(StringList{"/one.json:first", "/one.json:second"}));
@@ -507,7 +507,7 @@ const GameTestRegistration discovery_mixed_order_and_digest(
         StringList expected{packed, common, driver, other};
         EXPECT_EQ((*discovered)->asset_sources(), expected);
         auto direct =
-            Assets::create(host.logger(), host.random(), host.logMap(), settings, expected);
+            Assets::create(host.logger(), host.random(), host.log_map(), settings, expected);
         ASSERT_TRUE(direct) << direct.error().what();
         EXPECT_EQ((*discovered)->digest(), (*direct)->digest());
         EXPECT_EQ(AssetWorkerTestAccess::reader_digest(**discovered), (*direct)->digest());
@@ -541,7 +541,7 @@ const GameTestRegistration discovery_validates_shadowed_packed_index(
         ASSERT_TRUE(source) << source.error().what();
         ASSERT_TRUE(PackedAssetSource::build(**source, packed));
         {
-            auto valid = Assets::create_discovered(root.logger(), root.random(), root.logMap(), {},
+            auto valid = Assets::create_discovered(root.logger(), root.random(), root.log_map(), {},
                                                    {}, {winner, packed});
             ASSERT_TRUE(valid) << valid.error().what();
             EXPECT_EQ((*valid)->asset_sources(), StringList{winner});
@@ -554,7 +554,7 @@ const GameTestRegistration discovery_validates_shadowed_packed_index(
         ASSERT_TRUE(File::write_file(*bytes, packed));
         auto malformed = PackedAssetSource::create(packed);
         ASSERT_FALSE(malformed);
-        auto rejected = Assets::create_discovered(root.logger(), root.random(), root.logMap(), {},
+        auto rejected = Assets::create_discovered(root.logger(), root.random(), root.log_map(), {},
                                                   {}, {winner, packed});
         ASSERT_FALSE(rejected);
         EXPECT_EQ(rejected.error().what(), malformed.error().what());
@@ -597,7 +597,8 @@ const GameTestRegistration discovery_reopens_after_on_load(
         auto pack_source = DirectoryAssetSource::create(logger, pack_input);
         ASSERT_TRUE(pack_source) << pack_source.error().what();
         ASSERT_TRUE(PackedAssetSource::build(**pack_source, packed));
-        auto old_assets = Assets::create(logger, root.random(), root.logMap(), {}, {later, packed});
+        auto old_assets =
+            Assets::create(logger, root.random(), root.log_map(), {}, {later, packed});
         ASSERT_TRUE(old_assets) << old_assets.error().what();
         ASSERT_TRUE(File::write_file(String(R"({"name":"PakAfter","priority":2})"), pack_metadata));
         ASSERT_TRUE(File::write_file(String(R"({"origin":"new-pak"})"),
@@ -637,7 +638,7 @@ const GameTestRegistration discovery_reopens_after_on_load(
         sink->replacement = std::move(*replacement_bytes);
         logger.add_sink(sink);
 
-        auto assets = Assets::create_discovered(logger, root.random(), root.logMap(), {}, {},
+        auto assets = Assets::create_discovered(logger, root.random(), root.log_map(), {}, {},
                                                 {later, packed, first});
         ASSERT_TRUE(assets) << assets.error().what();
         ASSERT_EQ(sink->calls, 1u);
@@ -669,7 +670,7 @@ const GameTestRegistration
                                            "水Three.ITEM.JSON", "else.item.json"})
             ASSERT_TRUE(File::write_file(String("{}"), File::relative_to(*directory, name)));
         auto created = Assets::create(fixture.root().logger(), fixture.root().random(),
-                                      fixture.root().logMap(), Assets::Settings{}, {*directory});
+                                      fixture.root().log_map(), Assets::Settings{}, {*directory});
         ASSERT_TRUE(created) << created.error().what();
         auto& assets = **created;
         String prefix = "/水t";
@@ -943,10 +944,10 @@ const GameTestRegistration
         EXPECT_EQ(legacy_json->contains("endColor"), false);
         EXPECT_EQ(Drawable::create(**metadata, *legacy_json), solid);
         auto gradient = solid;
-        gradient.line_part().end_color = Color::rgba(87, 220, 255, 0);
+        gradient.line_part().endColor = Color::rgba(87, 220, 255, 0);
         auto json = gradient.to_json();
         ASSERT_TRUE(json);
-        EXPECT_EQ(json->get("endColor"), json_from_color(*gradient.line_part().end_color));
+        EXPECT_EQ(json->get("endColor"), json_from_color(*gradient.line_part().endColor));
         EXPECT_EQ(Drawable::create(**metadata, *json), gradient);
         auto invalid = json->set("endColor", JsonArray{});
         ASSERT_TRUE(invalid);
@@ -995,17 +996,17 @@ const GameTestRegistration plant_generation_legacy_order(
             };
         }
         TreeVariant variant;
-        variant.stem_name = "fixed-stem";
-        variant.foliage_name = "fixed-foliage";
-        variant.stem_directory = variant.foliage_directory = "/";
-        variant.stem_hue_shift = 12.0f;
-        variant.foliage_hue_shift = 24.0f;
+        variant.stemName = "fixed-stem";
+        variant.foliageName = "fixed-foliage";
+        variant.stemDirectory = variant.foliageDirectory = "/";
+        variant.stemHueShift = 12.0f;
+        variant.foliageHueShift = 24.0f;
         variant.ephemeral = true;
-        variant.stem_settings = JsonObject{
+        variant.stemSettings = JsonObject{
             {"base", stems},  {"middle", stems},    {"branch", stems},
             {"crown", stems}, {"middleMinSize", 3}, {"middleMaxSize", 6},
         };
-        variant.foliage_settings = JsonObject{
+        variant.foliageSettings = JsonObject{
             {"baseLeaves", leaves},
             {"trunkLeaves", leaves},
             {"branchLeaves", leaves},
@@ -1022,8 +1023,8 @@ const GameTestRegistration plant_generation_legacy_order(
                 auto config = variant;
                 config.ceiling = ceiling;
                 if (!has_leaves) {
-                    config.foliage_name = {};
-                    config.foliage_settings = JsonObject{};
+                    config.foliageName = {};
+                    config.foliageSettings = JsonObject{};
                 }
                 root.random().seed(root_seed);
                 RandomSource wind(root_seed), local(tree_seed);
@@ -1041,12 +1042,12 @@ const GameTestRegistration plant_generation_legacy_order(
                     piece.image =
                         Star::format("/{}?hueshift={}", image, kind == Plant::Stem ? 12.0f : 24.0f);
                     piece.offset = offset;
-                    piece.segment_idx = segment;
-                    piece.structural_segment = structural;
+                    piece.segmentIdx = segment;
+                    piece.structuralSegment = structural;
                     piece.kind = kind;
-                    piece.z_level = z;
-                    piece.rotation_type = ceiling ? Plant::DontRotate : rotation;
-                    piece.rotation_offset = rotation_phase;
+                    piece.zLevel = z;
+                    piece.rotationType = ceiling ? Plant::DontRotate : rotation;
+                    piece.rotationOffset = rotation_phase;
                 };
                 auto emit_leaves = [&](String const& key, Vec2F offset,
                                        Plant::RotationType rotation,
@@ -1101,12 +1102,12 @@ const GameTestRegistration plant_generation_legacy_order(
                 emit_stem(crown, offset, false, 0.0f, Plant::RotateCrownBranch, crown_phase);
                 emit_leaves(crown, offset, Plant::RotateCrownLeaves, crown_phase);
                 std::sort(expected.begin(), expected.end(),
-                          [](auto const& a, auto const& b) { return a.z_level < b.z_level; });
+                          [](auto const& a, auto const& b) { return a.zLevel < b.zLevel; });
                 struct DrawSink final : NullRenderCallback {
                     List<Drawable> drawables;
                     std::expected<void, StarException>
                     add_drawable(Drawable drawable, EntityRenderLayer layer) override {
-                        EXPECT_EQ(layer, render_layer_plant);
+                        EXPECT_EQ(layer, RENDER_LAYER_PLANT);
                         drawables.push_back(std::move(drawable));
                         return {};
                     }
@@ -1120,12 +1121,12 @@ const GameTestRegistration plant_generation_legacy_order(
                     SCOPED_TRACE(i);
                     EXPECT_EQ(pieces[i].image, expected[i].image);
                     EXPECT_EQ(pieces[i].offset, expected[i].offset);
-                    EXPECT_EQ(pieces[i].segment_idx, expected[i].segment_idx);
-                    EXPECT_EQ(pieces[i].structural_segment, expected[i].structural_segment);
+                    EXPECT_EQ(pieces[i].segmentIdx, expected[i].segmentIdx);
+                    EXPECT_EQ(pieces[i].structuralSegment, expected[i].structuralSegment);
                     EXPECT_EQ(pieces[i].kind, expected[i].kind);
-                    EXPECT_EQ(pieces[i].z_level, expected[i].z_level);
-                    EXPECT_EQ(pieces[i].rotation_type, expected[i].rotation_type);
-                    EXPECT_EQ(pieces[i].rotation_offset, expected[i].rotation_offset);
+                    EXPECT_EQ(pieces[i].zLevel, expected[i].zLevel);
+                    EXPECT_EQ(pieces[i].rotationType, expected[i].rotationType);
+                    EXPECT_EQ(pieces[i].rotationOffset, expected[i].rotationOffset);
                 }
                 ASSERT_TRUE((*plant)->set_tile_position(Vec2I(11, 5)));
                 DrawSink first_frame, repeated_frame;
@@ -1135,15 +1136,15 @@ const GameTestRegistration plant_generation_legacy_order(
                 EXPECT_EQ(first_frame.drawables, repeated_frame.drawables);
                 for (std::size_t i = 0; i < pieces.size(); ++i) {
                     auto const& piece = pieces[i];
-                    auto drawable = Drawable::make_image(**metadata, piece.image_path,
-                                                         1.0f / tile_pixels, false, piece.offset);
+                    auto drawable = Drawable::make_image(**metadata, piece.imagePath,
+                                                         1.0f / TILE_PIXELS, false, piece.offset);
                     ASSERT_TRUE(drawable) << drawable.error().what();
-                    auto size = Vec2F(piece.image_size) / tile_pixels;
-                    if (piece.rotation_type == Plant::RotateCrownBranch ||
-                        piece.rotation_type == Plant::RotateCrownLeaves) {
+                    auto size = Vec2F(piece.imageSize) / TILE_PIXELS;
+                    if (piece.rotationType == Plant::RotateCrownBranch ||
+                        piece.rotationType == Plant::RotateCrownLeaves) {
                         drawable->rotate(0.0f, piece.offset + Vec2F(size.x() / 2.0f, 0));
                         drawable->translate(Vec2F(0, -0.40f));
-                    } else if (piece.rotation_type != Plant::DontRotate) {
+                    } else if (piece.rotationType != Plant::DontRotate) {
                         drawable->rotate(0.0f, piece.offset + size / 2.0f);
                     }
                     drawable->translate(Vec2F(11, 5));
@@ -1157,10 +1158,10 @@ const GameTestRegistration plant_generation_legacy_order(
                 auto sapling = stored->get("saplingDropConfig");
                 ASSERT_TRUE(sapling);
                 EXPECT_EQ(*sapling, (Json(JsonObject{
-                                        {"stemName", config.stem_name},
-                                        {"foliageName", config.foliage_name},
-                                        {"stemHueShift", config.stem_hue_shift},
-                                        {"foliageHueShift", config.foliage_hue_shift},
+                                        {"stemName", config.stemName},
+                                        {"foliageName", config.foliageName},
+                                        {"stemHueShift", config.stemHueShift},
+                                        {"foliageHueShift", config.foliageHueShift},
                                     })));
             }
         }
@@ -1178,7 +1179,7 @@ const GameTestRegistration plant_generation_legacy_order(
         ASSERT_EQ(grass_pieces.size(), 1u);
         EXPECT_EQ(grass_pieces.front().image, Star::format("/{}?hueshift=0", grass_image));
         EXPECT_EQ(grass_pieces.front().offset, Vec2F(0.0f, 0.75f));
-        EXPECT_TRUE(grass_pieces.front().structural_segment);
+        EXPECT_TRUE(grass_pieces.front().structuralSegment);
 
         BushVariant bush;
         bush.directory = "/";
@@ -1195,7 +1196,7 @@ const GameTestRegistration plant_generation_legacy_order(
         auto const& mod = shape.mods[bush_oracle.uniform_uint(shape.mods.size() - 1)];
         EXPECT_EQ(bush_pieces.back().image, Star::format("/{}?hueshift=0", mod));
         EXPECT_EQ(bush_pieces.back().offset, bush_pieces.front().offset);
-        EXPECT_FALSE(bush_pieces.back().structural_segment);
+        EXPECT_FALSE(bush_pieces.back().structuralSegment);
         for (auto& shape : bush.shapes)
             shape.mods.clear();
         auto bare_bush = Plant::create(root, bush, tree_seed);
@@ -1205,13 +1206,13 @@ const GameTestRegistration plant_generation_legacy_order(
 
         auto malformed = variant;
         auto invalid_height =
-            variant.stem_settings.set("middleMaxSize", std::numeric_limits<std::int64_t>::max());
+            variant.stemSettings.set("middleMaxSize", std::numeric_limits<std::int64_t>::max());
         ASSERT_TRUE(invalid_height);
-        malformed.stem_settings = *invalid_height;
+        malformed.stemSettings = *invalid_height;
         EXPECT_FALSE(Plant::create(root, malformed, tree_seed));
         for (double height : {0.0, -1.0, 1.0e-12}) {
             auto invalid_branch =
-                variant.stem_settings
+                variant.stemSettings
                     .set("branch",
                          JsonObject{
                              {"bad", JsonObject{{"image", "a.png"},
@@ -1219,7 +1220,7 @@ const GameTestRegistration plant_generation_legacy_order(
                                                  JsonObject{{"h", height}, {"bx", 0}, {"by", 0}}}}},
                          });
             ASSERT_TRUE(invalid_branch);
-            malformed.stem_settings = *invalid_branch;
+            malformed.stemSettings = *invalid_branch;
             EXPECT_FALSE(Plant::create(root, malformed, tree_seed));
         }
     });
@@ -1265,10 +1266,10 @@ const GameTestRegistration objectCursorPreviewRandomIsolation(
         auto world = WorldServer::create(root, Vec2U(2048, 2048), *storage);
         ASSERT_TRUE(world) << world.error().what();
         auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        (*world)->setSpawningEnabled(false);
+        (*world)->set_spawning_enabled(false);
         Vec2I const position(1024, 1024);
         ASSERT_TRUE(
-            (*world)->generateRegion(RectI::with_size(position - Vec2I(64, 64), Vec2I(128, 128))));
+            (*world)->generate_region(RectI::with_size(position - Vec2I(64, 64), Vec2I(128, 128))));
 
         // There is no UniverseServer or world thread. Finish world/database setup
         // before seeding, and use a fresh database so the first preview really
@@ -1286,7 +1287,7 @@ const GameTestRegistration objectCursorPreviewRandomIsolation(
             ASSERT_EQ(root.random().next_u64(), untouchedGameplay.next_u64()) << "cold preview";
             auto cachedConfig = (*database)->get_config(objectName);
             ASSERT_TRUE(cachedConfig) << cachedConfig.error().what();
-            ASSERT_TRUE((*cachedConfig)->light_flickering);
+            ASSERT_TRUE((*cachedConfig)->lightFlickering);
             ASSERT_EQ(root.random().next_u64(), untouchedGameplay.next_u64())
                 << "warm config lookup";
             auto warm = (*database)->cursor_hint_drawables(**world, objectName, position, direction,
@@ -1556,14 +1557,14 @@ const GameTestRegistration object_optional_lists(
         ASSERT_TRUE(database) << database.error().what();
         auto absent = (*database)->get_config("list-absent");
         ASSERT_TRUE(absent) << absent.error().what();
-        EXPECT_TRUE((*absent)->colony_tags.empty());
+        EXPECT_TRUE((*absent)->colonyTags.empty());
         EXPECT_TRUE((*absent)->scripts.empty());
-        EXPECT_TRUE((*absent)->animation_scripts.empty());
+        EXPECT_TRUE((*absent)->animationScripts.empty());
         auto present = (*database)->get_config("list-present");
         ASSERT_TRUE(present) << present.error().what();
-        EXPECT_EQ((*present)->colony_tags, (StringList{"b", "a"}));
+        EXPECT_EQ((*present)->colonyTags, (StringList{"b", "a"}));
         EXPECT_EQ((*present)->scripts, (StringList{"/one.lua", "/two.lua"}));
-        EXPECT_EQ((*present)->animation_scripts, StringList{"/anim.lua"});
+        EXPECT_EQ((*present)->animationScripts, StringList{"/anim.lua"});
         for (auto const& name : std::array{String{"list-null-tags"}, String{"list-null-scripts"},
                                            String{"list-null-animation"}}) {
             auto invalid = (*database)->get_config(name);
@@ -1637,10 +1638,10 @@ const GameTestRegistration object_signed_emission_cooldown(
         ASSERT_TRUE(objects) << objects.error().what();
         auto booster = (*objects)->get_config("boosterflamehuman");
         ASSERT_TRUE(booster) << booster.error().what();
-        auto const& emitters = (*booster)->orientations.front()->particle_emitters;
+        auto const& emitters = (*booster)->orientations.front()->particleEmitters;
         ASSERT_FALSE(emitters.empty());
-        auto const rate = emitters.front().particle_emission_rate;
-        auto const variance = emitters.front().particle_emission_rate_variance;
+        auto const rate = emitters.front().particleEmissionRate;
+        auto const variance = emitters.front().particleEmissionRateVariance;
         ASSERT_EQ(rate, 0.4f);
         ASSERT_EQ(variance, 0.5f);
         auto storage = File::ephemeral_file(root.random());
@@ -1926,7 +1927,7 @@ const GameTestRegistration assetMetadataLengths(
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
         auto assets = Assets::create(fixture.root().logger(), fixture.root().random(),
-                                     fixture.root().logMap(), settings, {*directory});
+                                     fixture.root().log_map(), settings, {*directory});
         ASSERT_TRUE(assets) << assets.error().what();
         ASSERT_TRUE((*assets)->json("/mutable.json"));
         String replacement(R"({"recovered":42})");
@@ -2348,7 +2349,7 @@ const GameTestRegistration assetMetadataDigest(
             settings.digestIgnore = {"^/ignored\\.txt$"};
             auto assets =
                 Assets::create(fixture.root().logger(), fixture.root().random(),
-                               fixture.root().logMap(), settings, {source_path, patch_path});
+                               fixture.root().log_map(), settings, {source_path, patch_path});
             ASSERT_TRUE(assets) << assets.error().what();
             auto historical = AssetWorkerTestAccess::reader_digest(**assets);
             ASSERT_TRUE(historical) << historical.error().what();
@@ -2380,7 +2381,7 @@ const GameTestRegistration digest_ignore_pattern_order(
         settings.digestIgnore = {"IXE", "LOAD", "[", "("};
         auto build = [&] {
             return Assets::create(fixture.root().logger(), fixture.root().random(),
-                                  fixture.root().logMap(), settings, {*directory});
+                                  fixture.root().log_map(), settings, {*directory});
         };
         {
             auto assets = build();
@@ -2445,7 +2446,7 @@ assets.add('/target.json.patch', '[{"op":"add","path":"/memory","value":9}]')
             settings.workerPoolSize = 1;
             auto assets =
                 Assets::create(fixture.root().logger(), fixture.root().random(),
-                               fixture.root().logMap(), settings, {source_path, patch_path});
+                               fixture.root().log_map(), settings, {source_path, patch_path});
             ASSERT_TRUE(assets) << assets.error().what();
             auto oracle = AssetWorkerTestAccess::reader_digest(**assets);
             ASSERT_TRUE(oracle) << oracle.error().what();
@@ -2518,7 +2519,7 @@ const GameTestRegistration assetBatchDigestErrorOrder(
             settings.workerPoolSize = 1;
             auto assets =
                 Assets::create(fixture.root().logger(), fixture.root().random(),
-                               fixture.root().logMap(), settings, {first_path, second_path});
+                               fixture.root().log_map(), settings, {first_path, second_path});
             ASSERT_FALSE(assets);
             EXPECT_EQ(assets.error().what(), expected_error.error().what());
         }
@@ -3468,15 +3469,15 @@ const GameTestRegistration particle_catalog_variants(
                 EXPECT_FLOAT_EQ(actual.position[1], base->position[1] + delta(2, 3));
                 EXPECT_FLOAT_EQ(actual.velocity[0], base->velocity[0] + delta(3, 4));
                 EXPECT_FLOAT_EQ(actual.velocity[1], base->velocity[1] + delta(4, 5));
-                EXPECT_FLOAT_EQ(actual.final_velocity[0], base->final_velocity[0] + delta(5, 6));
-                EXPECT_FLOAT_EQ(actual.final_velocity[1], base->final_velocity[1] + delta(6, 7));
+                EXPECT_FLOAT_EQ(actual.finalVelocity[0], base->finalVelocity[0] + delta(5, 6));
+                EXPECT_FLOAT_EQ(actual.finalVelocity[1], base->finalVelocity[1] + delta(6, 7));
                 EXPECT_FLOAT_EQ(actual.rotation,
                                 base->rotation + delta(7, 30 * std::numbers::pi / 180.0f));
-                EXPECT_FLOAT_EQ(actual.angular_velocity,
-                                base->angular_velocity + delta(8, 45 * std::numbers::pi / 180.0f));
+                EXPECT_FLOAT_EQ(actual.angularVelocity,
+                                base->angularVelocity + delta(8, 45 * std::numbers::pi / 180.0f));
                 EXPECT_FLOAT_EQ(actual.length, base->length + delta(9, 10));
-                EXPECT_FLOAT_EQ(actual.time_to_live, base->time_to_live + delta(10, 11));
-                EXPECT_EQ(actual.base_size, base->base_size);
+                EXPECT_FLOAT_EQ(actual.timeToLive, base->timeToLive + delta(10, 11));
+                EXPECT_EQ(actual.baseSize, base->baseSize);
                 EXPECT_EQ(actual.approach, base->approach);
                 EXPECT_EQ(actual.string, base->string);
                 EXPECT_EQ(random.next_u64(), oracle.next_u64());
@@ -3701,21 +3702,21 @@ const GameTestRegistration object_event_retry(
         auto server = WorldServer::create(game, {128, 128}, *storage);
         ASSERT_TRUE(server) << server.error().what();
         auto close_server = make_scope_exit([&] { EXPECT_TRUE((*server)->close()); });
-        auto client = WorldClient::create(game, main_client_world_id, **universe);
+        auto client = WorldClient::create(game, MAIN_CLIENT_WORLD_ID, **universe);
         ASSERT_TRUE(client) << client.error().what();
         auto close_client = make_scope_exit([&] { EXPECT_TRUE((*client)->close()); });
-        auto accepted = (*server)->addClient(min_client_connection_id,
-                                             SpawnTargetPosition(Vec2F(31, 42)), true);
+        auto accepted = (*server)->add_client(MIN_CLIENT_CONNECTION_ID,
+                                              SpawnTargetPosition(Vec2F(31, 42)), true);
         ASSERT_TRUE(accepted) << accepted.error().what();
         ASSERT_TRUE(*accepted);
-        auto start_packets = (*server)->getOutgoingPackets(min_client_connection_id);
+        auto start_packets = (*server)->get_outgoing_packets(MIN_CLIENT_CONNECTION_ID);
         ASSERT_TRUE(start_packets) << start_packets.error().what();
-        auto started = (*client)->handleIncomingPackets(*start_packets);
+        auto started = (*client)->handle_incoming_packets(*start_packets);
         ASSERT_TRUE(started) << started.error().what();
-        auto acknowledged = (*server)->handleIncomingPackets(min_client_connection_id,
-                                                             (*client)->getOutgoingPackets());
+        auto acknowledged = (*server)->handle_incoming_packets(MIN_CLIENT_CONNECTION_ID,
+                                                               (*client)->get_outgoing_packets());
         ASSERT_TRUE(acknowledged) << acknowledged.error().what();
-        ASSERT_EQ((*client)->connection(), min_client_connection_id);
+        ASSERT_EQ((*client)->connection(), MIN_CLIENT_CONNECTION_ID);
         auto objects = game.object_database();
         ASSERT_TRUE(objects) << objects.error().what();
         auto master = (*objects)->create_object("event-retry-probe");
@@ -3742,7 +3743,7 @@ const GameTestRegistration object_event_retry(
             game.random().seed(0x4f424a454354ull);
             ASSERT_TRUE((*object)->init(**client, 1, EntityMode::Slave));
             auto release_object = make_scope_exit([&] {
-                if ((*object)->inWorld())
+                if ((*object)->in_world())
                     EXPECT_TRUE((*object)->uninit());
             });
             TileEntity& tile = **object;
@@ -4058,7 +4059,7 @@ const GameTestRegistration assetsFailedStartupJoinsWorkers(
         // Fail after worker launch, including completed preload work followed by failure.
         Logger logger;
         for (unsigned attempt = 0; attempt < 4; ++attempt) {
-            auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+            auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                          settings, {tempDir});
             ASSERT_FALSE(assets);
             EXPECT_TRUE(assets.error().is<AssetException>());
@@ -4066,7 +4067,7 @@ const GameTestRegistration assetsFailedStartupJoinsWorkers(
 
         ASSERT_TRUE(
             File::write_file(String("not json"), File::relative_to(tempDir, "preload.config")));
-        auto malformed = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto malformed = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                         settings, {tempDir});
         ASSERT_FALSE(malformed);
         EXPECT_TRUE(malformed.error().is<AssetException>());
@@ -4077,19 +4078,19 @@ const GameTestRegistration assetsFailedStartupJoinsWorkers(
                                  "[{\"type\":\"json\",\"path\":\"/"
                                  "present.json\"},{\"type\":\"json\",\"path\":\"/absent.json\"}]"),
                              File::relative_to(tempDir, "preload.config")));
-        auto missing = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto missing = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                       settings, {tempDir});
         ASSERT_FALSE(missing);
         EXPECT_TRUE(missing.error().is<AssetException>());
 
         ASSERT_TRUE(File::write_file(String("[{\"type\":\"image\",\"path\":\"relative.png\"}]"),
                                      File::relative_to(tempDir, "preload.config")));
-        auto invalid = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto invalid = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                       settings, {tempDir});
         ASSERT_FALSE(invalid);
         EXPECT_TRUE(invalid.error().is<AssetException>());
         ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(tempDir, "preload.config")));
-        auto valid = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto valid = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                     settings, {tempDir});
         ASSERT_TRUE(valid);
         auto recovered = (*valid)->json("/present.json");
@@ -4112,7 +4113,7 @@ const GameTestRegistration assetsShutdownWithQueuedImageDependencies(
         settings.assetTimeToLive = 10;
         for (unsigned attempt = 0; attempt < 16; ++attempt) {
             auto assets = Assets::create(fixture.root().logger(), fixture.root().random(),
-                                         fixture.root().logMap(), settings, {tempDir});
+                                         fixture.root().log_map(), settings, {tempDir});
             ASSERT_TRUE(assets);
             ASSERT_TRUE((*assets)->queue_images(
                 StringList{"/sample.png?flipx", "/sample.png?flipy", "/sample.png"}));
@@ -4152,7 +4153,7 @@ const GameTestRegistration assetsQueuedLuaPatches(
         settings.workerPoolSize = 4;
         settings.assetTimeToLive = 600;
         Logger logger;
-        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {*directory});
         ASSERT_TRUE(assets);
         ASSERT_TRUE((*assets)->queue_jsons(paths));
@@ -4208,7 +4209,7 @@ end
             settings.workerPoolSize = workerCount;
             settings.assetTimeToLive = 600;
             Logger logger;
-            auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+            auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                          settings, {*directory});
             ASSERT_TRUE(assets);
             std::set<std::int64_t> serials;
@@ -4389,7 +4390,7 @@ const GameTestRegistration negative_frame_file_cache(
         ASSERT_TRUE(File::write_file(String(""), File::relative_to(*directory, "catalog.png")));
         Assets::Settings settings{};
         auto assets = Assets::create(fixture.root().logger(), fixture.root().random(),
-                                     fixture.root().logMap(), settings, {*directory});
+                                     fixture.root().log_map(), settings, {*directory});
         ASSERT_TRUE(assets) << assets.error().what();
         for (String const& path :
              {String("/catalog.png"), String("/missing.png"), String("/CATALOG.png")}) {
@@ -4422,7 +4423,7 @@ const GameTestRegistration reload_during_frame_patch(
         auto gate = std::make_shared<PatchGate>();
         logger.add_sink(gate);
         Assets::Settings settings{};
-        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {*directory});
         ASSERT_TRUE(assets) << assets.error().what();
         auto previous =
@@ -4486,7 +4487,7 @@ const GameTestRegistration reload_during_lua_patch(
                 Assets::Settings settings{};
                 settings.workerPoolSize = worker ? 1 : 0;
                 auto assets = Assets::create(logger, fixture.root().random(),
-                                             fixture.root().logMap(), settings, {*directory});
+                                             fixture.root().log_map(), settings, {*directory});
                 ASSERT_TRUE(assets) << assets.error().what();
                 std::future<std::expected<Json, StarException>> previous;
                 if (worker) {
@@ -4550,7 +4551,7 @@ const GameTestRegistration reload_during_audio_post(
         settings.workerPoolSize = 0;
         settings.audioDecompressLimit = 600;
         auto service = Assets::create(fixture.root().logger(), fixture.root().random(),
-                                      fixture.root().logMap(), settings, {*directory});
+                                      fixture.root().log_map(), settings, {*directory});
         ASSERT_TRUE(service) << service.error().what();
         auto& assets = **service;
         {
@@ -4662,7 +4663,7 @@ const GameTestRegistration assetsFailureCacheReload(
         settings.workerPoolSize = 2;
         settings.assetTimeToLive = 600;
         Logger logger;
-        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {*directory});
         ASSERT_TRUE(assets);
         ASSERT_TRUE((*assets)->queue_jsons(StringList{"/failure.json"}));
@@ -4745,7 +4746,7 @@ const GameTestRegistration recoverableDatabaseProvider(
         logger.add_sink(errors);
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
-        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {*directory});
         ASSERT_TRUE(assets);
         auto database = DanceDatabase::create(**assets, logger);
@@ -4797,7 +4798,7 @@ const GameTestRegistration
                 R"("],"Oh":[":O",":D","共享","中","x","碰杯"],"Idle":["碰杯"])" +
                 (with_empty ? R"(,"Sad":[""],"alsoNotAnEmote":[])" : "") + "}}");
             ASSERT_TRUE(File::write_file(config, File::relative_to(*directory, "emotes.config")));
-            auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+            auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                          settings, {*directory});
             ASSERT_TRUE(assets);
             auto processor = EmoteProcessor::create(**assets);
@@ -4859,7 +4860,7 @@ const GameTestRegistration
                         ASSERT_TRUE(length);
                         float score = *position + static_cast<float>(*length) * 0.01f;
                         if (score > best) {
-                            auto emote = humanoid_emote_names->get_left(name);
+                            auto emote = HUMANOID_EMOTE_NAMES->get_left(name);
                             ASSERT_TRUE(emote);
                             expected = emote->get();
                             best = score;
@@ -4888,7 +4889,7 @@ const GameTestRegistration
       end
     )lua"),
                                      File::relative_to(*directory, "emotes.config.patch.lua")));
-        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {*directory});
         ASSERT_TRUE(assets);
         auto binding = (*assets)
@@ -4947,7 +4948,7 @@ const GameTestRegistration
         Logger logger;
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
-        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                      settings, {*directory});
         ASSERT_TRUE(assets);
         auto database = DanceDatabase::create(**assets, logger);
@@ -4958,31 +4959,31 @@ const GameTestRegistration
         ASSERT_EQ(dance.steps.size(), 4u);
         auto first = dance.step_at(-std::numeric_limits<float>::max());
         ASSERT_TRUE(first);
-        EXPECT_EQ(first->get().body_frame, String("idle.1"));
-        EXPECT_FALSE(first->get().front_arm_frame);
-        EXPECT_EQ(first->get().back_arm_frame, String("idle.4"));
-        EXPECT_EQ(first->get().head_offset, Vec2F(1, 2));
-        EXPECT_EQ(first->get().front_arm_offset, Vec2F{});
-        EXPECT_EQ(first->get().back_arm_offset, Vec2F(3, 4));
-        EXPECT_EQ(first->get().front_arm_rotation, 0.f);
-        EXPECT_EQ(first->get().back_arm_rotation, 0.f);
+        EXPECT_EQ(first->get().bodyFrame, String("idle.1"));
+        EXPECT_FALSE(first->get().frontArmFrame);
+        EXPECT_EQ(first->get().backArmFrame, String("idle.4"));
+        EXPECT_EQ(first->get().headOffset, Vec2F(1, 2));
+        EXPECT_EQ(first->get().frontArmOffset, Vec2F{});
+        EXPECT_EQ(first->get().backArmOffset, Vec2F(3, 4));
+        EXPECT_EQ(first->get().frontArmRotation, 0.f);
+        EXPECT_EQ(first->get().backArmRotation, 0.f);
         auto front = dance.step_at(0.25f);
         ASSERT_TRUE(front);
-        EXPECT_EQ(front->get().front_arm_frame, String("front"));
-        EXPECT_EQ(front->get().front_arm_offset, Vec2F(5, 6));
-        EXPECT_EQ(front->get().front_arm_rotation, 0.25f);
-        EXPECT_EQ(front->get().back_arm_rotation, 0.25f);
+        EXPECT_EQ(front->get().frontArmFrame, String("front"));
+        EXPECT_EQ(front->get().frontArmOffset, Vec2F(5, 6));
+        EXPECT_EQ(front->get().frontArmRotation, 0.25f);
+        EXPECT_EQ(front->get().backArmRotation, 0.25f);
         auto back = dance.step_at(0.5f);
         ASSERT_TRUE(back);
-        EXPECT_EQ(back->get().front_arm_rotation, 0.f);
-        EXPECT_EQ(back->get().back_arm_rotation, -0.5f);
+        EXPECT_EQ(back->get().frontArmRotation, 0.f);
+        EXPECT_EQ(back->get().backArmRotation, -0.5f);
         auto both = dance.step_at(1.75f);
         ASSERT_TRUE(both);
-        EXPECT_EQ(both->get().front_arm_rotation, 0.5f);
-        EXPECT_EQ(both->get().back_arm_rotation, -0.25f);
+        EXPECT_EQ(both->get().frontArmRotation, 0.5f);
+        EXPECT_EQ(both->get().backArmRotation, -0.25f);
         auto wrapped = dance.step_at(1.f);
         ASSERT_TRUE(wrapped);
-        EXPECT_EQ(wrapped->get().body_frame, first->get().body_frame);
+        EXPECT_EQ(wrapped->get().bodyFrame, first->get().bodyFrame);
         constexpr float nan = std::numeric_limits<float>::quiet_NaN();
         constexpr float infinity = std::numeric_limits<float>::infinity();
         EXPECT_FALSE(dance.step_at(nan));
@@ -4990,17 +4991,17 @@ const GameTestRegistration
 
         Dance once;
         once.steps.resize(2);
-        once.steps[1].body_frame = "last";
+        once.steps[1].bodyFrame = "last";
         once.cycle = std::numeric_limits<float>::max();
         for (float timer : {once.cycle * 0.75f, once.cycle}) {
             auto last = once.step_at(timer);
             ASSERT_TRUE(last);
-            EXPECT_EQ(last->get().body_frame, String("last"));
+            EXPECT_EQ(last->get().bodyFrame, String("last"));
         }
         once.cycle = 1;
         auto ended = once.step_at(std::numeric_limits<float>::max());
         ASSERT_TRUE(ended);
-        EXPECT_EQ(ended->get().body_frame, String("last"));
+        EXPECT_EQ(ended->get().bodyFrame, String("last"));
         once.cycle = 0;
         EXPECT_FALSE(once.step_at(0));
     });

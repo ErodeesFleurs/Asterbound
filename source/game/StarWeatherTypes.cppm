@@ -51,7 +51,7 @@ struct WeatherType {
                                                             String path = String());
 
     [[nodiscard]]
-    std::expected<Json, StarException> toJson() const;
+    std::expected<Json, StarException> to_json() const;
 
     String name;
 
@@ -61,7 +61,7 @@ struct WeatherType {
 
     float maximumWind;
     Vec2F duration;
-    StringList weather_noises;
+    StringList weatherNoises;
 
     // Resolved from local assets and intentionally excluded from legacy binary serialization.
     std::optional<String> parallax;

@@ -18,7 +18,7 @@ void append_block(List<CollisionBlock>& output, Vec2I const& space, CollisionKin
 }  // namespace
 
 void CollisionGenerator::init(CollisionKindAccessor accessor) {
-    m_accessor = std::move(accessor);
+    accessor_ = std::move(accessor);
 }
 
 std::expected<List<CollisionBlock>, StarException>
@@ -28,60 +28,60 @@ CollisionGenerator::get_blocks(RectI const& region) const {
 
     List<CollisionBlock> list;
 
-    if (auto result = populate_collision_buffer(region); !result)
+    if (auto result = populate_collision_buffer_(region); !result)
         return std::unexpected(std::move(result.error()));
 
-    append_marching_squares(list, region);
-    append_platforms(list, region);
+    append_marching_squares_(list, region);
+    append_platforms_(list, region);
 
     return list;
 }
 
-void CollisionGenerator::append_platforms(List<CollisionBlock>& list, RectI const& region) const {
-    auto platform = [&](int x, int y) { return collision_kind(x, y) == CollisionKind::Platform; };
+void CollisionGenerator::append_platforms_(List<CollisionBlock>& list, RectI const& region) const {
+    auto platform = [&](int x, int y) { return collision_kind_(x, y) == CollisionKind::Platform; };
     for (int x = region.x_min(); x < region.x_max(); ++x) {
         for (int y = region.y_min(); y < region.y_max(); ++y) {
             if (!platform(x, y))
                 continue;
 
-            auto add_segment = [&](Vec2F start, Vec2F end) {
+            auto addSegment = [&](Vec2F start, Vec2F end) {
                 append_block(list, Vec2I(x, y), CollisionKind::Platform, {start, end});
             };
-            auto rising = [&] { add_segment(Vec2F(x, y), Vec2F(x + 1, y + 1)); };
-            auto falling = [&] { add_segment(Vec2F(x + 1, y), Vec2F(x, y + 1)); };
-            auto flat = [&] { add_segment(Vec2F(x, y + 1), Vec2F(x + 1, y + 1)); };
+            auto rising = [&] { addSegment(Vec2F(x, y), Vec2F(x + 1, y + 1)); };
+            auto falling = [&] { addSegment(Vec2F(x + 1, y), Vec2F(x, y + 1)); };
+            auto flat = [&] { addSegment(Vec2F(x, y + 1), Vec2F(x + 1, y + 1)); };
 
             bool right = platform(x + 1, y);
             bool left = platform(x - 1, y);
-            bool down_right = !right && platform(x + 1, y - 1);
-            bool down_left = !left && platform(x - 1, y - 1);
-            bool up_right = !left && !right && platform(x + 1, y + 1);
-            bool up_left = !left && !right && platform(x - 1, y + 1);
+            bool downRight = !right && platform(x + 1, y - 1);
+            bool downLeft = !left && platform(x - 1, y - 1);
+            bool upRight = !left && !right && platform(x + 1, y + 1);
+            bool upLeft = !left && !right && platform(x - 1, y + 1);
             bool above = platform(x, y + 1);
             bool below = platform(x, y - 1);
 
-            if (down_right && down_left && up_right && up_left) {
+            if (downRight && downLeft && upRight && upLeft) {
                 rising();
                 falling();
             } else if (above && below) {
                 flat();
-            } else if (up_right && down_left) {
+            } else if (upRight && downLeft) {
                 rising();
                 if (above)
-                    add_segment(Vec2F(x + 1, y + 1), Vec2F(x + 2, y + 2));
-            } else if (up_left && down_right) {
+                    addSegment(Vec2F(x + 1, y + 1), Vec2F(x + 2, y + 2));
+            } else if (upLeft && downRight) {
                 falling();
                 if (above)
-                    add_segment(Vec2F(x, y + 1), Vec2F(x - 1, y + 2));
-            } else if (above && !down_right && !down_left) {
+                    addSegment(Vec2F(x, y + 1), Vec2F(x - 1, y + 2));
+            } else if (above && !downRight && !downLeft) {
                 flat();
-            } else if (up_left && !up_right) {
+            } else if (upLeft && !upRight) {
                 falling();
-            } else if (up_right && !up_left) {
+            } else if (upRight && !upLeft) {
                 rising();
-            } else if (down_right && (left || !below)) {
+            } else if (downRight && (left || !below)) {
                 falling();
-            } else if (down_left && (right || !below)) {
+            } else if (downLeft && (right || !below)) {
                 rising();
             } else {
                 flat();
@@ -90,14 +90,14 @@ void CollisionGenerator::append_platforms(List<CollisionBlock>& list, RectI cons
     }
 }
 
-void CollisionGenerator::append_marching_squares(List<CollisionBlock>& list,
-                                                 RectI const& region) const {
+void CollisionGenerator::append_marching_squares_(List<CollisionBlock>& list,
+                                                  RectI const& region) const {
     // Half-tile offsets clockwise around the square, plus its center (index 8).
     static Vec2F const offsets[] = {Vec2F(0.5, 0.5), Vec2F(0.5, 1.0), Vec2F(0.5, 1.5),
                                     Vec2F(1.0, 1.5), Vec2F(1.5, 1.5), Vec2F(1.5, 1.0),
                                     Vec2F(1.5, 0.5), Vec2F(1.0, 0.5), Vec2F(1.0, 1.0)};
 
-    static constexpr std::initializer_list<std::uint8_t> shapes[] = {
+    static constexpr std::initializer_list<std::uint8_t> SHAPES[] = {
         {},           {1, 2, 3},          {3, 4, 5},          {1, 2, 4, 5},
         {7, 5, 6},    {1, 2, 3, 5, 6, 7}, {7, 3, 4, 6},       {1, 2, 4, 6, 7},
         {0, 1, 7},    {0, 2, 3, 7},       {0, 1, 3, 4, 5, 7}, {0, 2, 4, 5, 7},
@@ -107,22 +107,22 @@ void CollisionGenerator::append_marching_squares(List<CollisionBlock>& list,
         {0, 1, 8, 6}, {6, 8, 3, 4}   // Hollow bottom right (two polygons).
     };
 
-    constexpr auto solid = CollisionKind::Dynamic;
+    constexpr auto SOLID = CollisionKind::Dynamic;
     for (int x = region.x_min(); x < region.x_max(); ++x) {
         for (int y = region.y_min(); y < region.y_max(); ++y) {
-            auto ll = collision_kind(x, y);
-            auto lr = collision_kind(x + 1, y);
-            auto ul = collision_kind(x, y + 1);
-            auto ur = collision_kind(x + 1, y + 1);
+            auto ll = collision_kind_(x, y);
+            auto lr = collision_kind_(x + 1, y);
+            auto ul = collision_kind_(x, y + 1);
+            auto ur = collision_kind_(x + 1, y + 1);
             unsigned mask =
-                (ul >= solid) | ((ur >= solid) << 1) | ((lr >= solid) << 2) | ((ll >= solid) << 3);
+                (ul >= SOLID) | ((ur >= SOLID) << 1) | ((lr >= SOLID) << 2) | ((ll >= SOLID) << 3);
             if (!mask)
                 continue;
 
             auto kind = std::max({ll, lr, ul, ur});
             Vec2F origin(x, y);
-            auto add_shape = [&](unsigned index) {
-                auto const& shape = shapes[index];
+            auto addShape = [&](unsigned index) {
+                auto const& shape = SHAPES[index];
                 PolyF poly;
                 poly.vertices().reserve(shape.size());
                 for (auto offset : shape)
@@ -130,64 +130,66 @@ void CollisionGenerator::append_marching_squares(List<CollisionBlock>& list,
                 append_block(list, Vec2I(x, y), kind, std::move(poly));
             };
 
-            if (mask == 4 && collision_kind(x + 2, y) >= solid &&
-                collision_kind(x + 2, y + 1) < solid && collision_kind(x, y - 1) < solid) {
-                add_shape(16);
-            } else if (mask == 8 && collision_kind(x - 1, y) >= solid &&
-                       collision_kind(x - 1, y + 1) < solid &&
-                       collision_kind(x + 1, y - 1) < solid) {
-                add_shape(17);
-            } else if (mask == 13 && collision_kind(x, y + 2) >= solid &&
-                       collision_kind(x + 1, y + 2) < solid && collision_kind(x + 2, y) >= solid) {
-                add_shape(18);
-                add_shape(19);
-            } else if (mask == 14 && collision_kind(x, y + 2) < solid &&
-                       collision_kind(x + 1, y + 2) >= solid && collision_kind(x - 1, y) >= solid) {
-                add_shape(20);
-                add_shape(21);
+            if (mask == 4 && collision_kind_(x + 2, y) >= SOLID &&
+                collision_kind_(x + 2, y + 1) < SOLID && collision_kind_(x, y - 1) < SOLID) {
+                addShape(16);
+            } else if (mask == 8 && collision_kind_(x - 1, y) >= SOLID &&
+                       collision_kind_(x - 1, y + 1) < SOLID &&
+                       collision_kind_(x + 1, y - 1) < SOLID) {
+                addShape(17);
+            } else if (mask == 13 && collision_kind_(x, y + 2) >= SOLID &&
+                       collision_kind_(x + 1, y + 2) < SOLID &&
+                       collision_kind_(x + 2, y) >= SOLID) {
+                addShape(18);
+                addShape(19);
+            } else if (mask == 14 && collision_kind_(x, y + 2) < SOLID &&
+                       collision_kind_(x + 1, y + 2) >= SOLID &&
+                       collision_kind_(x - 1, y) >= SOLID) {
+                addShape(20);
+                addShape(21);
             } else {
-                add_shape(mask);
+                addShape(mask);
             }
         }
     }
 }
 
 std::expected<void, StarException>
-CollisionGenerator::populate_collision_buffer(RectI const& region) const {
-    auto halo_fits = [](int low, int high) {
-        constexpr int minimum = std::numeric_limits<int>::min();
-        constexpr int maximum = std::numeric_limits<int>::max();
-        return low >= minimum + block_influence_radius &&
-               high <= maximum - block_influence_radius && low <= high &&
-               std::int64_t(high) - low <= maximum - 2 * block_influence_radius;
+CollisionGenerator::populate_collision_buffer_(RectI const& region) const {
+    auto haloFits = [](int low, int high) {
+        constexpr int MINIMUM = std::numeric_limits<int>::min();
+        constexpr int MAXIMUM = std::numeric_limits<int>::max();
+        return low >= MINIMUM + BLOCK_INFLUENCE_RADIUS &&
+               high <= MAXIMUM - BLOCK_INFLUENCE_RADIUS && low <= high &&
+               std::int64_t(high) - low <= MAXIMUM - 2 * BLOCK_INFLUENCE_RADIUS;
     };
-    if (!halo_fits(region.x_min(), region.x_max()) || !halo_fits(region.y_min(), region.y_max()))
+    if (!haloFits(region.x_min(), region.x_max()) || !haloFits(region.y_min(), region.y_max()))
         return std::unexpected(
             StarException("CollisionGenerator region exceeds collision buffer coordinate range"));
 
-    int xmin = region.x_min() - block_influence_radius;
-    int ymin = region.y_min() - block_influence_radius;
-    int xmax = region.x_max() + block_influence_radius;
-    int ymax = region.y_max() + block_influence_radius;
+    int xmin = region.x_min() - BLOCK_INFLUENCE_RADIUS;
+    int ymin = region.y_min() - BLOCK_INFLUENCE_RADIUS;
+    int xmax = region.x_max() + BLOCK_INFLUENCE_RADIUS;
+    int ymax = region.y_max() + BLOCK_INFLUENCE_RADIUS;
 
-    if (!m_accessor)
+    if (!accessor_)
         return std::unexpected(StarException("CollisionGenerator not initialized"));
-    auto resized = m_collision_buffer.set_size(xmax - xmin, ymax - ymin);
+    auto resized = collisionBuffer_.set_size(xmax - xmin, ymax - ymin);
     if (!resized)
         return std::unexpected(std::move(resized.error()));
-    m_buffer_corner = {xmin, ymin};
+    bufferCorner_ = {xmin, ymin};
     for (int x = xmin; x < xmax; ++x)
         for (int y = ymin; y < ymax; ++y) {
-            auto kind = m_accessor(x, y);
+            auto kind = accessor_(x, y);
             if (!kind)
                 return std::unexpected(std::move(kind.error()));
-            m_collision_buffer(x - xmin, y - ymin) = *kind;
+            collisionBuffer_(x - xmin, y - ymin) = *kind;
         }
     return {};
 }
 
-CollisionKind CollisionGenerator::collision_kind(int x, int y) const {
-    return m_collision_buffer(x - m_buffer_corner[0], y - m_buffer_corner[1]);
+CollisionKind CollisionGenerator::collision_kind_(int x, int y) const {
+    return collisionBuffer_(x - bufferCorner_[0], y - bufferCorner_[1]);
 }
 
 }  // namespace Star

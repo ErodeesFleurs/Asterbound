@@ -111,7 +111,7 @@ const GameTestRegistration mode_publication(
                            "only the committed mode is saved"))
             return;
         auto reload = [&](String const& config) {
-            return write_modes(config) && (*root)->hotReload();
+            return write_modes(config) && (*root)->hot_reload();
         };
         if (!fixture.check(reload(R"({"casual":{"hunger":false},"survival":{"hunger":true}})") &&
                                (*player)->set_mode_type(PlayerMode::Survival) &&
@@ -497,7 +497,7 @@ const GameTestRegistration descriptor_stack_aliases(
     "PlayerInventory", "DescriptorDebitsCountPhysicalStacksAndProtectEssentialAliases",
     [](GameTest& fixture) {
         auto made = PlayerInventory::create(fixture.root());
-        auto database = fixture.root().itemDatabase();
+        auto database = fixture.root().item_database();
         auto five = ItemDescriptor::create("plantfibre", 5, JsonObject{{"grade", "usable"}});
         auto protected_id =
             ItemDescriptor::create("plantfibre", 3, JsonObject{{"grade", "protected"}});
@@ -564,7 +564,7 @@ const GameTestRegistration recipe_stack_aliases(
     "PlayerInventory", "RecipeDebitsCommitCurrencyAndPhysicalStacksTogether",
     [](GameTest& fixture) {
         auto made = PlayerInventory::create(fixture.root());
-        auto database = fixture.root().itemDatabase();
+        auto database = fixture.root().item_database();
         auto first = ItemDescriptor::create("plantfibre", 5, JsonObject{{"grade", "first"}});
         auto second = ItemDescriptor::create("plantfibre", 3, JsonObject{{"grade", "second"}});
         if (!fixture.check(made && database && first && second,
@@ -590,8 +590,8 @@ const GameTestRegistration recipe_stack_aliases(
 
         ItemRecipe recipe;
         recipe.output = first->singular();
-        recipe.match_input_parameters = true;
-        recipe.currency_inputs["money"] = 2;
+        recipe.matchInputParameters = true;
+        recipe.currencyInputs["money"] = 2;
         recipe.inputs = {first->with_count(2), second->with_count(4)};
         auto missing_exact = inventory.consume_recipe(recipe, 1);
         if (!fixture.check(missing_exact && !*missing_exact && unchanged(),
@@ -605,12 +605,12 @@ const GameTestRegistration recipe_stack_aliases(
             return;
 
         recipe.inputs.back() = first->with_count(1);
-        recipe.currency_inputs["inventory_fixture_missing_currency"] = 1;
+        recipe.currencyInputs["inventory_fixture_missing_currency"] = 1;
         auto missing_currency = inventory.consume_recipe(recipe, 1);
         if (!fixture.check(missing_currency && !*missing_currency && unchanged(),
                            "missing currency neither inserts a key nor spends items"))
             return;
-        recipe.currency_inputs.erase("inventory_fixture_missing_currency");
+        recipe.currencyInputs.erase("inventory_fixture_missing_currency");
         auto committed = inventory.consume_recipe(recipe, 1);
         fixture.check(committed && *committed && inventory.currency("money") == 3 &&
                           (*aliased)->count() == 1 && (*other)->count() == 2,
@@ -640,8 +640,8 @@ const GameTestRegistration factory_defaults(
         auto blueprints = parse("defaultBlueprints", JsonObject{{"tier1", descriptors}});
         if (!fixture.check(items && blueprints, "decode modded starting items and blueprints"))
             return;
-        auto const& ordered = (*items)->default_items;
-        if (!fixture.check(ordered == (*blueprints)->default_blueprints && ordered.size() == 3 &&
+        auto const& ordered = (*items)->defaultItems;
+        if (!fixture.check(ordered == (*blueprints)->defaultBlueprints && ordered.size() == 3 &&
                                ordered[0].name() == "dirtmaterial" &&
                                ordered[1].name() == "copperore" &&
                                ordered[2].name() == "dirtmaterial" && ordered[0].count() == 2 &&
@@ -651,8 +651,8 @@ const GameTestRegistration factory_defaults(
             return;
         auto no_items = parse("defaultItems", Json());
         auto no_blueprints = parse("defaultBlueprints", JsonObject{{"tier1", Json()}});
-        fixture.check(no_items && (*no_items)->default_items.empty() && no_blueprints &&
-                          (*no_blueprints)->default_blueprints.empty() &&
+        fixture.check(no_items && (*no_items)->defaultItems.empty() && no_blueprints &&
+                          (*no_blueprints)->defaultBlueprints.empty() &&
                           !parse("defaultBlueprints", Json()) &&
                           !parse("defaultItems", JsonObject{}),
                       "null lists use their empty defaults; a null blueprint container or a "

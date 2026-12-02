@@ -173,7 +173,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     }
 
     if (auto written = Star::print("Generating {} size image for world of type '{}'\n", size,
-                                   worldTemplate.worldParameters()->typeName);
+                                   worldTemplate.world_parameters()->typeName);
         !written)
         return std::unexpected(std::move(written.error()));
     auto outputImage = std::make_shared<Image>(size, PixelFormat::RGB24);
@@ -185,18 +185,18 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     for (std::size_t x = 0; x < size[0]; ++x) {
         for (std::size_t y = 0; y < size[1]; ++y) {
             if (options.switches.contains("weighting")) {
-                auto layout = worldTemplate.worldLayout();
+                auto layout = worldTemplate.world_layout();
                 Color color = Color::PALETTE_BLACK;
                 Vec2I pos(x, y);
                 if (options.switches.contains("weightingblocknoise")) {
-                    if (auto blockNoise = layout->blockNoise()) {
+                    if (auto blockNoise = layout->block_noise()) {
                         auto adjusted = blockNoise->apply(pos, size);
                         if (!adjusted)
                             return std::unexpected(std::move(adjusted.error()));
                         pos = *adjusted;
                     }
                 }
-                auto weightings = layout->getWeighting(pos[0], pos[1]);
+                auto weightings = layout->get_weighting(pos[0], pos[1]);
                 if (!weightings)
                     return std::unexpected(std::move(weightings.error()));
                 for (auto const& weighting : *weightings) {
@@ -210,7 +210,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                 if (!written)
                     return std::unexpected(std::move(written.error()));
             } else if (options.switches.contains("transition")) {
-                auto block = worldTemplate.blockInfo(x, y);
+                auto block = worldTemplate.block_info(x, y);
                 if (!block)
                     return std::unexpected(std::move(block.error()));
                 auto const& blockInfo = *block;
@@ -233,7 +233,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                 }
             } else {
                 // Image y = 0 is the top, so reverse it for the world tile
-                auto block = worldTemplate.blockInfo(x, y);
+                auto block = worldTemplate.block_info(x, y);
                 if (!block)
                     return std::unexpected(std::move(block.error()));
                 auto const& blockInfo = *block;

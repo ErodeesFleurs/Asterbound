@@ -27,12 +27,12 @@ public:
     create(Assets const& assets);
 
     StringMap<std::shared_ptr<Codex const>> const& entries() const& {
-        return m_entries;
+        return entries_;
     }
     StringMap<std::shared_ptr<Codex const>> const& entries() const&& = delete;
     std::shared_ptr<Codex const> find(String const& id) const;
 private:
-    StringMap<std::shared_ptr<Codex const>> m_entries;
+    StringMap<std::shared_ptr<Codex const>> entries_;
 };
 
 }  // namespace Star

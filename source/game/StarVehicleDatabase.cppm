@@ -26,23 +26,23 @@ public:
     create(Root& root);
 
     [[nodiscard]] std::expected<std::shared_ptr<Vehicle>, StarException>
-    create(String const& vehicle_name, Json const& extra_config = Json()) const;
+    create(String const& vehicleName, Json const& extraConfig = Json()) const;
 
     [[nodiscard]] std::expected<ByteArray, StarException>
     net_store(Vehicle const& vehicle, NetCompatibilityRules rules) const;
     [[nodiscard]] std::expected<std::shared_ptr<Vehicle>, StarException>
-    net_load(ByteArray const& net_store, NetCompatibilityRules rules) const;
+    net_load(ByteArray const& netStore, NetCompatibilityRules rules) const;
 
     [[nodiscard]] std::expected<Json, StarException> disk_store(Vehicle const& vehicle) const;
     [[nodiscard]] std::expected<std::shared_ptr<Vehicle>, StarException>
-    disk_load(Json const& disk_store) const;
+    disk_load(Json const& diskStore) const;
 private:
-    explicit VehicleDatabase(Root& root) : m_root(root) {}
-    Root& m_root;
+    explicit VehicleDatabase(Root& root) : root_(root) {}
+    Root& root_;
 
-    StringMap<std::pair<String, Json>> m_vehicles;
+    StringMap<std::pair<String, Json>> vehicles_;
 
-    std::shared_ptr<Rebuilder> m_rebuilder;
+    std::shared_ptr<Rebuilder> rebuilder_;
 };
 
 }  // namespace Star

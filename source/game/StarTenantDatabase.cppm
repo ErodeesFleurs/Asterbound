@@ -47,7 +47,7 @@ struct TenantRent {
 };
 
 struct Tenant {
-    bool criteriaSatisfied(StringMap<unsigned> const& colonyTags) const;
+    bool criteria_satisfied(StringMap<unsigned> const& colonyTags) const;
 
     String name;
     float priority;
@@ -72,21 +72,21 @@ public:
     void cleanup();
 
     [[nodiscard]] std::expected<std::shared_ptr<Tenant>, StarException>
-    getTenant(String const& name) const;
+    get_tenant(String const& name) const;
 
     // Return the list of all tenants for which colonyTags is a superset of
     // colonyTagCriteria
     [[nodiscard]] std::expected<List<std::shared_ptr<Tenant>>, StarException>
-    getMatchingTenants(StringMap<unsigned> const& colonyTags) const;
+    get_matching_tenants(StringMap<unsigned> const& colonyTags) const;
 private:
     explicit TenantDatabase(Root& root);
     [[nodiscard]] static std::expected<std::shared_ptr<Tenant>, StarException>
-    readTenant(Assets const& assets, String const& path);
+    read_tenant_(Assets const& assets, String const& path);
 
-    Root& m_root;
-    Map<String, String> m_paths;
-    mutable std::mutex m_cacheMutex;
-    mutable HashTtlCache<String, std::shared_ptr<Tenant>> m_tenantCache;
+    Root& root_;
+    Map<String, String> paths_;
+    mutable std::mutex cacheMutex_;
+    mutable HashTtlCache<String, std::shared_ptr<Tenant>> tenantCache_;
 };
 
 }  // namespace Star

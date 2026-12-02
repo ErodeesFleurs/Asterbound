@@ -55,8 +55,8 @@ struct CelestialOrbit {
     operator>>(DataStream& ds, CelestialOrbit& orbit);
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, CelestialOrbit const& orbit);
-    [[nodiscard]] static std::expected<CelestialOrbit, StarException> fromJson(Json const& json);
-    Json toJson() const;
+    [[nodiscard]] static std::expected<CelestialOrbit, StarException> from_json(Json const& json);
+    Json to_json() const;
 
     CelestialCoordinate target;
     int direction;
@@ -76,12 +76,13 @@ operator<<(DataStream& ds, CelestialOrbit const& orbit);
 // in transit, at a planet, orbiting a planet,, at a system object, or at a vector position
 using SystemLocation =
     std::variant<std::monostate, CelestialCoordinate, CelestialOrbit, Uuid, Vec2F>;
-Json jsonFromSystemLocation(SystemLocation const& location);
-[[nodiscard]] std::expected<SystemLocation, StarException> jsonToSystemLocation(Json const& json);
+Json json_from_system_location(SystemLocation const& location);
+[[nodiscard]] std::expected<SystemLocation, StarException>
+json_to_system_location(Json const& json);
 
 struct SystemWorldConfig {
     [[nodiscard]] static std::expected<SystemWorldConfig, StarException>
-    fromJson(Json const& config);
+    from_json(Json const& config);
 
     float starGravitationalConstant;
     float planetGravitationalConstant;
@@ -110,57 +111,57 @@ struct SystemWorldConfig {
 
 class Root;
 class SystemWorld {
-    Root& m_root;
+    Root& root_;
 public:
     Root& root() const {
-        return m_root;
+        return root_;
     }
 public:
     SystemWorld(Root& root, std::shared_ptr<Clock const> universeClock,
-                std::shared_ptr<CelestialDatabase> celestial_database);
+                std::shared_ptr<CelestialDatabase> celestialDatabase);
 
     virtual ~SystemWorld() = default;
 
-    SystemWorldConfig const& systemConfig() const;
+    SystemWorldConfig const& system_config() const;
     double time() const;
     Vec3I location() const;
     [[nodiscard]] std::expected<List<CelestialCoordinate>, StarException> planets() const;
 
     [[nodiscard]] std::expected<std::uint64_t, StarException>
-    coordinateSeed(CelestialCoordinate const& coord, String const& seedMix) const;
+    coordinate_seed(CelestialCoordinate const& coord, String const& seedMix) const;
     [[nodiscard]] std::expected<float, StarException>
-    planetOrbitDistance(CelestialCoordinate const& coord) const;
+    planet_orbit_distance(CelestialCoordinate const& coord) const;
     // assumes circular orbit
-    float orbitInterval(float distance, bool isMoon) const;
+    float orbit_interval(float distance, bool isMoon) const;
     [[nodiscard]] std::expected<Vec2F, StarException>
-    orbitPosition(CelestialOrbit const& orbit) const;
+    orbit_position(CelestialOrbit const& orbit) const;
     [[nodiscard]] std::expected<float, StarException>
-    clusterSize(CelestialCoordinate const& planet) const;
+    cluster_size(CelestialCoordinate const& planet) const;
     [[nodiscard]] std::expected<float, StarException>
-    planetSize(CelestialCoordinate const& planet) const;
+    planet_size(CelestialCoordinate const& planet) const;
     [[nodiscard]] std::expected<Vec2F, StarException>
-    planetPosition(CelestialCoordinate const& planet) const;
+    planet_position(CelestialCoordinate const& planet) const;
     [[nodiscard]] std::expected<std::optional<Vec2F>, StarException>
-    systemLocationPosition(SystemLocation const& position) const;
-    Vec2F randomArrivalPosition() const;
+    system_location_position(SystemLocation const& position) const;
+    Vec2F random_arrival_position() const;
     [[nodiscard]] std::expected<std::optional<WarpAction>, StarException>
-    objectWarpAction(Uuid const& uuid) const;
+    object_warp_action(Uuid const& uuid) const;
 
     virtual List<std::shared_ptr<SystemObject>> objects() const = 0;
-    virtual List<Uuid> objectKeys() const = 0;
-    virtual std::shared_ptr<SystemObject> getObject(Uuid const& uuid) const = 0;
+    virtual List<Uuid> object_keys() const = 0;
+    virtual std::shared_ptr<SystemObject> get_object(Uuid const& uuid) const = 0;
 
     [[nodiscard]] std::expected<SystemObjectConfig, StarException>
-    systemObjectConfig(String const& name, Uuid const& uuid) const;
+    system_object_config(String const& name, Uuid const& uuid) const;
     [[nodiscard]] static std::expected<Json, StarException>
-    systemObjectTypeConfig(Root& root, String const& typeName);
+    system_object_type_config(Root& root, String const& typeName);
 protected:
     [[nodiscard]] std::expected<void, StarException> initialize();
-    Vec3I m_location;
-    std::shared_ptr<CelestialDatabase> m_celestial_database;
+    Vec3I systemLocation;
+    std::shared_ptr<CelestialDatabase> celestialDatabase;
 private:
-    std::shared_ptr<Clock const> m_universeClock;
-    SystemWorldConfig m_config;
+    std::shared_ptr<Clock const> universeClock_;
+    SystemWorldConfig config_;
 };
 
 struct SystemObjectConfig {
@@ -182,9 +183,9 @@ struct SystemObjectConfig {
 };
 
 class SystemObject {
-    Root& m_root;
-    Root& root() const {
-        return m_root;
+    Root& root_;
+    Root& get_root_() const {
+        return root_;
     }
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<SystemObject>, StarException>
@@ -201,61 +202,61 @@ public:
     bool permanent() const;
     Vec2F position() const;
 
-    WarpAction warpAction() const;
-    std::optional<float> threatLevel() const;
-    SkyParameters skyParameters() const;
+    WarpAction warp_action() const;
+    std::optional<float> threat_level() const;
+    SkyParameters sky_parameters() const;
     [[nodiscard]] std::expected<JsonObject, StarException> parameters() const;
 
-    bool shouldDestroy() const;
+    bool should_destroy() const;
 
-    void enterOrbit(CelestialCoordinate const& target, Vec2F const& targetPosition, double time);
-    std::optional<CelestialCoordinate> orbitTarget() const;
+    void enter_orbit(CelestialCoordinate const& target, Vec2F const& targetPosition, double time);
+    std::optional<CelestialCoordinate> orbit_target() const;
     std::optional<CelestialOrbit> orbit() const;
 
-    [[nodiscard]] std::expected<void, StarException> clientUpdate(float dt);
-    [[nodiscard]] std::expected<void, StarException> serverUpdate(SystemWorldServer& system,
-                                                                  float dt);
+    [[nodiscard]] std::expected<void, StarException> client_update(float dt);
+    [[nodiscard]] std::expected<void, StarException> server_update(SystemWorldServer& system,
+                                                                   float dt);
 
     [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
     write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules = {});
     [[nodiscard]] std::expected<void, StarException>
-    read_net_state(ByteArray const& data, float interpolation_time = 0.0f,
+    read_net_state(ByteArray const& data, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {});
 
     [[nodiscard]] std::expected<ByteArray, StarException> net_store() const;
-    [[nodiscard]] std::expected<Json, StarException> diskStore() const;
+    [[nodiscard]] std::expected<Json, StarException> disk_store() const;
 private:
     friend class SystemWorldClient;
-    String const& name_ref() const {
-        return m_config.name;
+    String const& name_ref_() const {
+        return config_.name;
     }
-    std::optional<CelestialOrbit> const& orbit_ref() const {
-        return m_orbit.get();
+    std::optional<CelestialOrbit> const& orbit_ref_() const {
+        return orbit_.get();
     }
     [[nodiscard]] std::expected<std::reference_wrapper<std::shared_ptr<JsonObject const> const>,
                                 StarException>
-    mapped_parameters();
+    mapped_parameters_();
 
     SystemObject(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position,
                  double spawnTime, JsonObject parameters);
-    [[nodiscard]] std::expected<void, StarException> init();
+    [[nodiscard]] std::expected<void, StarException> init_();
 
-    void setPosition(Vec2F const& position);
+    void set_position_(Vec2F const& position);
 
-    SystemObjectConfig m_config;
-    Uuid m_uuid;
-    double m_spawnTime;
-    JsonObject m_parameters;
-    std::shared_ptr<JsonObject const> m_mapped_parameters;
+    SystemObjectConfig config_;
+    Uuid uuid_;
+    double spawnTime_;
+    JsonObject parameters_;
+    std::shared_ptr<JsonObject const> mappedParameters_;
 
-    std::optional<CelestialCoordinate> m_approach;
+    std::optional<CelestialCoordinate> approach_;
 
-    bool m_shouldDestroy;
+    bool shouldDestroy_;
 
-    NetElementTopGroup m_netGroup;
-    NetElementFloat m_xPosition;
-    NetElementFloat m_yPosition;
-    NetElementData<std::optional<CelestialOrbit>> m_orbit;
+    NetElementTopGroup netGroup_;
+    NetElementFloat xPosition_;
+    NetElementFloat yPosition_;
+    NetElementData<std::optional<CelestialOrbit>> orbit_;
 };
 
 class SystemClientShip {
@@ -267,54 +268,54 @@ public:
 
     Uuid uuid() const;
     Vec2F position() const;
-    SystemLocation systemLocation() const;
+    SystemLocation system_location() const;
     SystemLocation destination() const;
-    void setDestination(SystemLocation const& destination);
-    void setSpeed(float speed);
+    void set_destination(SystemLocation const& destination);
+    void set_speed(float speed);
 
     bool flying() const;
 
     // update is only called on master
-    [[nodiscard]] std::expected<void, StarException> clientUpdate(float dt);
-    [[nodiscard]] std::expected<void, StarException> serverUpdate(SystemWorld& system, float dt);
+    [[nodiscard]] std::expected<void, StarException> client_update(float dt);
+    [[nodiscard]] std::expected<void, StarException> server_update(SystemWorld& system, float dt);
 
     [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
     write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules = {});
     [[nodiscard]] std::expected<void, StarException>
-    read_net_state(ByteArray const& data, float interpolation_time = 0.0f,
+    read_net_state(ByteArray const& data, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {});
 
     [[nodiscard]] std::expected<ByteArray, StarException> net_store() const;
 private:
     friend class SystemWorldClient;
-    SystemLocation const& system_location_ref() const {
-        return m_systemLocation.get();
+    SystemLocation const& system_location_ref_() const {
+        return systemLocation_.get();
     }
 
     explicit SystemClientShip(Uuid uuid);
-    [[nodiscard]] std::expected<void, StarException> initialize(SystemWorld& system, float speed,
-                                                                SystemLocation const& position);
+    [[nodiscard]] std::expected<void, StarException> initialize_(SystemWorld& system, float speed,
+                                                                 SystemLocation const& position);
     struct ClientShipConfig {
         float orbitDistance;
         float departTime;
         float spaceDepartTime;
     };
 
-    void setPosition(Vec2F const& position);
+    void set_position_(Vec2F const& position);
 
-    Uuid m_uuid;
+    Uuid uuid_;
 
-    ClientShipConfig m_config;
-    float m_departTimer;
-    float m_speed;
+    ClientShipConfig config_;
+    float departTimer_;
+    float speed_;
 
-    std::optional<CelestialOrbit> m_orbit;
+    std::optional<CelestialOrbit> orbit_;
 
-    NetElementTopGroup m_netGroup;
-    NetElementData<SystemLocation> m_systemLocation;
-    NetElementData<SystemLocation> m_destination;
-    NetElementFloat m_xPosition;
-    NetElementFloat m_yPosition;
+    NetElementTopGroup netGroup_;
+    NetElementData<SystemLocation> systemLocation_;
+    NetElementData<SystemLocation> destination_;
+    NetElementFloat xPosition_;
+    NetElementFloat yPosition_;
 };
 
 }  // namespace Star
@@ -333,7 +334,7 @@ using ::Star::SystemObject;
 using ::Star::SystemObjectConfig;
 using ::Star::CelestialOrbit;
 using ::Star::SystemLocation;
-using ::Star::jsonFromSystemLocation;
-using ::Star::jsonToSystemLocation;
+using ::Star::json_from_system_location;
+using ::Star::json_to_system_location;
 using ::Star::SystemWorldConfig;
 }  // namespace Star

@@ -20,5 +20,5 @@ using ::Star::NetworkedAnimator;
 export namespace Star::lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException> make_scripted_animator_callbacks(
     NetworkedAnimator& animator,
-    std::function<std::expected<Json, StarException>(String const&, Json const&)> get_parameter);
+    std::function<std::expected<Json, StarException>(String const&, Json const&)> getParameter);
 }

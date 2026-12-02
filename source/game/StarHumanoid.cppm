@@ -96,7 +96,7 @@ struct EmoteDescription {
     bool cyclic;
 };
 inline constexpr std::array
-    emote_descriptions{EmoteDescription{HumanoidEmote::Idle, "Idle", "idle", false},
+    EMOTE_DESCRIPTIONS{EmoteDescription{HumanoidEmote::Idle, "Idle", "idle", false},
                        EmoteDescription{HumanoidEmote::Blabbering, "Blabbering", "blabber", true},
                        EmoteDescription{HumanoidEmote::Shouting, "Shouting", "shout", true},
                        EmoteDescription{HumanoidEmote::Happy, "Happy", "happy", false},
@@ -110,20 +110,20 @@ inline constexpr std::array
                        EmoteDescription{HumanoidEmote::Wink, "Wink", "wink", false},
                        EmoteDescription{HumanoidEmote::Eat, "Eat", "eat", true},
                        EmoteDescription{HumanoidEmote::Sleep, "Sleep", "sleep", true}};
-inline constexpr std::size_t emote_size = emote_descriptions.size();
+inline constexpr std::size_t EMOTE_SIZE = EMOTE_DESCRIPTIONS.size();
 static_assert([] {
-    for (std::size_t i = 0; i < emote_size; ++i)
-        if (static_cast<std::size_t>(emote_descriptions[i].state) != i)
+    for (std::size_t i = 0; i < EMOTE_SIZE; ++i)
+        if (static_cast<std::size_t>(EMOTE_DESCRIPTIONS[i].state) != i)
             return false;
-    return emote_size == static_cast<std::size_t>(HumanoidEmote::Sleep) + 1;
+    return EMOTE_SIZE == static_cast<std::size_t>(HumanoidEmote::Sleep) + 1;
 }());
-extern std::expected<EnumMap<HumanoidEmote>, StarException> const humanoid_emote_names;
+extern std::expected<EnumMap<HumanoidEmote>, StarException> const HUMANOID_EMOTE_NAMES;
 
 struct Personality {
     String idle = "idle.1";
-    String arm_idle = "idle.1";
-    Vec2F head_offset = Vec2F();
-    Vec2F arm_offset = Vec2F();
+    String armIdle = "idle.1";
+    Vec2F headOffset = Vec2F();
+    Vec2F armOffset = Vec2F();
 };
 
 [[nodiscard]] std::expected<Personality, StarException> parse_personality_array(Json const& config);
@@ -150,23 +150,23 @@ struct HumanoidIdentity {
     String species;
     Gender gender;
 
-    String hair_group;
+    String hairGroup;
     // Must have :normal and :climb
-    String hair_type;
-    Directives hair_directives;
-    Directives body_directives;
-    Directives emote_directives;
-    String facial_hair_group;
-    String facial_hair_type;
-    Directives facial_hair_directives;
-    String facial_mask_group;
-    String facial_mask_type;
-    Directives facial_mask_directives;
+    String hairType;
+    Directives hairDirectives;
+    Directives bodyDirectives;
+    Directives emoteDirectives;
+    String facialHairGroup;
+    String facialHairType;
+    Directives facialHairDirectives;
+    String facialMaskGroup;
+    String facialMaskType;
+    Directives facialMaskDirectives;
 
     Personality personality;
     Vec4B color;
 
-    std::optional<String> image_path;
+    std::optional<String> imagePath;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -189,7 +189,7 @@ public:
         Lay,       // 1 laying frame
         state_size
     };
-    static std::expected<EnumMap<State>, StarException> const state_names;
+    static std::expected<EnumMap<State>, StarException> const STATE_NAMES;
 
     [[nodiscard]] static std::expected<std::shared_ptr<Humanoid>, StarException> create(Root& root);
     [[nodiscard]] static std::expected<std::shared_ptr<Humanoid>, StarException>
@@ -197,7 +197,7 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<Humanoid>, StarException>
     create(Root& root, HumanoidIdentity const& identity, JsonObject parameters = JsonObject(),
            Json config = Json(),
-           std::optional<std::reference_wrapper<ItemDatabase const>> item_catalog = std::nullopt);
+           std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog = std::nullopt);
     [[nodiscard]] static std::expected<std::shared_ptr<Humanoid>, StarException>
     create(Humanoid const& humanoid);
     Humanoid& operator=(Humanoid const&) = delete;
@@ -214,18 +214,18 @@ public:
         int emote_state_seq(float timer, HumanoidEmote state) const;
         int generic_seq(float timer, float cycle, unsigned frames, bool cyclic) const;
 
-        Array<float, state_size> state_cycle;
-        Array<unsigned, state_size> state_frames;
+        Array<float, state_size> stateCycle;
+        Array<unsigned, state_size> stateFrames;
 
-        Array<float, emote_size> emote_cycle;
-        Array<unsigned, emote_size> emote_frames;
+        Array<float, EMOTE_SIZE> emoteCycle;
+        Array<unsigned, EMOTE_SIZE> emoteFrames;
     };
 
     [[nodiscard]] std::expected<void, StarException> set_identity(HumanoidIdentity const& identity);
     HumanoidIdentity const& identity() const;
 
     [[nodiscard]] std::expected<bool, StarException>
-    load_config(Json merger = JsonObject(), std::optional<bool> unchanged_body_hidden = {});
+    load_config(Json merger = JsonObject(), std::optional<bool> unchangedBodyHidden = {});
     [[nodiscard]] std::expected<void, StarException> load_animation();
     [[nodiscard]] std::expected<void, StarException> set_humanoid_parameters(JsonObject parameters);
 
@@ -235,20 +235,20 @@ public:
     struct WornAny {
         Directives directives;
         String frameset;
-        bool rotate_with_head = false;
-        bool bypass_nude = false;
+        bool rotateWithHead = false;
+        bool bypassNude = false;
         bool fullbright = false;
-        HashMap<String, String> animation_tags = {};
+        HashMap<String, String> animationTags = {};
     };
 
     // Must have :normal, climb
     struct WornHead : WornAny {
-        Directives mask_directives;
+        Directives maskDirectives;
     };
     // Will have :run, :normal, and :duck
     struct WornChest : WornAny {
-        String front_sleeve_frameset;
-        String back_sleeve_frameset;
+        String frontSleeveFrameset;
+        String backSleeveFrameset;
     };
     // Must have :idle, :duck, :walk[1-8], :run[1-8], :jump[1-4], :fall[1-4]
     struct WornLegs : WornAny {};
@@ -261,23 +261,23 @@ public:
         // 8 vanilla + 12 extra slots
         Array<Wearable, 20> wearables;
         // below 3 are recalculated when rendering updated wearables, null-terminated
-        Array<std::uint8_t, 20> worn_heads;
+        Array<std::uint8_t, 20> wornHeads;
         // chests and leg layering is interchangeable
-        Array<std::uint8_t, 20> worn_chests_legs;
-        Array<std::uint8_t, 20> worn_backs;
-        bool worn_heads_changed = true;
-        bool worn_chests_legs_changed = true;
-        bool worn_backs_changed = true;
-        DirectivesGroup helmet_mask_directives_group;
-        bool helmet_masks_changed = true;
+        Array<std::uint8_t, 20> wornChestsLegs;
+        Array<std::uint8_t, 20> wornBacks;
+        bool wornHeadsChanged = true;
+        bool wornChestsLegsChanged = true;
+        bool wornBacksChanged = true;
+        DirectivesGroup helmetMaskDirectivesGroup;
+        bool helmetMasksChanged = true;
     };
 
     template <typename T>
     requires(std::same_as<T, WornHead> || std::same_as<T, WornChest> || std::same_as<T, WornLegs> ||
              std::same_as<T, WornBack>)
     std::optional<std::reference_wrapper<T const>> get_last_wearable_of_type() const {
-        for (std::size_t i = m_fashion->wearables.size(); i != 0; --i) {
-            auto const& wearable = m_fashion->wearables[i - 1];
+        for (std::size_t i = fashion_->wearables.size(); i != 0; --i) {
+            auto const& wearable = fashion_->wearables[i - 1];
             if (std::holds_alternative<T>(wearable))
                 return std::cref(std::get<T>(wearable));
         }
@@ -309,9 +309,9 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_state(State state);
     [[nodiscard]] std::expected<void, StarException> set_emote_state(HumanoidEmote state);
     [[nodiscard]] std::expected<void, StarException> set_dance(std::optional<String> const& name);
-    void set_facing_direction(Direction facing_direction);
+    void set_facing_direction(Direction facingDirection);
     [[nodiscard]] std::expected<void, StarException> set_moving_backwards(bool backwards);
-    void set_head_rotation(float head_rotation);
+    void set_head_rotation(float headRotation);
     void set_rotation(float rotation);
     void set_scale(Vec2F scale);
 
@@ -327,8 +327,8 @@ public:
     // If not rotating, then the arms follow normal movement animation.  The
     // angle parameter should be in the range [-pi/2, pi/2] (the facing direction
     // should not be included in the angle).
-    void set_hand_parameters(ToolHand hand, bool holding_item, float angle, float item_angle,
-                             bool two_handed, bool recoil, bool outside_of_hand);
+    void set_hand_parameters(ToolHand hand, bool holdingItem, float angle, float itemAngle,
+                             bool twoHanded, bool recoil, bool outsideOfHand);
     void set_hand_frame_overrides(ToolHand hand, StringView back, StringView front);
     void set_hand_drawables(ToolHand hand, List<Drawable> drawables);
     void set_hand_non_rotated_drawables(ToolHand hand, List<Drawable> drawables);
@@ -338,12 +338,12 @@ public:
     // wrapping or clamping animation time as appropriate.
     [[nodiscard]] std::expected<void, StarException>
     animate(float dt,
-            std::optional<std::reference_wrapper<NetworkedAnimator::DynamicTarget>> dynamic_target);
+            std::optional<std::reference_wrapper<NetworkedAnimator::DynamicTarget>> dynamicTarget);
 
     // Logical pose is committed by ticks; visual queries use an explicit sampled view.
     [[nodiscard]] std::expected<void, StarException> prepare_animator_pose();
     [[nodiscard]] std::expected<void, StarException>
-    prepare_animator_pose(NetworkedAnimator::Sample& sample, bool with_items = true);
+    prepare_animator_pose(NetworkedAnimator::Sample& sample, bool withItems = true);
 
     // Reset animation time to 0.0f
     [[nodiscard]] std::expected<void, StarException> reset_animation();
@@ -351,10 +351,10 @@ public:
     // Renders to centered drawables (centered on the normal image center for the
     // player graphics), (in world space, not pixels)
     [[nodiscard]] std::expected<List<Drawable>, StarException>
-    render(bool with_items = true, bool with_rotation_and_scale = true, float interpolation = 1.f);
+    render(bool withItems = true, bool withRotationAndScale = true, float interpolation = 1.f);
     [[nodiscard]] std::expected<List<Drawable>, StarException>
-    render(NetworkedAnimator::Sample& sample, bool with_items = true,
-           bool with_rotation_and_scale = true);
+    render(NetworkedAnimator::Sample& sample, bool withItems = true,
+           bool withRotationAndScale = true);
 
     // Renders to centered drawables (centered on the normal image center for the
     // player graphics), (in pixels, not world space)
@@ -381,18 +381,18 @@ public:
     // direction and applying the given arm angle.  The offset given is from the
     // rotation center of the arm.
     [[nodiscard]] std::expected<Vec2F, StarException> arm_position(ToolHand hand,
-                                                                   Direction facing_direction,
-                                                                   float arm_angle,
+                                                                   Direction facingDirection,
+                                                                   float armAngle,
                                                                    Vec2F const& offset) const;
 
     // Gives the offset of the hand from the arm rotation center
     [[nodiscard]] std::expected<Vec2F, StarException> hand_offset(ToolHand hand,
-                                                                  Direction facing_direction) const;
+                                                                  Direction facingDirection) const;
 
     [[nodiscard]] std::expected<Vec2F, StarException> arm_adjustment() const;
 
     [[nodiscard]] std::expected<Vec2F, StarException>
-    mouth_offset(bool ignore_adjustments = false) const;
+    mouth_offset(bool ignoreAdjustments = false) const;
     [[nodiscard]] std::expected<float, StarException> bob_y_offset(float interpolation = 1.f) const;
     [[nodiscard]] std::expected<Vec2F, StarException> feet_offset() const;
 
@@ -423,7 +423,7 @@ public:
     std::optional<std::reference_wrapper<NetworkedAnimator const>> networked_animator() const;
     List<String> animation_scripts() const;
 
-    [[nodiscard]] std::expected<Json, StarException> humanoid_config(bool with_overrides = true);
+    [[nodiscard]] std::expected<Json, StarException> humanoid_config(bool withOverrides = true);
 
     // Extracts scalenearest from directives and returns the combined scale and
     // a new Directives without those scalenearest directives.
@@ -432,215 +432,215 @@ public:
 private:
     explicit Humanoid(Root& root);
     Humanoid(Humanoid const&) = default;
-    Root& m_root;
-    String m_gender_name = "male";
+    Root& root_;
+    String genderName_ = "male";
     struct HandDrawingInfo {
-        List<Drawable> item_drawables;
-        List<Drawable> non_rotated_drawables;
-        bool holding_item = false;
+        List<Drawable> itemDrawables;
+        List<Drawable> nonRotatedDrawables;
+        bool holdingItem = false;
         float angle = 0.0f;
-        float item_angle = 0.0f;
-        String back_frame;
-        String front_frame;
-        Directives back_directives;
-        Directives front_directives;
-        float frame_angle_adjust = 0.0f;
+        float itemAngle = 0.0f;
+        String backFrame;
+        String frontFrame;
+        Directives backDirectives;
+        Directives frontDirectives;
+        float frameAngleAdjust = 0.0f;
         bool recoil = false;
-        bool outside_of_hand = false;
+        bool outsideOfHand = false;
     };
 
-    HandDrawingInfo const& get_hand(ToolHand hand) const;
+    HandDrawingInfo const& get_hand_(ToolHand hand) const;
 
-    void wearable_removed(Wearable const& wearable);
+    void wearable_removed_(Wearable const& wearable);
 
-    [[nodiscard]] std::expected<std::string_view, StarException> frame_base(State state) const;
+    [[nodiscard]] std::expected<std::string_view, StarException> frame_base_(State state) const;
 
-    Directives const& get_body_directives() const;
-    Directives const& get_hair_directives() const;
-    Directives const& get_emote_directives() const;
-    Directives const& get_facial_hair_directives() const;
-    Directives const& get_facial_mask_directives() const;
-    DirectivesGroup const& get_helmet_mask_directives_group() const;
+    Directives const& get_body_directives_() const;
+    Directives const& get_hair_directives_() const;
+    Directives const& get_emote_directives_() const;
+    Directives const& get_facial_hair_directives_() const;
+    Directives const& get_facial_mask_directives_() const;
+    DirectivesGroup const& get_helmet_mask_directives_group_() const;
 
-    [[nodiscard]] std::expected<int, StarException> arm_frame_for(int base_frame) const;
-    int body_frame_for(int base_frame) const;
-    [[nodiscard]] std::expected<float, StarException> bob_for_body_frame(int body_frame) const;
+    [[nodiscard]] std::expected<int, StarException> arm_frame_for_(int baseFrame) const;
+    int body_frame_for_(int baseFrame) const;
+    [[nodiscard]] std::expected<float, StarException> bob_for_body_frame_(int bodyFrame) const;
 
     struct CachedDance {
         std::shared_ptr<Dance const> definition;
         std::uint64_t generation = 0;
     };
-    [[nodiscard]] std::expected<CachedDance, StarException> load_dance(String const& name) const;
+    [[nodiscard]] std::expected<CachedDance, StarException> load_dance_(String const& name) const;
     [[nodiscard]] std::expected<std::optional<std::reference_wrapper<Dance const>>, StarException>
-    current_dance() const;
+    current_dance_() const;
     [[nodiscard]] std::expected<std::optional<std::reference_wrapper<DanceStep const>>,
                                 StarException>
-    sample_dance_step(float interpolation) const;
+    sample_dance_step_(float interpolation) const;
     [[nodiscard]] std::expected<std::optional<std::reference_wrapper<DanceStep const>>,
                                 StarException>
-    dance_step_at(float timer) const;
+    dance_step_at_(float timer) const;
 
     template <humanoid_pose_animator Animator>
-    void refresh_wearables(Fashion& fashion, Animator& animator) const;
-    Vec2F base_head_offset() const;
+    void refresh_wearables_(Fashion& fashion, Animator& animator) const;
+    Vec2F base_head_offset_() const;
     template <humanoid_pose_animator Animator>
-    [[nodiscard]] std::expected<void, StarException> apply_animator_pose(
-        Animator& animator, HandDrawingInfo const& front_hand, HandDrawingInfo const& back_hand,
-        float front_angle, float back_angle, float head_rotation,
-        std::optional<std::reference_wrapper<DanceStep const>> dance_step, bool with_items);
+    [[nodiscard]] std::expected<void, StarException> apply_animator_pose_(
+        Animator& animator, HandDrawingInfo const& frontHand, HandDrawingInfo const& backHand,
+        float frontAngle, float backAngle, float headRotation,
+        std::optional<std::reference_wrapper<DanceStep const>> danceStep, bool withItems);
 
     template <humanoid_pose_animator Animator>
     [[nodiscard]] std::expected<void, StarException>
-    prepare_animator_pose(Animator& animator, float interpolation, bool with_items);
+    prepare_animator_pose_(Animator& animator, float interpolation, bool withItems);
 
     struct Config {
         HumanoidTiming timing;
-        Vec2F global_offset;
-        Vec2F head_run_offset;
-        Vec2F head_swim_offset;
-        Vec2F head_duck_offset;
-        Vec2F head_sit_offset;
-        Vec2F head_lay_offset;
-        float run_fall_offset = 0.0f;
-        float duck_offset = 0.0f;
-        float sit_offset = 0.0f;
-        float lay_offset = 0.0f;
-        Vec2F recoil_offset;
-        Vec2F mouth_offset;
-        Vec2F feet_offset;
+        Vec2F globalOffset;
+        Vec2F headRunOffset;
+        Vec2F headSwimOffset;
+        Vec2F headDuckOffset;
+        Vec2F headSitOffset;
+        Vec2F headLayOffset;
+        float runFallOffset = 0.0f;
+        float duckOffset = 0.0f;
+        float sitOffset = 0.0f;
+        float layOffset = 0.0f;
+        Vec2F recoilOffset;
+        Vec2F mouthOffset;
+        Vec2F feetOffset;
 
-        Vec2F head_armor_offset;
-        Vec2F chest_armor_offset;
-        Vec2F legs_armor_offset;
-        Vec2F back_armor_offset;
+        Vec2F headArmorOffset;
+        Vec2F chestArmorOffset;
+        Vec2F legsArmorOffset;
+        Vec2F backArmorOffset;
 
-        bool use_body_mask = false;
-        bool use_body_head_mask = false;
+        bool useBodyMask = false;
+        bool useBodyHeadMask = false;
 
-        bool body_hidden = false;
+        bool bodyHidden = false;
 
-        List<int> arm_walk_seq;
-        List<int> arm_run_seq;
-        List<float> walk_bob;
-        List<float> run_bob;
-        List<float> swim_bob;
-        float jump_bob = 0.0f;
-        Vec2F front_arm_rotation_center;
-        Vec2F back_arm_rotation_center;
-        Vec2F front_hand_position;
-        Vec2F back_arm_offset;
+        List<int> armWalkSeq;
+        List<int> armRunSeq;
+        List<float> walkBob;
+        List<float> runBob;
+        List<float> swimBob;
+        float jumpBob = 0.0f;
+        Vec2F frontArmRotationCenter;
+        Vec2F backArmRotationCenter;
+        Vec2F frontHandPosition;
+        Vec2F backArmOffset;
 
-        Vec2F head_rotation_center;
-        bool body_fullbright = false;
-        unsigned vapor_trail_frames = 0;
-        float vapor_trail_cycle = 0.0f;
-        Json particle_emitters;
-        String default_death_particles;
-        Json default_movement_parameters;
-        std::optional<Json> player_movement_parameters;
+        Vec2F headRotationCenter;
+        bool bodyFullbright = false;
+        unsigned vaporTrailFrames = 0;
+        float vaporTrailCycle = 0.0f;
+        Json particleEmitters;
+        String defaultDeathParticles;
+        Json defaultMovementParameters;
+        std::optional<Json> playerMovementParameters;
     };
 
-    [[nodiscard]] std::expected<bool, StarException> apply_config(Json const& config);
-    Config m_config;
-    Json m_base_config;
-    Json m_merge_config;
+    [[nodiscard]] std::expected<bool, StarException> apply_config_(Json const& config);
+    Config config_;
+    Json baseConfig_;
+    Json mergeConfig_;
 
-    String m_head_frameset;
-    String m_body_frameset;
-    String m_body_mask_frameset;
-    String m_body_head_mask_frameset;
-    String m_back_arm_frameset;
-    String m_front_arm_frameset;
-    String m_emote_frameset;
-    String m_hair_frameset;
-    String m_facial_hair_frameset;
-    String m_facial_mask_frameset;
+    String headFrameset_;
+    String bodyFrameset_;
+    String bodyMaskFrameset_;
+    String bodyHeadMaskFrameset_;
+    String backArmFrameset_;
+    String frontArmFrameset_;
+    String emoteFrameset_;
+    String hairFrameset_;
+    String facialHairFrameset_;
+    String facialMaskFrameset_;
 
-    String m_vapor_trail_frameset;
+    String vaporTrailFrameset_;
 
-    std::shared_ptr<Fashion> m_fashion;
+    std::shared_ptr<Fashion> fashion_;
 
-    State m_state;
-    HumanoidEmote m_emote_state;
-    std::optional<String> m_dance;
-    mutable CachedDance m_cached_dance;
-    Direction m_facing_direction;
-    bool m_moving_backwards = false;
-    float m_head_rotation = 0.0f;
-    float m_head_rotation_target = 0.0f;
-    float m_rotation = 0.0f;
-    Vec2F m_scale;
-    bool m_draw_vapor_trail = false;
+    State state_;
+    HumanoidEmote emoteState_;
+    std::optional<String> dance_;
+    mutable CachedDance cachedDance_;
+    Direction facingDirection_;
+    bool movingBackwards_ = false;
+    float headRotation_ = 0.0f;
+    float headRotationTarget_ = 0.0f;
+    float rotation_ = 0.0f;
+    Vec2F scale_;
+    bool drawVaporTrail_ = false;
 
-    HandDrawingInfo m_primary_hand;
-    HandDrawingInfo m_alt_hand;
+    HandDrawingInfo primaryHand_;
+    HandDrawingInfo altHand_;
 
-    bool m_two_handed = false;
+    bool twoHanded_ = false;
 
-    HumanoidIdentity m_identity;
+    HumanoidIdentity identity_;
 
-    float m_animation_timer = 0.0f;
-    float m_emote_animation_timer = 0.0f;
-    float m_dance_timer = 0;
-    float m_previous_animation_timer = 0;
-    float m_previous_emote_animation_timer = 0;
-    float m_previous_dance_timer = 0;
+    float animationTimer_ = 0.0f;
+    float emoteAnimationTimer_ = 0.0f;
+    float danceTimer_ = 0;
+    float previousAnimationTimer_ = 0;
+    float previousEmoteAnimationTimer_ = 0;
+    float previousDanceTimer_ = 0;
     struct PresentationPose {
-        float head_rotation = 0;
+        float headRotation = 0;
         float rotation = 0;
         Vec2F scale = Vec2F::filled(1.f);
-        float primary_angle = 0;
-        float primary_item_angle = 0;
-        float alt_angle = 0;
-        float alt_item_angle = 0;
-        bool primary_holding = false;
-        bool alt_holding = false;
+        float primaryAngle = 0;
+        float primaryItemAngle = 0;
+        float altAngle = 0;
+        float altItemAngle = 0;
+        bool primaryHolding = false;
+        bool altHolding = false;
         Direction facing = Direction::Left;
-        bool two_handed = false;
+        bool twoHanded = false;
     };
-    PresentationPose m_previous_pose;
-    PresentationPose m_current_pose;
-    bool m_presentation_history = false;
+    PresentationPose previousPose_;
+    PresentationPose currentPose_;
+    bool presentationHistory_ = false;
 
-    bool m_use_animation = false;
+    bool useAnimation_ = false;
 
-    std::shared_ptr<NetworkedAnimator> m_networked_animator;
+    std::shared_ptr<NetworkedAnimator> networkedAnimator_;
 
-    List<String> m_animation_scripts;
+    List<String> animationScripts_;
 
     struct AnimationStateArgs {
         String state;
-        bool start_new;
+        bool startNew;
         bool reverse;
     };
     using AnimationGroup = HashMap<String, AnimationStateArgs>;
     using AnimationGroupRef = std::optional<std::reference_wrapper<AnimationGroup const>>;
-    AnimationGroupRef movement_animation_group(State state, bool backwards) const;
+    AnimationGroupRef movement_animation_group_(State state, bool backwards) const;
     template <humanoid_pose_animator Animator>
     [[nodiscard]] static std::expected<void, StarException>
-    apply_animation_group(Animator& animator, AnimationGroupRef group, bool restart);
-    HashMap<Humanoid::State, HashMap<String, AnimationStateArgs>> m_animation_states;
-    HashMap<Humanoid::State, HashMap<String, AnimationStateArgs>> m_animation_states_backwards;
-    HashMap<HumanoidEmote, HashMap<String, AnimationStateArgs>> m_emote_animation_states;
-    HashMap<PortraitMode, HashMap<String, AnimationStateArgs>> m_portrait_animation_states;
+    apply_animation_group_(Animator& animator, AnimationGroupRef group, bool restart);
+    HashMap<Humanoid::State, HashMap<String, AnimationStateArgs>> animationStates_;
+    HashMap<Humanoid::State, HashMap<String, AnimationStateArgs>> animationStatesBackwards_;
+    HashMap<HumanoidEmote, HashMap<String, AnimationStateArgs>> emoteAnimationStates_;
+    HashMap<PortraitMode, HashMap<String, AnimationStateArgs>> portraitAnimationStates_;
 
-    HashMap<String, String> m_identity_frameset_tags;
+    HashMap<String, String> identityFramesetTags_;
 
-    std::pair<String, String> m_head_rotation_point;
-    std::pair<String, String> m_front_arm_rotation_point;
-    std::pair<String, String> m_back_arm_rotation_point;
+    std::pair<String, String> headRotationPoint_;
+    std::pair<String, String> frontArmRotationPoint_;
+    std::pair<String, String> backArmRotationPoint_;
 
-    String m_front_item_part;
-    String m_back_item_part;
+    String frontItemPart_;
+    String backItemPart_;
 
-    std::pair<String, String> m_mouth_offset_point;
-    std::pair<String, String> m_head_armor_offset_point;
-    std::pair<String, String> m_chest_armor_offset_point;
-    std::pair<String, String> m_legs_armor_offset_point;
-    std::pair<String, String> m_back_armor_offset_point;
-    std::pair<String, String> m_feet_offset_point;
-    std::pair<String, String> m_throw_point;
-    std::pair<String, String> m_interact_point;
+    std::pair<String, String> mouthOffsetPoint_;
+    std::pair<String, String> headArmorOffsetPoint_;
+    std::pair<String, String> chestArmorOffsetPoint_;
+    std::pair<String, String> legsArmorOffsetPoint_;
+    std::pair<String, String> backArmorOffsetPoint_;
+    std::pair<String, String> feetOffsetPoint_;
+    std::pair<String, String> throwPoint_;
+    std::pair<String, String> interactPoint_;
 };
 
 // this is because species can be changed on the fly and therefore the humanoid needs to re-initialize as the new species when it changes
@@ -666,12 +666,12 @@ public:
     JsonObject humanoid_parameters();
 private:
     explicit NetHumanoid(Root& root);
-    Root& m_root;
-    [[nodiscard]] std::expected<void, StarException> setup_net_elements();
+    Root& root_;
+    [[nodiscard]] std::expected<void, StarException> setup_net_elements_();
 
-    Json m_config;
-    NetElementHashMap<String, Json> m_humanoid_parameters;
-    std::shared_ptr<Humanoid> m_humanoid;
+    Json config_;
+    NetElementHashMap<String, Json> humanoidParameters_;
+    std::shared_ptr<Humanoid> humanoid_;
 };
 
 }  // namespace Star
@@ -689,9 +689,9 @@ using ::Star::humanoid_pose_animator;
 using ::Star::Dance;
 using ::Star::HumanoidEmote;
 using ::Star::EmoteDescription;
-using ::Star::emote_descriptions;
-using ::Star::humanoid_emote_names;
-using ::Star::emote_size;
+using ::Star::EMOTE_DESCRIPTIONS;
+using ::Star::HUMANOID_EMOTE_NAMES;
+using ::Star::EMOTE_SIZE;
 using ::Star::HumanoidHand;
 using ::Star::Personality;
 using ::Star::parse_personality_array;

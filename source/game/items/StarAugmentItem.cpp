@@ -56,7 +56,7 @@ std::expected<std::shared_ptr<Item>, StarException> AugmentItem::clone() const {
         .transform([](std::shared_ptr<AugmentItem> item) -> std::shared_ptr<Item> { return item; });
 }
 
-std::expected<StringList, StarException> AugmentItem::augmentScripts() const {
+std::expected<StringList, StarException> AugmentItem::augment_scripts() const {
     auto scriptsValue = instance_value("scripts");
     if (!scriptsValue)
         return std::unexpected(std::move(scriptsValue.error()));
@@ -71,8 +71,8 @@ std::expected<StringList, StarException> AugmentItem::augmentScripts() const {
 }
 
 std::expected<std::shared_ptr<Item>, StarException>
-AugmentItem::applyTo(std::shared_ptr<Item> const item) {
-    auto database = root().itemDatabase();
+AugmentItem::apply_to(std::shared_ptr<Item> const item) {
+    auto database = root().item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     return (*database)->apply_augment(item, *this);

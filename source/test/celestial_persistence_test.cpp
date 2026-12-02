@@ -203,7 +203,7 @@ const GameTestRegistration mixed_queue(
         auto master = as<CelestialMasterDatabase>((*universe)->server()->celestial_database());
         ASSERT_TRUE(master);
         auto slave = (*universe)->client()->celestial_database();
-        int size = master->base_information().chunk_size;
+        int size = master->base_information().chunkSize;
         ASSERT_GT(size, 0);
         ASSERT_LE(size, std::numeric_limits<int>::max() / 11);
         Vec2I origin = bad_index * size;
@@ -263,7 +263,7 @@ const GameTestRegistration
             if (before->left_ref().persistent)
                 GTEST_SKIP() << "Asset configuration persists all generated chunks";
             std::optional<CelestialCoordinate> planet;
-            for (auto const& [location, star] : before->left_ref().system_parameters) {
+            for (auto const& [location, star] : before->left_ref().systemParameters) {
                 auto children = (*disk)->children(CelestialCoordinate(location));
                 ASSERT_TRUE(children);
                 if (!children->empty()) {

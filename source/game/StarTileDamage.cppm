@@ -24,7 +24,7 @@ struct TileDamageExceptionTag {
 };
 using TileDamageException = StarError<TileDamageExceptionTag, StarException>;
 
-List<Vec2I> tile_area_brush(float range, Vec2F const& center_offset, bool square_mode);
+List<Vec2I> tile_area_brush(float range, Vec2F const& centerOffset, bool squareMode);
 
 enum class TileDamageType : std::uint8_t {
     // Damage done that will not actually kill the target
@@ -42,27 +42,27 @@ enum class TileDamageType : std::uint8_t {
     // Can "till" certain materials into others
     Tilling
 };
-extern std::expected<EnumMap<TileDamageType>, StarException> const tile_damage_type_names;
+extern std::expected<EnumMap<TileDamageType>, StarException> const TILE_DAMAGE_TYPE_NAMES;
 
-bool tile_damage_is_penetrating(TileDamageType damage_type);
+bool tile_damage_is_penetrating(TileDamageType damageType);
 
 struct TileDamage {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
-    operator>>(DataStream& ds, TileDamage& tile_damage);
+    operator>>(DataStream& ds, TileDamage& tileDamage);
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
-    operator<<(DataStream& ds, TileDamage const& tile_damage);
+    operator<<(DataStream& ds, TileDamage const& tileDamage);
     TileDamage();
-    TileDamage(TileDamageType type, float amount, unsigned harvest_level = 1);
+    TileDamage(TileDamageType type, float amount, unsigned harvestLevel = 1);
 
     TileDamageType type;
     float amount;
-    unsigned harvest_level;
+    unsigned harvestLevel;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, TileDamage& tile_damage);
+operator>>(DataStream& ds, TileDamage& tileDamage);
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, TileDamage const& tile_damage);
+operator<<(DataStream& ds, TileDamage const& tileDamage);
 
 class TileDamageParameters {
 public:
@@ -71,8 +71,8 @@ public:
     // If 'config' is a string type, it is assumed to be a descriptor file,
     // otherwise it should contain map configuration data.
     [[nodiscard]] static std::expected<TileDamageParameters, StarException>
-    create(Assets const& assets, Json const& config, std::optional<float> health_override = {},
-           std::optional<unsigned> harvest_level_override = {});
+    create(Assets const& assets, Json const& config, std::optional<float> healthOverride = {},
+           std::optional<unsigned> harvestLevelOverride = {});
 
     float damage_fraction(TileDamage const& damage) const;
     float recovery_fraction(float dt) const;
@@ -86,19 +86,19 @@ public:
     [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
-    operator>>(DataStream& ds, TileDamageParameters& tile_damage);
+    operator>>(DataStream& ds, TileDamageParameters& tileDamage);
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
-    operator<<(DataStream& ds, TileDamageParameters const& tile_damage);
+    operator<<(DataStream& ds, TileDamageParameters const& tileDamage);
 private:
     static std::expected<TileDamageParameters, StarException>
-    parse_config(Json const& config, std::optional<float> health_override,
-                 std::optional<unsigned> harvest_level_override);
+    parse_config_(Json const& config, std::optional<float> healthOverride,
+                  std::optional<unsigned> harvestLevelOverride);
 
-    Map<TileDamageType, float> m_damages;
-    float m_damage_recovery_per_second;
-    float m_maximum_effect_time;
-    float m_total_health;
-    unsigned m_required_harvest_level;
+    Map<TileDamageType, float> damages_;
+    float damageRecoveryPerSecond_;
+    float maximumEffectTime_;
+    float totalHealth_;
+    unsigned requiredHarvestLevel_;
 };
 
 class TileDamageStatus {
@@ -111,9 +111,9 @@ public:
     TileDamageType damage_type() const;
 
     void reset();
-    void damage(TileDamageParameters const& damage_parameters, Vec2F const& source_position,
+    void damage(TileDamageParameters const& damageParameters, Vec2F const& sourcePosition,
                 TileDamage const& damage);
-    void recover(TileDamageParameters const& damage_parameters, float dt);
+    void recover(TileDamageParameters const& damageParameters, float dt);
 
     bool healthy() const;
     bool damaged() const;
@@ -122,18 +122,18 @@ public:
     bool harvested() const;
 
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
-    operator>>(DataStream& ds, TileDamageStatus& tile_damage_status);
+    operator>>(DataStream& ds, TileDamageStatus& tileDamageStatus);
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
-    operator<<(DataStream& ds, TileDamageStatus const& tile_damage_status);
+    operator<<(DataStream& ds, TileDamageStatus const& tileDamageStatus);
 private:
-    void update_damage_effect_percentage();
+    void update_damage_effect_percentage_();
 
-    float m_damage_percentage;
-    float m_damage_effect_time_factor;
-    bool m_harvested;
-    Vec2F m_damage_source_position;
-    TileDamageType m_damage_type;
-    float m_damage_effect_percentage;
+    float damagePercentage_;
+    float damageEffectTimeFactor_;
+    bool harvested_;
+    Vec2F damageSourcePosition_;
+    TileDamageType damageType_;
+    float damageEffectPercentage_;
 };
 
 class EntityTileDamageStatus : public NetElementGroup {
@@ -150,8 +150,8 @@ public:
     TileDamageType damage_type() const;
 
     void reset();
-    void damage(TileDamageParameters const& damage_parameters, TileDamage const& damage);
-    void recover(TileDamageParameters const& damage_parameters, float dt);
+    void damage(TileDamageParameters const& damageParameters, TileDamage const& damage);
+    void recover(TileDamageParameters const& damageParameters, float dt);
 
     bool healthy() const;
     bool damaged() const;
@@ -159,26 +159,26 @@ public:
     bool dead() const;
     bool harvested() const;
 private:
-    NetElementFloat m_damage_percentage;
-    NetElementFloat m_damage_effect_time_factor;
-    NetElementBool m_damage_harvested;
-    NetElementEnum<TileDamageType> m_damage_type;
+    NetElementFloat damagePercentage_;
+    NetElementFloat damageEffectTimeFactor_;
+    NetElementBool damageHarvested_;
+    NetElementEnum<TileDamageType> damageType_;
 };
 
 inline float TileDamageStatus::damage_percentage() const {
-    return m_damage_percentage;
+    return damagePercentage_;
 }
 
 inline float TileDamageStatus::damage_effect_percentage() const {
-    return m_damage_effect_percentage;
+    return damageEffectPercentage_;
 }
 
 inline Vec2F TileDamageStatus::source_position() const {
-    return m_damage_source_position;
+    return damageSourcePosition_;
 }
 
 inline TileDamageType TileDamageStatus::damage_type() const {
-    return m_damage_type;
+    return damageType_;
 }
 
 }  // namespace Star
@@ -193,7 +193,7 @@ using ::Star::TileDamageExceptionTag;
 using ::Star::TileDamageException;
 using ::Star::tile_area_brush;
 using ::Star::TileDamageType;
-using ::Star::tile_damage_type_names;
+using ::Star::TILE_DAMAGE_TYPE_NAMES;
 using ::Star::tile_damage_is_penetrating;
 using ::Star::TileDamage;
 }  // namespace Star

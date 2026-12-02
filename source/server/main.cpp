@@ -195,18 +195,18 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
                 auto updateRate = rateSetting->to_float();
                 if (!updateRate)
                     return std::unexpected(std::move(updateRate.error()));
-                root->timing().server_time_step = root->timing().time_step = 1.0f / *updateRate;
+                root->timing().serverTimeStep = root->timing().timeStep = 1.0f / *updateRate;
                 auto rateLogged =
                     root->logger().info("Configured tick rate is {:4.2f}hz", *updateRate);
                 if (!rateLogged)
                     return std::unexpected(std::move(rateLogged.error()));
             }
 
-            auto created = UniverseServer::create(*root, root->toStoragePath("universe"));
+            auto created = UniverseServer::create(*root, root->to_storage_path("universe"));
             if (!created)
                 return std::unexpected(std::move(created.error()));
             auto server = std::move(*created);
-            server->setListeningTcp(true);
+            server->set_listening_tcp(true);
             auto started = server->start();
             if (!started) {
                 auto closed = server->close();

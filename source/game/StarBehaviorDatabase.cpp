@@ -91,7 +91,7 @@ std::expected<NodeParameterValue, StarException> node_parameter_value_from_json(
 }
 
 std::expected<Json, StarException> json_from_node_parameter(NodeParameter const& parameter) {
-    auto type = enum_name<node_parameter_type_names>(parameter.first);
+    auto type = enum_name<NODE_PARAMETER_TYPE_NAMES>(parameter.first);
     if (!type)
         return std::unexpected(std::move(type.error()));
     JsonObject result{{"type", *type}};
@@ -106,7 +106,7 @@ std::expected<NodeParameter, StarException> json_to_node_parameter(Json const& j
     auto name = json.get_string("type");
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto type = enum_value<node_parameter_type_names>(*name);
+    auto type = enum_value<NODE_PARAMETER_TYPE_NAMES>(*name);
     if (!type)
         return std::unexpected(std::move(type.error()));
     auto key = json.opt_string("key");
@@ -121,7 +121,7 @@ std::expected<NodeParameter, StarException> json_to_node_parameter(Json const& j
 }
 
 std::expected<Json, StarException> json_from_node_output(NodeOutput const& output) {
-    auto type = enum_name<node_parameter_type_names>(output.type);
+    auto type = enum_name<NODE_PARAMETER_TYPE_NAMES>(output.type);
     if (!type)
         return std::unexpected(std::move(type.error()));
     return JsonObject{{"type", *type},
@@ -133,13 +133,13 @@ std::expected<NodeOutput, StarException> json_to_node_output(Json const& json) {
     auto name = json.get_string("type");
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto type = enum_value<node_parameter_type_names>(*name);
+    auto type = enum_value<NODE_PARAMETER_TYPE_NAMES>(*name);
     if (!type)
         return std::unexpected(std::move(type.error()));
-    auto key_json = json.get("key");
-    if (!key_json)
-        return std::unexpected(std::move(key_json.error()));
-    auto key = key_json->opt_string();
+    auto keyJson = json.get("key");
+    if (!keyJson)
+        return std::unexpected(std::move(keyJson.error()));
+    auto key = keyJson->opt_string();
     if (!key)
         return std::unexpected(std::move(key.error()));
     auto ephemeral = json.opt_bool("ephemeral");
@@ -150,9 +150,9 @@ std::expected<NodeOutput, StarException> json_to_node_output(Json const& json) {
 
 std::expected<void, StarException>
 apply_tree_parameters(StringMap<NodeParameter>& parameters,
-                      StringMap<NodeParameterValue> const& tree_parameters) {
+                      StringMap<NodeParameterValue> const& treeParameters) {
     for (auto&& p : parameters) {
-        auto binding = find_tag(p.second.second, tree_parameters);
+        auto binding = find_tag(p.second.second, treeParameters);
         if (!binding)
             return std::unexpected(std::move(binding.error()));
         if (*binding)
@@ -163,8 +163,8 @@ apply_tree_parameters(StringMap<NodeParameter>& parameters,
 
 std::expected<NodeParameterValue, StarException>
 replace_behavior_tag(NodeParameterValue const& parameter,
-                     StringMap<NodeParameterValue> const& tree_parameters) {
-    auto binding = find_tag(parameter, tree_parameters);
+                     StringMap<NodeParameterValue> const& treeParameters) {
+    auto binding = find_tag(parameter, treeParameters);
     if (!binding)
         return std::unexpected(std::move(binding.error()));
     return *binding ? (*binding)->get() : parameter;
@@ -198,17 +198,17 @@ ActionNode::ActionNode(String name, StringMap<NodeParameter> parameters,
     : name(std::move(name)),
       parameters(std::move(parameters)),
       output(std::move(output)),
-      node_id(next_node_id()) {}
+      nodeId(next_node_id()) {}
 
 DecoratorNode::DecoratorNode(String name, StringMap<NodeParameter> parameters,
                              std::shared_ptr<BehaviorNode const> child)
     : name(std::move(name)),
       parameters(std::move(parameters)),
       child(std::move(child)),
-      node_id(next_node_id()) {}
+      nodeId(next_node_id()) {}
 
 BehaviorDatabase::BehaviorDatabase(ConstructionKey, std::shared_ptr<Assets const> assets)
-    : m_assets(std::move(assets)) {}
+    : assets_(std::move(assets)) {}
 
 std::expected<std::shared_ptr<BehaviorDatabase>, StarException>
 BehaviorDatabase::create(std::shared_ptr<Assets const> assets) {
@@ -216,11 +216,11 @@ BehaviorDatabase::create(std::shared_ptr<Assets const> assets) {
     auto files = assets->scan_extension("nodes");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued_nodes = assets->queue_jsons(files->get());
-    if (!queued_nodes)
-        return std::unexpected(std::move(queued_nodes.error()));
-    for (auto const& file_key : files->get()) {
-        auto const& file = file_key.string();
+    auto queuedNodes = assets->queue_jsons(files->get());
+    if (!queuedNodes)
+        return std::unexpected(std::move(queuedNodes.error()));
+    for (auto const& fileKey : files->get()) {
+        auto const& file = fileKey.string();
         auto load = [&]() -> std::expected<void, StarException> {
             auto nodes = assets->json(file);
             if (!nodes)
@@ -250,7 +250,7 @@ BehaviorDatabase::create(std::shared_ptr<Assets const> assets) {
                         return std::unexpected(std::move(value.error()));
                     definition.output.set(p.first, std::move(*value));
                 }
-                database->m_nodes.set(node.first, std::move(definition));
+                database->nodes_.set(node.first, std::move(definition));
             }
             return {};
         }();
@@ -263,11 +263,11 @@ BehaviorDatabase::create(std::shared_ptr<Assets const> assets) {
     auto behaviors = assets->scan_extension("behavior");
     if (!behaviors)
         return std::unexpected(std::move(behaviors.error()));
-    auto queued_behaviors = assets->queue_jsons(behaviors->get());
-    if (!queued_behaviors)
-        return std::unexpected(std::move(queued_behaviors.error()));
-    for (auto const& file_key : behaviors->get()) {
-        auto const& file = file_key.string();
+    auto queuedBehaviors = assets->queue_jsons(behaviors->get());
+    if (!queuedBehaviors)
+        return std::unexpected(std::move(queuedBehaviors.error()));
+    for (auto const& fileKey : behaviors->get()) {
+        auto const& file = fileKey.string();
         auto load = [&]() -> std::expected<void, StarException> {
             auto config = assets->json(file);
             if (!config)
@@ -275,7 +275,7 @@ BehaviorDatabase::create(std::shared_ptr<Assets const> assets) {
             auto name = config->get_string("name");
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            if (!database->m_behaviors
+            if (!database->behaviors_
                      .try_emplace(std::move(*name), std::move(*config), file,
                                   std::shared_ptr<BehaviorTree const>{})
                      .second)
@@ -289,8 +289,8 @@ BehaviorDatabase::create(std::shared_ptr<Assets const> assets) {
                               assets->with_asset_context(std::move(load.error()), file,
                                                          "Loading behavior configuration")));
     }
-    for (auto&& [name, definition] : database->m_behaviors) {
-        auto tree = database->compile_tree(name, definition.config, {}, {name.utf8()});
+    for (auto&& [name, definition] : database->behaviors_) {
+        auto tree = database->compile_tree_(name, definition.config, {}, {name.utf8()});
         if (!tree)
             return std::unexpected(assets->with_asset_context(std::move(tree.error()),
                                                               definition.path,
@@ -302,13 +302,13 @@ BehaviorDatabase::create(std::shared_ptr<Assets const> assets) {
 
 std::expected<std::shared_ptr<BehaviorTree const>, StarException>
 BehaviorDatabase::behavior_tree(String const& name) const {
-    if (auto entry = m_behaviors.find_ref(name))
+    if (auto entry = behaviors_.find_ref(name))
         return entry->get().tree;
     return std::unexpected(StarException(Star::format("No such behavior tree '{}'", name)));
 }
 
 std::expected<Json, StarException> BehaviorDatabase::behavior_config(String const& name) const {
-    if (auto entry = m_behaviors.find_ref(name))
+    if (auto entry = behaviors_.find_ref(name))
         return entry->get().config;
     return std::unexpected(StarException(Star::format("No such behavior tree '{}'", name)));
 }
@@ -320,17 +320,17 @@ BehaviorDatabase::build_tree(Json const& config,
     if (!name)
         return std::unexpected(std::move(name.error()));
     // An inline tree may have the same display name as a distinct registered module.
-    return compile_tree(std::move(*name), config, overrides, {});
+    return compile_tree_(std::move(*name), config, overrides, {});
 }
 
 std::expected<std::shared_ptr<BehaviorTree const>, StarException>
-BehaviorDatabase::compile_tree(String name, Json const& config,
-                               StringMap<NodeParameterValue> const& overrides,
-                               List<std::string_view> modules) const {
+BehaviorDatabase::compile_tree_(String name, Json const& config,
+                                StringMap<NodeParameterValue> const& overrides,
+                                List<std::string_view> modules) const {
     auto tree = std::make_shared<BehaviorTree>();
     tree->name = std::move(name);
     Expansion expansion{tree->scripts, tree->functions, modules};
-    auto root = expand_tree(config, overrides, expansion);
+    auto root = expand_tree_(config, overrides, expansion);
     if (!root)
         return std::unexpected(std::move(root.error()));
     tree->root = std::move(*root);
@@ -338,8 +338,8 @@ BehaviorDatabase::compile_tree(String name, Json const& config,
 }
 
 std::expected<std::shared_ptr<BehaviorNode const>, StarException>
-BehaviorDatabase::expand_tree(Json const& config, StringMap<NodeParameterValue> parameters,
-                              Expansion& expansion) const {
+BehaviorDatabase::expand_tree_(Json const& config, StringMap<NodeParameterValue> parameters,
+                               Expansion& expansion) const {
     auto scripts = config.find("scripts");
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
@@ -362,12 +362,12 @@ BehaviorDatabase::expand_tree(Json const& config, StringMap<NodeParameterValue> 
     auto root = config.get("root");
     if (!root)
         return std::unexpected(std::move(root.error()));
-    return behavior_node(*root, parameters, expansion);
+    return behavior_node_(*root, parameters, expansion);
 }
 
-std::expected<CompositeNode, StarException> BehaviorDatabase::composite_node(
+std::expected<CompositeNode, StarException> BehaviorDatabase::composite_node_(
     String const& name, Json const& config, StringMap<NodeParameter> const& parameters,
-    StringMap<NodeParameterValue> const& tree_parameters, Expansion& expansion) const {
+    StringMap<NodeParameterValue> const& treeParameters, Expansion& expansion) const {
     auto array = config.opt("children");
     if (!array)
         return std::unexpected(std::move(array.error()));
@@ -378,13 +378,13 @@ std::expected<CompositeNode, StarException> BehaviorDatabase::composite_node(
             return std::unexpected(std::move(entries.error()));
         children.reserve((*entries)->size());
         for (auto const& child : **entries) {
-            auto node = behavior_node(child, tree_parameters, expansion);
+            auto node = behavior_node_(child, treeParameters, expansion);
             if (!node)
                 return std::unexpected(std::move(node.error()));
             children.push_back(std::move(*node));
         }
     }
-    auto type = enum_value<composite_type_names>(name);
+    auto type = enum_value<COMPOSITE_TYPE_NAMES>(name);
     if (!type)
         return std::unexpected(std::move(type.error()));
     switch (*type) {
@@ -408,16 +408,16 @@ std::expected<CompositeNode, StarException> BehaviorDatabase::composite_node(
                 auto failure = parameters.get("fail");
                 if (!failure)
                     return std::unexpected(std::move(failure.error()));
-                auto const& success_value = success->get().second;
-                auto const& failure_value = failure->get().second;
-                if (!std::holds_alternative<Json>(success_value) ||
-                    !std::holds_alternative<Json>(failure_value))
+                auto const& successValue = success->get().second;
+                auto const& failureValue = failure->get().second;
+                if (!std::holds_alternative<Json>(successValue) ||
+                    !std::holds_alternative<Json>(failureValue))
                     return std::unexpected(
                         StarException("Parallel thresholds must be JSON values"));
-                auto s = std::get<Json>(success_value).opt_int();
+                auto s = std::get<Json>(successValue).opt_int();
                 if (!s)
                     return std::unexpected(std::move(s.error()));
-                auto f = std::get<Json>(failure_value).opt_int();
+                auto f = std::get<Json>(failureValue).opt_int();
                 if (!f)
                     return std::unexpected(std::move(f.error()));
                 int succeed = s->value_or(-1), fail = f->value_or(-1);
@@ -433,13 +433,13 @@ std::expected<CompositeNode, StarException> BehaviorDatabase::composite_node(
 }
 
 std::expected<std::shared_ptr<BehaviorNode const>, StarException>
-BehaviorDatabase::behavior_node(Json const& json,
-                                StringMap<NodeParameterValue> const& tree_parameters,
-                                Expansion& expansion) const {
-    auto type_name = json.get_string("type");
-    if (!type_name)
-        return std::unexpected(std::move(type_name.error()));
-    auto type = enum_value<behavior_node_type_names>(*type_name);
+BehaviorDatabase::behavior_node_(Json const& json,
+                                 StringMap<NodeParameterValue> const& treeParameters,
+                                 Expansion& expansion) const {
+    auto typeName = json.get_string("type");
+    if (!typeName)
+        return std::unexpected(std::move(typeName.error()));
+    auto type = enum_value<BEHAVIOR_NODE_TYPE_NAMES>(*typeName);
     if (!type)
         return std::unexpected(std::move(type.error()));
     auto name = json.get_string("name");
@@ -449,28 +449,28 @@ BehaviorDatabase::behavior_node(Json const& json,
     if (!config)
         return std::unexpected(std::move(config.error()));
     if (*type == BehaviorNodeType::Module) {
-        auto module = m_behaviors.find_ref(*name);
+        auto module = behaviors_.find_ref(*name);
         if (!module)
             return std::unexpected(
                 StarException(Star::format("No such behavior tree '{}'", *name)));
         auto const& definition = module->get();
-        std::string_view module_name = name->utf8();
-        if (std::ranges::find(expansion.modules, module_name) != expansion.modules.end()) {
+        std::string_view moduleName = name->utf8();
+        if (std::ranges::find(expansion.modules, moduleName) != expansion.modules.end()) {
             std::string chain;
             for (auto step : expansion.modules)
                 chain.append(step).append(" -> ");
-            chain.append(module_name);
+            chain.append(moduleName);
             return std::unexpected(
-                m_assets->with_asset_context(StarException(
-                                                 Star::format("Behavior module cycle: {}", chain)),
-                                             definition.path, "Expanding behavior module"));
+                assets_->with_asset_context(StarException(
+                                                Star::format("Behavior module cycle: {}", chain)),
+                                            definition.path, "Expanding behavior module"));
         }
-        auto parameters = tree_parameters;
+        auto parameters = treeParameters;
         for (auto const& p : config->get()) {
             auto value = node_parameter_value_from_json(p.second);
             if (!value)
                 return std::unexpected(std::move(value.error()));
-            auto binding = find_tag(*value, tree_parameters);
+            auto binding = find_tag(*value, treeParameters);
             if (!binding)
                 return std::unexpected(std::move(binding.error()));
             if (*binding)
@@ -482,18 +482,18 @@ BehaviorDatabase::behavior_node(Json const& json,
         // matter if two scripts define the same global function.
         StringSet scripts, functions;
         Expansion nested{scripts, functions, expansion.modules};
-        expansion.modules.push_back(module_name);
-        auto root = expand_tree(definition.config, std::move(parameters), nested);
+        expansion.modules.push_back(moduleName);
+        auto root = expand_tree_(definition.config, std::move(parameters), nested);
         expansion.modules.pop_back();
         if (!root)
-            return std::unexpected(m_assets->with_asset_context(std::move(root.error()),
-                                                                definition.path,
-                                                                "Building behavior tree"));
+            return std::unexpected(assets_->with_asset_context(std::move(root.error()),
+                                                               definition.path,
+                                                               "Building behavior tree"));
         expansion.scripts.insert_range(scripts);
         expansion.functions.insert_range(functions);
         return root;
     }
-    auto defaults = m_nodes.get(*name);
+    auto defaults = nodes_.get(*name);
     if (!defaults)
         return std::unexpected(std::move(defaults.error()));
     auto parameters = defaults->get().parameters;
@@ -505,7 +505,7 @@ BehaviorDatabase::behavior_node(Json const& json,
             p.second.second = std::move(*value);
         }
     }
-    auto applied = apply_tree_parameters(parameters, tree_parameters);
+    auto applied = apply_tree_parameters(parameters, treeParameters);
     if (!applied)
         return std::unexpected(std::move(applied.error()));
     if (*type == BehaviorNodeType::Action) {
@@ -516,13 +516,13 @@ BehaviorDatabase::behavior_node(Json const& json,
         auto output = defaults->get().output;
         for (auto&& [key, binding] : output) {
             if (auto configured = outputs->get().find_ref(key)) {
-                auto override_key = configured->get().opt_string();
-                if (!override_key)
-                    return std::unexpected(std::move(override_key.error()));
-                if (*override_key)
-                    binding.key = std::move(*override_key);
+                auto overrideKey = configured->get().opt_string();
+                if (!overrideKey)
+                    return std::unexpected(std::move(overrideKey.error()));
+                if (*overrideKey)
+                    binding.key = std::move(*overrideKey);
             }
-            auto replacement = replace_output_behavior_tag(std::move(binding.key), tree_parameters);
+            auto replacement = replace_output_behavior_tag(std::move(binding.key), treeParameters);
             if (!replacement)
                 return std::unexpected(std::move(replacement.error()));
             binding.key = std::move(*replacement);
@@ -532,22 +532,22 @@ BehaviorDatabase::behavior_node(Json const& json,
     }
     if (*type == BehaviorNodeType::Decorator) {
         expansion.functions.add(*name);
-        auto child_json = json.get("child");
-        if (!child_json)
-            return std::unexpected(std::move(child_json.error()));
-        auto child = behavior_node(*child_json, tree_parameters, expansion);
+        auto childJson = json.get("child");
+        if (!childJson)
+            return std::unexpected(std::move(childJson.error()));
+        auto child = behavior_node_(*childJson, treeParameters, expansion);
         if (!child)
             return std::unexpected(std::move(child.error()));
         return std::make_shared<BehaviorNode>(std::in_place_type<DecoratorNode>, std::move(*name),
                                               std::move(parameters), std::move(*child));
     }
     if (*type == BehaviorNodeType::Composite) {
-        auto composite = composite_node(*name, json, parameters, tree_parameters, expansion);
+        auto composite = composite_node_(*name, json, parameters, treeParameters, expansion);
         if (!composite)
             return std::unexpected(std::move(composite.error()));
         return std::make_shared<BehaviorNode>(std::move(*composite));
     }
     return std::unexpected(StarException(
-        Star::format("Behavior node type '{}' could not be created from JSON", *type_name)));
+        Star::format("Behavior node type '{}' could not be created from JSON", *typeName)));
 }
 }  // namespace Star

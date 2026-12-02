@@ -92,7 +92,7 @@ struct StarPacketExceptionTag {
 };
 using StarPacketException = StarError<StarPacketExceptionTag, IOException>;
 
-extern VersionNumber const star_protocol_version;
+extern VersionNumber const STAR_PROTOCOL_VERSION;
 
 // Packet types sent between the client and server over a NetSocket.  Does not
 // correspond to actual packets, simply logical portions of NetSocket data.
@@ -207,7 +207,7 @@ enum class PacketType : std::uint8_t {
 [[nodiscard]] std::expected<PacketType, StarException> packet_type_from_name(StringView name);
 
 enum class NetCompressionMode : std::uint8_t { None, Zstd };
-extern std::expected<EnumMap<NetCompressionMode>, StarException> const net_compression_mode_names;
+extern std::expected<EnumMap<NetCompressionMode>, StarException> const NET_COMPRESSION_MODE_NAMES;
 
 enum class PacketCompressionMode : std::uint8_t { Disabled, Automatic, Enabled };
 
@@ -230,9 +230,9 @@ struct Packet {
     [[nodiscard]] virtual std::expected<Json, StarException> write_json() const;
 
     PacketCompressionMode compression_mode() const;
-    void set_compression_mode(PacketCompressionMode compression_mode);
+    void set_compression_mode(PacketCompressionMode compressionMode);
 
-    PacketCompressionMode compression_mode_setting = PacketCompressionMode::Automatic;
+    PacketCompressionMode compressionModeSetting = PacketCompressionMode::Automatic;
 };
 
 // Stages a packet for wire decoding; identity fields are initially unfilled.
@@ -241,19 +241,19 @@ struct Packet {
 [[nodiscard]] std::expected<std::shared_ptr<Packet>, StarException>
 create_packet(RandomService& random, PacketType type, std::optional<Json> const& args);
 
-template <PacketType packet_type_value>
+template <PacketType packetTypeValue>
 struct PacketBase : public Packet {
     void query_type(TypeQuery& query) const noexcept override {
-        query_type_of<PacketBase<packet_type_value>, Packet>(*this, query);
+        query_type_of<PacketBase<packetTypeValue>, Packet>(*this, query);
     }
     std::string_view dynamic_type_name() const noexcept override {
-        return Star::type_name<PacketBase<packet_type_value>>();
+        return Star::type_name<PacketBase<packetTypeValue>>();
     }
 
-    static PacketType const packet_type = packet_type_value;
+    static PacketType const PACKET_TYPE = packetTypeValue;
 
     PacketType type() const override {
-        return packet_type;
+        return PACKET_TYPE;
     }
 };
 
@@ -263,11 +263,11 @@ concept packet_class = std::is_class_v<T>;
 
 // Share the concrete query implementation without adding another queryable
 // layer between the concrete type, its wire-typed PacketBase, and Packet.
-template <packet_class Derived, PacketType packet_type_value>
-struct TypedPacket : PacketBase<packet_type_value> {
+template <packet_class Derived, PacketType packetTypeValue>
+struct TypedPacket : PacketBase<packetTypeValue> {
     void query_type(TypeQuery& query) const noexcept override {
-        query_type_of<Derived, PacketBase<packet_type_value>>(static_cast<Derived const&>(*this),
-                                                              query);
+        query_type_of<Derived, PacketBase<packetTypeValue>>(static_cast<Derived const&>(*this),
+                                                            query);
     }
     std::string_view dynamic_type_name() const noexcept override {
         return Star::type_name<Derived>();
@@ -278,12 +278,12 @@ protected:
 
 struct ProtocolRequestPacket : TypedPacket<ProtocolRequestPacket, PacketType::ProtocolRequest> {
     ProtocolRequestPacket();
-    ProtocolRequestPacket(VersionNumber request_protocol_version);
+    ProtocolRequestPacket(VersionNumber requestProtocolVersion);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    VersionNumber request_protocol_version;
+    VersionNumber requestProtocolVersion;
 };
 
 struct ProtocolResponsePacket : TypedPacket<ProtocolResponsePacket, PacketType::ProtocolResponse> {
@@ -309,15 +309,15 @@ struct ServerDisconnectPacket : TypedPacket<ServerDisconnectPacket, PacketType::
 
 struct ConnectSuccessPacket : TypedPacket<ConnectSuccessPacket, PacketType::ConnectSuccess> {
     ConnectSuccessPacket();
-    ConnectSuccessPacket(ConnectionId client_id, Uuid server_uuid,
-                         CelestialBaseInformation celestial_information);
+    ConnectSuccessPacket(ConnectionId clientId, Uuid serverUuid,
+                         CelestialBaseInformation celestialInformation);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    ConnectionId client_id;
-    Uuid server_uuid;
-    CelestialBaseInformation celestial_information;
+    ConnectionId clientId;
+    Uuid serverUuid;
+    CelestialBaseInformation celestialInformation;
 };
 
 struct ConnectFailurePacket : TypedPacket<ConnectFailurePacket, PacketType::ConnectFailure> {
@@ -333,17 +333,17 @@ struct ConnectFailurePacket : TypedPacket<ConnectFailurePacket, PacketType::Conn
 struct HandshakeChallengePacket
     : TypedPacket<HandshakeChallengePacket, PacketType::HandshakeChallenge> {
     HandshakeChallengePacket();
-    HandshakeChallengePacket(ByteArray const& password_salt);
+    HandshakeChallengePacket(ByteArray const& passwordSalt);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    ByteArray password_salt;
+    ByteArray passwordSalt;
 };
 
 struct ChatReceivePacket : TypedPacket<ChatReceivePacket, PacketType::ChatReceive> {
     ChatReceivePacket();
-    ChatReceivePacket(ChatReceivedMessage received_message);
+    ChatReceivePacket(ChatReceivedMessage receivedMessage);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
@@ -351,18 +351,18 @@ struct ChatReceivePacket : TypedPacket<ChatReceivePacket, PacketType::ChatReceiv
     [[nodiscard]] std::expected<void, StarException> read_json(Json const& json) override;
     [[nodiscard]] std::expected<Json, StarException> write_json() const override;
 
-    ChatReceivedMessage received_message;
+    ChatReceivedMessage receivedMessage;
 };
 
 struct UniverseTimeUpdatePacket
     : TypedPacket<UniverseTimeUpdatePacket, PacketType::UniverseTimeUpdate> {
     UniverseTimeUpdatePacket();
-    UniverseTimeUpdatePacket(double universe_time);
+    UniverseTimeUpdatePacket(double universeTime);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    double universe_time;
+    double universeTime;
     float timescale;
 };
 
@@ -379,14 +379,14 @@ struct CelestialResponsePacket
 
 struct PlayerWarpResultPacket : TypedPacket<PlayerWarpResultPacket, PacketType::PlayerWarpResult> {
     PlayerWarpResultPacket();
-    PlayerWarpResultPacket(bool success, WarpAction warp_action, bool warp_action_invalid);
+    PlayerWarpResultPacket(bool success, WarpAction warpAction, bool warpActionInvalid);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
     bool success;
-    WarpAction warp_action;
-    bool warp_action_invalid;
+    WarpAction warpAction;
+    bool warpActionInvalid;
 };
 
 struct PlanetTypeUpdatePacket : TypedPacket<PlanetTypeUpdatePacket, PacketType::PlanetTypeUpdate> {
@@ -415,7 +415,7 @@ struct PausePacket : TypedPacket<PausePacket, PacketType::Pause> {
 
 struct ServerInfoPacket : TypedPacket<ServerInfoPacket, PacketType::ServerInfo> {
     ServerInfoPacket();
-    ServerInfoPacket(std::uint16_t players, std::uint16_t max_players);
+    ServerInfoPacket(std::uint16_t players, std::uint16_t maxPlayers);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
@@ -424,27 +424,27 @@ struct ServerInfoPacket : TypedPacket<ServerInfoPacket, PacketType::ServerInfo> 
     [[nodiscard]] std::expected<Json, StarException> write_json() const override;
 
     std::uint16_t players;
-    std::uint16_t max_players;
+    std::uint16_t maxPlayers;
 };
 
 struct ClientConnectPacket : TypedPacket<ClientConnectPacket, PacketType::ClientConnect> {
     ClientConnectPacket();
-    ClientConnectPacket(ByteArray assets_digest, bool allow_assets_mismatch, Uuid player_uuid,
-                        String player_name, String ship_species, WorldChunks ship_chunks,
-                        ShipUpgrades ship_upgrades, bool intro_complete, String account,
+    ClientConnectPacket(ByteArray assetsDigest, bool allowAssetsMismatch, Uuid playerUuid,
+                        String playerName, String shipSpecies, WorldChunks shipChunks,
+                        ShipUpgrades shipUpgrades, bool introComplete, String account,
                         Json info = {});
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    ByteArray assets_digest;
-    bool allow_assets_mismatch;
-    Uuid player_uuid;
-    String player_name;
-    String ship_species;
-    WorldChunks ship_chunks;
-    ShipUpgrades ship_upgrades;
-    bool intro_complete;
+    ByteArray assetsDigest;
+    bool allowAssetsMismatch;
+    Uuid playerUuid;
+    String playerName;
+    String shipSpecies;
+    WorldChunks shipChunks;
+    ShipUpgrades shipUpgrades;
+    bool introComplete;
     String account;
     Json info;
 };
@@ -463,12 +463,12 @@ struct HandshakeResponsePacket
                                                    ByteArray const& salt);
 
     HandshakeResponsePacket();
-    HandshakeResponsePacket(ByteArray const& pass_hash);
+    HandshakeResponsePacket(ByteArray const& passHash);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    ByteArray pass_hash;
+    ByteArray passHash;
 };
 
 struct PlayerWarpPacket : TypedPacket<PlayerWarpPacket, PacketType::PlayerWarp> {
@@ -496,14 +496,14 @@ struct FlyShipPacket : TypedPacket<FlyShipPacket, PacketType::FlyShip> {
 
 struct ChatSendPacket : TypedPacket<ChatSendPacket, PacketType::ChatSend> {
     ChatSendPacket();
-    ChatSendPacket(String text, ChatSendMode send_mode);
-    ChatSendPacket(String text, ChatSendMode send_mode, JsonObject data);
+    ChatSendPacket(String text, ChatSendMode sendMode);
+    ChatSendPacket(String text, ChatSendMode sendMode, JsonObject data);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
     String text;
-    ChatSendMode send_mode;
+    ChatSendMode sendMode;
     JsonObject data;
 };
 
@@ -520,12 +520,12 @@ struct CelestialRequestPacket : TypedPacket<CelestialRequestPacket, PacketType::
 struct ClientContextUpdatePacket
     : TypedPacket<ClientContextUpdatePacket, PacketType::ClientContextUpdate> {
     ClientContextUpdatePacket();
-    ClientContextUpdatePacket(ByteArray update_data);
+    ClientContextUpdatePacket(ByteArray updateData);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    ByteArray update_data;
+    ByteArray updateData;
 };
 
 // Sent when a client should initialize themselves on a new world
@@ -535,18 +535,18 @@ struct WorldStartPacket : TypedPacket<WorldStartPacket, PacketType::WorldStart> 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    Json template_data;
-    ByteArray sky_data;
-    ByteArray weather_data;
-    Vec2F player_start;
-    Vec2F player_respawn;
-    bool respawn_in_world;
-    HashMap<DungeonId, float> dungeon_id_gravity;
-    HashMap<DungeonId, bool> dungeon_id_breathable;
-    StableHashSet<DungeonId> protected_dungeon_ids;
-    Json world_properties;
-    ConnectionId client_id;
-    bool local_interpolation_mode;
+    Json templateData;
+    ByteArray skyData;
+    ByteArray weatherData;
+    Vec2F playerStart;
+    Vec2F playerRespawn;
+    bool respawnInWorld;
+    HashMap<DungeonId, float> dungeonIdGravity;
+    HashMap<DungeonId, bool> dungeonIdBreathable;
+    StableHashSet<DungeonId> protectedDungeonIds;
+    Json worldProperties;
+    ConnectionId clientId;
+    bool localInterpolationMode;
 };
 
 // Sent when a client is leaving a world
@@ -564,35 +564,35 @@ struct WorldStopPacket : TypedPacket<WorldStopPacket, PacketType::WorldStop> {
 struct WorldLayoutUpdatePacket
     : TypedPacket<WorldLayoutUpdatePacket, PacketType::WorldLayoutUpdate> {
     WorldLayoutUpdatePacket();
-    WorldLayoutUpdatePacket(Json const& layout_data);
+    WorldLayoutUpdatePacket(Json const& layoutData);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    Json layout_data;
+    Json layoutData;
 };
 
 // Sent when the environment status effect list for the client's current world changes
 struct WorldParametersUpdatePacket
     : TypedPacket<WorldParametersUpdatePacket, PacketType::WorldParametersUpdate> {
     WorldParametersUpdatePacket();
-    WorldParametersUpdatePacket(ByteArray parameters_data);
+    WorldParametersUpdatePacket(ByteArray parametersData);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    ByteArray parameters_data;
+    ByteArray parametersData;
 };
 
 struct CentralStructureUpdatePacket
     : TypedPacket<CentralStructureUpdatePacket, PacketType::CentralStructureUpdate> {
     CentralStructureUpdatePacket();
-    CentralStructureUpdatePacket(Json structure_data);
+    CentralStructureUpdatePacket(Json structureData);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    Json structure_data;
+    Json structureData;
 };
 
 struct TileArrayUpdatePacket : TypedPacket<TileArrayUpdatePacket, PacketType::TileArrayUpdate> {
@@ -618,19 +618,19 @@ struct TileUpdatePacket : TypedPacket<TileUpdatePacket, PacketType::TileUpdate> 
 
 struct TileLiquidUpdatePacket : TypedPacket<TileLiquidUpdatePacket, PacketType::TileLiquidUpdate> {
     TileLiquidUpdatePacket();
-    TileLiquidUpdatePacket(Vec2I const& position, LiquidNetUpdate liquid_update);
+    TileLiquidUpdatePacket(Vec2I const& position, LiquidNetUpdate liquidUpdate);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
     Vec2I position;
-    LiquidNetUpdate liquid_update;
+    LiquidNetUpdate liquidUpdate;
 };
 
 struct TileDamageUpdatePacket : TypedPacket<TileDamageUpdatePacket, PacketType::TileDamageUpdate> {
     TileDamageUpdatePacket();
     TileDamageUpdatePacket(Vec2I const& position, TileLayer layer,
-                           TileDamageStatus const& tile_damage);
+                           TileDamageStatus const& tileDamage);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
@@ -638,7 +638,7 @@ struct TileDamageUpdatePacket : TypedPacket<TileDamageUpdatePacket, PacketType::
     Vec2I position;
     TileLayer layer;
 
-    TileDamageStatus tile_damage;
+    TileDamageStatus tileDamage;
 };
 
 struct TileModificationFailurePacket
@@ -668,19 +668,19 @@ struct GiveItemPacket : TypedPacket<GiveItemPacket, PacketType::GiveItem> {
 struct EnvironmentUpdatePacket
     : TypedPacket<EnvironmentUpdatePacket, PacketType::EnvironmentUpdate> {
     EnvironmentUpdatePacket();
-    EnvironmentUpdatePacket(ByteArray sky_delta, ByteArray weather_delta);
+    EnvironmentUpdatePacket(ByteArray skyDelta, ByteArray weatherDelta);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    ByteArray sky_delta;
-    ByteArray weather_delta;
+    ByteArray skyDelta;
+    ByteArray weatherDelta;
 };
 
 struct UpdateTileProtectionPacket
     : TypedPacket<UpdateTileProtectionPacket, PacketType::UpdateTileProtection> {
     UpdateTileProtectionPacket();
-    UpdateTileProtectionPacket(DungeonId dungeon_id, bool is_protected);
+    UpdateTileProtectionPacket(DungeonId dungeonId, bool isProtected);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
@@ -688,14 +688,14 @@ struct UpdateTileProtectionPacket
     [[nodiscard]] std::expected<void, StarException> read_json(Json const& json) override;
     [[nodiscard]] std::expected<Json, StarException> write_json() const override;
 
-    DungeonId dungeon_id;
-    bool is_protected;
+    DungeonId dungeonId;
+    bool isProtected;
 };
 
 struct SetDungeonGravityPacket
     : TypedPacket<SetDungeonGravityPacket, PacketType::SetDungeonGravity> {
     SetDungeonGravityPacket();
-    SetDungeonGravityPacket(DungeonId dungeon_id, std::optional<float> gravity);
+    SetDungeonGravityPacket(DungeonId dungeonId, std::optional<float> gravity);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
@@ -703,14 +703,14 @@ struct SetDungeonGravityPacket
     [[nodiscard]] std::expected<void, StarException> read_json(Json const& json) override;
     [[nodiscard]] std::expected<Json, StarException> write_json() const override;
 
-    DungeonId dungeon_id;
+    DungeonId dungeonId;
     std::optional<float> gravity;
 };
 
 struct SetDungeonBreathablePacket
     : TypedPacket<SetDungeonBreathablePacket, PacketType::SetDungeonBreathable> {
     SetDungeonBreathablePacket();
-    SetDungeonBreathablePacket(DungeonId dungeon_id, std::optional<bool> breathable);
+    SetDungeonBreathablePacket(DungeonId dungeonId, std::optional<bool> breathable);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
@@ -718,13 +718,13 @@ struct SetDungeonBreathablePacket
     [[nodiscard]] std::expected<void, StarException> read_json(Json const& json) override;
     [[nodiscard]] std::expected<Json, StarException> write_json() const override;
 
-    DungeonId dungeon_id;
+    DungeonId dungeonId;
     std::optional<bool> breathable;
 };
 
 struct SetPlayerStartPacket : TypedPacket<SetPlayerStartPacket, PacketType::SetPlayerStart> {
     SetPlayerStartPacket();
-    SetPlayerStartPacket(Vec2F player_start, bool respawn_in_world);
+    SetPlayerStartPacket(Vec2F playerStart, bool respawnInWorld);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
@@ -732,20 +732,20 @@ struct SetPlayerStartPacket : TypedPacket<SetPlayerStartPacket, PacketType::SetP
     [[nodiscard]] std::expected<void, StarException> read_json(Json const& json) override;
     [[nodiscard]] std::expected<Json, StarException> write_json() const override;
 
-    Vec2F player_start;
-    bool respawn_in_world;
+    Vec2F playerStart;
+    bool respawnInWorld;
 };
 
 struct FindUniqueEntityResponsePacket
     : TypedPacket<FindUniqueEntityResponsePacket, PacketType::FindUniqueEntityResponse> {
     FindUniqueEntityResponsePacket();
-    FindUniqueEntityResponsePacket(String unique_entity_id, std::optional<Vec2F> entity_position);
+    FindUniqueEntityResponsePacket(String uniqueEntityId, std::optional<Vec2F> entityPosition);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    String unique_entity_id;
-    std::optional<Vec2F> entity_position;
+    String uniqueEntityId;
+    std::optional<Vec2F> entityPosition;
 };
 
 struct PongPacket : TypedPacket<PongPacket, PacketType::Pong> {
@@ -760,118 +760,118 @@ struct PongPacket : TypedPacket<PongPacket, PacketType::Pong> {
 
 struct ModifyTileListPacket : TypedPacket<ModifyTileListPacket, PacketType::ModifyTileList> {
     ModifyTileListPacket();
-    ModifyTileListPacket(TileModificationList modifications, bool allow_entity_overlap);
+    ModifyTileListPacket(TileModificationList modifications, bool allowEntityOverlap);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
     TileModificationList modifications;
-    bool allow_entity_overlap;
+    bool allowEntityOverlap;
 };
 
 struct ReplaceTileListPacket : TypedPacket<ReplaceTileListPacket, PacketType::ReplaceTileList> {
     ReplaceTileListPacket();
-    ReplaceTileListPacket(TileModificationList modifications, TileDamage tile_damage,
-                          bool apply_damage);
+    ReplaceTileListPacket(TileModificationList modifications, TileDamage tileDamage,
+                          bool applyDamage);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
     TileModificationList modifications;
-    TileDamage tile_damage;
-    bool apply_damage;
+    TileDamage tileDamage;
+    bool applyDamage;
 };
 
 struct DamageTileGroupPacket : TypedPacket<DamageTileGroupPacket, PacketType::DamageTileGroup> {
     DamageTileGroupPacket();
-    DamageTileGroupPacket(List<Vec2I> tile_positions, TileLayer layer, Vec2F source_position,
-                          TileDamage tile_damage, std::optional<EntityId> source_entity);
+    DamageTileGroupPacket(List<Vec2I> tilePositions, TileLayer layer, Vec2F sourcePosition,
+                          TileDamage tileDamage, std::optional<EntityId> sourceEntity);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    List<Vec2I> tile_positions;
+    List<Vec2I> tilePositions;
     TileLayer layer;
-    Vec2F source_position;
-    TileDamage tile_damage;
-    std::optional<EntityId> source_entity;
+    Vec2F sourcePosition;
+    TileDamage tileDamage;
+    std::optional<EntityId> sourceEntity;
 };
 
 struct CollectLiquidPacket : TypedPacket<CollectLiquidPacket, PacketType::CollectLiquid> {
     CollectLiquidPacket();
-    CollectLiquidPacket(List<Vec2I> tile_positions, LiquidId liquid_id);
+    CollectLiquidPacket(List<Vec2I> tilePositions, LiquidId liquidId);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    List<Vec2I> tile_positions;
-    LiquidId liquid_id;
+    List<Vec2I> tilePositions;
+    LiquidId liquidId;
 };
 
 struct RequestDropPacket : TypedPacket<RequestDropPacket, PacketType::RequestDrop> {
     RequestDropPacket();
-    RequestDropPacket(EntityId drop_entity_id);
+    RequestDropPacket(EntityId dropEntityId);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    EntityId drop_entity_id;
+    EntityId dropEntityId;
 };
 
 struct SpawnEntityPacket : TypedPacket<SpawnEntityPacket, PacketType::SpawnEntity> {
     SpawnEntityPacket();
-    SpawnEntityPacket(EntityType entity_type, ByteArray store_data, ByteArray first_net_state);
+    SpawnEntityPacket(EntityType entityType, ByteArray storeData, ByteArray firstNetState);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    EntityType entity_type;
-    ByteArray store_data;
-    ByteArray first_net_state;
+    EntityType entityType;
+    ByteArray storeData;
+    ByteArray firstNetState;
 };
 
 struct ConnectWirePacket : TypedPacket<ConnectWirePacket, PacketType::ConnectWire> {
     ConnectWirePacket();
-    ConnectWirePacket(WireConnection output_connection, WireConnection input_connection);
+    ConnectWirePacket(WireConnection outputConnection, WireConnection inputConnection);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    WireConnection output_connection;
-    WireConnection input_connection;
+    WireConnection outputConnection;
+    WireConnection inputConnection;
 };
 
 struct DisconnectAllWiresPacket
     : TypedPacket<DisconnectAllWiresPacket, PacketType::DisconnectAllWires> {
     DisconnectAllWiresPacket();
-    DisconnectAllWiresPacket(Vec2I entity_position, WireNode wire_node);
+    DisconnectAllWiresPacket(Vec2I entityPosition, WireNode wireNode);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    Vec2I entity_position;
-    WireNode wire_node;
+    Vec2I entityPosition;
+    WireNode wireNode;
 };
 
 struct WorldClientStateUpdatePacket
     : TypedPacket<WorldClientStateUpdatePacket, PacketType::WorldClientStateUpdate> {
     WorldClientStateUpdatePacket();
-    WorldClientStateUpdatePacket(ByteArray world_client_state_delta);
+    WorldClientStateUpdatePacket(ByteArray worldClientStateDelta);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    ByteArray world_client_state_delta;
+    ByteArray worldClientStateDelta;
 };
 
 struct FindUniqueEntityPacket : TypedPacket<FindUniqueEntityPacket, PacketType::FindUniqueEntity> {
     FindUniqueEntityPacket();
-    FindUniqueEntityPacket(String unique_entity_id);
+    FindUniqueEntityPacket(String uniqueEntityId);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    String unique_entity_id;
+    String uniqueEntityId;
 };
 
 struct WorldStartAcknowledgePacket
@@ -894,16 +894,16 @@ struct PingPacket : TypedPacket<PingPacket, PacketType::Ping> {
 
 struct EntityCreatePacket : TypedPacket<EntityCreatePacket, PacketType::EntityCreate> {
     EntityCreatePacket();
-    EntityCreatePacket(EntityType entity_type, ByteArray store_data, ByteArray first_net_state,
-                       EntityId entity_id);
+    EntityCreatePacket(EntityType entityType, ByteArray storeData, ByteArray firstNetState,
+                       EntityId entityId);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    EntityType entity_type;
-    ByteArray store_data;
-    ByteArray first_net_state;
-    EntityId entity_id;
+    EntityType entityType;
+    ByteArray storeData;
+    ByteArray firstNetState;
+    EntityId entityId;
 };
 
 // All entity deltas will be sent at the same time for the same connection
@@ -911,24 +911,24 @@ struct EntityCreatePacket : TypedPacket<EntityCreatePacket, PacketType::EntityCr
 // be assumed to have produced a blank delta.
 struct EntityUpdateSetPacket : TypedPacket<EntityUpdateSetPacket, PacketType::EntityUpdateSet> {
     EntityUpdateSetPacket();
-    EntityUpdateSetPacket(ConnectionId for_connection);
+    EntityUpdateSetPacket(ConnectionId forConnection);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    ConnectionId for_connection;
+    ConnectionId forConnection;
     HashMap<EntityId, ByteArray> deltas;
 };
 
 struct EntityDestroyPacket : TypedPacket<EntityDestroyPacket, PacketType::EntityDestroy> {
     EntityDestroyPacket();
-    EntityDestroyPacket(EntityId entity_id, ByteArray final_net_state, bool death);
+    EntityDestroyPacket(EntityId entityId, ByteArray finalNetState, bool death);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    EntityId entity_id;
-    ByteArray final_net_state;
+    EntityId entityId;
+    ByteArray finalNetState;
     // If true, the entity removal is due to death rather simply for example
     // going out of range of the entity monitoring window.
     bool death;
@@ -936,63 +936,63 @@ struct EntityDestroyPacket : TypedPacket<EntityDestroyPacket, PacketType::Entity
 
 struct EntityInteractPacket : TypedPacket<EntityInteractPacket, PacketType::EntityInteract> {
     EntityInteractPacket() = default;
-    EntityInteractPacket(InteractRequest interact_request, Uuid request_id);
+    EntityInteractPacket(InteractRequest interactRequest, Uuid requestId);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    InteractRequest interact_request;
-    Uuid request_id = Uuid::nil();
+    InteractRequest interactRequest;
+    Uuid requestId = Uuid::nil();
 };
 
 struct EntityInteractResultPacket
     : TypedPacket<EntityInteractResultPacket, PacketType::EntityInteractResult> {
     EntityInteractResultPacket() = default;
-    EntityInteractResultPacket(InteractAction action, Uuid request_id, EntityId source_entity_id);
+    EntityInteractResultPacket(InteractAction action, Uuid requestId, EntityId sourceEntityId);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
     InteractAction action;
-    Uuid request_id = Uuid::nil();
-    EntityId source_entity_id = null_entity_id;
+    Uuid requestId = Uuid::nil();
+    EntityId sourceEntityId = NULL_ENTITY_ID;
 };
 
 struct HitRequestPacket : TypedPacket<HitRequestPacket, PacketType::HitRequest> {
     HitRequestPacket();
-    HitRequestPacket(RemoteHitRequest remote_hit_request);
+    HitRequestPacket(RemoteHitRequest remoteHitRequest);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    RemoteHitRequest remote_hit_request;
+    RemoteHitRequest remoteHitRequest;
 };
 
 struct DamageRequestPacket : TypedPacket<DamageRequestPacket, PacketType::DamageRequest> {
     DamageRequestPacket();
-    DamageRequestPacket(RemoteDamageRequest remote_damage_request);
+    DamageRequestPacket(RemoteDamageRequest remoteDamageRequest);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    RemoteDamageRequest remote_damage_request;
+    RemoteDamageRequest remoteDamageRequest;
 };
 
 struct DamageNotificationPacket
     : TypedPacket<DamageNotificationPacket, PacketType::DamageNotification> {
     DamageNotificationPacket();
-    DamageNotificationPacket(RemoteDamageNotification remote_damage_notification);
+    DamageNotificationPacket(RemoteDamageNotification remoteDamageNotification);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    RemoteDamageNotification remote_damage_notification;
+    RemoteDamageNotification remoteDamageNotification;
 };
 
 struct EntityMessagePacket : TypedPacket<EntityMessagePacket, PacketType::EntityMessage> {
     EntityMessagePacket();
-    EntityMessagePacket(std::variant<EntityId, String> entity_id, String message, JsonArray args,
-                        Uuid uuid, ConnectionId from_connection = server_connection_id);
+    EntityMessagePacket(std::variant<EntityId, String> entityId, String message, JsonArray args,
+                        Uuid uuid, ConnectionId fromConnection = SERVER_CONNECTION_ID);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
@@ -1000,11 +1000,11 @@ struct EntityMessagePacket : TypedPacket<EntityMessagePacket, PacketType::Entity
     [[nodiscard]] std::expected<void, StarException> read_json(Json const& json) override;
     [[nodiscard]] std::expected<Json, StarException> write_json() const override;
 
-    std::variant<EntityId, String> entity_id;
+    std::variant<EntityId, String> entityId;
     String message;
     JsonArray args;
     Uuid uuid;
-    ConnectionId from_connection;
+    ConnectionId fromConnection;
 };
 
 struct EntityMessageResponsePacket
@@ -1022,7 +1022,7 @@ struct EntityMessageResponsePacket
 struct UpdateWorldPropertiesPacket
     : TypedPacket<UpdateWorldPropertiesPacket, PacketType::UpdateWorldProperties> {
     UpdateWorldPropertiesPacket();
-    UpdateWorldPropertiesPacket(JsonObject const& updated_properties);
+    UpdateWorldPropertiesPacket(JsonObject const& updatedProperties);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
@@ -1030,100 +1030,99 @@ struct UpdateWorldPropertiesPacket
     [[nodiscard]] std::expected<void, StarException> read_json(Json const& json) override;
     [[nodiscard]] std::expected<Json, StarException> write_json() const override;
 
-    JsonObject updated_properties;
+    JsonObject updatedProperties;
 };
 
 struct StepUpdatePacket : TypedPacket<StepUpdatePacket, PacketType::StepUpdate> {
     StepUpdatePacket() = default;
-    StepUpdatePacket(double remote_time);
+    StepUpdatePacket(double remoteTime);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    double remote_time = 0.0;
+    double remoteTime = 0.0;
 };
 
 struct SystemWorldStartPacket : TypedPacket<SystemWorldStartPacket, PacketType::SystemWorldStart> {
     SystemWorldStartPacket();
-    SystemWorldStartPacket(Vec3I location, List<ByteArray> object_stores,
-                           List<ByteArray> ship_stores,
-                           std::pair<Uuid, SystemLocation> client_ship);
+    SystemWorldStartPacket(Vec3I location, List<ByteArray> objectStores, List<ByteArray> shipStores,
+                           std::pair<Uuid, SystemLocation> clientShip);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
     Vec3I location;
-    List<ByteArray> object_stores;
-    List<ByteArray> ship_stores;
-    std::pair<Uuid, SystemLocation> client_ship;
+    List<ByteArray> objectStores;
+    List<ByteArray> shipStores;
+    std::pair<Uuid, SystemLocation> clientShip;
 };
 
 struct SystemWorldUpdatePacket
     : TypedPacket<SystemWorldUpdatePacket, PacketType::SystemWorldUpdate> {
     SystemWorldUpdatePacket();
-    SystemWorldUpdatePacket(HashMap<Uuid, ByteArray> object_updates,
-                            HashMap<Uuid, ByteArray> ship_updates);
+    SystemWorldUpdatePacket(HashMap<Uuid, ByteArray> objectUpdates,
+                            HashMap<Uuid, ByteArray> shipUpdates);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    HashMap<Uuid, ByteArray> object_updates;
-    HashMap<Uuid, ByteArray> ship_updates;
+    HashMap<Uuid, ByteArray> objectUpdates;
+    HashMap<Uuid, ByteArray> shipUpdates;
 };
 
 struct SystemObjectCreatePacket
     : TypedPacket<SystemObjectCreatePacket, PacketType::SystemObjectCreate> {
     SystemObjectCreatePacket();
-    SystemObjectCreatePacket(ByteArray object_store);
+    SystemObjectCreatePacket(ByteArray objectStore);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    ByteArray object_store;
+    ByteArray objectStore;
 };
 
 struct SystemObjectDestroyPacket
     : TypedPacket<SystemObjectDestroyPacket, PacketType::SystemObjectDestroy> {
     SystemObjectDestroyPacket();
-    SystemObjectDestroyPacket(Uuid object_uuid);
+    SystemObjectDestroyPacket(Uuid objectUuid);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    Uuid object_uuid;
+    Uuid objectUuid;
 };
 
 struct SystemShipCreatePacket : TypedPacket<SystemShipCreatePacket, PacketType::SystemShipCreate> {
     SystemShipCreatePacket();
-    SystemShipCreatePacket(ByteArray ship_store);
+    SystemShipCreatePacket(ByteArray shipStore);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    ByteArray ship_store;
+    ByteArray shipStore;
 };
 
 struct SystemShipDestroyPacket
     : TypedPacket<SystemShipDestroyPacket, PacketType::SystemShipDestroy> {
     SystemShipDestroyPacket();
-    SystemShipDestroyPacket(Uuid ship_uuid);
+    SystemShipDestroyPacket(Uuid shipUuid);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    Uuid ship_uuid;
+    Uuid shipUuid;
 };
 
 struct SystemObjectSpawnPacket
     : TypedPacket<SystemObjectSpawnPacket, PacketType::SystemObjectSpawn> {
     SystemObjectSpawnPacket();
-    SystemObjectSpawnPacket(String type_name, Uuid uuid, std::optional<Vec2F> position,
+    SystemObjectSpawnPacket(String typeName, Uuid uuid, std::optional<Vec2F> position,
                             JsonObject parameters);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    String type_name;
+    String typeName;
     Uuid uuid;
     std::optional<Vec2F> position;
     JsonObject parameters;
@@ -1132,12 +1131,12 @@ struct SystemObjectSpawnPacket
 struct UpdateWorldTemplatePacket
     : TypedPacket<UpdateWorldTemplatePacket, PacketType::UpdateWorldTemplate> {
     UpdateWorldTemplatePacket();
-    UpdateWorldTemplatePacket(Json template_data);
+    UpdateWorldTemplatePacket(Json templateData);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    Json template_data;
+    Json templateData;
 };
 
 struct ClientCustomWorldRequest
@@ -1166,59 +1165,59 @@ struct ClientCustomWorldResponse
 struct ClientCustomWorldCreate
     : TypedPacket<ClientCustomWorldCreate, PacketType::ClientCustomWorldCreate> {
     ClientCustomWorldCreate();
-    ClientCustomWorldCreate(String name, Json template_data);
+    ClientCustomWorldCreate(String name, Json templateData);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
     String name;
-    Json template_data;
+    Json templateData;
 };
 
 // wrapper packet for client world threads
 struct ClientSubWorldPackets
     : TypedPacket<ClientSubWorldPackets, PacketType::ClientSubWorldPackets> {
     ClientSubWorldPackets();
-    ClientSubWorldPackets(ClientSubWorldId const& sub_world_id,
+    ClientSubWorldPackets(ClientSubWorldId const& subWorldId,
                           List<std::shared_ptr<Packet>> packets);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    ClientSubWorldId sub_world_id{};
+    ClientSubWorldId subWorldId{};
     List<std::shared_ptr<Packet>> packets;
 };
 
 struct ClientSubWorldRequest
     : TypedPacket<ClientSubWorldRequest, PacketType::ClientSubWorldRequest> {
     ClientSubWorldRequest();
-    ClientSubWorldRequest(ClientSubWorldId const& sub_world_id, WorldId world_id);
+    ClientSubWorldRequest(ClientSubWorldId const& subWorldId, WorldId worldId);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    ClientSubWorldId sub_world_id;
-    WorldId world_id;
+    ClientSubWorldId subWorldId;
+    WorldId worldId;
 };
 
 struct ClientSubWorldReject : TypedPacket<ClientSubWorldReject, PacketType::ClientSubWorldReject> {
     ClientSubWorldReject();
-    ClientSubWorldReject(ClientSubWorldId const& sub_world_id);
+    ClientSubWorldReject(ClientSubWorldId const& subWorldId);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    ClientSubWorldId sub_world_id;
+    ClientSubWorldId subWorldId;
 };
 
 struct NotifyWorldLoad : TypedPacket<NotifyWorldLoad, PacketType::NotifyWorldLoad> {
     NotifyWorldLoad();
-    NotifyWorldLoad(WorldId world_id);
+    NotifyWorldLoad(WorldId worldId);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    WorldId world_id;
+    WorldId worldId;
 };
 
 struct LogMapUpdate : TypedPacket<LogMapUpdate, PacketType::LogMapUpdate> {
@@ -1234,7 +1233,7 @@ struct LogMapUpdate : TypedPacket<LogMapUpdate, PacketType::LogMapUpdate> {
 struct UniverseMessage : TypedPacket<UniverseMessage, PacketType::UniverseMessage> {
     UniverseMessage();
     UniverseMessage(ConnectionId connection, String message, JsonArray args, Uuid uuid,
-                    ConnectionId from_connection = server_connection_id);
+                    ConnectionId fromConnection = SERVER_CONNECTION_ID);
 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
@@ -1246,7 +1245,7 @@ struct UniverseMessage : TypedPacket<UniverseMessage, PacketType::UniverseMessag
     String message;
     JsonArray args;
     Uuid uuid;
-    ConnectionId from_connection;
+    ConnectionId fromConnection;
 };
 
 struct UniverseMessageResponse
@@ -1268,12 +1267,12 @@ export namespace Star {
 using ::Star::Packet;
 using ::Star::StarPacketExceptionTag;
 using ::Star::StarPacketException;
-using ::Star::star_protocol_version;
+using ::Star::STAR_PROTOCOL_VERSION;
 using ::Star::PacketType;
 using ::Star::packet_type_name;
 using ::Star::packet_type_from_name;
 using ::Star::NetCompressionMode;
-using ::Star::net_compression_mode_names;
+using ::Star::NET_COMPRESSION_MODE_NAMES;
 using ::Star::PacketCompressionMode;
 using ::Star::create_packet;
 using ::Star::PacketBase;

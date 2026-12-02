@@ -44,13 +44,13 @@ public:
     [[nodiscard]] std::expected<void, StarException> poll();
 private:
     struct Impl;
-    [[nodiscard]] std::expected<void, StarException> poll(std::uint64_t id);
-    [[nodiscard]] std::expected<void, StarException> cancel(std::uint64_t id);
+    [[nodiscard]] std::expected<void, StarException> poll_(std::uint64_t id);
+    [[nodiscard]] std::expected<void, StarException> cancel_(std::uint64_t id);
     friend struct LuaHttpProgress;
     friend std::expected<LuaCallbacks, StarException>
     lua_bindings::make_http_callbacks(std::shared_ptr<LuaHttpSession> const& session, bool enabled);
 
-    std::unique_ptr<Impl> m_impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 }  // namespace Star

@@ -90,45 +90,45 @@ using namespace Star;
 
 namespace {
 TEST(EntityRenderingTypes, LayerSpellingsAndUnsignedPacking) {
-    EXPECT_EQ(parse_render_layer("pReViEwObJeCt"), render_layer_preview_object);
-    EXPECT_EQ(parse_render_layer("Player+3"), render_layer_player + 3u);
-    EXPECT_EQ(parse_render_layer("Player-3"), render_layer_player - 3u);
-    EXPECT_EQ(parse_render_layer("Player+-3"), render_layer_player - 3u);
-    EXPECT_EQ(parse_render_layer("Player--3"), render_layer_player + 3u);
-    EXPECT_EQ(parse_render_layer("Player--2147483648"), render_layer_player + 0x80000000u);
-    EXPECT_EQ(parse_render_layer("Player+-2147483648"), render_layer_player - 0x80000000u);
+    EXPECT_EQ(parse_render_layer("pReViEwObJeCt"), RENDER_LAYER_PREVIEW_OBJECT);
+    EXPECT_EQ(parse_render_layer("Player+3"), RENDER_LAYER_PLAYER + 3u);
+    EXPECT_EQ(parse_render_layer("Player-3"), RENDER_LAYER_PLAYER - 3u);
+    EXPECT_EQ(parse_render_layer("Player+-3"), RENDER_LAYER_PLAYER - 3u);
+    EXPECT_EQ(parse_render_layer("Player--3"), RENDER_LAYER_PLAYER + 3u);
+    EXPECT_EQ(parse_render_layer("Player--2147483648"), RENDER_LAYER_PLAYER + 0x80000000u);
+    EXPECT_EQ(parse_render_layer("Player+-2147483648"), RENDER_LAYER_PLAYER - 0x80000000u);
     EXPECT_FALSE(parse_render_layer("Player-3+2"));
     EXPECT_FALSE(parse_render_layer("Player++3"));
     EXPECT_FALSE(parse_render_layer("Player-"));
     EXPECT_FALSE(parse_render_layer("unknown"));
     EXPECT_EQ(vehicle_layer_offset(std::numeric_limits<EntityId>::min(), 1), 1u);
     EXPECT_EQ(vehicle_layer_offset(std::numeric_limits<EntityId>::max(), 2),
-              render_layer_lower_mask - 1u);
-    EXPECT_EQ(vehicle_layer_offset(-1, 0), render_layer_lower_mask - 3u);
+              RENDER_LAYER_LOWER_MASK - 1u);
+    EXPECT_EQ(vehicle_layer_offset(-1, 0), RENDER_LAYER_LOWER_MASK - 3u);
 }
 
 TEST(EntityRenderingTypes, PreviewDefaultsAndBarSchema) {
     PreviewTile blank;
     EXPECT_FALSE(blank.foreground);
-    EXPECT_FALSE(blank.update_mat_id);
-    EXPECT_FALSE(blank.update_light);
-    EXPECT_EQ(blank.mat_id, null_material_id);
-    EXPECT_EQ(blank.liq_id, empty_liquid_id);
-    EXPECT_EQ(blank.hue_shift, 0);
-    EXPECT_EQ(blank.color_variant, default_material_color_variant);
+    EXPECT_FALSE(blank.updateMatId);
+    EXPECT_FALSE(blank.updateLight);
+    EXPECT_EQ(blank.matId, NULL_MATERIAL_ID);
+    EXPECT_EQ(blank.liqId, EMPTY_LIQUID_ID);
+    EXPECT_EQ(blank.hueShift, 0);
+    EXPECT_EQ(blank.colorVariant, DEFAULT_MATERIAL_COLOR_VARIANT);
     PreviewTile liquid(Vec2I(2, 3), LiquidId{5});
     EXPECT_TRUE(liquid.foreground);
-    EXPECT_EQ(liquid.liq_id, 5);
-    EXPECT_EQ(liquid.mat_id, null_material_id);
+    EXPECT_EQ(liquid.liqId, 5);
+    EXPECT_EQ(liquid.matId, NULL_MATERIAL_ID);
 
     auto bar = OverheadBar::create(JsonObject{{"percentage", .25f},
                                               {"color", JsonArray{12, 34, 56}},
                                               {"position", JsonArray{4, 5}},
                                               {"detailOnly", true}});
     ASSERT_TRUE(bar) << bar.error().what();
-    EXPECT_EQ(bar->entity_position, Vec2F(4, 5));
+    EXPECT_EQ(bar->entityPosition, Vec2F(4, 5));
     EXPECT_EQ(bar->percentage, .25f);
-    EXPECT_TRUE(bar->detail_only);
+    EXPECT_TRUE(bar->detailOnly);
     EXPECT_FALSE(bar->icon);
 }
 
@@ -139,7 +139,7 @@ struct PlayerWorldContext {
 
     ~PlayerWorldContext() {
         if (initialized)
-            EXPECT_TRUE(registered ? world->removeEntity(player->entityId(), false)
+            EXPECT_TRUE(registered ? world->remove_entity(player->entity_id(), false)
                                    : player->uninit());
         player.reset();
         client.reset();
@@ -157,7 +157,7 @@ struct PlayerWorldContext {
         if (!created)
             return std::unexpected(std::move(created.error()));
         world = std::move(*created);
-        world->setSpawningEnabled(false);
+        world->set_spawning_enabled(false);
         auto acquired = root.player_factory();
         if (!acquired)
             return std::unexpected(std::move(acquired.error()));
@@ -178,7 +178,7 @@ struct PlayerWorldContext {
         player->set_client_context(client);
         if (indexed_position)
             player->movement_controller().set_position(*indexed_position);
-        auto entered = indexed_position ? world->addEntity(player)
+        auto entered = indexed_position ? world->add_entity(player)
                                         : player->init(*world, 100, EntityMode::Master);
         if (!entered)
             return std::unexpected(std::move(entered.error()));
@@ -355,7 +355,7 @@ const GameTestRegistration deployment_lifecycle(
             return;
         PlayerDeployment deployment(**root, *config);
         deployment.set_deploying(true);
-        auto world_lua = setup.world->luaRoot();
+        auto world_lua = setup.world->lua_root();
         if (!fixture.check(bool(world_lua->shutdown()), "stop private world Lua root"))
             return;
         auto admitted = deployment.init(player, *setup.world);
@@ -726,7 +726,7 @@ struct UseTarget final : InteractiveEntity, PhysicsEntity {
             press();
         if (std::exchange(fail_interaction, false))
             return std::unexpected(StarException("after use dispatch"));
-        return InteractAction{InteractActionType::Message, request.target_id, request.source_id};
+        return InteractAction{InteractActionType::Message, request.targetId, request.sourceId};
     }
 
     Player& player;
@@ -761,18 +761,18 @@ const GameTestRegistration
         auto& player = *setup.player;
         auto& movement = player.movement_controller();
         ActorMovementParameters parameters;
-        parameters.gravity_enabled = false;
-        parameters.collision_enabled = false;
+        parameters.gravityEnabled = false;
+        parameters.collisionEnabled = false;
         if (!fixture.check(bool(movement.update_base_parameters(parameters)), "configure movement"))
             return;
         movement.set_position({1024, 1024});
         player.aim(player.position());
 
         auto target = std::make_shared<UseTarget>(**root, player, player.position());
-        if (!fixture.check(bool(setup.world->addEntity(target, 101)), "insert use target"))
+        if (!fixture.check(bool(setup.world->add_entity(target, 101)), "insert use target"))
             return;
         auto remove = make_scope_exit([&] {
-            fixture.check(bool(setup.world->removeEntity(target->entityId(), false)),
+            fixture.check(bool(setup.world->remove_entity(target->entity_id(), false)),
                           "remove use target");
         });
 
@@ -820,8 +820,8 @@ const GameTestRegistration
             return;
         for (auto const& action : *actions)
             fixture.check(action.type == InteractActionType::Message &&
-                              action.entity_id == target->entityId() &&
-                              action.data == Json(player.entityId()),
+                              action.entityId == target->entity_id() &&
+                              action.data == Json(player.entity_id()),
                           "action preserves source and target");
     });
 
@@ -882,14 +882,14 @@ const GameTestRegistration quest_focus(
         auto& player = *setup.player;
         auto& movement = player.movement_controller();
         ActorMovementParameters movement_parameters;
-        movement_parameters.gravity_enabled = false;
-        movement_parameters.collision_enabled = false;
+        movement_parameters.gravityEnabled = false;
+        movement_parameters.collisionEnabled = false;
         if (!fixture.check(bool(movement.update_base_parameters(movement_parameters)),
                            "configure stationary player"))
             return;
         player.aim({1030, 1024});
 
-        auto item_database = (*root)->itemDatabase();
+        auto item_database = (*root)->item_database();
         auto scanner_descriptor =
             ItemDescriptor::create("scanmode", 1,
                                    JsonObject{{"requireLineOfSight", false},
@@ -915,19 +915,20 @@ const GameTestRegistration quest_focus(
         auto& world = *setup.world;
         auto remove_probes = make_scope_exit([&] {
             for (auto id : probe_ids)
-                if (id != null_entity_id)
-                    fixture.check(bool(world.removeEntity(id, false)), "remove inspectable object");
+                if (id != NULL_ENTITY_ID)
+                    fixture.check(bool(world.remove_entity(id, false)),
+                                  "remove inspectable object");
         });
         Vec2I const first_probe(1027, 1024);
-        if (!fixture.check(bool(world.generateRegion(
+        if (!fixture.check(bool(world.generate_region(
                                RectI::with_size(first_probe - Vec2I(4, 4), {17, 8}))),
                            "generate scan probe region"))
             return;
         for (int x = -2; x <= 9; ++x) {
-            auto floor = world.modifyServerTile(first_probe + Vec2I(x, -1));
+            auto floor = world.modify_server_tile(first_probe + Vec2I(x, -1));
             if (!fixture.check(floor && *floor, "load support tile under scan probe"))
                 return;
-            (*floor)->get().foreground = structure_material_id;
+            (*floor)->get().foreground = STRUCTURE_MATERIAL_ID;
             (*floor)->get().update_collision(CollisionKind::Block);
         }
         for (std::size_t i = 0; i < probes.size(); ++i) {
@@ -938,10 +939,10 @@ const GameTestRegistration quest_focus(
             if (!fixture.check(object && *object &&
                                    (*object)->set_tile_position(
                                        first_probe + Vec2I(3 * static_cast<int>(i), 0)) &&
-                                   world.addEntity(*object),
+                                   world.add_entity(*object),
                                "place inspectable object"))
                 return;
-            probe_ids[i] = (*object)->entityId();
+            probe_ids[i] = (*object)->entity_id();
             if (!fixture.check((*object)->inspectable(), "placed object is scannable") ||
                 !fixture.check(!(*object)->spaces().empty(),
                                "placed object has an anchored orientation"))
@@ -1088,13 +1089,13 @@ const GameTestRegistration
         auto& player = *setup.player;
         auto& world = *setup.world;
         ActorMovementParameters movement;
-        movement.gravity_enabled = false;
-        movement.collision_enabled = false;
+        movement.gravityEnabled = false;
+        movement.collisionEnabled = false;
         if (!fixture.check(bool(player.movement_controller().update_base_parameters(movement)),
                            "configure stationary scanner owner"))
             return;
 
-        auto item_database = (*root)->itemDatabase();
+        auto item_database = (*root)->item_database();
         auto descriptor =
             ItemDescriptor::create("scanmode", 1,
                                    JsonObject{{"allowScanning", true},
@@ -1127,19 +1128,19 @@ const GameTestRegistration
         std::array<Vec2F, 3> aims{};
         auto remove_probes = make_scope_exit([&] {
             for (auto id : ids)
-                if (id != null_entity_id)
-                    fixture.check(bool(world.removeEntity(id, false)), "remove scan probe");
+                if (id != NULL_ENTITY_ID)
+                    fixture.check(bool(world.remove_entity(id, false)), "remove scan probe");
         });
         Vec2I const first_probe(1027, 1024);
-        if (!fixture.check(bool(world.generateRegion(
+        if (!fixture.check(bool(world.generate_region(
                                RectI::with_size(first_probe - Vec2I(4, 4), {17, 8}))),
                            "generate scan probe region"))
             return;
         for (int x = -2; x <= 9; ++x) {
-            auto floor = world.modifyServerTile(first_probe + Vec2I(x, -1));
+            auto floor = world.modify_server_tile(first_probe + Vec2I(x, -1));
             if (!fixture.check(floor && *floor, "load support tile under scan probe"))
                 return;
-            (*floor)->get().foreground = structure_material_id;
+            (*floor)->get().foreground = STRUCTURE_MATERIAL_ID;
             (*floor)->get().update_collision(CollisionKind::Block);
         }
         for (std::size_t i = 0; i < ids.size(); ++i) {
@@ -1151,9 +1152,9 @@ const GameTestRegistration
                 !fixture.check(bool((*probe)->set_tile_position(first_probe +
                                                                 Vec2I(3 * static_cast<int>(i), 0))),
                                "position scan probe") ||
-                !fixture.check(bool(world.addEntity(*probe)), "insert scan probe"))
+                !fixture.check(bool(world.add_entity(*probe)), "insert scan probe"))
                 return;
-            ids[i] = (*probe)->entityId();
+            ids[i] = (*probe)->entity_id();
             if (!fixture.check(!(*probe)->spaces().empty(),
                                "scan probe has an occupied tile to aim at"))
                 return;
@@ -1255,7 +1256,7 @@ const GameTestRegistration
                 auto const& say = std::get<SayChatAction>(actions[i]);
                 fixture.check(say.text == expected[i],
                               "chat preserves scan order and message text");
-                fixture.check(say.entity == player.entityId(), "scan speaker is the player");
+                fixture.check(say.entity == player.entity_id(), "scan speaker is the player");
                 fixture.check(say.config ==
                                   JsonObject{
                                       {"message",
@@ -1300,7 +1301,7 @@ const GameTestRegistration scan_chat_retry(
         StringList attempted_chat;
         StringList published_chat;
         auto dispatch = [&](ScanEvent const& event) -> std::expected<void, StarException> {
-            events.push_back(event.entity_id);
+            events.push_back(event.entityId);
             return {};
         };
         auto record = [&](String const& name) { recorded.push_back(name); };
@@ -1379,13 +1380,13 @@ const GameTestRegistration handheld_light_units(
             return;
         auto cleanup =
             make_scope_exit([&] { fixture.check(bool((*tools)->uninit()), "release tool hands"); });
-        auto database = root.itemDatabase();
+        auto database = root.item_database();
         if (!fixture.check(bool(database), "load item database"))
             return;
 
         using ToolScale = std::pair<std::string_view, float>;
         for (auto const& [name, units_per_tile] :
-             {ToolScale{"flashlight", tile_pixels}, ToolScale{"scanmode", 1.f}}) {
+             {ToolScale{"flashlight", TILE_PIXELS}, ToolScale{"scanmode", 1.f}}) {
             auto descriptor = ItemDescriptor::create(name, 1,
                                                      JsonObject{{"handPosition", JsonArray{1, 2}},
                                                                 {"lightPosition", JsonArray{5, 3}},
@@ -1394,7 +1395,7 @@ const GameTestRegistration handheld_light_units(
             if (!fixture.check(bool(descriptor), "create tool descriptor"))
                 return;
             auto item = (*database)->item(*descriptor);
-            if (!fixture.check(item && (*tools)->setItems(*item, {}), "equip tool"))
+            if (!fixture.check(item && (*tools)->set_items(*item, {}), "equip tool"))
                 return;
             List<LightSource> lights;
             if (!fixture.check(bool((*tools)->append_light_sources(lights)) && lights.size() == 1,
@@ -1406,8 +1407,8 @@ const GameTestRegistration handheld_light_units(
                 return;
             auto const& light = lights.front();
             fixture.check(light.position == player.position() + *expected_hand, name);
-            fixture.check(light.type == LightType::Point && light.point_beam == .75f &&
-                              light.beam_ambience == .125f && light.beam_angle == 0.f,
+            fixture.check(light.type == LightType::Point && light.pointBeam == .75f &&
+                              light.beamAmbience == .125f && light.beamAngle == 0.f,
                           "keep authored beam and aim");
         }
     });
@@ -1426,7 +1427,7 @@ const GameTestRegistration self_damage_history(
         auto callbacks = lua_bindings::make_status_controller_callbacks(player.status_controller());
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(context->set_callbacks("status", *callbacks));
-        ASSERT_TRUE(context->set_path("player_id", player.entityId()));
+        ASSERT_TRUE(context->set_path("player_id", player.entity_id()));
 
         // Use the same request as the primary player script's fall-damage path.
         auto observed = context->eval<Json>(R"LUA(
@@ -1446,7 +1447,7 @@ const GameTestRegistration self_damage_history(
       return events[1]
     )LUA");
         ASSERT_TRUE(observed) << observed.error().what();
-        EXPECT_EQ(observed->get_int("targetEntityId"), player.entityId());
+        EXPECT_EQ(observed->get_int("targetEntityId"), player.entity_id());
         EXPECT_EQ(observed->get_string("damageSourceKind"), "falling");
         auto pending = player.self_damage_notifications();
         ASSERT_TRUE(pending) << pending.error().what();
@@ -1622,7 +1623,7 @@ const GameTestRegistration
             cursor = packet->second;
             return (*replica)->read_net_state(packet->first, 0, rules);
         };
-        auto database = fixture.root().itemDatabase();
+        auto database = fixture.root().item_database();
         if (!fixture.check(bool(database), "load catalog"))
             return;
         String armor;
@@ -1726,18 +1727,18 @@ const GameTestRegistration player_lounge_cosmetics(
             return;
         auto& player = *setup.player;
         auto& world = *setup.world;
-        if (!fixture.check(bool(world.generateRegion(
+        if (!fixture.check(bool(world.generate_region(
                                RectI::with_size(first_seat - Vec2I(4, 4), {24, 16}))),
                            "generate chair region"))
             return;
         for (int x = -2; x <= 14; ++x) {
-            auto floor = world.modifyServerTile(first_seat + Vec2I(x, -1));
+            auto floor = world.modify_server_tile(first_seat + Vec2I(x, -1));
             if (!fixture.check(floor && *floor, "load support tile under chair"))
                 return;
-            (*floor)->get().foreground = structure_material_id;
+            (*floor)->get().foreground = STRUCTURE_MATERIAL_ID;
             (*floor)->get().update_collision(CollisionKind::Block);
         }
-        auto items = (*root)->itemDatabase();
+        auto items = (*root)->item_database();
         auto objects = (*root)->object_database();
         if (!fixture.check(items && objects, "load armor and chair catalogs"))
             return;
@@ -1771,8 +1772,8 @@ const GameTestRegistration player_lounge_cosmetics(
         std::array<EntityId, overrides.size()> seats{};
         auto remove_chairs = make_scope_exit([&] {
             for (auto id : seats)
-                if (id != null_entity_id)
-                    fixture.check(bool(world.removeEntity(id, false)), "remove test chair");
+                if (id != NULL_ENTITY_ID)
+                    fixture.check(bool(world.remove_entity(id, false)), "remove test chair");
         });
         for (std::size_t i = 0; i != overrides.size(); ++i) {
             auto chair =
@@ -1787,10 +1788,10 @@ const GameTestRegistration player_lounge_cosmetics(
             if (!fixture.check(chair && *chair &&
                                    (*chair)->set_tile_position(first_seat +
                                                                Vec2I(4 * static_cast<int>(i), 0)) &&
-                                   world.addEntity(*chair),
+                                   world.add_entity(*chair),
                                "place a real loungeable chair"))
                 return;
-            seats[i] = (*chair)->entityId();
+            seats[i] = (*chair)->entity_id();
         }
 
         struct Events : NullRenderCallback {
@@ -1817,7 +1818,7 @@ const GameTestRegistration player_lounge_cosmetics(
         };
         auto check_cosmetic = [&](std::string_view phase, EntityId seat, String const& marker) {
             auto anchor = player.lounging_in();
-            EntityId actual_seat = anchor ? anchor->entityId : null_entity_id;
+            EntityId actual_seat = anchor ? anchor->entityId : NULL_ENTITY_ID;
             if (!fixture.check(actual_seat == seat,
                                std::format("{}: expected seat {}, anchored to {}", phase, seat,
                                            actual_seat)))
@@ -1849,7 +1850,7 @@ const GameTestRegistration player_lounge_cosmetics(
 
         if (!fixture.check(!player.lounging_in(), "begin standing before any gameplay tick"))
             return;
-        if (!tick() || !check_cosmetic("standing", null_entity_id, inventory_marker) ||
+        if (!tick() || !check_cosmetic("standing", NULL_ENTITY_ID, inventory_marker) ||
             !fixture.check(events.particles == 1, "emit equipped armor effect while standing"))
             return;
         constexpr std::array<std::string_view, 3> switch_phases{"switch to empty",
@@ -1861,7 +1862,7 @@ const GameTestRegistration player_lounge_cosmetics(
                 return;
         if (!sit("override before leaving", seats.front(), override_marker) ||
             !fixture.check(bool(player.stop_lounging()), "leave the override chair") || !tick() ||
-            !check_cosmetic("leave override", null_entity_id, inventory_marker) ||
+            !check_cosmetic("leave override", NULL_ENTITY_ID, inventory_marker) ||
             !fixture.check(player.status_controller().stat("loungeProbe") == 0.f,
                            "clear persistent lounge status on leave") ||
             !tick() || !tick())
@@ -1883,7 +1884,7 @@ const GameTestRegistration armor_visibility_transitions(
         auto owner = ArmorWearer::create(root);
         ASSERT_TRUE(owner);
         auto& wearer = **owner;
-        auto database = root.itemDatabase();
+        auto database = root.item_database();
         ASSERT_TRUE(database);
         String name;
         for (auto const& candidate : (*database)->all_items()) {
@@ -2008,7 +2009,7 @@ const GameTestRegistration sleeveLighting(
         ASSERT_TRUE(humanoid) << humanoid.error().what();
         HumanoidIdentity identity;
         ASSERT_TRUE((*humanoid)->set_identity(identity));
-        auto database = fixture.root().itemDatabase();
+        auto database = fixture.root().item_database();
         ASSERT_TRUE(database) << database.error().what();
         auto names = (*database)->all_items();
         std::sort(names.begin(), names.end());
@@ -2024,7 +2025,7 @@ const GameTestRegistration sleeveLighting(
             ASSERT_TRUE(item);
             auto chest = as_ref<ChestArmor>(**item);
             ASSERT_TRUE(chest);
-            if (!chest->get().backSleeveFrameset(identity.gender).empty()) {
+            if (!chest->get().back_sleeve_frameset(identity.gender).empty()) {
                 chestName = name;
                 break;
             }
@@ -2041,7 +2042,7 @@ const GameTestRegistration sleeveLighting(
             ASSERT_EQ(chest->get().fullbright(), fullbright);
             ASSERT_TRUE((*humanoid)->set_wearable_from_chest(0, chest->get(), identity.gender));
             auto sleeve =
-                AssetPath::split(chest->get().backSleeveFrameset(identity.gender)).basePath;
+                AssetPath::split(chest->get().back_sleeve_frameset(identity.gender)).basePath;
             for (auto direction : {Direction::Left, Direction::Right}) {
                 (*humanoid)->set_facing_direction(direction);
                 for (bool holding : {false, true}) {
@@ -2103,9 +2104,9 @@ const GameTestRegistration transientMovementAnimation(
         auto& player = *setup.player;
         auto& movement = player.movement_controller();
         ActorMovementParameters parameters;
-        parameters.gravity_enabled = false;
-        parameters.collision_enabled = false;
-        parameters.friction_enabled = false;
+        parameters.gravityEnabled = false;
+        parameters.collisionEnabled = false;
+        parameters.frictionEnabled = false;
         ASSERT_TRUE(movement.update_base_parameters(parameters));
         movement.set_position(Vec2F(1024, 1024));
         auto nativeCollisionPoly = movement.collision_poly();
@@ -2537,17 +2538,17 @@ const GameTestRegistration animatorSemanticSampling(
                 fixture.check(std::abs(actual - expected) <= 1e-5f, what, at);
             };
             fixture.check(beam.type == LightType::Point, "beam is a point light");
-            fixture.check(beam.point_beam == .75f, "configured beam strength");
-            fixture.check(beam.beam_ambience == .25f, "configured beam ambience");
+            fixture.check(beam.pointBeam == .75f, "configured beam strength");
+            fixture.check(beam.beamAmbience == .25f, "configured beam ambience");
             check_near(beam.position[0], 5.f - std::sin(.25f), "beam x uses the overridden pivot");
             check_near(beam.position[1], -4.f + std::cos(.25f), "beam y uses the overridden pivot");
-            check_near(beam.beam_angle, -pi / 6 + .25f, "beam angle includes sampled rotation");
+            check_near(beam.beamAngle, -pi / 6 + .25f, "beam angle includes sampled rotation");
             check_near((*lights)[1].position[0], 5.8f, "glow tracks the animated anchor");
             check_near((*lights)[2].position[0], 4.f + std::cos(.25f),
                        "rim x uses the inherited pivot");
             check_near((*lights)[2].position[1], -2.f + std::sin(.25f),
                        "rim y uses the inherited pivot");
-            check_near((*lights)[2].beam_angle, pi / 6 + .25f,
+            check_near((*lights)[2].beamAngle, pi / 6 + .25f,
                        "rim angle includes sampled rotation");
 
             animator.set_zoom(2);
@@ -2563,11 +2564,10 @@ const GameTestRegistration animatorSemanticSampling(
                        "flipped beam x uses the global center and zoom");
             check_near(appended[1].position[1], -4.f + 2.f * std::cos(.25f),
                        "flipped beam y uses global zoom");
-            check_near(appended[1].beam_angle, -pi - beam.beam_angle,
-                       "flipped negative beam angle");
+            check_near(appended[1].beamAngle, -pi - beam.beamAngle, "flipped negative beam angle");
             check_near(appended[2].position[0], -.6f,
                        "flipped glow still tracks the animated anchor");
-            check_near(appended[3].beam_angle, pi - (*lights)[2].beam_angle,
+            check_near(appended[3].beamAngle, pi - (*lights)[2].beamAngle,
                        "flipped positive beam angle");
             auto logical_lights = animator.light_sources(translation);
             if (!fixture.check(bool(logical_lights), "logical animator lights") ||
@@ -2575,7 +2575,7 @@ const GameTestRegistration animatorSemanticSampling(
                 return;
             check_near((*logical_lights)[0].position[0], 1.f + 2.f * std::sin(.5f),
                        "logical beam uses current rather than sampled rotation");
-            check_near((*logical_lights)[0].beam_angle, -pi + pi / 6 - .5f,
+            check_near((*logical_lights)[0].beamAngle, -pi + pi / 6 - .5f,
                        "logical flipped beam angle");
             if (!fixture.check(bool(animator.set_light_active("zBroken", true)),
                                "enable the invalid light"))
@@ -3240,7 +3240,7 @@ const GameTestRegistration animator_drawable_cache(
         if (!GameTest::check(bool(size) && (*size)[0] > 0 && (*size)[1] > 0,
                              "load actual sprite dimensions"))
             return;
-        Vec2F const extent = Vec2F(*size) / static_cast<float>(tile_pixels);
+        Vec2F const extent = Vec2F(*size) / static_cast<float>(TILE_PIXELS);
 
         for (bool center_first : {true, false}) {
             auto made = NetworkedAnimator::create(fixture.root(), *config);
@@ -3375,7 +3375,7 @@ static void exercise_movement_transitions(Root& root, Json const& config) {
 }
 
 static void exercise_dummy_preview(Root& root, Json const& config) {
-    auto database = root.itemDatabase();
+    auto database = root.item_database();
     ASSERT_TRUE(database);
     String head_name, back_name;
     for (auto const& name : (*database)->all_items()) {
@@ -3684,7 +3684,7 @@ const GameTestRegistration humanoid_dance_playback(
         auto metadata = (*root)->image_metadata_database();
         ASSERT_TRUE(metadata);
         HumanoidIdentity identity;
-        identity.personality.head_offset = {1, 2};
+        identity.personality.headOffset = {1, 2};
         std::array<std::shared_ptr<Humanoid>, 2> models;
         auto find_sprite = [](List<Drawable> const& drawables, String const& path)
             -> std::optional<std::reference_wrapper<Drawable::ImagePart const>> {
@@ -3739,7 +3739,7 @@ const GameTestRegistration humanoid_dance_playback(
                 ASSERT_TRUE(body);
                 EXPECT_EQ(arm->get().image.subPath, "walk.3");
                 EXPECT_EQ(body->get().image.subPath, "walk.8");
-                EXPECT_EQ(model.bob_y_offset(), 5.f / tile_pixels);
+                EXPECT_EQ(model.bob_y_offset(), 5.f / TILE_PIXELS);
                 ASSERT_TRUE(model.set_moving_backwards(false));
             }
             ASSERT_TRUE(model.set_state(Humanoid::Idle));
@@ -3761,7 +3761,7 @@ const GameTestRegistration humanoid_dance_playback(
             for (auto& expected : {std::ref(alt), std::ref(primary)}) {
                 auto& layer = expected.get();
                 if (!animated) {
-                    layer.translate(Vec2F(2, -3) / tile_pixels);
+                    layer.translate(Vec2F(2, -3) / TILE_PIXELS);
                     layer.scale(Vec2F(2, 3));
                     layer.rotate(.4f);
                 }
@@ -3805,8 +3805,8 @@ const GameTestRegistration humanoid_dance_playback(
                 ASSERT_TRUE(head);
                 auto delta = head->get().transformation.transform_point(Vec2F{}) -
                              idle_head->get().transformation.transform_point(Vec2F{});
-                near(delta, ((first ? Vec2F(5, -3) : Vec2F{}) - identity.personality.head_offset) /
-                                tile_pixels);
+                near(delta, ((first ? Vec2F(5, -3) : Vec2F{}) - identity.personality.headOffset) /
+                                TILE_PIXELS);
                 if (first) {
                     auto body = find_sprite(*shown, "/humanoid/human/malebody.png");
                     ASSERT_TRUE(body);
@@ -3824,11 +3824,11 @@ const GameTestRegistration humanoid_dance_playback(
                         auto const& matrix = arm->get().transformation;
                         float rotation = front ? .5f : -.25f;
                         near(matrix.transform_direction(Vec2F(1, 0)),
-                             Vec2F(1.f / tile_pixels, 0).rotate(rotation));
+                             Vec2F(1.f / TILE_PIXELS, 0).rotate(rotation));
                         auto arm_size = (*metadata)->image_size(arm->get().image);
                         ASSERT_TRUE(arm_size);
                         // The offset is translated before the arm is rotated about the origin.
-                        auto offset = (front ? Vec2F(2, 3) : Vec2F(-3, 2)) / tile_pixels;
+                        auto offset = (front ? Vec2F(2, 3) : Vec2F(-3, 2)) / TILE_PIXELS;
                         near(matrix.transform_point(Vec2F(*arm_size) / 2) - body_center,
                              offset.rotate(rotation));
                     }
@@ -4384,7 +4384,7 @@ const GameTestRegistration projectile_presentation(
                                            frame) &&
                           image.transformation * (size / 2.0f) == Vec2F() &&
                           sink.drawable->position == position &&
-                          sink.layer == render_layer_projectile,
+                          sink.layer == RENDER_LAYER_PROJECTILE,
                       "sample the expected processed frame centered at the projectile");
         };
         auto damage_enabled = [](Projectile const& projectile, bool expected) {

@@ -43,12 +43,12 @@ std::optional<std::reference_wrapper<TileDrawer>> RenderCallback::tile_drawer() 
 }
 
 std::expected<void, StarException> RenderCallback::add_drawables(List<Drawable> drawables,
-                                                                 EntityRenderLayer render_layer,
+                                                                 EntityRenderLayer renderLayer,
                                                                  Vec2F translate) {
     for (auto& drawable : drawables) {
         if (translate != Vec2F())
             drawable.translate(translate);
-        auto result = add_drawable(std::move(drawable), render_layer);
+        auto result = add_drawable(std::move(drawable), renderLayer);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
@@ -56,11 +56,11 @@ std::expected<void, StarException> RenderCallback::add_drawables(List<Drawable> 
 }
 
 std::expected<void, StarException>
-RenderCallback::add_light_sources(std::span<LightSource const> light_sources, Vec2F translate) {
-    for (auto light_source : light_sources) {
+RenderCallback::add_light_sources(std::span<LightSource const> lightSources, Vec2F translate) {
+    for (auto lightSource : lightSources) {
         if (translate != Vec2F())
-            light_source.translate(translate);
-        auto result = add_light_source(std::move(light_source));
+            lightSource.translate(translate);
+        auto result = add_light_source(std::move(lightSource));
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
@@ -103,7 +103,7 @@ std::expected<void, StarException>
 RenderCallback::add_overhead_bars(std::span<OverheadBar const> bars, Vec2F translate) {
     for (auto bar : bars) {
         if (translate != Vec2F())
-            bar.entity_position += translate;
+            bar.entityPosition += translate;
         auto result = add_overhead_bar(std::move(bar));
         if (!result)
             return std::unexpected(std::move(result.error()));

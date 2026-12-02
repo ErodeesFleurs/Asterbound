@@ -36,9 +36,9 @@ struct PhysicsMovingCollision {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, PhysicsMovingCollision const& pmc);
     [[nodiscard]] static std::expected<PhysicsMovingCollision, StarException>
-    fromJson(Json const& json);
+    from_json(Json const& json);
 
-    RectF boundBox() const;
+    RectF bound_box() const;
 
     void translate(Vec2F const& pos);
 
@@ -61,7 +61,7 @@ struct MovingCollisionId {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, MovingCollisionId const& mci);
     MovingCollisionId();
-    MovingCollisionId(EntityId physics_entity_id, std::size_t collision_index);
+    MovingCollisionId(EntityId physicsEntityId, std::size_t collisionIndex);
 
     bool operator==(MovingCollisionId const&) const = default;
 
@@ -70,8 +70,8 @@ struct MovingCollisionId {
     bool valid() const;
     operator bool() const;
 
-    EntityId physics_entity_id;
-    std::size_t collision_index;
+    EntityId physicsEntityId;
+    std::size_t collisionIndex;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -82,7 +82,7 @@ operator<<(DataStream& ds, MovingCollisionId const& mci);
 template <typename Config>
 concept enabled_force_config = requires(Config const& config) {
     { config.enabled.get() } -> std::convertible_to<bool>;
-    { config.force_region } -> std::same_as<PhysicsForceRegion const&>;
+    { config.forceRegion } -> std::same_as<PhysicsForceRegion const&>;
 };
 
 template <enabled_force_config Config>
@@ -95,7 +95,7 @@ collect_force_regions(OrderedHashMap<String, Config> const& configs, Entity cons
             continue;
         if (forces.empty())
             position = source.position();
-        auto& force = forces.emplace_back(entry.second.force_region);
+        auto& force = forces.emplace_back(entry.second.forceRegion);
         std::visit([&](physics_force_region auto& region) { region.translate(position); }, force);
     }
     return forces;

@@ -63,9 +63,9 @@ public:
         return Star::type_name<World>();
     }
 
-    explicit World(Root& root) : m_root(root) {}
+    explicit World(Root& root) : root_(root) {}
     Root& root() const {
-        return m_root;
+        return root_;
     }
     virtual ~World() = default;
 
@@ -76,39 +76,39 @@ public:
     // Update frame counter.  Returns the frame that is *currently* being
     // updated, not the *last* frame, so during the first call to update(), this
     // would return 1
-    virtual std::uint64_t currentStep() const = 0;
+    virtual std::uint64_t current_step() const = 0;
 
     // All methods that take int parameters wrap around or clamp so that all int
     // values are valid world indexes.
 
     virtual MaterialId material(Vec2I const& position, TileLayer layer) const = 0;
-    virtual MaterialHue materialHueShift(Vec2I const& position, TileLayer layer) const = 0;
+    virtual MaterialHue material_hue_shift(Vec2I const& position, TileLayer layer) const = 0;
     virtual ModId mod(Vec2I const& position, TileLayer layer) const = 0;
-    virtual MaterialHue modHueShift(Vec2I const& position, TileLayer layer) const = 0;
-    virtual MaterialColorVariant colorVariant(Vec2I const& position, TileLayer layer) const = 0;
-    virtual LiquidLevel liquidLevel(Vec2I const& pos) const = 0;
+    virtual MaterialHue mod_hue_shift(Vec2I const& position, TileLayer layer) const = 0;
+    virtual MaterialColorVariant color_variant(Vec2I const& position, TileLayer layer) const = 0;
+    virtual LiquidLevel liquid_level(Vec2I const& pos) const = 0;
     [[nodiscard]] virtual std::expected<LiquidLevel, StarException>
-    liquidLevel(RectF const& region) const = 0;
+    liquid_level(RectF const& region) const = 0;
 
     // Tests a tile modification list and returns the ones that are valid.
     [[nodiscard]] virtual std::expected<TileModificationList, StarException>
-    validTileModifications(TileModificationList const& modificationList,
-                           bool allowEntityOverlap) const = 0;
+    valid_tile_modifications(TileModificationList const& modificationList,
+                             bool allowEntityOverlap) const = 0;
     // Apply a list of tile modifications in the best order to apply as many
     // possible, and returns the modifications that could not be applied.
     [[nodiscard]] virtual std::expected<TileModificationList, StarException>
-    applyTileModifications(TileModificationList const& modificationList,
-                           bool allowEntityOverlap) = 0;
+    apply_tile_modifications(TileModificationList const& modificationList,
+                             bool allowEntityOverlap) = 0;
     // Swap existing tiles for ones defined in the modification list,
     // and returns the modifications that could not be applied.
     [[nodiscard]] virtual std::expected<TileModificationList, StarException>
-    replaceTiles(TileModificationList const& modificationList, TileDamage const& tileDamage,
-                 bool applyDamage = false) = 0;
+    replace_tiles(TileModificationList const& modificationList, TileDamage const& tileDamage,
+                  bool applyDamage = false) = 0;
     // If an applied damage would destroy a tile
     [[nodiscard]] virtual std::expected<bool, StarException>
-    damageWouldDestroy(Vec2I const& pos, TileLayer layer, TileDamage const& tileDamage) const = 0;
+    damage_would_destroy(Vec2I const& pos, TileLayer layer, TileDamage const& tileDamage) const = 0;
 
-    virtual bool isTileProtected(Vec2I const& pos) const = 0;
+    virtual bool is_tile_protected(Vec2I const& pos) const = 0;
 
     virtual std::shared_ptr<Entity> entity(EntityId entityId) const = 0;
     // Snapshot in iteration order for callbacks that may remove entities.
@@ -118,43 +118,44 @@ public:
     // id in this world and be ready for use.  This is always the case on the
     // server, but not *always* the case on the client.
     [[nodiscard]] virtual std::expected<void, StarException>
-    addEntity(std::shared_ptr<Entity> const& entity, EntityId entityId = null_entity_id) = 0;
+    add_entity(std::shared_ptr<Entity> const& entity, EntityId entityId = NULL_ENTITY_ID) = 0;
 
     [[nodiscard]] virtual std::expected<std::shared_ptr<Entity>, StarException>
-    closestEntity(Vec2F const& center, float radius, EntityFilter selector = {}) const = 0;
+    closest_entity(Vec2F const& center, float radius, EntityFilter selector = {}) const = 0;
 
     [[nodiscard]] virtual std::expected<void, StarException>
-    forAllEntities(EntityCallback entityCallback) const = 0;
+    for_all_entities(EntityCallback entityCallback) const = 0;
 
     // Query here is a fuzzy query based on meta_bound_box
     [[nodiscard]] virtual std::expected<void, StarException>
-    forEachEntity(RectF const& boundBox, EntityCallback entityCallback) const = 0;
+    for_each_entity(RectF const& boundBox, EntityCallback entityCallback) const = 0;
     // Fuzzy meta_bound_box query for intersecting the given line.
     [[nodiscard]] virtual std::expected<void, StarException>
-    forEachEntityLine(Vec2F const& begin, Vec2F const& end,
-                      EntityCallback entityCallback) const = 0;
+    for_each_entity_line(Vec2F const& begin, Vec2F const& end,
+                         EntityCallback entityCallback) const = 0;
     // Performs action for all entities that occupies the given tile position
     // (only entity types laid out in the tile grid).
     [[nodiscard]] virtual std::expected<void, StarException>
-    forEachEntityAtTile(Vec2I const& pos, EntityCallbackOf<TileEntity> entityCallback) const = 0;
+    for_each_entity_at_tile(Vec2I const& pos,
+                            EntityCallbackOf<TileEntity> entityCallback) const = 0;
 
     // Like forEachEntity, but stops scanning when entityFilter returns true, and
     // returns the shared entity pointer found, otherwise returns a null pointer.
     [[nodiscard]] virtual std::expected<std::shared_ptr<Entity>, StarException>
-    findEntity(RectF const& boundBox, EntityFilter entityFilter) const = 0;
+    find_entity(RectF const& boundBox, EntityFilter entityFilter) const = 0;
     [[nodiscard]] virtual std::expected<std::shared_ptr<Entity>, StarException>
-    findEntityLine(Vec2F const& begin, Vec2F const& end, EntityFilter entityFilter) const = 0;
+    find_entity_line(Vec2F const& begin, Vec2F const& end, EntityFilter entityFilter) const = 0;
     [[nodiscard]] virtual std::expected<std::shared_ptr<Entity>, StarException>
-    findEntityAtTile(Vec2I const& pos, EntityFilterOf<TileEntity> entityFilter) const = 0;
+    find_entity_at_tile(Vec2I const& pos, EntityFilterOf<TileEntity> entityFilter) const = 0;
 
     // Is the given tile layer and position occupied by an entity or block?
     [[nodiscard]] virtual std::expected<bool, StarException>
-    tileIsOccupied(Vec2I const& pos, TileLayer layer, bool includeEphemeral = false,
-                   bool checkCollision = false) const = 0;
+    tile_is_occupied(Vec2I const& pos, TileLayer layer, bool includeEphemeral = false,
+                     bool checkCollision = false) const = 0;
 
     // Returns the collision kind of a tile.
     [[nodiscard]] virtual std::expected<CollisionKind, StarException>
-    tileCollisionKind(Vec2I const& pos) const = 0;
+    tile_collision_kind(Vec2I const& pos) const = 0;
 
     // Iterate over the collision block for each tile in the region.  Collision
     // polys for tiles can extend to a maximum of 1 tile outside of the natural
@@ -186,91 +187,92 @@ public:
     // tilesOnly is true, only checks to see whether that tile is a connectable
     // material.
     [[nodiscard]] virtual std::expected<bool, StarException>
-    isTileConnectable(Vec2I const& pos, TileLayer layer, bool tilesOnly = false) const = 0;
+    is_tile_connectable(Vec2I const& pos, TileLayer layer, bool tilesOnly = false) const = 0;
 
     // Returns whether or not a given point is inside any colliding tile.  If
     // collisionSet is Dynamic or Static, then does not intersect with platforms.
     [[nodiscard]] virtual std::expected<bool, StarException>
-    pointTileCollision(Vec2F const& point,
-                       CollisionSet const& collisionSet = DefaultCollisionSet) const = 0;
+    point_tile_collision(Vec2F const& point,
+                         CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const = 0;
 
     // Returns whether line intersects with any colliding tiles.
     [[nodiscard]] virtual std::expected<bool, StarException>
-    lineTileCollision(Vec2F const& begin, Vec2F const& end,
-                      CollisionSet const& collisionSet = DefaultCollisionSet) const = 0;
+    line_tile_collision(Vec2F const& begin, Vec2F const& end,
+                        CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const = 0;
     [[nodiscard]] virtual std::expected<std::optional<std::pair<Vec2F, Vec2I>>, StarException>
-    lineTileCollisionPoint(Vec2F const& begin, Vec2F const& end,
-                           CollisionSet const& collisionSet = DefaultCollisionSet) const = 0;
+    line_tile_collision_point(Vec2F const& begin, Vec2F const& end,
+                              CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const = 0;
 
     // Returns a list of all the collidable tiles along the given line.
     [[nodiscard]] virtual std::expected<List<Vec2I>, StarException>
-    collidingTilesAlongLine(Vec2F const& begin, Vec2F const& end,
-                            CollisionSet const& collisionSet = DefaultCollisionSet,
-                            int maxSize = -1, bool includeEdges = true) const = 0;
+    colliding_tiles_along_line(Vec2F const& begin, Vec2F const& end,
+                               CollisionSet const& collisionSet = DEFAULT_COLLISION_SET,
+                               int maxSize = -1, bool includeEdges = true) const = 0;
 
     // Returns whether the given rect contains any colliding tiles.
     [[nodiscard]] virtual std::expected<bool, StarException>
-    rectTileCollision(RectI const& region,
-                      CollisionSet const& collisionSet = DefaultCollisionSet) const = 0;
+    rect_tile_collision(RectI const& region,
+                        CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const = 0;
 
     // Damage multiple tiles, avoiding duplication (objects or plants that occupy
     // more than one tile
     // position are only damaged once)
     [[nodiscard]] virtual std::expected<TileDamageResult, StarException>
-    damageTiles(List<Vec2I> const& tilePositions, TileLayer layer, Vec2F const& sourcePosition,
-                TileDamage const& tileDamage, std::optional<EntityId> sourceEntity = {}) = 0;
+    damage_tiles(List<Vec2I> const& tilePositions, TileLayer layer, Vec2F const& sourcePosition,
+                 TileDamage const& tileDamage, std::optional<EntityId> sourceEntity = {}) = 0;
 
     [[nodiscard]] virtual std::expected<std::shared_ptr<InteractiveEntity>, StarException>
-    getInteractiveInRange(Vec2F const& targetPosition, Vec2F const& sourcePosition,
-                          float maxRange) const = 0;
+    get_interactive_in_range(Vec2F const& targetPosition, Vec2F const& sourcePosition,
+                             float maxRange) const = 0;
     // Can the target entity be reached from the given position within the given radius?
     [[nodiscard]] virtual std::expected<bool, StarException>
-    canReachEntity(Vec2F const& position, float radius, EntityId targetEntity,
-                   bool preferInteractive = true) const = 0;
+    can_reach_entity(Vec2F const& position, float radius, EntityId targetEntity,
+                     bool preferInteractive = true) const = 0;
     [[nodiscard]] virtual std::expected<RpcPromise<InteractAction>, StarException>
     interact(InteractRequest const& request) = 0;
 
     [[nodiscard]] virtual std::expected<float, StarException> gravity(Vec2F const& pos) const = 0;
-    [[nodiscard]] virtual std::expected<float, StarException> windLevel(Vec2F const& pos) const = 0;
     [[nodiscard]] virtual std::expected<float, StarException>
-    lightLevel(Vec2F const& pos) const = 0;
+    wind_level(Vec2F const& pos) const = 0;
+    [[nodiscard]] virtual std::expected<float, StarException>
+    light_level(Vec2F const& pos) const = 0;
     [[nodiscard]] virtual std::expected<bool, StarException> breathable(Vec2F const& pos) const = 0;
-    [[nodiscard]] virtual std::expected<float, StarException> threatLevel() const = 0;
+    [[nodiscard]] virtual std::expected<float, StarException> threat_level() const = 0;
     [[nodiscard]] virtual std::expected<StringList, StarException>
-    environmentStatusEffects(Vec2F const& pos) const = 0;
+    environment_status_effects(Vec2F const& pos) const = 0;
     [[nodiscard]] virtual std::expected<StringList, StarException>
-    weatherStatusEffects(Vec2F const& pos) const = 0;
+    weather_status_effects(Vec2F const& pos) const = 0;
     [[nodiscard]] virtual std::expected<bool, StarException>
-    exposedToWeather(Vec2F const& pos) const = 0;
+    exposed_to_weather(Vec2F const& pos) const = 0;
     [[nodiscard]] virtual std::expected<std::optional<String>, StarException>
-    activeWeather(Vec2F const& pos) const = 0;
+    active_weather(Vec2F const& pos) const = 0;
     [[nodiscard]] virtual std::expected<bool, StarException>
-    isUnderground(Vec2F const& pos) const = 0;
-    [[nodiscard]] virtual std::expected<bool, StarException> disableDeathDrops() const = 0;
+    is_underground(Vec2F const& pos) const = 0;
+    [[nodiscard]] virtual std::expected<bool, StarException> disable_death_drops() const = 0;
     // Borrow only during the current world-thread operation, never across a template change or teardown.
     [[nodiscard]] virtual std::span<PhysicsForceRegion const> force_regions() const = 0;
 
     // Gets / sets world-wide properties
     [[nodiscard]] virtual std::expected<Json, StarException>
-    getProperty(String const& propertyName, Json const& def = {}) const = 0;
-    [[nodiscard]] virtual std::expected<void, StarException> setProperty(String const& propertyName,
-                                                                         Json const& property) = 0;
+    get_property(String const& propertyName, Json const& def = {}) const = 0;
+    [[nodiscard]] virtual std::expected<void, StarException>
+    set_property(String const& propertyName, Json const& property) = 0;
 
     virtual void timer(float delay, WorldAction worldAction) = 0;
-    virtual double epochTime() const = 0;
+    virtual double epoch_time() const = 0;
     virtual std::uint32_t day() const = 0;
-    virtual float dayLength() const = 0;
-    virtual float timeOfDay() const = 0;
+    virtual float day_length() const = 0;
+    virtual float time_of_day() const = 0;
 
-    virtual std::shared_ptr<LuaRoot> luaRoot() = 0;
+    virtual std::shared_ptr<LuaRoot> lua_root() = 0;
     [[nodiscard]] virtual std::expected<StringMap<LuaCallbacks>, StarException>
-    luaThreadCallbacks() const = 0;
+    lua_thread_callbacks() const = 0;
 
     // Locate a unique entity, if the target is local, the promise will be
     // finished before being returned.  If the unique entity is not found, the
     // promise will fail.
     [[nodiscard]] virtual std::expected<RpcPromise<Vec2F>, StarException>
-    findUniqueEntity(String const& uniqueEntityId) = 0;
+    find_unique_entity(String const& uniqueEntityId) = 0;
 
     // Send a message to a local or remote scripted entity.  If the target is
     // local, the promise will be finished before being returned.  Entity id can
@@ -281,57 +283,57 @@ public:
 
     // Helper non-virtual methods.
 
-    bool isServer() const;
-    bool isClient() const;
+    bool is_server() const;
+    bool is_client() const;
 
     [[nodiscard]] std::expected<List<std::shared_ptr<Entity>>, StarException>
-    entityQuery(RectF const& boundBox, EntityFilter selector = {}) const;
+    entity_query(RectF const& boundBox, EntityFilter selector = {}) const;
     [[nodiscard]] std::expected<List<std::shared_ptr<Entity>>, StarException>
-    entityLineQuery(Vec2F const& begin, Vec2F const& end, EntityFilter selector = {}) const;
+    entity_line_query(Vec2F const& begin, Vec2F const& end, EntityFilter selector = {}) const;
 
     [[nodiscard]] std::expected<List<std::shared_ptr<TileEntity>>, StarException>
-    entitiesAtTile(Vec2I const& pos, EntityFilter filter = EntityFilter()) const;
+    entities_at_tile(Vec2I const& pos, EntityFilter filter = EntityFilter()) const;
 
     // Find tiles near the given point that are not occupied (according to
     // tileIsOccupied)
     [[nodiscard]] std::expected<List<Vec2I>, StarException>
-    findEmptyTiles(Vec2I pos, unsigned maxDist = 5, std::size_t maxAmount = 1,
-                   bool excludeEphemeral = false) const;
+    find_empty_tiles(Vec2I pos, unsigned maxDist = 5, std::size_t maxAmount = 1,
+                     bool excludeEphemeral = false) const;
 
     // Do tile modification that only uses a single tile.
     [[nodiscard]] std::expected<bool, StarException>
-    canModifyTile(Vec2I const& pos, TileModification const& modification,
-                  bool allowEntityOverlap) const;
+    can_modify_tile(Vec2I const& pos, TileModification const& modification,
+                    bool allowEntityOverlap) const;
     [[nodiscard]] std::expected<bool, StarException>
-    modifyTile(Vec2I const& pos, TileModification const& modification, bool allowEntityOverlap);
+    modify_tile(Vec2I const& pos, TileModification const& modification, bool allowEntityOverlap);
 
     [[nodiscard]] std::expected<TileDamageResult, StarException>
-    damageTile(Vec2I const& tilePosition, TileLayer layer, Vec2F const& sourcePosition,
-               TileDamage const& tileDamage, std::optional<EntityId> sourceEntity = {});
+    damage_tile(Vec2I const& tilePosition, TileLayer layer, Vec2F const& sourcePosition,
+                TileDamage const& tileDamage, std::optional<EntityId> sourceEntity = {});
 
     // Returns closest entity for which line_collision between the given center
     // position and the entity position returns false.
     [[nodiscard]] std::expected<std::shared_ptr<Entity>, StarException>
-    closestEntityInSight(Vec2F const& center, float radius,
-                         CollisionSet const& collisionSet = DefaultCollisionSet,
-                         EntityFilter selector = {}) const;
+    closest_entity_in_sight(Vec2F const& center, float radius,
+                            CollisionSet const& collisionSet = DEFAULT_COLLISION_SET,
+                            EntityFilter selector = {}) const;
 
     // Returns whether point collides with any collision geometry.
     [[nodiscard]] std::expected<bool, StarException>
     point_collision(Vec2F const& point,
-                    CollisionSet const& collision_set = DefaultCollisionSet) const;
+                    CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const;
 
     // Returns first point along line that collides with any collision geometry, along
     // with the normal of the intersected line, if any.
     [[nodiscard]] std::expected<std::optional<std::pair<Vec2F, std::optional<Vec2F>>>,
                                 StarException>
     line_collision(Line2F const& line,
-                   CollisionSet const& collision_set = DefaultCollisionSet) const;
+                   CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const;
 
     // Returns whether poly collides with any collision geometry.
     [[nodiscard]] std::expected<bool, StarException>
     poly_collision(PolyF const& poly,
-                   CollisionSet const& collision_set = DefaultCollisionSet) const;
+                   CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const;
 
     // Helper template methods.  Only queries entities of the given template
     // type, and casts them to the appropriate pointer type.
@@ -349,18 +351,18 @@ public:
 
     template <typename EntityT>
     [[nodiscard]] std::expected<std::shared_ptr<EntityT>, StarException>
-    closestInSight(Vec2F const& center, float radius, CollisionSet const& collisionSet,
-                   EntityFilterOf<EntityT> selector = {}) const;
+    closest_in_sight(Vec2F const& center, float radius, CollisionSet const& collisionSet,
+                     EntityFilterOf<EntityT> selector = {}) const;
 
     template <typename EntityT>
     [[nodiscard]] std::expected<List<std::shared_ptr<EntityT>>, StarException>
-    lineQuery(Vec2F const& begin, Vec2F const& end, EntityFilterOf<EntityT> selector = {}) const;
+    line_query(Vec2F const& begin, Vec2F const& end, EntityFilterOf<EntityT> selector = {}) const;
 
     template <typename EntityT>
     [[nodiscard]] std::expected<List<std::shared_ptr<EntityT>>, StarException>
-    atTile(Vec2I const& pos) const;
+    at_tile(Vec2I const& pos) const;
 private:
-    Root& m_root;
+    Root& root_;
 };
 
 template <typename EntityT>
@@ -373,21 +375,21 @@ template <typename EntityT>
 World::query(RectF const& boundBox, EntityFilterOf<EntityT> selector) const {
     List<std::shared_ptr<EntityT>> list;
     auto scanned =
-        forEachEntity(boundBox,
-                      [&](std::shared_ptr<Entity> const& entity)
-                          -> std::expected<void, StarException> {
-                          if (auto e = as<EntityT>(entity)) {
-                              if (selector) {
-                                  auto accepted = selector(e);
-                                  if (!accepted)
-                                      return std::unexpected(std::move(accepted.error()));
-                                  if (!*accepted)
-                                      return {};
-                              }
-                              list.push_back(std::move(e));
-                          }
-                          return {};
-                      });
+        for_each_entity(boundBox,
+                        [&](std::shared_ptr<Entity> const& entity)
+                            -> std::expected<void, StarException> {
+                            if (auto e = as<EntityT>(entity)) {
+                                if (selector) {
+                                    auto accepted = selector(e);
+                                    if (!accepted)
+                                        return std::unexpected(std::move(accepted.error()));
+                                    if (!*accepted)
+                                        return {};
+                                }
+                                list.push_back(std::move(e));
+                            }
+                            return {};
+                        });
     if (!scanned)
         return std::unexpected(std::move(scanned.error()));
     return list;
@@ -396,7 +398,7 @@ World::query(RectF const& boundBox, EntityFilterOf<EntityT> selector) const {
 template <typename EntityT>
 [[nodiscard]] std::expected<std::shared_ptr<EntityT>, StarException>
 World::closest(Vec2F const& center, float radius, EntityFilterOf<EntityT> selector) const {
-    auto found = closestEntity(center, radius, entityTypeFilter<EntityT>(std::move(selector)));
+    auto found = closest_entity(center, radius, entity_type_filter<EntityT>(std::move(selector)));
     if (!found)
         return std::unexpected(std::move(found.error()));
     return as<EntityT>(*found);
@@ -404,10 +406,10 @@ World::closest(Vec2F const& center, float radius, EntityFilterOf<EntityT> select
 
 template <typename EntityT>
 [[nodiscard]] std::expected<std::shared_ptr<EntityT>, StarException>
-World::closestInSight(Vec2F const& center, float radius, CollisionSet const& collisionSet,
-                      EntityFilterOf<EntityT> selector) const {
-    auto found = closestEntityInSight(center, radius, collisionSet,
-                                      entityTypeFilter<EntityT>(std::move(selector)));
+World::closest_in_sight(Vec2F const& center, float radius, CollisionSet const& collisionSet,
+                        EntityFilterOf<EntityT> selector) const {
+    auto found = closest_entity_in_sight(center, radius, collisionSet,
+                                         entity_type_filter<EntityT>(std::move(selector)));
     if (!found)
         return std::unexpected(std::move(found.error()));
     return as<EntityT>(*found);
@@ -415,24 +417,24 @@ World::closestInSight(Vec2F const& center, float radius, CollisionSet const& col
 
 template <typename EntityT>
 [[nodiscard]] std::expected<List<std::shared_ptr<EntityT>>, StarException>
-World::lineQuery(Vec2F const& begin, Vec2F const& end, EntityFilterOf<EntityT> selector) const {
+World::line_query(Vec2F const& begin, Vec2F const& end, EntityFilterOf<EntityT> selector) const {
     List<std::shared_ptr<EntityT>> list;
     auto scanned =
-        forEachEntityLine(begin, end,
-                          [&](std::shared_ptr<Entity> const& entity)
-                              -> std::expected<void, StarException> {
-                              if (auto e = as<EntityT>(entity)) {
-                                  if (selector) {
-                                      auto accepted = selector(e);
-                                      if (!accepted)
-                                          return std::unexpected(std::move(accepted.error()));
-                                      if (!*accepted)
-                                          return {};
-                                  }
-                                  list.push_back(std::move(e));
-                              }
-                              return {};
-                          });
+        for_each_entity_line(begin, end,
+                             [&](std::shared_ptr<Entity> const& entity)
+                                 -> std::expected<void, StarException> {
+                                 if (auto e = as<EntityT>(entity)) {
+                                     if (selector) {
+                                         auto accepted = selector(e);
+                                         if (!accepted)
+                                             return std::unexpected(std::move(accepted.error()));
+                                         if (!*accepted)
+                                             return {};
+                                     }
+                                     list.push_back(std::move(e));
+                                 }
+                                 return {};
+                             });
     if (!scanned)
         return std::unexpected(std::move(scanned.error()));
     return list;
@@ -440,15 +442,15 @@ World::lineQuery(Vec2F const& begin, Vec2F const& end, EntityFilterOf<EntityT> s
 
 template <typename EntityT>
 [[nodiscard]] std::expected<List<std::shared_ptr<EntityT>>, StarException>
-World::atTile(Vec2I const& pos) const {
+World::at_tile(Vec2I const& pos) const {
     List<std::shared_ptr<EntityT>> list;
-    auto scanned = forEachEntityAtTile(pos,
-                                       [&](std::shared_ptr<TileEntity> const& entity)
-                                           -> std::expected<void, StarException> {
-                                           if (auto e = as<EntityT>(entity))
-                                               list.push_back(std::move(e));
-                                           return {};
-                                       });
+    auto scanned = for_each_entity_at_tile(pos,
+                                           [&](std::shared_ptr<TileEntity> const& entity)
+                                               -> std::expected<void, StarException> {
+                                               if (auto e = as<EntityT>(entity))
+                                                   list.push_back(std::move(e));
+                                               return {};
+                                           });
     if (!scanned)
         return std::unexpected(std::move(scanned.error()));
     return list;
@@ -458,7 +460,7 @@ World::atTile(Vec2I const& pos) const {
 // dispatch, but every keeper in this extracted batch must still be settled.
 template <typename Message, typename Receiver>
 [[nodiscard]] std::expected<void, StarException>
-settleWorldMessageBatch(List<Message>& messages, Receiver&& receive_message) {
+settle_world_message_batch(List<Message>& messages, Receiver&& receiveMessage) {
     std::optional<StarException> error;
     for (auto& message : messages) {
         if (error) {
@@ -466,7 +468,7 @@ settleWorldMessageBatch(List<Message>& messages, Receiver&& receive_message) {
                 *error = error->with_related(failed.error(), "World message drain also failed");
             continue;
         }
-        auto response = receive_message(message.message, message.args);
+        auto response = receiveMessage(message.message, message.args);
         std::expected<void, StarException> completion;
         if (!response) {
             error = std::move(response.error());
@@ -499,5 +501,5 @@ using ::Star::World;
 using ::Star::TileEntity;
 using ::Star::ScriptedEntity;
 using ::Star::WorldAction;
-using ::Star::settleWorldMessageBatch;
+using ::Star::settle_world_message_batch;
 }  // namespace Star

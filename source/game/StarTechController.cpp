@@ -125,7 +125,7 @@ StarException tech_switch_in_progress() {
 }  // namespace
 
 std::expected<EnumMap<TechController::ParentState>, StarException> const
-    TechController::ParentStateNames = EnumMap<TechController::ParentState>::create(
+    TechController::PARENT_STATE_NAMES = EnumMap<TechController::ParentState>::create(
         {{TechController::ParentState::Stand, "Stand"},
          {TechController::ParentState::Fly, "Fly"},
          {TechController::ParentState::Fall, "Fall"},
@@ -138,37 +138,37 @@ std::expected<EnumMap<TechController::ParentState>, StarException> const
          {TechController::ParentState::SwimIdle, "SwimIdle"}});
 
 TechController::TechController(Root& root)
-    : m_root(root),
-      m_tech_animators([&root] { return TechAnimator::create(root); }) {
+    : root_(root),
+      techAnimators_([&root] { return TechAnimator::create(root); }) {
 
-    m_moveRun = false;
-    m_movePrimaryFire = false;
-    m_moveAltFire = false;
-    m_moveUp = false;
-    m_moveDown = false;
-    m_moveLeft = false;
-    m_moveRight = false;
-    m_moveJump = false;
-    m_moveSpecial1 = false;
-    m_moveSpecial2 = false;
-    m_moveSpecial3 = false;
+    moveRun_ = false;
+    movePrimaryFire_ = false;
+    moveAltFire_ = false;
+    moveUp_ = false;
+    moveDown_ = false;
+    moveLeft_ = false;
+    moveRight_ = false;
+    moveJump_ = false;
+    moveSpecial1_ = false;
+    moveSpecial2_ = false;
+    moveSpecial3_ = false;
 
-    m_xParentOffset.set_fixed_point_base(0.003125);
-    m_yParentOffset.set_fixed_point_base(0.003125);
-    m_xParentOffset.set_interpolator(lerp<float, float>);
-    m_yParentOffset.set_interpolator(lerp<float, float>);
+    xParentOffset_.set_fixed_point_base(0.003125);
+    yParentOffset_.set_fixed_point_base(0.003125);
+    xParentOffset_.set_interpolator(lerp<float, float>);
+    yParentOffset_.set_interpolator(lerp<float, float>);
 }
 
 std::expected<std::shared_ptr<TechController>, StarException> TechController::create(Root& root) {
     auto controller = std::shared_ptr<TechController>(new TechController(root));
     for (std::reference_wrapper<NetElement> element :
-         {std::ref<NetElement>(controller->m_tech_animators),
-          std::ref<NetElement>(controller->m_parentState),
-          std::ref<NetElement>(controller->m_parentDirectives),
-          std::ref<NetElement>(controller->m_xParentOffset),
-          std::ref<NetElement>(controller->m_yParentOffset),
-          std::ref<NetElement>(controller->m_parentHidden),
-          std::ref<NetElement>(controller->m_toolUsageSuppressed)}) {
+         {std::ref<NetElement>(controller->techAnimators_),
+          std::ref<NetElement>(controller->parentState_),
+          std::ref<NetElement>(controller->parentDirectives_),
+          std::ref<NetElement>(controller->xParentOffset_),
+          std::ref<NetElement>(controller->yParentOffset_),
+          std::ref<NetElement>(controller->parentHidden_),
+          std::ref<NetElement>(controller->toolUsageSuppressed_)}) {
         auto added = controller->add_net_element(element.get());
         if (!added)
             return std::unexpected(std::move(added.error()));
@@ -178,12 +178,12 @@ std::expected<std::shared_ptr<TechController>, StarException> TechController::cr
 
 std::expected<Json, StarException> TechController::disk_store() {
     JsonArray modules;
-    if (m_overridden_tech) {
-        for (auto const& name : *m_overridden_tech)
+    if (overriddenTech_) {
+        for (auto const& name : *overriddenTech_)
             modules.push_back(JsonObject{{"module", name}, {"scriptData", JsonObject()}});
     } else {
-        for (auto const& module : m_tech_modules) {
-            auto storage = module.script_component.get_script_storage();
+        for (auto const& module : techModules_) {
+            auto storage = module.scriptComponent.get_script_storage();
             if (!storage)
                 return std::unexpected(std::move(storage.error()));
             modules.push_back(
@@ -194,15 +194,15 @@ std::expected<Json, StarException> TechController::disk_store() {
 }
 
 std::expected<void, StarException> TechController::disk_load(Json const& store) {
-    if (m_switching_tech)
+    if (switchingTech_)
         return std::unexpected(tech_switch_in_progress());
-    m_switching_tech = true;
-    auto finish = make_scope_exit([this] { m_switching_tech = false; });
+    switchingTech_ = true;
+    auto finish = make_scope_exit([this] { switchingTech_ = false; });
 
     auto modules = store.get_array("techModules", {});
     if (!modules)
         return std::unexpected(std::move(modules.error()));
-    List<std::tuple<String, JsonObject>> module_inits;
+    List<std::tuple<String, JsonObject>> moduleInits;
     for (auto const& module : *modules) {
         auto name = module.get_string("module");
         if (!name)
@@ -210,271 +210,270 @@ std::expected<void, StarException> TechController::disk_load(Json const& store) 
         auto data = module.get_object("scriptData", {});
         if (!data)
             return std::unexpected(std::move(data.error()));
-        module_inits.push_back(std::make_tuple(std::move(*name), std::move(*data)));
+        moduleInits.push_back(std::make_tuple(std::move(*name), std::move(*data)));
     }
-    auto database = m_root.tech_database();
+    auto database = root_.tech_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     PreparedTechModules prepared;
-    for (auto& [name, storage] : module_inits) {
-        if (auto result = prepare_tech_module(prepared, **database, name, std::move(storage));
+    for (auto& [name, storage] : moduleInits) {
+        if (auto result = prepare_tech_module_(prepared, **database, name, std::move(storage));
             !result)
             return result;
     }
-    return install_tech_modules(std::move(prepared), false);
+    return install_tech_modules_(std::move(prepared), false);
 }
 
-std::expected<void, StarException>
-TechController::init(Entity& parent_entity, ActorMovementController& movement_controller,
-                     StatusController& status_controller) {
-    if (m_switching_tech)
+std::expected<void, StarException> TechController::init(Entity& parentEntity,
+                                                        ActorMovementController& movementController,
+                                                        StatusController& statusController) {
+    if (switchingTech_)
         return std::unexpected(tech_switch_in_progress());
-    m_switching_tech = true;
-    auto finish = make_scope_exit([this] { m_switching_tech = false; });
+    switchingTech_ = true;
+    auto finish = make_scope_exit([this] { switchingTech_ = false; });
 
-    m_parent_entity = std::ref(parent_entity);
-    m_movement_controller = std::ref(movement_controller);
-    m_status_controller = std::ref(status_controller);
+    parentEntity_ = std::ref(parentEntity);
+    movementController_ = std::ref(movementController);
+    statusController_ = std::ref(statusController);
 
-    m_moveRun = false;
-    m_movePrimaryFire = false;
-    m_moveAltFire = false;
-    resetMoves();
+    moveRun_ = false;
+    movePrimaryFire_ = false;
+    moveAltFire_ = false;
+    reset_moves();
 
-    if (m_parent_entity->get().isMaster()) {
-        auto initialized = initialize_modules();
-        m_tech_sync_pending = !initialized;
+    if (parentEntity_->get().is_master()) {
+        auto initialized = initialize_modules_();
+        techSyncPending_ = !initialized;
         if (!initialized)
-            m_overridden_tech.reset();
+            overriddenTech_.reset();
         return initialized;
     }
     return {};
 }
 
 std::expected<void, StarException> TechController::uninit() {
-    if (m_switching_tech)
+    if (switchingTech_)
         return std::unexpected(tech_switch_in_progress());
-    m_switching_tech = true;
-    auto finish = make_scope_exit([this] { m_switching_tech = false; });
+    switchingTech_ = true;
+    auto finish = make_scope_exit([this] { switchingTech_ = false; });
 
-    auto unloaded = unload_modules();
-    m_parent_entity.reset();
-    m_movement_controller.reset();
-    m_status_controller.reset();
+    auto unloaded = unload_modules_();
+    parentEntity_.reset();
+    movementController_.reset();
+    statusController_.reset();
     return unloaded;
 }
 
 std::expected<void, StarException>
 TechController::sync_equipped_tech(HashMap<TechType, String> const& equipped) {
-    if (m_overridden_tech)
+    if (overriddenTech_)
         return {};
     auto names = equipped.value_view();
-    if (!m_tech_sync_pending &&
-        std::ranges::equal(names, m_tech_modules, {}, std::identity{},
+    if (!techSyncPending_ &&
+        std::ranges::equal(names, techModules_, {}, std::identity{},
                            [](TechModule const& module) -> String const& { return module.name; }))
         return {};
-    return load_tech_names(names);
+    return load_tech_names_(names);
 }
 
 template <std::ranges::input_range Names>
 requires std::convertible_to<std::ranges::range_reference_t<Names>, String const&>
-std::expected<void, StarException> TechController::load_tech_names(Names&& names) {
-    if (m_switching_tech)
+std::expected<void, StarException> TechController::load_tech_names_(Names&& names) {
+    if (switchingTech_)
         return std::unexpected(tech_switch_in_progress());
-    m_switching_tech = true;
-    auto finish = make_scope_exit([this] { m_switching_tech = false; });
+    switchingTech_ = true;
+    auto finish = make_scope_exit([this] { switchingTech_ = false; });
 
-    auto database = m_root.tech_database();
+    auto database = root_.tech_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     PreparedTechModules prepared;
     if constexpr (std::ranges::sized_range<Names>)
         prepared.animators.reserve(std::ranges::size(names));
     for (String const& name : names) {
-        if (auto result = prepare_tech_module(prepared, **database, name, {}); !result)
+        if (auto result = prepare_tech_module_(prepared, **database, name, {}); !result)
             return result;
     }
-    return install_tech_modules(std::move(prepared), m_parent_entity.has_value());
+    return install_tech_modules_(std::move(prepared), parentEntity_.has_value());
 }
 
 std::expected<void, StarException> TechController::reload_tech() {
-    return load_tech_names(std::as_const(m_tech_modules) |
-                           std::views::transform([](TechModule const& module) -> String const& {
-                               return module.name;
-                           }));
+    return load_tech_names_(std::as_const(techModules_) |
+                            std::views::transform([](TechModule const& module) -> String const& {
+                                return module.name;
+                            }));
 }
 
 bool TechController::tech_overridden() const {
-    return static_cast<bool>(m_overridden_tech);
+    return static_cast<bool>(overriddenTech_);
 }
 
 std::expected<void, StarException>
-TechController::set_override_tech(StringList const& tech_modules) {
-    if (m_switching_tech)
+TechController::set_override_tech(StringList const& techModules) {
+    if (switchingTech_)
         return std::unexpected(tech_switch_in_progress());
     std::optional<StringList> original;
-    if (!m_overridden_tech)
-        original = transform<StringList>(m_tech_modules,
+    if (!overriddenTech_)
+        original = transform<StringList>(techModules_,
                                          [](TechModule const& module) { return module.name; });
-    if (auto loaded = load_tech_names(tech_modules); !loaded)
+    if (auto loaded = load_tech_names_(techModules); !loaded)
         return loaded;
     if (original)
-        m_overridden_tech = std::move(original);
+        overriddenTech_ = std::move(original);
     return {};
 }
 
 std::expected<void, StarException> TechController::clear_override_tech() {
-    if (m_switching_tech)
+    if (switchingTech_)
         return std::unexpected(tech_switch_in_progress());
-    if (m_overridden_tech) {
-        auto loaded = load_tech_names(*m_overridden_tech);
+    if (overriddenTech_) {
+        auto loaded = load_tech_names_(*overriddenTech_);
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
-        m_overridden_tech.reset();
+        overriddenTech_.reset();
     }
     return {};
 }
 
-void TechController::setShouldRun(bool shouldRun) {
-    m_moveRun = shouldRun;
+void TechController::set_should_run(bool shouldRun) {
+    moveRun_ = shouldRun;
 }
 
-void TechController::beginPrimaryFire() {
-    m_movePrimaryFire = true;
+void TechController::begin_primary_fire() {
+    movePrimaryFire_ = true;
 }
 
-void TechController::beginAltFire() {
-    m_moveAltFire = true;
+void TechController::begin_alt_fire() {
+    moveAltFire_ = true;
 }
 
-void TechController::endPrimaryFire() {
-    m_movePrimaryFire = false;
+void TechController::end_primary_fire() {
+    movePrimaryFire_ = false;
 }
 
-void TechController::endAltFire() {
-    m_moveAltFire = false;
+void TechController::end_alt_fire() {
+    moveAltFire_ = false;
 }
 
-void TechController::moveUp() {
-    m_moveUp = true;
+void TechController::move_up() {
+    moveUp_ = true;
 }
 
-void TechController::moveDown() {
-    m_moveDown = true;
+void TechController::move_down() {
+    moveDown_ = true;
 }
 
-void TechController::moveLeft() {
-    m_moveLeft = true;
+void TechController::move_left() {
+    moveLeft_ = true;
 }
 
-void TechController::moveRight() {
-    m_moveRight = true;
+void TechController::move_right() {
+    moveRight_ = true;
 }
 
 void TechController::jump() {
-    m_moveJump = true;
+    moveJump_ = true;
 }
 
 void TechController::special(int specialKey) {
     if (specialKey == 1)
-        m_moveSpecial1 = true;
+        moveSpecial1_ = true;
     if (specialKey == 2)
-        m_moveSpecial2 = true;
+        moveSpecial2_ = true;
     if (specialKey == 3)
-        m_moveSpecial3 = true;
+        moveSpecial3_ = true;
 }
 
-void TechController::setAimPosition(Vec2F const& aimPosition) {
-    m_aimPosition = aimPosition;
+void TechController::set_aim_position(Vec2F const& aimPosition) {
+    aimPosition_ = aimPosition;
 }
 
-std::expected<void, StarException> TechController::tickMaster(float dt) {
+std::expected<void, StarException> TechController::tick_master(float dt) {
     // if there's no gravity, fly instead of walking
-    if (m_movement_controller->get().zero_g()) {
-        if (m_moveRight || m_moveLeft || m_moveUp || m_moveDown) {
+    if (movementController_->get().zero_g()) {
+        if (moveRight_ || moveLeft_ || moveUp_ || moveDown_) {
             Vec2F flightControl = {0, 0};
 
-            if (m_moveRight)
+            if (moveRight_)
                 flightControl[0]++;
-            if (m_moveLeft)
+            if (moveLeft_)
                 flightControl[0]--;
-            if (m_moveUp)
+            if (moveUp_)
                 flightControl[1]++;
-            if (m_moveDown)
+            if (moveDown_)
                 flightControl[1]--;
 
-            m_movement_controller->get().control_fly(flightControl);
+            movementController_->get().control_fly(flightControl);
         }
     } else {
-        if (m_moveLeft != m_moveRight)
-            m_movement_controller->get().control_move(m_moveLeft ? Direction::Left
-                                                                 : Direction::Right,
-                                                      m_moveRun);
+        if (moveLeft_ != moveRight_)
+            movementController_->get().control_move(moveLeft_ ? Direction::Left : Direction::Right,
+                                                    moveRun_);
 
-        if (m_moveJump && !m_moveDown)
-            m_movement_controller->get().control_jump();
+        if (moveJump_ && !moveDown_)
+            movementController_->get().control_jump();
 
-        if (m_movement_controller->get().on_ground() && m_moveDown && !m_moveJump)
-            m_movement_controller->get().control_crouch();
-        else if (m_moveDown)
-            m_movement_controller->get().control_down();
+        if (movementController_->get().on_ground() && moveDown_ && !moveJump_)
+            movementController_->get().control_crouch();
+        else if (moveDown_)
+            movementController_->get().control_down();
     }
 
-    for (auto& module : m_tech_modules) {
-        JsonObject moves = {{"run", m_moveRun},
-                            {"up", m_moveUp},
-                            {"down", m_moveDown},
-                            {"left", m_moveLeft},
-                            {"right", m_moveRight},
-                            {"jump", m_moveJump},
-                            {"primaryFire", m_movePrimaryFire},
-                            {"altFire", m_moveAltFire},
-                            {"special1", m_moveSpecial1},
-                            {"special2", m_moveSpecial2},
-                            {"special3", m_moveSpecial3}};
+    for (auto& module : techModules_) {
+        JsonObject moves = {{"run", moveRun_},
+                            {"up", moveUp_},
+                            {"down", moveDown_},
+                            {"left", moveLeft_},
+                            {"right", moveRight_},
+                            {"jump", moveJump_},
+                            {"primaryFire", movePrimaryFire_},
+                            {"altFire", moveAltFire_},
+                            {"special1", moveSpecial1_},
+                            {"special2", moveSpecial2_},
+                            {"special3", moveSpecial3_}};
 
-        auto updated = recover_lua_script_error(module.script_component.update(
-            JsonObject{{"moves", moves}, {"dt", module.script_component.update_dt(dt)}}));
+        auto updated = recover_lua_script_error(module.scriptComponent.update(
+            JsonObject{{"moves", moves}, {"dt", module.scriptComponent.update_dt(dt)}}));
         if (!updated)
             return std::unexpected(std::move(updated.error()));
     }
 
-    resetMoves();
-    return updateAnimators(dt);
+    reset_moves();
+    return update_animators_(dt);
 }
 
-std::expected<void, StarException> TechController::tickSlave(float dt) {
-    resetMoves();
-    return updateAnimators(dt);
+std::expected<void, StarException> TechController::tick_slave(float dt) {
+    reset_moves();
+    return update_animators_(dt);
 }
 
-std::optional<TechController::ParentState> TechController::parentState() const {
-    return m_parentState.get();
+std::optional<TechController::ParentState> TechController::parent_state() const {
+    return parentState_.get();
 }
 
-DirectivesGroup const& TechController::parentDirectives() const {
-    return m_parentDirectives.get();
+DirectivesGroup const& TechController::parent_directives() const {
+    return parentDirectives_.get();
 }
 
-Vec2F TechController::parentOffset() const {
-    return {m_xParentOffset.get(), m_yParentOffset.get()};
+Vec2F TechController::parent_offset() const {
+    return {xParentOffset_.get(), yParentOffset_.get()};
 }
 
-bool TechController::toolUsageSuppressed() const {
-    return m_toolUsageSuppressed.get();
+bool TechController::tool_usage_suppressed() const {
+    return toolUsageSuppressed_.get();
 }
 
-bool TechController::parentHidden() const {
-    return m_parentHidden.get();
+bool TechController::parent_hidden() const {
+    return parentHidden_.get();
 }
 
-std::expected<List<Drawable>, StarException> TechController::backDrawables(float interpolation) {
+std::expected<List<Drawable>, StarException> TechController::back_drawables(float interpolation) {
     List<Drawable> drawables;
 
-    for (auto const& animator : m_tech_animators.net_elements()) {
-        if (animator->isVisible()) {
+    for (auto const& animator : techAnimators_.net_elements()) {
+        if (animator->is_visible()) {
             auto sample = animator->animator->sample(interpolation);
-            auto pieces = sample.drawables_with_z_level(m_movement_controller->get().position());
+            auto pieces = sample.drawables_with_z_level(movementController_->get().position());
             if (!pieces)
                 return std::unexpected(std::move(pieces.error()));
             for (auto& piece : *pieces) {
@@ -487,13 +486,13 @@ std::expected<List<Drawable>, StarException> TechController::backDrawables(float
     return drawables;
 }
 
-std::expected<List<Drawable>, StarException> TechController::frontDrawables(float interpolation) {
+std::expected<List<Drawable>, StarException> TechController::front_drawables(float interpolation) {
     List<Drawable> drawables;
 
-    for (auto const& animator : m_tech_animators.net_elements()) {
-        if (animator->isVisible()) {
+    for (auto const& animator : techAnimators_.net_elements()) {
+        if (animator->is_visible()) {
             auto sample = animator->animator->sample(interpolation);
-            auto pieces = sample.drawables_with_z_level(m_movement_controller->get().position());
+            auto pieces = sample.drawables_with_z_level(movementController_->get().position());
             if (!pieces)
                 return std::unexpected(std::move(pieces.error()));
             for (auto& piece : *pieces) {
@@ -508,14 +507,14 @@ std::expected<List<Drawable>, StarException> TechController::frontDrawables(floa
 
 std::expected<void, StarException> TechController::append_light_sources(List<LightSource>& lights,
                                                                         float interpolation) const {
-    auto first_light = lights.size();
-    auto rollback = make_scope_exit([&] { lights.resize(first_light); });
-    for (auto const& animator : m_tech_animators.net_elements()) {
-        if (!animator->isVisible())
+    auto firstLight = lights.size();
+    auto rollback = make_scope_exit([&] { lights.resize(firstLight); });
+    for (auto const& animator : techAnimators_.net_elements()) {
+        if (!animator->is_visible())
             continue;
         auto sample = animator->animator->sample(interpolation);
         if (auto result =
-                sample.append_light_sources(lights, m_movement_controller->get().position());
+                sample.append_light_sources(lights, movementController_->get().position());
             !result)
             return std::unexpected(std::move(result.error()));
     }
@@ -523,11 +522,11 @@ std::expected<void, StarException> TechController::append_light_sources(List<Lig
     return {};
 }
 
-List<std::shared_ptr<AudioInstance>> TechController::pullNewAudios() {
+List<std::shared_ptr<AudioInstance>> TechController::pull_new_audios() {
     List<std::shared_ptr<AudioInstance>> newAudios;
 
-    m_tech_animators.for_each_net_element([&](TechAnimator& animator) {
-        if (animator.isVisible())
+    techAnimators_.for_each_net_element([&](TechAnimator& animator) {
+        if (animator.is_visible())
             newAudios.append_range(animator.dynamicTarget.pull_new_audios());
         else
             animator.dynamicTarget.pull_new_audios();
@@ -536,11 +535,11 @@ List<std::shared_ptr<AudioInstance>> TechController::pullNewAudios() {
     return newAudios;
 }
 
-List<Particle> TechController::pullNewParticles() {
+List<Particle> TechController::pull_new_particles() {
     List<Particle> newParticles;
 
-    m_tech_animators.for_each_net_element([&](TechAnimator& animator) {
-        if (animator.isVisible())
+    techAnimators_.for_each_net_element([&](TechAnimator& animator) {
+        if (animator.is_visible())
             newParticles.append_range(animator.dynamicTarget.pull_new_particles());
         else
             animator.dynamicTarget.pull_new_particles();
@@ -549,18 +548,18 @@ List<Particle> TechController::pullNewParticles() {
     return newParticles;
 }
 
-MessageResponseResult TechController::receive_message(String const& message, bool local_message,
+MessageResponseResult TechController::receive_message(String const& message, bool localMessage,
                                                       JsonArray const& args) {
-    for (auto& module : m_tech_modules) {
+    for (auto& module : techModules_) {
         auto response = recover_lua_script_error(
-            module.script_component.handle_message(message, local_message, args));
+            module.scriptComponent.handle_message(message, localMessage, args));
         if (!response || *response)
             return response;
     }
     return std::nullopt;
 }
 
-TechController::TechAnimator::TechAnimator(Root& root) : m_root(root) {}
+TechController::TechAnimator::TechAnimator(Root& root) : root(root) {}
 
 std::expected<std::shared_ptr<TechController::TechAnimator>, StarException>
 TechController::TechAnimator::create(Root& root, std::optional<String> config) {
@@ -602,7 +601,7 @@ TechController::TechAnimator::net_load(DataStream& ds, NetCompatibilityRules rul
     if (!read)
         return std::unexpected(std::move(read.error()));
     auto created =
-        config ? NetworkedAnimator::create(m_root, *config) : NetworkedAnimator::create(m_root);
+        config ? NetworkedAnimator::create(root, *config) : NetworkedAnimator::create(root);
     if (!created)
         return std::unexpected(std::move(created.error()));
     netGroup.clear_net_elements();
@@ -616,8 +615,8 @@ TechController::TechAnimator::net_load(DataStream& ds, NetCompatibilityRules rul
 }
 
 std::expected<void, StarException>
-TechController::TechAnimator::enable_net_interpolation(float extrapolation_hint) {
-    return netGroup.enable_net_interpolation(extrapolation_hint);
+TechController::TechAnimator::enable_net_interpolation(float extrapolationHint) {
+    return netGroup.enable_net_interpolation(extrapolationHint);
 }
 
 std::expected<void, StarException> TechController::TechAnimator::disable_net_interpolation() {
@@ -645,28 +644,28 @@ TechController::TechAnimator::blank_net_delta(float interpolationTime) {
     return netGroup.blank_net_delta(interpolationTime);
 }
 
-void TechController::TechAnimator::setVisible(bool visible) {
+void TechController::TechAnimator::set_visible(bool visible) {
     this->visible.set(visible);
     if (!visible)
         dynamicTarget.stop_audio();
 }
 
-bool TechController::TechAnimator::isVisible() const {
+bool TechController::TechAnimator::is_visible() const {
     return visible.get();
 }
 
 std::expected<void, StarException>
-TechController::prepare_tech_module(PreparedTechModules& prepared, TechDatabase const& database,
-                                    String const& name, JsonObject storage) {
+TechController::prepare_tech_module_(PreparedTechModules& prepared, TechDatabase const& database,
+                                     String const& name, JsonObject storage) {
     auto found = database.find_tech(name);
     if (!found)
-        return m_root.logger().warn("Tech module '{}' not found in tech database", name);
+        return root_.logger().warn("Tech module '{}' not found in tech database", name);
 
     auto const& config = found->get();
     auto visible = config.parameters.get_bool("visible", true);
     if (!visible)
         return std::unexpected(std::move(visible.error()));
-    auto animator = TechAnimator::create(m_root, config.animation_config);
+    auto animator = TechAnimator::create(root_, config.animationConfig);
     if (!animator)
         return std::unexpected(std::move(animator.error()));
     auto parts = config.parameters.opt("animationParts");
@@ -685,50 +684,50 @@ TechController::prepare_tech_module(PreparedTechModules& prepared, TechDatabase 
     }
 
     // Retain only the config fields used by a live script, not the whole catalog generation.
-    auto& module = prepared.modules.emplace_back(m_root, config.name, config.parameters);
+    auto& module = prepared.modules.emplace_back(root_, config.name, config.parameters);
     module.visible = *visible;
-    if (auto installed = module.script_component.set_scripts(config.scripts); !installed)
+    if (auto installed = module.scriptComponent.set_scripts(config.scripts); !installed)
         return installed;
-    if (auto stored = module.script_component.set_script_storage(std::move(storage)); !stored)
+    if (auto stored = module.scriptComponent.set_script_storage(std::move(storage)); !stored)
         return stored;
     prepared.animators.push_back(std::move(*animator));
     return {};
 }
 
 std::expected<void, StarException>
-TechController::install_tech_modules(PreparedTechModules&& prepared, bool initialize_scripts) {
+TechController::install_tech_modules_(PreparedTechModules&& prepared, bool initializeScripts) {
     // After a lifecycle hook runs, even an error cannot restore its external effects.
     // Drop the override gate on this path so the next equipment sync can rebuild.
-    m_tech_sync_pending = true;
-    auto cancel_override = make_scope_exit([this] { m_overridden_tech.reset(); });
-    if (auto unloaded = unload_modules(); !unloaded)
+    techSyncPending_ = true;
+    auto cancelOverride = make_scope_exit([this] { overriddenTech_.reset(); });
+    if (auto unloaded = unload_modules_(); !unloaded)
         return unloaded;
-    m_tech_modules.clear();
-    m_tech_animators.clear_net_elements();
+    techModules_.clear();
+    techAnimators_.clear_net_elements();
 
     auto animator = prepared.animators.begin();
     for (auto& module : prepared.modules) {
-        auto added = m_tech_animators.add_net_element(std::move(*animator++));
+        auto added = techAnimators_.add_net_element(std::move(*animator++));
         if (!added) {
-            m_tech_animators.clear_net_elements();
+            techAnimators_.clear_net_elements();
             return std::unexpected(std::move(added.error()));
         }
-        module.animator_id = *added;
+        module.animatorId = *added;
     }
-    m_tech_modules = std::move(prepared.modules);
-    if (initialize_scripts) {
-        if (auto initialized = initialize_modules(); !initialized)
+    techModules_ = std::move(prepared.modules);
+    if (initializeScripts) {
+        if (auto initialized = initialize_modules_(); !initialized)
             return initialized;
     }
-    m_tech_sync_pending = false;
-    cancel_override.release();
+    techSyncPending_ = false;
+    cancelOverride.release();
     return {};
 }
 
-std::expected<void, StarException> TechController::unload_modules() {
+std::expected<void, StarException> TechController::unload_modules_() {
     std::optional<StarException> error;
-    for (auto& module : m_tech_modules) {
-        if (auto unloaded = unload_module(module); !unloaded) {
+    for (auto& module : techModules_) {
+        if (auto unloaded = unload_module_(module); !unloaded) {
             if (error)
                 *error = error->with_context(unloaded.error().what());
             else
@@ -740,7 +739,7 @@ std::expected<void, StarException> TechController::unload_modules() {
     return {};
 }
 
-std::expected<void, StarException> TechController::unload_module(TechModule& module) {
+std::expected<void, StarException> TechController::unload_module_(TechModule& module) {
     std::optional<StarException> error;
     auto remember = [&](StarException next) {
         if (error)
@@ -748,43 +747,42 @@ std::expected<void, StarException> TechController::unload_module(TechModule& mod
         else
             error = std::move(next);
     };
-    if (auto unloaded = recover_lua_script_error(module.script_component.uninit()); !unloaded)
+    if (auto unloaded = recover_lua_script_error(module.scriptComponent.uninit()); !unloaded)
         remember(std::move(unloaded.error()));
     for (auto name : std::initializer_list<std::string_view>{"tech", "config", "entity", "animator",
                                                              "status", "player"}) {
-        if (auto removed = module.script_component.remove_callbacks(name); !removed)
+        if (auto removed = module.scriptComponent.remove_callbacks(name); !removed)
             remember(std::move(removed.error()));
     }
-    if (auto removed = module.script_component.remove_actor_movement_callbacks(); !removed)
+    if (auto removed = module.scriptComponent.remove_actor_movement_callbacks(); !removed)
         remember(std::move(removed.error()));
     if (error)
         return std::unexpected(std::move(*error));
     return {};
 }
 
-std::expected<void, StarException> TechController::initialize_modules() {
+std::expected<void, StarException> TechController::initialize_modules_() {
     auto initialized = [&]() -> std::expected<void, StarException> {
-        for (auto& module : m_tech_modules) {
+        for (auto& module : techModules_) {
             auto add = [&](String name, std::expected<LuaCallbacks, StarException> callbacks)
                 -> std::expected<void, StarException> {
                 if (!callbacks)
                     return std::unexpected(std::move(callbacks.error()));
-                return module.script_component.add_callbacks(std::move(name),
-                                                             std::move(*callbacks));
+                return module.scriptComponent.add_callbacks(std::move(name), std::move(*callbacks));
             };
-            if (auto result = add("tech", make_tech_callbacks(module)); !result)
+            if (auto result = add("tech", make_tech_callbacks_(module)); !result)
                 return std::unexpected(std::move(result.error()));
-            if (auto result = add("config", lua_bindings::makeConfigCallbacks(
+            if (auto result = add("config", lua_bindings::make_config_callbacks(
                                                 [&module](String const& name, Json const& def) {
                                                     return module.parameters.query(name, def);
                                                 }));
                 !result)
                 return std::unexpected(std::move(result.error()));
             if (auto result =
-                    add("entity", lua_bindings::makeEntityCallbacks(m_parent_entity->get()));
+                    add("entity", lua_bindings::make_entity_callbacks(parentEntity_->get()));
                 !result)
                 return std::unexpected(std::move(result.error()));
-            auto animator = m_tech_animators.get_net_element(module.animator_id);
+            auto animator = techAnimators_.get_net_element(module.animatorId);
             if (!animator)
                 return std::unexpected(std::move(animator.error()));
             if (auto result = add("animator", lua_bindings::make_networked_animator_callbacks(
@@ -792,23 +790,23 @@ std::expected<void, StarException> TechController::initialize_modules() {
                 !result)
                 return std::unexpected(std::move(result.error()));
             if (auto result = add("status", lua_bindings::make_status_controller_callbacks(
-                                                m_status_controller->get()));
+                                                statusController_->get()));
                 !result)
                 return std::unexpected(std::move(result.error()));
-            if (auto player = as_ref<Player>(m_parent_entity->get())) {
+            if (auto player = as_ref<Player>(parentEntity_->get())) {
                 if (auto result =
-                        add("player", lua_bindings::make_player_callbacks(m_root, player->get()));
+                        add("player", lua_bindings::make_player_callbacks(root_, player->get()));
                     !result)
                     return std::unexpected(std::move(result.error()));
             }
-            if (auto added = module.script_component.add_actor_movement_callbacks(
-                    m_movement_controller->get());
+            if (auto added =
+                    module.scriptComponent.add_actor_movement_callbacks(movementController_->get());
                 !added)
                 return std::unexpected(std::move(added.error()));
-            auto world = m_parent_entity->get().world();
+            auto world = parentEntity_->get().world();
             if (!world)
                 return std::unexpected(std::move(world.error()));
-            if (auto result = recover_lua_script_error(module.script_component.init(world->get()));
+            if (auto result = recover_lua_script_error(module.scriptComponent.init(world->get()));
                 !result)
                 return std::unexpected(std::move(result.error()));
         }
@@ -816,59 +814,58 @@ std::expected<void, StarException> TechController::initialize_modules() {
     }();
     if (!initialized) {
         auto error = std::move(initialized.error());
-        if (auto unloaded = unload_modules(); !unloaded)
+        if (auto unloaded = unload_modules_(); !unloaded)
             error = error.with_context(unloaded.error().what());
         return std::unexpected(std::move(error));
     }
     return {};
 }
 
-void TechController::resetMoves() {
-    m_moveRun = false;
-    m_moveUp = false;
-    m_moveDown = false;
-    m_moveLeft = false;
-    m_moveRight = false;
-    m_moveJump = false;
-    m_moveSpecial1 = false;
-    m_moveSpecial2 = false;
-    m_moveSpecial3 = false;
+void TechController::reset_moves() {
+    moveRun_ = false;
+    moveUp_ = false;
+    moveDown_ = false;
+    moveLeft_ = false;
+    moveRight_ = false;
+    moveJump_ = false;
+    moveSpecial1_ = false;
+    moveSpecial2_ = false;
+    moveSpecial3_ = false;
 }
 
-std::expected<void, StarException> TechController::updateAnimators(float dt) {
-    for (auto const& module : m_tech_modules) {
-        auto animator = m_tech_animators.get_net_element_ref(module.animator_id);
+std::expected<void, StarException> TechController::update_animators_(float dt) {
+    for (auto const& module : techModules_) {
+        auto animator = techAnimators_.get_net_element_ref(module.animatorId);
         if (!animator)
             return std::unexpected(std::move(animator.error()));
-        animator->get().setVisible(module.visible);
+        animator->get().set_visible(module.visible);
     }
-    auto world = m_parent_entity->get().world();
+    auto world = parentEntity_->get().world();
     if (!world)
         return std::unexpected(std::move(world.error()));
-    for (auto const& animator : m_tech_animators.net_elements()) {
+    for (auto const& animator : techAnimators_.net_elements()) {
         auto dynamicTarget =
-            world->get().isServer() || !animator->isVisible()
+            world->get().is_server() || !animator->is_visible()
                 ? std::optional<std::reference_wrapper<NetworkedAnimator::DynamicTarget>>{}
                 : std::optional{std::ref(animator->dynamicTarget)};
         auto updated = animator->animator->update(dt, dynamicTarget);
         if (!updated)
             return std::unexpected(std::move(updated.error()));
         if (dynamicTarget)
-            dynamicTarget->get().update_position(m_movement_controller->get().position());
+            dynamicTarget->get().update_position(movementController_->get().position());
     }
     return {};
 }
 
 std::expected<LuaCallbacks, StarException>
-TechController::make_tech_callbacks(TechModule& tech_module) {
+TechController::make_tech_callbacks_(TechModule& techModule) {
     LuaCallbacks callbacks;
-    if (auto result =
-            callbacks.register_callback("aimPosition", [this]() { return m_aimPosition; });
+    if (auto result = callbacks.register_callback("aimPosition", [this]() { return aimPosition_; });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("setVisible",
-                                                  [&tech_module](bool visible) {
-                                                      tech_module.visible = visible;
+                                                  [&techModule](bool visible) {
+                                                      techModule.visible = visible;
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -876,43 +873,43 @@ TechController::make_tech_callbacks(TechModule& tech_module) {
                                                   [this](std::optional<String> const& state)
                                                       -> std::expected<void, StarException> {
                                                       if (state) {
-                                                          if (!ParentStateNames)
+                                                          if (!PARENT_STATE_NAMES)
                                                               return std::unexpected(
-                                                                  ParentStateNames.error());
+                                                                  PARENT_STATE_NAMES.error());
                                                           auto value =
-                                                              ParentStateNames->get_left(*state);
+                                                              PARENT_STATE_NAMES->get_left(*state);
                                                           if (!value)
                                                               return std::unexpected(
                                                                   std::move(value.error()));
-                                                          m_parentState.set(value->get());
+                                                          parentState_.set(value->get());
                                                       } else {
-                                                          m_parentState.set({});
+                                                          parentState_.set({});
                                                       }
                                                       return {};
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("setParentDirectives",
-                                                  [this, &tech_module](
+                                                  [this, &techModule](
                                                       std::optional<String> const& directives) {
-                                                      tech_module.parentDirectives =
+                                                      techModule.parentDirectives =
                                                           directives.value_or(String{});
                                                       DirectivesGroup combined;
-                                                      for (auto const& module : m_tech_modules)
+                                                      for (auto const& module : techModules_)
                                                           combined.append(module.parentDirectives);
-                                                      m_parentDirectives.set(std::move(combined));
+                                                      parentDirectives_.set(std::move(combined));
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback("setParentHidden",
-                                        [this](bool hidden) { m_parentHidden.set(hidden); });
+                                        [this](bool hidden) { parentHidden_.set(hidden); });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("setParentOffset",
                                                   [this](Vec2F const& offset) {
-                                                      m_xParentOffset.set(offset[0]);
-                                                      m_yParentOffset.set(offset[1]);
+                                                      xParentOffset_.set(offset[0]);
+                                                      yParentOffset_.set(offset[1]);
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -920,7 +917,7 @@ TechController::make_tech_callbacks(TechModule& tech_module) {
             callbacks.register_callback("parentLounging",
                                         [this]() {
                                             if (auto entity =
-                                                    as_ref<LoungingEntity>(m_parent_entity->get()))
+                                                    as_ref<LoungingEntity>(parentEntity_->get()))
                                                 return entity->get().lounging_in().has_value();
                                             return false;
                                         });
@@ -928,14 +925,14 @@ TechController::make_tech_callbacks(TechModule& tech_module) {
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback("setToolUsageSuppressed",
-                                        [this, &tech_module](bool suppressed) {
-                                            if (tech_module.tool_usage_suppressed == suppressed)
+                                        [this, &techModule](bool suppressed) {
+                                            if (techModule.toolUsageSuppressed == suppressed)
                                                 return;
-                                            tech_module.tool_usage_suppressed = suppressed;
+                                            techModule.toolUsageSuppressed = suppressed;
                                             bool anySuppressed = false;
-                                            for (auto const& module : m_tech_modules)
-                                                anySuppressed |= module.tool_usage_suppressed;
-                                            m_toolUsageSuppressed.set(anySuppressed);
+                                            for (auto const& module : techModules_)
+                                                anySuppressed |= module.toolUsageSuppressed;
+                                            toolUsageSuppressed_.set(anySuppressed);
                                         });
         !result)
         return std::unexpected(std::move(result.error()));

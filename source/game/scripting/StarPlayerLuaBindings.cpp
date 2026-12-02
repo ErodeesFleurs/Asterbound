@@ -43,10 +43,10 @@ import star.byte_array;
 import star.data_stream_devices;
 
 import std;
-using ZSTD_CCtx = struct ZSTD_CCtx_s;
-using ZSTD_DCtx = struct ZSTD_DCtx_s;
-using ZSTD_DStream = ZSTD_DCtx;
-using ZSTD_CStream = ZSTD_CCtx;
+using ZstdCCtx = struct ZSTD_CCtx_s;
+using ZstdDCtx = struct ZSTD_DCtx_s;
+using ZstdDStream = ZstdDCtx;
+using ZstdCStream = ZstdCCtx;
 import star.zstd_compression;
 import star.net_compatibility;
 import star.worker_pool;
@@ -206,10 +206,10 @@ consume_filtered_items(PlayerInventory& inventory, std::uint64_t count, Matcher&
             if (!matched)
                 return std::unexpected(std::move(matched.error()));
             if (*matched) {
-                auto take_count = std::min(item->count(), *remaining);
+                auto takeCount = std::min(item->count(), *remaining);
                 // Consume the matched slot's live stack; another slot may share this item.
-                if (item->consume(take_count)) {
-                    *remaining -= take_count;
+                if (item->consume(takeCount)) {
+                    *remaining -= takeCount;
                     if (!*remaining)
                         remaining.reset();
                 }
@@ -229,7 +229,7 @@ template <CodexListShape shape>
 struct LuaConverter<CodexLuaList<shape>> {
     [[nodiscard]] static std::expected<void, StarException> from(LuaStack stack,
                                                                  CodexLuaList<shape> const& list) {
-        constexpr bool legacy = shape == CodexListShape::Legacy;
+        constexpr bool LEGACY = shape == CodexListShape::Legacy;
         auto const size = list.entries.size();
         if (!std::in_range<int>(size))
             return std::unexpected(LuaException("Too many entries for a Lua codex list"));
@@ -238,20 +238,20 @@ struct LuaConverter<CodexLuaList<shape>> {
             return std::unexpected(std::move(array.error()));
         // The legacy JsonArray/JsonObject export tracks nil assignments and preserves
         // array identity even when empty. Summary tables have always been plain.
-        if constexpr (legacy) {
+        if constexpr (LEGACY) {
             if (auto result = array->set_json_metatable(Json::Type::Array); !result)
                 return result;
         }
         LuaInt index = 0;
         for (auto const& [codex, read] : list.entries) {
-            auto row = stack.create_table(0, legacy ? 2 : 5);
+            auto row = stack.create_table(0, LEGACY ? 2 : 5);
             if (!row)
                 return std::unexpected(std::move(row.error()));
             if (auto result = row->raw_set("id", codex->id()); !result)
                 return result;
             if (auto result = row->raw_set("read", read); !result)
                 return result;
-            if constexpr (legacy) {
+            if constexpr (LEGACY) {
                 if (auto result = row->set_json_metatable(Json::Type::Object); !result)
                     return result;
             } else {
@@ -297,8 +297,8 @@ struct LuaConverter<QuestDialogPriority> {
     }
 };
 
-static bool control_name_matches(std::string_view value, std::string_view lower_name) {
-    return std::ranges::equal(value, lower_name, {}, [](char byte) {
+static bool control_name_matches(std::string_view value, std::string_view lowerName) {
+    return std::ranges::equal(value, lowerName, {}, [](char byte) {
         return byte >= 'A' && byte <= 'Z' ? static_cast<char>(byte + ('a' - 'A')) : byte;
     });
 }
@@ -308,7 +308,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     LuaCallbacks callbacks;
 
     if (auto registered =
-            callbacks.register_callback("inWorld", [&player] { return player.inWorld(); });
+            callbacks.register_callback("inWorld", [&player] { return player.in_world(); });
         !registered)
         return std::unexpected(std::move(registered.error()));
 
@@ -360,16 +360,20 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                    [&player]()
                                        -> std::expected<std::optional<JsonArray>, StarException> {
                                        if (auto client = player.universe_client()) {
-                                           return client->get().teamClient()->members().transformed(
-                                               [](TeamClient::Member const& member) -> Json {
-                                                   return JsonObject{{"name", member.name},
-                                                                     {"uuid", member.uuid.hex()},
-                                                                     {"entity", member.entity},
-                                                                     {"healthPercentage",
-                                                                      member.healthPercentage},
-                                                                     {"energyPercentage",
-                                                                      member.energyPercentage}};
-                                               });
+                                           return client->get()
+                                               .team_client()
+                                               ->members()
+                                               .transformed(
+                                                   [](TeamClient::Member const& member) -> Json {
+                                                       return JsonObject{{"name", member.name},
+                                                                         {"uuid",
+                                                                          member.uuid.hex()},
+                                                                         {"entity", member.entity},
+                                                                         {"healthPercentage",
+                                                                          member.healthPercentage},
+                                                                         {"energyPercentage",
+                                                                          member.energyPercentage}};
+                                                   });
                                        }
                                        return {};
                                    });
@@ -434,10 +438,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered = callbacks.register_callback("humanoidConfig",
-                                                      [&player](bool with_overrides)
+                                                      [&player](bool withOverrides)
                                                           -> std::expected<Json, StarException> {
                                                           return player.humanoid()->humanoid_config(
-                                                              with_overrides);
+                                                              withOverrides);
                                                       });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -453,7 +457,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("bodyDirectives",
                                         [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().body_directives.string();
+                                            return player.identity().bodyDirectives.string();
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -468,7 +472,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("emoteDirectives",
                                         [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().emote_directives.string();
+                                            return player.identity().emoteDirectives.string();
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -483,7 +487,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("hairGroup",
                                         [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().hair_group;
+                                            return player.identity().hairGroup;
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -497,7 +501,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("hairType",
                                         [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().hair_type;
+                                            return player.identity().hairType;
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -511,7 +515,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("hairDirectives",
                                         [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().hair_directives.string();
+                                            return player.identity().hairDirectives.string();
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -526,7 +530,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("facialHairGroup",
                                         [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().facial_hair_group;
+                                            return player.identity().facialHairGroup;
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -540,7 +544,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("facialHairType",
                                         [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().facial_hair_type;
+                                            return player.identity().facialHairType;
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -554,8 +558,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("facialHairDirectives",
                                         [&player]() -> std::expected<String, StarException> {
-                                            return player.identity()
-                                                .facial_hair_directives.string();
+                                            return player.identity().facialHairDirectives.string();
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -571,7 +574,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("facialMaskGroup",
                                         [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().facial_mask_group;
+                                            return player.identity().facialMaskGroup;
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -585,7 +588,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("facialMaskType",
                                         [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().facial_mask_type;
+                                            return player.identity().facialMaskType;
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -599,8 +602,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("facialMaskDirectives",
                                         [&player]() -> std::expected<String, StarException> {
-                                            return player.identity()
-                                                .facial_mask_directives.string();
+                                            return player.identity().facialMaskDirectives.string();
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -621,9 +623,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                            decltype(lua_tuple_return(String(), String(), String())),
                                            StarException> {
                                        HumanoidIdentity const& identity = player.identity();
-                                       return lua_tuple_return(identity.hair_group,
-                                                               identity.hair_type,
-                                                               identity.hair_directives.string());
+                                       return lua_tuple_return(identity.hairGroup,
+                                                               identity.hairType,
+                                                               identity.hairDirectives.string());
                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -636,9 +638,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                            decltype(lua_tuple_return(String(), String(), String())),
                                            StarException> {
                                        HumanoidIdentity const& identity = player.identity();
-                                       return lua_tuple_return(identity.facial_hair_group,
-                                                               identity.facial_hair_type,
-                                                               identity.facial_hair_directives
+                                       return lua_tuple_return(identity.facialHairGroup,
+                                                               identity.facialHairType,
+                                                               identity.facialHairDirectives
                                                                    .string());
                                    });
         !registered)
@@ -652,9 +654,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                            decltype(lua_tuple_return(String(), String(), String())),
                                            StarException> {
                                        HumanoidIdentity const& identity = player.identity();
-                                       return lua_tuple_return(identity.facial_mask_group,
-                                                               identity.facial_mask_type,
-                                                               identity.facial_mask_directives
+                                       return lua_tuple_return(identity.facialMaskGroup,
+                                                               identity.facialMaskType,
+                                                               identity.facialMaskDirectives
                                                                    .string());
                                    });
         !registered)
@@ -817,15 +819,15 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
             callbacks.register_callback("imagePath",
                                         [&player]()
                                             -> std::expected<std::optional<String>, StarException> {
-                                            return player.identity().image_path;
+                                            return player.identity().imagePath;
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             callbacks.register_callback("setImagePath",
-                                        [&player](std::optional<String> const& image_path)
+                                        [&player](std::optional<String> const& imagePath)
                                             -> std::expected<void, StarException> {
-                                            return player.set_image_path(image_path);
+                                            return player.set_image_path(imagePath);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -833,7 +835,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("gender",
                                         [&player]() -> std::expected<String, StarException> {
-                                            auto value = enum_name<gender_names>(player.gender());
+                                            auto value = enum_name<GENDER_NAMES>(player.gender());
                                             if (!value)
                                                 return std::unexpected(std::move(value.error()));
                                             return String(*value);
@@ -844,7 +846,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
             callbacks.register_callback("setGender",
                                         [&player](String const& gender)
                                             -> std::expected<void, StarException> {
-                                            auto value = enum_value<gender_names>(gender);
+                                            auto value = enum_value<GENDER_NAMES>(gender);
                                             if (!value)
                                                 return std::unexpected(std::move(value.error()));
                                             return player.set_gender(*value);
@@ -862,11 +864,11 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             callbacks.register_callback("setPersonality",
-                                        [&player](Json const& personality_config)
+                                        [&player](Json const& personalityConfig)
                                             -> std::expected<void, StarException> {
                                             Personality personality = player.identity().personality;
                                             auto parsed =
-                                                parse_personality(personality, personality_config);
+                                                parse_personality(personality, personalityConfig);
                                             if (!parsed)
                                                 return std::unexpected(std::move(parsed.error()));
                                             return player.set_personality(personality);
@@ -893,7 +895,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
             callbacks.register_callback("mode",
                                         [&player]() -> std::expected<String, StarException> {
                                             auto value =
-                                                enum_name<player_mode_names>(player.mode_type());
+                                                enum_name<PLAYER_MODE_NAMES>(player.mode_type());
                                             if (!value)
                                                 return std::unexpected(std::move(value.error()));
                                             return String(*value);
@@ -908,7 +910,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered = callbacks.register_callback("lastDamagedTarget",
                                                       [&player]() -> std::optional<EntityId> {
                                                           auto id = player.last_damaged_target();
-                                                          return id == null_entity_id
+                                                          return id == NULL_ENTITY_ID
                                                                      ? std::nullopt
                                                                      : std::optional<EntityId>(id);
                                                       });
@@ -927,9 +929,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             callbacks.register_callback("setMode",
-                                        [&player](String const& mode_name)
+                                        [&player](String const& modeName)
                                             -> std::expected<void, StarException> {
-                                            auto value = enum_value<player_mode_names>(mode_name);
+                                            auto value = enum_value<PLAYER_MODE_NAMES>(modeName);
                                             if (!value)
                                                 return std::unexpected(std::move(value.error()));
                                             return player.set_mode_type(*value);
@@ -1008,7 +1010,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                            return std::optional<LuaValue>(std::move(*value));
                                        }
                                        if (std::holds_alternative<EssentialItem>(location)) {
-                                           auto name = enum_name<essential_item_names>(
+                                           auto name = enum_name<ESSENTIAL_ITEM_NAMES>(
                                                std::get<EssentialItem>(location));
                                            if (!name)
                                                return std::unexpected(std::move(name.error()));
@@ -1038,7 +1040,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                            return inventory->select_action_bar_location(*index);
                                        }
                                        auto item =
-                                           enum_value<essential_item_names>(std::get<String>(slot));
+                                           enum_value<ESSENTIAL_ITEM_NAMES>(std::get<String>(slot));
                                        if (!item)
                                            return std::unexpected(std::move(item.error()));
                                        return inventory->select_action_bar_location(*item);
@@ -1048,20 +1050,20 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("actionBarSlotLink",
-                                        [&player](std::int64_t slot, String const& hand_name)
+                                        [&player](std::int64_t slot, String const& handName)
                                             -> std::expected<std::optional<InventorySlot>,
                                                              StarException> {
                                             auto inventory = player.inventory();
                                             auto index = lua_action_bar_index(*inventory, slot);
                                             if (!index)
                                                 return std::unexpected(std::move(index.error()));
-                                            if (hand_name == "primary")
+                                            if (handName == "primary")
                                                 return inventory->custom_bar_primary_slot(*index);
-                                            if (hand_name == "alt")
+                                            if (handName == "alt")
                                                 return inventory->custom_bar_secondary_slot(*index);
                                             return std::unexpected(
                                                 StarException::format("Unknown tool hand {}",
-                                                                      hand_name));
+                                                                      handName));
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -1069,30 +1071,28 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks
                 .register_callback("setActionBarSlotLink",
-                                   [&player](std::int64_t slot, String const& hand_name,
-                                             std::optional<InventorySlot> inventory_slot)
+                                   [&player](std::int64_t slot, String const& handName,
+                                             std::optional<InventorySlot> inventorySlot)
                                        -> std::expected<void, StarException> {
                                        auto inventory = player.inventory();
                                        auto index = lua_action_bar_index(*inventory, slot);
                                        if (!index)
                                            return std::unexpected(std::move(index.error()));
-                                       if (inventory_slot &&
-                                           !inventory->slot_valid(*inventory_slot))
+                                       if (inventorySlot && !inventory->slot_valid(*inventorySlot))
                                            return std::unexpected(
                                                StarException("Inventory slot out of range"));
-                                       if (hand_name == "primary")
+                                       if (handName == "primary")
                                            return inventory
                                                ->set_custom_bar_primary_slot(*index,
                                                                              std::move(
-                                                                                 inventory_slot));
-                                       if (hand_name == "alt")
+                                                                                 inventorySlot));
+                                       if (handName == "alt")
                                            return inventory
                                                ->set_custom_bar_secondary_slot(*index,
                                                                                std::move(
-                                                                                   inventory_slot));
+                                                                                   inventorySlot));
                                        return std::unexpected(
-                                           StarException::format("Unknown tool hand {}",
-                                                                 hand_name));
+                                           StarException::format("Unknown tool hand {}", handName));
                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -1111,11 +1111,11 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                    [&player,
                                     cache = ActionBarViewCache{}](LuaEngine& engine,
                                                                   std::optional<std::uint64_t>
-                                                                      known_revision) mutable
+                                                                      knownRevision) mutable
                                        -> std::expected<std::optional<LuaTable>, StarException> {
                                        auto inventory = player.inventory();
                                        auto indexes = inventory->custom_bar_indexes();
-                                       std::size_t size = indexes * 2 + essential_item_count + 1;
+                                       std::size_t size = indexes * 2 + ESSENTIAL_ITEM_COUNT + 1;
                                        bool rebound = cache.inventory.owner_before(inventory) ||
                                                       inventory.owner_before(cache.inventory);
                                        bool changed =
@@ -1163,7 +1163,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                            remember(i * 2, std::move(*first));
                                            remember(i * 2 + 1, std::move(*second));
                                        }
-                                       for (unsigned i = 0; i < essential_item_count; ++i)
+                                       for (unsigned i = 0; i < ESSENTIAL_ITEM_COUNT; ++i)
                                            remember(indexes * 2 + i,
                                                     inventory->essential_item(
                                                         static_cast<EssentialItem>(i)));
@@ -1171,13 +1171,13 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                        cache.selection = inventory->selected_action_bar_location();
                                        cache.group = inventory->custom_bar_group();
                                        // Context rebinding must not reuse a token still held by a session pane.
-                                       static std::atomic<std::uint64_t> next_revision{0};
+                                       static std::atomic<std::uint64_t> nextRevision{0};
                                        if (changed || !cache.revision)
                                            cache.revision =
-                                               next_revision.fetch_add(1,
-                                                                       std::memory_order_relaxed) +
+                                               nextRevision.fetch_add(1,
+                                                                      std::memory_order_relaxed) +
                                                1;
-                                       if (known_revision && *known_revision == cache.revision)
+                                       if (knownRevision && *knownRevision == cache.revision)
                                            return {};
                                        auto view = engine.create_table(0, 7);
                                        if (!view)
@@ -1200,7 +1200,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                return std::unexpected(std::move(r.error()));
                                        } else if (auto essential = std::get_if<EssentialItem>(
                                                       &cache.selection)) {
-                                           auto name = enum_name<essential_item_names>(*essential);
+                                           auto name = enum_name<ESSENTIAL_ITEM_NAMES>(*essential);
                                            if (!name)
                                                return std::unexpected(std::move(name.error()));
                                            if (auto r = put("selected", *name); !r)
@@ -1277,9 +1277,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks
                 .register_callback("itemBagSize",
-                                   [&player](String const& bag_name)
+                                   [&player](String const& bagName)
                                        -> std::expected<std::optional<unsigned>, StarException> {
-                                       if (auto bag = player.inventory()->bag_contents(bag_name))
+                                       if (auto bag = player.inventory()->bag_contents(bagName))
                                            return static_cast<unsigned>(bag->size());
                                        else
                                            return {};
@@ -1289,12 +1289,12 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("itemAllowedInBag",
-                                        [&root, &player](String const& bag_name, Json const& item)
+                                        [&root, &player](String const& bagName, Json const& item)
                                             -> std::expected<bool, StarException> {
                                             auto inventory = player.inventory();
-                                            if (!inventory->bag_contents(bag_name))
+                                            if (!inventory->bag_contents(bagName))
                                                 return false;
-                                            auto database = root.itemDatabase();
+                                            auto database = root.item_database();
                                             if (!database)
                                                 return std::unexpected(std::move(database.error()));
                                             auto descriptor = ItemDescriptor::create(item);
@@ -1305,7 +1305,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                             if (!created)
                                                 return std::unexpected(std::move(created.error()));
                                             return inventory->item_allowed_in_bag(*created,
-                                                                                  bag_name);
+                                                                                  bagName);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -1333,7 +1333,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                        -> std::expected<void, StarException> {
                                        if (!player.inventory()->slot_valid(slot))
                                            return {};
-                                       auto database = root.itemDatabase();
+                                       auto database = root.item_database();
                                        if (!database)
                                            return std::unexpected(std::move(database.error()));
                                        auto descriptor = ItemDescriptor::create(item);
@@ -1352,14 +1352,14 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("setDamageTeam",
-                                        [&player](String const& type_name,
-                                                  std::optional<std::uint16_t> team_number)
+                                        [&player](String const& typeName,
+                                                  std::optional<std::uint16_t> teamNumber)
                                             -> std::expected<void, StarException> {
-                                            auto type = enum_value<TeamTypeNames>(type_name);
+                                            auto type = enum_value<TEAM_TYPE_NAMES>(typeName);
                                             if (!type)
                                                 return std::unexpected(std::move(type.error()));
-                                            player.setTeam(
-                                                EntityDamageTeam(*type, team_number.value_or(0)));
+                                            player.set_team(
+                                                EntityDamageTeam(*type, teamNumber.value_or(0)));
                                             return {};
                                         });
         !registered)
@@ -1378,10 +1378,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         [&player](String const& emote,
                                                   std::optional<float> cooldown)
                                             -> std::expected<void, StarException> {
-                                            if (!humanoid_emote_names)
+                                            if (!HUMANOID_EMOTE_NAMES)
                                                 return std::unexpected(
-                                                    humanoid_emote_names.error());
-                                            auto value = humanoid_emote_names->get_left(emote);
+                                                    HUMANOID_EMOTE_NAMES.error());
+                                            auto value = HUMANOID_EMOTE_NAMES->get_left(emote);
                                             if (!value)
                                                 return std::unexpected(std::move(value.error()));
                                             player.add_emote(value->get(), cooldown);
@@ -1397,9 +1397,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                                                           float())),
                                                                 StarException> {
                                        auto emote = player.current_emote();
-                                       if (!humanoid_emote_names)
-                                           return std::unexpected(humanoid_emote_names.error());
-                                       auto name = humanoid_emote_names->get_right(emote.first);
+                                       if (!HUMANOID_EMOTE_NAMES)
+                                           return std::unexpected(HUMANOID_EMOTE_NAMES.error());
+                                       auto name = HUMANOID_EMOTE_NAMES->get_right(emote.first);
                                        if (!name)
                                            return std::unexpected(std::move(name.error()));
                                        return lua_tuple_return(name->get(), emote.second);
@@ -1418,9 +1418,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("currentState",
                                         [&player]() -> std::expected<String, StarException> {
-                                            if (!Player::state_names)
-                                                return std::unexpected(Player::state_names.error());
-                                            auto value = Player::state_names->get_right(
+                                            if (!Player::STATE_NAMES)
+                                                return std::unexpected(Player::STATE_NAMES.error());
+                                            auto value = Player::STATE_NAMES->get_right(
                                                 player.current_state());
                                             if (!value)
                                                 return std::unexpected(std::move(value.error()));
@@ -1499,7 +1499,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                        if (!action)
                                            return {};
                                        constexpr std::pair<std::string_view, void (Player::*)()>
-                                           actions[] = {
+                                           ACTIONS[] = {
                                                {"left", &Player::move_left},
                                                {"right", &Player::move_right},
                                                {"up", &Player::move_up},
@@ -1513,7 +1513,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                {"endaltfire", &Player::end_alt_fire},
                                            };
                                        auto name = action->utf8();
-                                       for (auto const& [key, invoke] : actions) {
+                                       for (auto const& [key, invoke] : ACTIONS) {
                                            if (control_name_matches(name, key)) {
                                                (player.*invoke)();
                                                return {};
@@ -1544,7 +1544,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("id",
                                         [&player]() -> std::expected<EntityId, StarException> {
-                                            return player.entityId();
+                                            return player.entity_id();
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -1552,7 +1552,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
             callbacks.register_callback("uniqueId",
                                         [&player]()
                                             -> std::expected<std::optional<String>, StarException> {
-                                            return player.uniqueId();
+                                            return player.unique_id();
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -1566,19 +1566,19 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("interact",
-                                        [&player](String const& type, Json config_data,
-                                                  std::optional<EntityId> source_entity_id)
+                                        [&player](String const& type, Json configData,
+                                                  std::optional<EntityId> sourceEntityId)
                                             -> std::expected<void, StarException> {
                                             auto action =
                                                 InteractAction::create(type,
-                                                                       source_entity_id.value_or(
-                                                                           null_entity_id),
-                                                                       std::move(config_data));
+                                                                       sourceEntityId.value_or(
+                                                                           NULL_ENTITY_ID),
+                                                                       std::move(configData));
                                             if (!action)
                                                 return std::unexpected(std::move(action.error()));
-                                            if (!source_entity_id &&
+                                            if (!sourceEntityId &&
                                                 action->type == InteractActionType::Message)
-                                                action->entity_id = player.entityId();
+                                                action->entityId = player.entity_id();
                                             return player.interact(std::move(*action));
                                         });
         !registered)
@@ -1602,13 +1602,12 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("setUniverseFlag",
-                                        [&player](String flag_name)
-                                            -> std::expected<void, StarException> {
-                                            auto invoked =
-                                                player.client_context()
-                                                    ->rpc_interface()
-                                                    ->invoke_remote("universe.setFlag",
-                                                                    std::move(flag_name));
+                                        [&player](
+                                            String flagName) -> std::expected<void, StarException> {
+                                            auto invoked = player.client_context()
+                                                               ->rpc_interface()
+                                                               ->invoke_remote("universe.setFlag",
+                                                                               std::move(flagName));
                                             if (!invoked)
                                                 return std::unexpected(std::move(invoked.error()));
                                             return {};
@@ -1649,7 +1648,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
             "availableRecipes",
             [&root, &player](
                 std::optional<StringSet> const& filter) -> std::expected<JsonArray, StarException> {
-                auto database = root.itemDatabase();
+                auto database = root.item_database();
                 if (!database)
                     return std::unexpected(std::move(database.error()));
                 auto inventory = player.inventory();
@@ -1727,15 +1726,14 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             callbacks.register_callback("equippedTech",
-                                        [&player](String const& type_name)
+                                        [&player](String const& typeName)
                                             -> std::expected<std::optional<std::string_view>,
                                                              StarException> {
-                                            auto tech_type = enum_value<tech_type_names>(type_name);
-                                            if (!tech_type)
-                                                return std::unexpected(
-                                                    std::move(tech_type.error()));
+                                            auto techType = enum_value<TECH_TYPE_NAMES>(typeName);
+                                            if (!techType)
+                                                return std::unexpected(std::move(techType.error()));
                                             if (auto equipped =
-                                                    player.techs().equipped_tech(*tech_type))
+                                                    player.techs().equipped_tech(*techType))
                                                 return std::optional<std::string_view>(
                                                     equipped->get().utf8());
                                             return std::nullopt;
@@ -1745,27 +1743,27 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("currency",
-                                        [&player](String const& currency_type)
+                                        [&player](String const& currencyType)
                                             -> std::expected<std::uint64_t, StarException> {
-                                            return player.currency(currency_type);
+                                            return player.currency(currencyType);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             callbacks.register_callback("addCurrency",
-                                        [&player](String const& currency_type, std::uint64_t amount)
+                                        [&player](String const& currencyType, std::uint64_t amount)
                                             -> std::expected<void, StarException> {
-                                            return player.inventory()->add_currency(currency_type,
+                                            return player.inventory()->add_currency(currencyType,
                                                                                     amount);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             callbacks.register_callback("consumeCurrency",
-                                        [&player](String const& currency_type, std::uint64_t amount)
+                                        [&player](String const& currencyType, std::uint64_t amount)
                                             -> std::expected<bool, StarException> {
                                             return player.inventory()
-                                                ->consume_currency(currency_type, amount);
+                                                ->consume_currency(currencyType, amount);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -1793,12 +1791,12 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("giveEssentialItem",
-                                        [&root, &player](String const& slot_name, Json const& item)
+                                        [&root, &player](String const& slotName, Json const& item)
                                             -> std::expected<void, StarException> {
-                                            auto slot = enum_value<essential_item_names>(slot_name);
+                                            auto slot = enum_value<ESSENTIAL_ITEM_NAMES>(slotName);
                                             if (!slot)
                                                 return std::unexpected(std::move(slot.error()));
-                                            auto database = root.itemDatabase();
+                                            auto database = root.item_database();
                                             if (!database)
                                                 return std::unexpected(std::move(database.error()));
                                             auto descriptor = ItemDescriptor::create(item);
@@ -1816,9 +1814,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("essentialItem",
-                                        [&player](String const& slot_name)
+                                        [&player](String const& slotName)
                                             -> std::expected<Json, StarException> {
-                                            auto slot = enum_value<essential_item_names>(slot_name);
+                                            auto slot = enum_value<ESSENTIAL_ITEM_NAMES>(slotName);
                                             if (!slot)
                                                 return std::unexpected(std::move(slot.error()));
                                             return item_safe_descriptor(
@@ -1830,9 +1828,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("removeEssentialItem",
-                                        [&player](String const& slot_name)
+                                        [&player](String const& slotName)
                                             -> std::expected<void, StarException> {
-                                            auto slot = enum_value<essential_item_names>(slot_name);
+                                            auto slot = enum_value<ESSENTIAL_ITEM_NAMES>(slotName);
                                             if (!slot)
                                                 return std::unexpected(std::move(slot.error()));
                                             player.inventory()->set_essential_item(*slot, {});
@@ -1843,12 +1841,12 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("setEquippedItem",
-                                        [&root, &player](String const& slot_name, Json const& item)
+                                        [&root, &player](String const& slotName, Json const& item)
                                             -> std::expected<void, StarException> {
-                                            auto slot = enum_value<equipment_slot_names>(slot_name);
+                                            auto slot = enum_value<EQUIPMENT_SLOT_NAMES>(slotName);
                                             if (!slot)
                                                 return std::unexpected(std::move(slot.error()));
-                                            auto database = root.itemDatabase();
+                                            auto database = root.item_database();
                                             if (!database)
                                                 return std::unexpected(std::move(database.error()));
                                             auto descriptor = ItemDescriptor::create(item);
@@ -1870,9 +1868,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("equippedItem",
-                                        [&player](String const& slot_name)
+                                        [&player](String const& slotName)
                                             -> std::expected<Json, StarException> {
-                                            auto slot = enum_value<equipment_slot_names>(slot_name);
+                                            auto slot = enum_value<EQUIPMENT_SLOT_NAMES>(slotName);
                                             if (!slot)
                                                 return std::unexpected(std::move(slot.error()));
                                             auto item =
@@ -1888,10 +1886,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("armorVisible",
-                                        [&player](String const& slot_name)
+                                        [&player](String const& slotName)
                                             -> std::expected<std::optional<bool>, StarException> {
                                             auto slot =
-                                                maybe_enum_value<equipment_slot_names>(slot_name);
+                                                maybe_enum_value<EQUIPMENT_SLOT_NAMES>(slotName);
                                             if (!slot)
                                                 return std::unexpected(std::move(slot.error()));
                                             if (*slot)
@@ -1903,47 +1901,47 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         return std::unexpected(std::move(registered.error()));
 
     if (auto registered =
-            callbacks.register_callback("setArmorVisible",
-                                        [&player](String const& slot_name, bool visible)
-                                            -> std::expected<bool, StarException> {
-                                            auto slot =
-                                                maybe_enum_value<equipment_slot_names>(slot_name);
-                                            if (!slot)
-                                                return std::unexpected(std::move(slot.error()));
-                                            if (*slot) {
-                                                player.inventory()
-                                                    ->set_equipment_visibility(**slot, visible);
-                                                return true;
-                                            }
-                                            return false;
-                                        });
+            callbacks
+                .register_callback("setArmorVisible",
+                                   [&player](String const& slotName,
+                                             bool visible) -> std::expected<bool, StarException> {
+                                       auto slot = maybe_enum_value<EQUIPMENT_SLOT_NAMES>(slotName);
+                                       if (!slot)
+                                           return std::unexpected(std::move(slot.error()));
+                                       if (*slot) {
+                                           player.inventory()->set_equipment_visibility(**slot,
+                                                                                        visible);
+                                           return true;
+                                       }
+                                       return false;
+                                   });
         !registered)
         return std::unexpected(std::move(registered.error()));
 
     if (auto registered =
             callbacks.register_callback("hasItem",
-                                        [&player](Json const& item, std::optional<bool> exact_match)
+                                        [&player](Json const& item, std::optional<bool> exactMatch)
                                             -> std::expected<bool, StarException> {
                                             auto descriptor = ItemDescriptor::create(item);
                                             if (!descriptor)
                                                 return std::unexpected(
                                                     std::move(descriptor.error()));
                                             return player.has_item(*descriptor,
-                                                                   exact_match.value_or(false));
+                                                                   exactMatch.value_or(false));
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
 
     if (auto registered =
             callbacks.register_callback("hasCountOfItem",
-                                        [&player](Json const& item, std::optional<bool> exact_match)
+                                        [&player](Json const& item, std::optional<bool> exactMatch)
                                             -> std::expected<std::uint64_t, StarException> {
                                             auto descriptor = ItemDescriptor::create(item);
                                             if (!descriptor)
                                                 return std::unexpected(
                                                     std::move(descriptor.error()));
                                             return player.has_count_of_item(*descriptor,
-                                                                            exact_match.value_or(
+                                                                            exactMatch.value_or(
                                                                                 false));
                                         });
         !registered)
@@ -1952,8 +1950,8 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("consumeItem",
                                         [&player](Json const& item,
-                                                  std::optional<bool> consume_partial,
-                                                  std::optional<bool> exact_match)
+                                                  std::optional<bool> consumePartial,
+                                                  std::optional<bool> exactMatch)
                                             -> std::expected<Json, StarException> {
                                             auto descriptor = ItemDescriptor::create(item);
                                             if (!descriptor)
@@ -1961,8 +1959,8 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                     std::move(descriptor.error()));
                                             auto taken =
                                                 player.take_item(*descriptor,
-                                                                 consume_partial.value_or(false),
-                                                                 exact_match.value_or(false));
+                                                                 consumePartial.value_or(false),
+                                                                 exactMatch.value_or(false));
                                             if (!taken)
                                                 return std::unexpected(std::move(taken.error()));
                                             return taken->to_json();
@@ -2003,8 +2001,8 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                 auto tags = item->item_tags();
                                                 if (!tags)
                                                     return std::unexpected(std::move(tags.error()));
-                                                for (auto const& item_tag : *tags) {
-                                                    if (item_tag == tag)
+                                                for (auto const& itemTag : *tags) {
+                                                    if (itemTag == tag)
                                                         items.push_back(
                                                             item->descriptor().to_json());
                                                 }
@@ -2029,19 +2027,19 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("hasItemWithParameter",
-                                        [&player](String const& parameter_name,
-                                                  Json const& parameter_value)
+                                        [&player](String const& parameterName,
+                                                  Json const& parameterValue)
                                             -> std::expected<bool, StarException> {
                                             auto items = player.inventory()->all_items();
                                             if (!items)
                                                 return std::unexpected(std::move(items.error()));
                                             for (auto const& item : *items) {
                                                 auto value =
-                                                    item->instance_value(parameter_name, Json());
+                                                    item->instance_value(parameterName, Json());
                                                 if (!value)
                                                     return std::unexpected(
                                                         std::move(value.error()));
-                                                if (*value == parameter_value)
+                                                if (*value == parameterValue)
                                                     return true;
                                             }
                                             return false;
@@ -2051,17 +2049,17 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered = callbacks.register_callback(
             "consumeItemWithParameter",
-            [&player](String const& parameter_name, Json const& parameter_value,
+            [&player](String const& parameterName, Json const& parameterValue,
                       std::uint64_t count) {
                 return consume_filtered_items(*player.inventory(), count,
                                               [&](Item const& item)
                                                   -> std::expected<bool, StarException> {
                                                   auto value =
-                                                      item.instance_value(parameter_name, Json());
+                                                      item.instance_value(parameterName, Json());
                                                   if (!value)
                                                       return std::unexpected(
                                                           std::move(value.error()));
-                                                  return *value == parameter_value;
+                                                  return *value == parameterValue;
                                               });
             });
         !registered)
@@ -2069,19 +2067,19 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("getItemWithParameter",
-                                        [&player](String const& parameter_name,
-                                                  Json const& parameter_value)
+                                        [&player](String const& parameterName,
+                                                  Json const& parameterValue)
                                             -> std::expected<Json, StarException> {
                                             auto items = player.inventory()->all_items();
                                             if (!items)
                                                 return std::unexpected(std::move(items.error()));
                                             for (auto const& item : *items) {
                                                 auto value =
-                                                    item->instance_value(parameter_name, Json());
+                                                    item->instance_value(parameterName, Json());
                                                 if (!value)
                                                     return std::unexpected(
                                                         std::move(value.error()));
-                                                if (*value == parameter_value)
+                                                if (*value == parameterValue)
                                                     return item->descriptor().to_json();
                                             }
                                             return Json();
@@ -2150,7 +2148,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
             callbacks.register_callback("setSwapSlotItem",
                                         [&root, &player](Json const& item)
                                             -> std::expected<void, StarException> {
-                                            auto database = root.itemDatabase();
+                                            auto database = root.item_database();
                                             if (!database)
                                                 return std::unexpected(std::move(database.error()));
                                             auto descriptor = ItemDescriptor::create(item);
@@ -2180,8 +2178,8 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("startQuest",
                                         [&root, &player](Json const& quest,
-                                                         std::optional<String> const& server_uuid,
-                                                         std::optional<String> const& world_id)
+                                                         std::optional<String> const& serverUuid,
+                                                         std::optional<String> const& worldId)
                                             -> std::expected<String, StarException> {
                                             auto arc = QuestArcDescriptor::from_json(root, quest);
                                             if (!arc)
@@ -2190,23 +2188,23 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                 Quest::create(root, std::move(*arc), 0, player);
                                             if (!created)
                                                 return std::unexpected(std::move(created.error()));
-                                            auto follow_up = std::move(*created);
-                                            if (server_uuid) {
-                                                auto uuid = Uuid::from_hex((*server_uuid).utf8());
+                                            auto followUp = std::move(*created);
+                                            if (serverUuid) {
+                                                auto uuid = Uuid::from_hex((*serverUuid).utf8());
                                                 if (!uuid)
                                                     return std::unexpected(std::move(uuid.error()));
-                                                follow_up->set_server_uuid(*uuid);
+                                                followUp->set_server_uuid(*uuid);
                                             }
-                                            if (world_id) {
-                                                auto id = parseWorldId(*world_id);
+                                            if (worldId) {
+                                                auto id = parse_world_id(*worldId);
                                                 if (!id)
                                                     return std::unexpected(std::move(id.error()));
-                                                follow_up->set_world_id(*id);
+                                                followUp->set_world_id(*id);
                                             }
-                                            auto offered = player.quest_manager()->offer(follow_up);
+                                            auto offered = player.quest_manager()->offer(followUp);
                                             if (!offered)
                                                 return std::unexpected(std::move(offered.error()));
-                                            return follow_up->quest_id();
+                                            return followUp->quest_id();
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -2229,10 +2227,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("quest",
-                                        [&player](String const& quest_id)
+                                        [&player](String const& questId)
                                             -> std::expected<Json, StarException> {
                                             if (auto quest =
-                                                    player.quest_manager()->find_quest(quest_id))
+                                                    player.quest_manager()->find_quest(questId))
                                                 return quest->disk_store();
                                             return {};
                                         });
@@ -2241,13 +2239,12 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("questPortrait",
-                                        [&player](String const& quest_id,
-                                                  String const& portrait_name)
+                                        [&player](String const& questId, String const& portraitName)
                                             -> std::expected<std::optional<List<Drawable>>,
                                                              StarException> {
                                             if (auto quest =
-                                                    player.quest_manager()->find_quest(quest_id))
-                                                if (auto layers = quest->portrait(portrait_name))
+                                                    player.quest_manager()->find_quest(questId))
+                                                if (auto layers = quest->portrait(portraitName))
                                                     return std::optional<List<Drawable>>(
                                                         layers->get());
                                             return {};
@@ -2257,16 +2254,16 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("questState",
-                                        [&player](String const& quest_id)
+                                        [&player](String const& questId)
                                             -> std::expected<std::optional<String>, StarException> {
                                             auto quest =
-                                                player.quest_manager()->find_quest(quest_id);
+                                                player.quest_manager()->find_quest(questId);
                                             if (!quest)
                                                 return {};
-                                            if (!quest_state_names)
-                                                return std::unexpected(quest_state_names.error());
+                                            if (!QUEST_STATE_NAMES)
+                                                return std::unexpected(QUEST_STATE_NAMES.error());
                                             auto state =
-                                                quest_state_names->get_right(quest->state());
+                                                QUEST_STATE_NAMES->get_right(quest->state());
                                             if (!state)
                                                 return std::unexpected(std::move(state.error()));
                                             return state->get();
@@ -2277,9 +2274,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks
                 .register_callback("questObjectives",
-                                   [&player](String const& quest_id)
+                                   [&player](String const& questId)
                                        -> std::expected<std::optional<JsonArray>, StarException> {
-                                       auto quest = player.quest_manager()->get_quest(quest_id);
+                                       auto quest = player.quest_manager()->get_quest(questId);
                                        if (!quest)
                                            return std::unexpected(std::move(quest.error()));
                                        return (*quest)->objective_list();
@@ -2290,11 +2287,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks
                 .register_callback("callQuest",
-                                   [&player](String const& quest_id, String const& func,
+                                   [&player](String const& questId, String const& func,
                                              LuaVariadic<LuaValue> const& args)
                                        -> std::expected<std::optional<LuaValue>, StarException> {
-                                       if (auto quest =
-                                               player.quest_manager()->find_quest(quest_id))
+                                       if (auto quest = player.quest_manager()->find_quest(questId))
                                            return quest->call_script(func, args);
                                        return {};
                                    });
@@ -2303,37 +2299,37 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("hasQuest",
-                                        [&player](String const& quest_id)
+                                        [&player](String const& questId)
                                             -> std::expected<bool, StarException> {
-                                            return player.quest_manager()->has_quest(quest_id);
+                                            return player.quest_manager()->has_quest(questId);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
 
     if (auto registered =
             callbacks.register_callback("hasAcceptedQuest",
-                                        [&player](String const& quest_id)
+                                        [&player](String const& questId)
                                             -> std::expected<bool, StarException> {
                                             return player.quest_manager()->has_accepted_quest(
-                                                quest_id);
+                                                questId);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
 
     if (auto registered =
             callbacks.register_callback("hasActiveQuest",
-                                        [&player](String const& quest_id)
+                                        [&player](String const& questId)
                                             -> std::expected<bool, StarException> {
-                                            return player.quest_manager()->is_active(quest_id);
+                                            return player.quest_manager()->is_active(questId);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
 
     if (auto registered =
             callbacks.register_callback("hasCompletedQuest",
-                                        [&player](String const& quest_id)
+                                        [&player](String const& questId)
                                             -> std::expected<bool, StarException> {
-                                            return player.quest_manager()->has_completed(quest_id);
+                                            return player.quest_manager()->has_completed(questId);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -2349,10 +2345,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("setTrackedQuest",
-                                        [&player](String const& quest_id)
+                                        [&player](String const& questId)
                                             -> std::expected<void, StarException> {
-                                            if (!player.quest_manager()->is_current(quest_id))
-                                                player.quest_manager()->set_as_tracked(quest_id);
+                                            if (!player.quest_manager()->is_current(questId))
+                                                player.quest_manager()->set_as_tracked(questId);
                                             else
                                                 player.quest_manager()->set_as_tracked({});
                                             return {};
@@ -2362,9 +2358,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("canTurnInQuest",
-                                        [&player](String const& quest_id)
+                                        [&player](String const& questId)
                                             -> std::expected<bool, StarException> {
-                                            return player.quest_manager()->can_turn_in(quest_id);
+                                            return player.quest_manager()->can_turn_in(questId);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -2476,7 +2472,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                             auto quests = completed
                                                               ? manager->list_completed_quests()
                                                               : manager->list_active_quests();
-                                            auto player_world =
+                                            auto playerWorld =
                                                 player.client_context()
                                                     ? player.client_context()->player_world_id()
                                                     : WorldId{};
@@ -2492,7 +2488,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                                {"tracked", manager->is_current(
                                                                                quest->quest_id())},
                                                                {"currentWorld",
-                                                                world && player_world == *world},
+                                                                world && playerWorld == *world},
                                                                {"portraitRevision",
                                                                 quest->portrait_revision()}});
                                             }
@@ -2508,9 +2504,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
             callbacks
                 .register_callback("questLogDetails",
                                    [&player](String const& id,
-                                             std::optional<std::uint64_t> known_revision,
-                                             std::optional<std::uint64_t> known_portrait_revision,
-                                             std::optional<std::uint64_t> known_rewards_revision)
+                                             std::optional<std::uint64_t> knownRevision,
+                                             std::optional<std::uint64_t> knownPortraitRevision,
+                                             std::optional<std::uint64_t> knownRewardsRevision)
                                        -> std::expected<Json, StarException> {
                                        auto manager = player.quest_manager();
                                        auto found = manager->find_quest(id);
@@ -2534,13 +2530,13 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                           quest.portrait_revision()},
                                                          {"rewardsRevision",
                                                           quest.rewards_revision()}};
-                                       if (!known_revision ||
-                                           *known_revision != quest.presentation_revision()) {
+                                       if (!knownRevision ||
+                                           *knownRevision != quest.presentation_revision()) {
                                            result.set("title", quest.title());
                                            result.set("text", quest.text());
                                        }
-                                       if (!known_portrait_revision ||
-                                           *known_portrait_revision != quest.portrait_revision()) {
+                                       if (!knownPortraitRevision ||
+                                           *knownPortraitRevision != quest.portrait_revision()) {
                                            result.set("portraitTitle", "");
                                            if (auto portrait = quest.portrait("Objective")) {
                                                auto json =
@@ -2556,8 +2552,8 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                               .value_or(""));
                                            }
                                        }
-                                       if (!known_rewards_revision ||
-                                           *known_rewards_revision != quest.rewards_revision()) {
+                                       if (!knownRewardsRevision ||
+                                           *knownRewardsRevision != quest.rewards_revision()) {
                                            JsonArray rewards;
                                            rewards.reserve(quest.rewards().size());
                                            for (auto const& reward : quest.rewards())
@@ -2604,8 +2600,8 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                             -> std::expected<std::optional<String>, StarException> {
                                             if (auto quest =
                                                     player.quest_manager()->current_quest()) {
-                                                if (auto const& world_id = quest->world_id()) {
-                                                    auto id = Star::print_world_id(*world_id);
+                                                if (auto const& worldId = quest->world_id()) {
+                                                    auto id = Star::print_world_id(*worldId);
                                                     if (!id)
                                                         return std::unexpected(
                                                             std::move(id.error()));
@@ -2625,8 +2621,8 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                             auto current = player.quest_manager()->current_quest();
                                             for (auto const& quest :
                                                  player.quest_manager()->list_active_quests()) {
-                                                if (auto const& world_id = quest->world_id()) {
-                                                    auto id = Star::print_world_id(*world_id);
+                                                if (auto const& worldId = quest->world_id()) {
+                                                    auto id = Star::print_world_id(*worldId);
                                                     if (!id)
                                                         return std::unexpected(
                                                             std::move(id.error()));
@@ -2651,7 +2647,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                                        json_from_vec3i(
                                                                            location->first)},
                                                                       {"location",
-                                                                       jsonFromSystemLocation(
+                                                                       json_from_system_location(
                                                                            location->second)}};
                                                 }
                                             }
@@ -2669,17 +2665,17 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                             for (auto const& quest :
                                                  player.quest_manager()->list_active_quests()) {
                                                 if (auto location = quest->location()) {
-                                                    Json location_json =
+                                                    Json locationJson =
                                                         JsonObject{{"system", json_from_vec3i(
                                                                                   location->first)},
                                                                    {"location",
-                                                                    jsonFromSystemLocation(
+                                                                    json_from_system_location(
                                                                         location->second)}};
                                                     bool selected =
                                                         current &&
                                                         current->quest_id() == quest->quest_id();
                                                     result.push_back(
-                                                        {std::move(location_json), selected});
+                                                        {std::move(locationJson), selected});
                                                 }
                                             }
                                             return result;
@@ -2692,8 +2688,8 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         [&player](String const& mission)
                                             -> std::expected<void, StarException> {
                                             AiState& state = player.ai_state();
-                                            if (!state.completed_missions.contains(mission))
-                                                state.available_missions.add(mission);
+                                            if (!state.completedMissions.contains(mission))
+                                                state.availableMissions.add(mission);
                                             return {};
                                         });
         !registered)
@@ -2703,8 +2699,8 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                       [&player](String const& mission)
                                                           -> std::expected<void, StarException> {
                                                           AiState& state = player.ai_state();
-                                                          state.available_missions.remove(mission);
-                                                          state.completed_missions.add(mission);
+                                                          state.availableMissions.remove(mission);
+                                                          state.completedMissions.add(mission);
                                                           return {};
                                                       });
         !registered)
@@ -2714,7 +2710,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
             callbacks.register_callback("hasCompletedMission",
                                         [&player](String const& mission)
                                             -> std::expected<bool, StarException> {
-                                            return player.ai_state().completed_missions.contains(
+                                            return player.ai_state().completedMissions.contains(
                                                 mission);
                                         });
         !registered)
@@ -2722,10 +2718,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("radioMessage",
-                                        [&player](Json const& message_config,
+                                        [&player](Json const& messageConfig,
                                                   std::optional<float> const& delay)
                                             -> std::expected<void, StarException> {
-                                            return player.queue_radio_message(message_config,
+                                            return player.queue_radio_message(messageConfig,
                                                                               delay.value_or(0));
                                         });
         !registered)
@@ -2736,27 +2732,27 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks
-                .register_callback("pullPendingRadioMessage",
-                                   [&player]()
-                                       -> std::expected<std::optional<Json>, StarException> {
-                                       auto pending = player.pull_pending_radio_message();
-                                       if (!pending)
-                                           return std::unexpected(std::move(pending.error()));
-                                       if (!*pending)
-                                           return std::optional<Json>{};
-                                       auto const& message = **pending;
-                                       return std::optional<Json>{
-                                           JsonObject{{"messageId", message.message_id},
-                                                      {"text", message.text},
-                                                      {"senderName", message.sender_name},
-                                                      {"portraitImage", message.portrait_image},
-                                                      {"portraitFrames", message.portrait_frames},
-                                                      {"portraitSpeed", message.portrait_speed},
-                                                      {"textSpeed", message.text_speed},
-                                                      {"persistTime", message.persist_time},
-                                                      {"chatterSound", message.chatter_sound}}};
-                                   });
+            callbacks.register_callback("pullPendingRadioMessage",
+                                        [&player]()
+                                            -> std::expected<std::optional<Json>, StarException> {
+                                            auto pending = player.pull_pending_radio_message();
+                                            if (!pending)
+                                                return std::unexpected(std::move(pending.error()));
+                                            if (!*pending)
+                                                return std::optional<Json>{};
+                                            auto const& message = **pending;
+                                            return std::optional<Json>{
+                                                JsonObject{{"messageId", message.messageId},
+                                                           {"text", message.text},
+                                                           {"senderName", message.senderName},
+                                                           {"portraitImage", message.portraitImage},
+                                                           {"portraitFrames",
+                                                            message.portraitFrames},
+                                                           {"portraitSpeed", message.portraitSpeed},
+                                                           {"textSpeed", message.textSpeed},
+                                                           {"persistTime", message.persistTime},
+                                                           {"chatterSound", message.chatterSound}}};
+                                        });
         !registered)
         return std::unexpected(std::move(registered.error()));
 
@@ -2790,11 +2786,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("lounge",
-                                        [&player](EntityId entity_id,
-                                                  std::optional<std::size_t> anchor_index)
+                                        [&player](EntityId entityId,
+                                                  std::optional<std::size_t> anchorIndex)
                                             -> std::expected<bool, StarException> {
-                                            return player.lounge(entity_id,
-                                                                 anchor_index.value_or(0));
+                                            return player.lounge(entityId, anchorIndex.value_or(0));
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -2809,8 +2804,8 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
             callbacks.register_callback("loungingIn",
                                         [&player]() -> std::expected<std::optional<EntityId>,
                                                                      StarException> {
-                                            if (auto anchor_state = player.lounging_in())
-                                                return anchor_state->entityId;
+                                            if (auto anchorState = player.lounging_in())
+                                                return anchorState->entityId;
                                             return {};
                                         });
         !registered)
@@ -2877,10 +2872,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("confirm",
-                                        [&player](Json dialog_config)
+                                        [&player](Json dialogConfig)
                                             -> std::expected<RpcPromise<Json>, StarException> {
                                             auto pair = RpcPromise<Json>::make_pair();
-                                            player.queue_confirmation(dialog_config, pair.second);
+                                            player.queue_confirmation(dialogConfig, pair.second);
                                             return pair.first;
                                         });
         !registered)
@@ -2899,9 +2894,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("recordEvent",
-                                        [&player](String event_name, Json fields)
+                                        [&player](String eventName, Json fields)
                                             -> std::expected<void, StarException> {
-                                            player.statistics()->record_event(std::move(event_name),
+                                            player.statistics()->record_event(std::move(eventName),
                                                                               std::move(fields));
                                             return {};
                                         });
@@ -2947,14 +2942,14 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("addOrbitBookmark",
-                                        [&player](Json const& system, Json const& bookmark_config)
+                                        [&player](Json const& system, Json const& bookmarkConfig)
                                             -> std::expected<bool, StarException> {
                                             auto coordinate = CelestialCoordinate::create(system);
                                             if (!coordinate)
                                                 return std::unexpected(
                                                     std::move(coordinate.error()));
                                             auto bookmark =
-                                                OrbitBookmark::from_json(bookmark_config);
+                                                OrbitBookmark::from_json(bookmarkConfig);
                                             if (!bookmark)
                                                 return std::unexpected(std::move(bookmark.error()));
                                             return player.universe_map()
@@ -2966,14 +2961,14 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("removeOrbitBookmark",
-                                        [&player](Json const& system, Json const& bookmark_config)
+                                        [&player](Json const& system, Json const& bookmarkConfig)
                                             -> std::expected<bool, StarException> {
                                             auto coordinate = CelestialCoordinate::create(system);
                                             if (!coordinate)
                                                 return std::unexpected(
                                                     std::move(coordinate.error()));
                                             auto bookmark =
-                                                OrbitBookmark::from_json(bookmark_config);
+                                                OrbitBookmark::from_json(bookmarkConfig);
                                             if (!bookmark)
                                                 return std::unexpected(std::move(bookmark.error()));
                                             return player.universe_map()
@@ -2992,10 +2987,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("addTeleportBookmark",
-                                        [&player](Json const& bookmark_config)
+                                        [&player](Json const& bookmarkConfig)
                                             -> std::expected<bool, StarException> {
                                             auto bookmark =
-                                                TeleportBookmark::from_json(bookmark_config);
+                                                TeleportBookmark::from_json(bookmarkConfig);
                                             if (!bookmark)
                                                 return std::unexpected(std::move(bookmark.error()));
                                             return player.universe_map()->add_teleport_bookmark(
@@ -3006,10 +3001,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("removeTeleportBookmark",
-                                        [&player](Json const& bookmark_config)
+                                        [&player](Json const& bookmarkConfig)
                                             -> std::expected<bool, StarException> {
                                             auto bookmark =
-                                                TeleportBookmark::from_json(bookmark_config);
+                                                TeleportBookmark::from_json(bookmarkConfig);
                                             if (!bookmark)
                                                 return std::unexpected(std::move(bookmark.error()));
                                             return player.universe_map()->remove_teleport_bookmark(
@@ -3057,10 +3052,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
     if (auto registered =
             callbacks.register_callback("getProperty",
                                         [&player](String const& name,
-                                                  std::optional<Json> const& default_value)
+                                                  std::optional<Json> const& defaultValue)
                                             -> std::expected<Json, StarException> {
                                             return player
-                                                .get_generic_property(name, default_value.value_or(
+                                                .get_generic_property(name, defaultValue.value_or(
                                                                                 Json()));
                                         });
         !registered)
@@ -3078,18 +3073,18 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("addScannedObject",
-                                        [&player](String const& object_name)
+                                        [&player](String const& objectName)
                                             -> std::expected<bool, StarException> {
-                                            return player.log().add_scanned_object(object_name);
+                                            return player.log().add_scanned_object(objectName);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
 
     if (auto registered =
             callbacks.register_callback("removeScannedObject",
-                                        [&player](String const& object_name)
+                                        [&player](String const& objectName)
                                             -> std::expected<void, StarException> {
-                                            player.log().remove_scanned_object(object_name);
+                                            player.log().remove_scanned_object(objectName);
                                             return {};
                                         });
         !registered)
@@ -3128,11 +3123,11 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("learnCodex",
-                                        [&player](String const& id, std::optional<bool> mark_read)
+                                        [&player](String const& id, std::optional<bool> markRead)
                                             -> std::expected<void, StarException> {
                                             auto learned =
                                                 player.codexes()->learn(id,
-                                                                        mark_read.value_or(false));
+                                                                        markRead.value_or(false));
                                             if (!learned)
                                                 return std::unexpected(std::move(learned.error()));
                                             return {};
@@ -3228,9 +3223,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("setCameraFocusEntity",
-                                        [&player](std::optional<EntityId> const& entity_id)
+                                        [&player](std::optional<EntityId> const& entityId)
                                             -> std::expected<void, StarException> {
-                                            player.set_camera_focus_entity(entity_id);
+                                            player.set_camera_focus_entity(entityId);
                                             return {};
                                         });
         !registered)

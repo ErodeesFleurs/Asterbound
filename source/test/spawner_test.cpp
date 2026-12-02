@@ -110,7 +110,7 @@ test_root(GameTest& test, String const& directory, Json const& config) {
     settings.logDirectory = {};
     settings.logFile = {};
     settings.includeUGC = false;
-    settings.mix_random_entropy = false;
+    settings.mixRandomEntropy = false;
     return Root::create(std::move(settings));
 }
 
@@ -207,9 +207,9 @@ public:
         attempts.push_back({monster.type_name(), monster.position(), *level});
         if (collision_on_second_publication && attempts.size() == 2)
             monster.set_unique_id(String("spawner-publication-conflict"));
-        if (auto added = world.addEntity(entity); !added)
+        if (auto added = world.add_entity(entity); !added)
             return std::unexpected(std::move(added.error()));
-        auto id = entity->entityId();
+        auto id = entity->entity_id();
         published.push_back(id);
         return id;
     }
@@ -221,7 +221,7 @@ public:
         removal_attempts.push_back(id);
         if (fail_second_removal && removal_attempts.size() == 2)
             return std::unexpected(StarException("fixture interrupted second despawn"));
-        return world.removeEntity(id, false);
+        return world.remove_entity(id, false);
     }
 
     WorldServer& world;
@@ -281,7 +281,7 @@ place_object(Root& root, WorldServer& world, EntityId id, Vec2I position,
     (*object)->set_unique_id(std::move(unique_id));
     if (auto placed = (*object)->set_tile_position(position); !placed)
         return std::unexpected(std::move(placed.error()));
-    if (auto added = world.addEntity(*object, id); !added)
+    if (auto added = world.add_entity(*object, id); !added)
         return std::unexpected(std::move(added.error()));
     return std::move(*object);
 }
@@ -352,7 +352,7 @@ const GameTestRegistration partial_publication(
     "SpawnerTest", "GroupResumesAfterNativeSecondMemberRejection", [](GameTest& test) {
         with_spawner_world(test, [&](Root& root, Spawner& spawner,
                                      std::shared_ptr<NativeSpawnerFacade> const& facade) {
-            auto blocker = place_object(root, facade->world, null_entity_id, {64, 64},
+            auto blocker = place_object(root, facade->world, NULL_ENTITY_ID, {64, 64},
                                         String("spawner-publication-conflict"));
             if (!check_result(test, blocker, "publish unique-id blocker"))
                 return;
@@ -369,7 +369,7 @@ const GameTestRegistration partial_publication(
             auto first_id = facade->published.front();
             auto first_monster = facade->get_entity(first_id);
             if (!test.check(bool(first_monster), "first publication is still indexed") ||
-                !check_result(test, facade->world.removeEntity((*blocker)->entityId(), false),
+                !check_result(test, facade->world.remove_entity((*blocker)->entity_id(), false),
                               "remove native publication blocker") ||
                 !check_result(test, spawner.activate_region(cell_request),
                               "resume the interrupted group") ||
@@ -408,9 +408,9 @@ const GameTestRegistration reused_ids(
                 std::weak_ptr<Entity> old_expired = facade->get_entity(expired);
                 if (!test.check(bool(old_live) && !old_expired.expired(),
                                 "both original monsters are alive before removal") ||
-                    !check_result(test, facade->world.removeEntity(live, false),
+                    !check_result(test, facade->world.remove_entity(live, false),
                                   "remove first monster without destroying its owner") ||
-                    !check_result(test, facade->world.removeEntity(expired, false),
+                    !check_result(test, facade->world.remove_entity(expired, false),
                                   "remove last owner of second monster") ||
                     !test.check(old_expired.expired(),
                                 "tracking does not retain an externally removed monster"))
@@ -436,9 +436,9 @@ const GameTestRegistration reused_ids(
                                facade->removal_attempts == std::vector{owned},
                            expire_first ? "shutdown after expiry preserves replacement objects"
                                         : "direct shutdown preserves replacement objects");
-                if (!check_result(test, facade->world.removeEntity(live, false),
+                if (!check_result(test, facade->world.remove_entity(live, false),
                                   "remove first replacement") ||
-                    !check_result(test, facade->world.removeEntity(expired, false),
+                    !check_result(test, facade->world.remove_entity(expired, false),
                                   "remove second replacement"))
                     return;
                 facade->published.clear();
@@ -564,8 +564,8 @@ const GameTestRegistration detached_and_seeded(
                                                                threat + *adjustment, JsonObject{});
                     if (!check_result(test, monster, "construct native legacy monster"))
                         return;
-                    (*monster)->setPosition(positions.front());
-                    (*monster)->setKeepAlive(true);
+                    (*monster)->set_position(positions.front());
+                    (*monster)->set_keep_alive(true);
                     auto id = facade->spawn_entity(*monster);
                     if (!check_result(test, id, "publish legacy member"))
                         return;
@@ -574,7 +574,7 @@ const GameTestRegistration detached_and_seeded(
             auto const expected_next = root.random().next_u64();
             auto const legacy = std::exchange(facade->attempts, {});
             for (auto id : facade->published) {
-                if (!check_result(test, facade->world.removeEntity(id, false),
+                if (!check_result(test, facade->world.remove_entity(id, false),
                                   "remove oracle member"))
                     return;
             }

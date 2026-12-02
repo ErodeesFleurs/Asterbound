@@ -6,28 +6,27 @@ import star.game_types;
 namespace Star {
 
 std::expected<std::pair<EntityId, EntityId>, StarException>
-connection_entity_space(ConnectionId connection_id) {
-    if (connection_id == server_connection_id) {
-        return std::pair{min_server_entity_id, max_server_entity_id};
+connection_entity_space(ConnectionId connectionId) {
+    if (connectionId == SERVER_CONNECTION_ID) {
+        return std::pair{MIN_SERVER_ENTITY_ID, MAX_SERVER_ENTITY_ID};
     }
-    if (connection_id > max_client_sub_world_connection_id)
+    if (connectionId > MAX_CLIENT_SUB_WORLD_CONNECTION_ID)
         return std::unexpected(
             StarException::format("Invalid connection id in connection_entity_space({})",
-                                  connection_id));
-    EntityId first = -entity_ids_per_connection * connection_id;
-    return std::pair{first, first + (entity_ids_per_connection - 1)};
+                                  connectionId));
+    EntityId first = -ENTITY_IDS_PER_CONNECTION * connectionId;
+    return std::pair{first, first + (ENTITY_IDS_PER_CONNECTION - 1)};
 }
 
-std::expected<bool, StarException> entity_id_in_space(EntityId entity_id,
-                                                      ConnectionId connection_id) {
-    if (connection_id > max_client_sub_world_connection_id)
+std::expected<bool, StarException> entity_id_in_space(EntityId entityId,
+                                                      ConnectionId connectionId) {
+    if (connectionId > MAX_CLIENT_SUB_WORLD_CONNECTION_ID)
         return std::unexpected(
-            StarException::format("Invalid connection id in entity_id_in_space({})",
-                                  connection_id));
-    return connection_for_entity(entity_id) == connection_id;
+            StarException::format("Invalid connection id in entity_id_in_space({})", connectionId));
+    return connection_for_entity(entityId) == connectionId;
 }
 
-std::pair<float, Direction> get_angle_side(float angle, bool cc_rotation) {
+std::pair<float, Direction> get_angle_side(float angle, bool ccRotation) {
     angle = normalize_angle(angle);
     Direction direction = Direction::Right;
     if (angle > std::numbers::pi / 2) {
@@ -38,7 +37,7 @@ std::pair<float, Direction> get_angle_side(float angle, bool cc_rotation) {
         angle = -std::numbers::pi - angle;
     }
 
-    if (direction == Direction::Left && cc_rotation)
+    if (direction == Direction::Left && ccRotation)
         angle *= -1;
 
     return std::make_pair(angle, direction);

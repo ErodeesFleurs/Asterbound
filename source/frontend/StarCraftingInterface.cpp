@@ -414,20 +414,20 @@ CraftingPane::initialize(std::shared_ptr<WorldClient> world_client, std::shared_
         auto title_from_entity = m_settings.get_bool("titleFromEntity", false);
         if (!title_from_entity)
             return std::unexpected(std::move(title_from_entity.error()));
-        if (*title_from_entity && source_entity_id != null_entity_id) {
+        if (*title_from_entity && source_entity_id != NULL_ENTITY_ID) {
             auto entity = m_world_client->entity(source_entity_id);
 
             if (auto container = as<ContainerEntity>(entity)) {
                 {
-                    auto iconItemResult375 = container->iconItem();
+                    auto iconItemResult375 = container->icon_item();
                     if (!iconItemResult375)
                         return std::unexpected(std::move(iconItemResult375.error()));
                     if (std::move(*iconItemResult375)) {
-                        auto itemDatabaseResult376 = context().root().itemDatabase();
+                        auto itemDatabaseResult376 = context().root().item_database();
                         if (!itemDatabaseResult376)
                             return std::unexpected(std::move(itemDatabaseResult376.error()));
                         auto itemDatabase = std::move(*itemDatabaseResult376);
-                        auto iconItemResult377 = container->iconItem();
+                        auto iconItemResult377 = container->icon_item();
                         if (!iconItemResult377)
                             return std::unexpected(std::move(iconItemResult377.error()));
                         auto item_shared_result378 =
@@ -443,7 +443,7 @@ CraftingPane::initialize(std::shared_ptr<WorldClient> world_client, std::shared_
                         auto icon = std::move(*createResult379);
                         String title = this->title();
                         if (title.empty()) {
-                            auto containerDescriptionResult380 = container->containerDescription();
+                            auto containerDescriptionResult380 = container->container_description();
                             if (!containerDescriptionResult380)
                                 return std::unexpected(
                                     std::move(containerDescriptionResult380.error()));
@@ -451,7 +451,7 @@ CraftingPane::initialize(std::shared_ptr<WorldClient> world_client, std::shared_
                         }
                         String subTitle = this->subTitle();
                         if (subTitle.empty()) {
-                            auto containerSubTitleResult381 = container->containerSubTitle();
+                            auto containerSubTitleResult381 = container->container_sub_title();
                             if (!containerSubTitleResult381)
                                 return std::unexpected(
                                     std::move(containerSubTitleResult381.error()));
@@ -563,7 +563,7 @@ std::expected<void, StarException> CraftingPane::unlock_configured_recipes(Strin
 }
 
 std::expected<void, StarException> CraftingPane::upgrade_table() {
-    if (m_source_entity_id == null_entity_id || !m_upgrade_recipe)
+    if (m_source_entity_id == NULL_ENTITY_ID || !m_upgrade_recipe)
         return {};
 
     if (!m_player->is_admin()) {
@@ -587,11 +587,11 @@ std::expected<void, StarException> CraftingPane::upgrade_table() {
 
 std::expected<void, StarException> CraftingPane::update(float dt) {
     // Shut down if we can't reach the table anymore.
-    if (m_source_entity_id != null_entity_id) {
+    if (m_source_entity_id != NULL_ENTITY_ID) {
         auto source_entity = as<TileEntity>(m_world_client->entity(m_source_entity_id));
         bool can_reach = false;
         if (source_entity) {
-            auto reachable = m_world_client->playerCanReachEntity(m_source_entity_id);
+            auto reachable = m_world_client->player_can_reach_entity(m_source_entity_id);
             if (!reachable)
                 return std::unexpected(std::move(reachable.error()));
             can_reach = *reachable && source_entity->is_interactive();
@@ -621,7 +621,7 @@ std::expected<void, StarException> CraftingPane::update(float dt) {
             return std::unexpected(std::move(description.error()));
         (*description)->removeAllChildren();
         if (*recipe && !(**recipe).get().is_null()) {
-            auto database = context().root().itemDatabase();
+            auto database = context().root().item_database();
             if (!database)
                 return std::unexpected(std::move(database.error()));
             auto item = (*database)->item_shared((**recipe).get().output);
@@ -800,7 +800,7 @@ std::expected<void, StarException> CraftingPane::setup_widget(std::shared_ptr<Wi
     auto single = recipe.output.singular();
     auto item = m_item_cache.value(single);
     if (!item) {
-        auto database = context().root().itemDatabase();
+        auto database = context().root().item_database();
         if (!database)
             return std::unexpected(std::move(database.error()));
         auto shared = (*database)->item_shared(single);
@@ -826,7 +826,7 @@ std::expected<void, StarException> CraftingPane::setup_widget(std::shared_ptr<Wi
     if (auto result = (*unavailable_overlay)->setVisibility(!available); !result)
         return std::unexpected(std::move(result.error()));
 
-    auto price = recipe.currency_inputs.value("money", 0);
+    auto price = recipe.currencyInputs.value("money", 0);
     auto new_indicator = widget->fetchChild<ImageWidget>("newIcon");
     if (!new_indicator)
         return std::unexpected(std::move(new_indicator.error()));
@@ -908,14 +908,14 @@ CraftingPane::setup_tooltip(ItemRecipe const& recipe) {
         return (*widget)->show();
     };
 
-    auto database = root.itemDatabase();
+    auto database = root.item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    if (!recipe.currency_inputs.empty()) {
+    if (!recipe.currencyInputs.empty()) {
         auto currencies = (*assets)->json("/currencies.config");
         if (!currencies)
             return std::unexpected(std::move(currencies.error()));
-        for (auto const& [currency, count] : recipe.currency_inputs) {
+        for (auto const& [currency, count] : recipe.currencyInputs) {
             if (count == 0)
                 continue;
             auto currency_config = currencies->get(currency);
@@ -941,7 +941,7 @@ CraftingPane::setup_tooltip(ItemRecipe const& recipe) {
         if (!item)
             return std::unexpected(std::move(item.error()));
         auto available =
-            ItemDatabase::get_count_of_item(inventory->stock, input, recipe.match_input_parameters);
+            ItemDatabase::get_count_of_item(inventory->stock, input, recipe.matchInputParameters);
         if (auto result = add_ingredient(*item, available, input.count()); !result)
             return std::unexpected(std::move(result.error()));
     }
@@ -1023,7 +1023,7 @@ std::expected<void, StarException> CraftingPane::craft(int count) {
         return {};
     }
 
-    auto database = context().root().itemDatabase();
+    auto database = context().root().item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto const& selected = (**recipe).get();
@@ -1085,7 +1085,7 @@ std::expected<void, StarException> CraftingPane::count_changed() {
 std::expected<CraftingPane::RecipeListing, StarException>
 CraftingPane::determine_recipes(RecipeInventory const& inventory,
                                 PlayerBlueprints const& blueprints) {
-    auto database = context().root().itemDatabase();
+    auto database = context().root().item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
 
@@ -1118,7 +1118,7 @@ CraftingPane::determine_recipes(RecipeInventory const& inventory,
                 auto name = value.to_string();
                 if (!name)
                     return std::unexpected(std::move(name.error()));
-                auto rarity = enum_value<rarity_names>(*name);
+                auto rarity = enum_value<RARITY_NAMES>(*name);
                 if (!rarity)
                     return std::unexpected(std::move(rarity.error()));
                 rarity_filter.add(*rarity);
@@ -1175,10 +1175,10 @@ CraftingPane::determine_recipes(RecipeInventory const& inventory,
 
             ItemRecipe recipe;
             recipe.output = std::move(*output);
-            recipe.currency_inputs["money"] = static_cast<std::uint64_t>(price);
-            recipe.output_rarity = (*item)->rarity();
+            recipe.currencyInputs["money"] = static_cast<std::uint64_t>(price);
+            recipe.outputRarity = (*item)->rarity();
             recipe.duration = *print_time;
-            recipe.gui_filter_string = std::move(*filter);
+            recipe.guiFilterString = std::move(*filter);
             recipe.groups = StringSet{(*config)->category};
             recipes.add(std::move(recipe));
         }
@@ -1238,12 +1238,12 @@ CraftingPane::determine_recipes(RecipeInventory const& inventory,
         if ((requires_blueprint && !blueprints.is_known(recipe.output)) ||
             (!category_filter.empty() && !recipe.groups.has_intersection(category_filter)) ||
             (!rarity_filter.empty() &&
-             (!recipe.output || !rarity_filter.contains(recipe.output_rarity))) ||
+             (!recipe.output || !rarity_filter.contains(recipe.outputRarity))) ||
             (!filter_text.empty() && !recipe.output))
             continue;
         bool matches = true;
         for (auto const& term : search_terms) {
-            auto match = recipe.gui_filter_string.contains(term);
+            auto match = recipe.guiFilterString.contains(term);
             if (!match)
                 return std::unexpected(std::move(match.error()));
             if (!*match) {

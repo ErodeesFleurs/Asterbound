@@ -13,7 +13,7 @@ import star.terrain_database;
 export namespace Star {
 
 struct RidgeBlocksSelector : TerrainSelector {
-    static std::string_view const Name;
+    static std::string_view const NAME;
 
     [[nodiscard]] static std::expected<std::shared_ptr<RidgeBlocksSelector>, StarException>
     create(Json const& config, TerrainSelectorParameters const& parameters);
@@ -24,7 +24,7 @@ private:
 public:
     RidgeBlocksSelector(ConstructionKey, Json const& config,
                         TerrainSelectorParameters const& parameters)
-        : TerrainSelector(Name, config, parameters) {}
+        : TerrainSelector(NAME, config, parameters) {}
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
 
@@ -41,7 +41,7 @@ public:
 
 namespace Star {
 
-std::string_view const RidgeBlocksSelector::Name = "ridgeblocks";
+std::string_view const RidgeBlocksSelector::NAME = "ridgeblocks";
 
 std::expected<std::shared_ptr<RidgeBlocksSelector>, StarException>
 RidgeBlocksSelector::create(Json const& config, TerrainSelectorParameters const& parameters) {
@@ -57,12 +57,12 @@ RidgeBlocksSelector::create(Json const& config, TerrainSelectorParameters const&
     if (!bias)
         return std::unexpected(std::move(bias.error()));
     result->bias = *bias;
-    auto noise_amplitude = config.get_double("noiseAmplitude");
-    if (!noise_amplitude)
-        return std::unexpected(std::move(noise_amplitude.error()));
-    auto noise_frequency = config.get_double("noiseFrequency");
-    if (!noise_frequency)
-        return std::unexpected(std::move(noise_frequency.error()));
+    auto noiseAmplitude = config.get_double("noiseAmplitude");
+    if (!noiseAmplitude)
+        return std::unexpected(std::move(noiseAmplitude.error()));
+    auto noiseFrequency = config.get_double("noiseFrequency");
+    if (!noiseFrequency)
+        return std::unexpected(std::move(noiseFrequency.error()));
     RandomSource random(parameters.seed);
     auto ridge =
         PerlinF::make_parameters(PerlinType::RidgedMulti, 2, *frequency, *amplitude, 0, 2, 2);
@@ -70,7 +70,7 @@ RidgeBlocksSelector::create(Json const& config, TerrainSelectorParameters const&
         return std::unexpected(std::move(ridge.error()));
     result->ridgePerlin1 = PerlinF(*ridge, random.next_u64());
     result->ridgePerlin2 = PerlinF(*ridge, random.next_u64());
-    auto noise = PerlinF::create(PerlinType::Perlin, 1, *noise_frequency, *noise_amplitude, 0, 1, 2,
+    auto noise = PerlinF::create(PerlinType::Perlin, 1, *noiseFrequency, *noiseAmplitude, 0, 1, 2,
                                  random.next_u64());
     if (!noise)
         return std::unexpected(std::move(noise.error()));

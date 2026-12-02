@@ -160,7 +160,7 @@ struct SongbookFixture {
         settings.logDirectory = {};
         settings.logFile = {};
         settings.includeUGC = false;
-        settings.mix_random_entropy = false;
+        settings.mixRandomEntropy = false;
         auto opened = Root::create(settings);
         if (!check(bool(opened), opened ? "open private Songbook Root" : opened.error().what()))
             return false;
@@ -176,7 +176,7 @@ struct SongbookFixture {
         if (!check(bool(created), created ? "create real client universe" : created.error().what()))
             return false;
         universe = std::move(*created);
-        auto client = WorldClient::create(*root, min_client_sub_world_id, *universe);
+        auto client = WorldClient::create(*root, MIN_CLIENT_SUB_WORLD_ID, *universe);
         if (!check(bool(client),
                    client ? "create headless native client world" : client.error().what()))
             return false;
@@ -193,14 +193,16 @@ struct SongbookFixture {
         if (!check(bool(sky_state), "encode WorldStart sky epoch"))
             return false;
         auto packet = std::make_shared<WorldStartPacket>();
-        packet->client_id = min_client_connection_id;
-        packet->template_data = std::move(*world_bytes);
-        packet->sky_data = std::move(sky_state->first);
-        packet->player_start = packet->player_respawn = {64, 64};
-        packet->respawn_in_world = true;
-        packet->world_properties = JsonObject{};
-        return checked(world->handleIncomingPackets({packet}), "enter real native client world") &&
-               check(world->inWorld() && world->isClient() && world->epochTime() == world_seconds,
+        packet->clientId = MIN_CLIENT_CONNECTION_ID;
+        packet->templateData = std::move(*world_bytes);
+        packet->skyData = std::move(sky_state->first);
+        packet->playerStart = packet->playerRespawn = {64, 64};
+        packet->respawnInWorld = true;
+        packet->worldProperties = JsonObject{};
+        return checked(world->handle_incoming_packets({packet}),
+                       "enter real native client world") &&
+               check(world->in_world() && world->is_client() &&
+                         world->epoch_time() == world_seconds,
                      "Songbook fixture uses a nonzero world epoch distinct from wall time");
     }
 

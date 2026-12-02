@@ -14,5 +14,5 @@ export namespace Star::lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException> make_item_callbacks(Item& item);
 // The slot must outlive the callbacks and hold an item when invoked.
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
-make_item_slot_callbacks(std::reference_wrapper<std::shared_ptr<Item> const> item_slot);
+make_item_slot_callbacks(std::reference_wrapper<std::shared_ptr<Item> const> itemSlot);
 }  // namespace Star::lua_bindings

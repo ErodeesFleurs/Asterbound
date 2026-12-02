@@ -131,14 +131,14 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                                                      {"commonality", *commonality}});
     if (!selectorParameters)
         return std::unexpected(std::move(selectorParameters.error()));
-    auto terrainDatabase = root->terrainDatabase();
+    auto terrainDatabase = root->terrain_database();
     if (!terrainDatabase)
         return std::unexpected(std::move(terrainDatabase.error()));
     auto selector_name = options.first_parameter("selector");
     if (!selector_name)
         return std::unexpected(OptionParserException("Missing required parameter '-selector'"));
     auto selector =
-        (*terrainDatabase)->createNamedSelector(selector_name->get(), *selectorParameters);
+        (*terrainDatabase)->create_named_selector(selector_name->get(), *selectorParameters);
     if (!selector)
         return std::unexpected(std::move(selector.error()));
 

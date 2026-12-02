@@ -22,8 +22,8 @@ std::optional<std::uint8_t> inventory_index(double value) {
         return 0;
     if (bits < std::bit_cast<std::uint64_t>(1.0) || bits > std::bit_cast<std::uint64_t>(255.0))
         return {};
-    auto fractional_bits = 52 - ((bits >> 52) - 1023);
-    if (bits & ((std::uint64_t{1} << fractional_bits) - 1))
+    auto fractionalBits = 52 - ((bits >> 52) - 1023);
+    if (bits & ((std::uint64_t{1} << fractionalBits) - 1))
         return {};
     return static_cast<std::uint8_t>(value);
 }
@@ -41,13 +41,13 @@ std::expected<std::uint8_t, StarException> json_index(Json const& json) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds,
                                                                             BagSlot const& slot) {
-    return ds << slot.bag_name << slot.index;
+    return ds << slot.bagName << slot.index;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
                                                                             BagSlot& slot) {
     BagSlot decoded;
-    auto result = ds >> decoded.bag_name >> decoded.index;
+    auto result = ds >> decoded.bagName >> decoded.index;
     if (result)
         slot = std::move(decoded);
     return result;
@@ -82,7 +82,7 @@ std::expected<InventorySlot, StarException> json_to_inventory_slot(Json const& j
         auto name = location->string_ptr();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        return enum_value<equipment_slot_names>(**name);
+        return enum_value<EQUIPMENT_SLOT_NAMES>(**name);
     }
     auto index = json_index(*location);
     if (!index)
@@ -93,7 +93,7 @@ std::expected<InventorySlot, StarException> json_to_inventory_slot(Json const& j
 [[nodiscard]] std::expected<Json, StarException>
 json_from_inventory_slot(InventorySlot const& slot) {
     if (std::holds_alternative<EquipmentSlot>(slot)) {
-        auto name = enum_name<equipment_slot_names>(std::get<EquipmentSlot>(slot));
+        auto name = enum_name<EQUIPMENT_SLOT_NAMES>(std::get<EquipmentSlot>(slot));
         if (!name)
             return std::unexpected(std::move(name.error()));
         return JsonObject{{"type", "equipment"}, {"location", *name}};
@@ -103,16 +103,16 @@ json_from_inventory_slot(InventorySlot const& slot) {
         return JsonObject{{"type", "trash"}};
     } else {
         auto const& bag = std::get<BagSlot>(slot);
-        if (is_reserved_bag_name(bag.bag_name))
+        if (is_reserved_bag_name(bag.bagName))
             return std::unexpected(JsonException("Reserved inventory bag name"));
-        return JsonObject{{"type", bag.bag_name}, {"location", bag.index}};
+        return JsonObject{{"type", bag.bagName}, {"location", bag.index}};
     }
 }
 
 [[nodiscard]] std::expected<void, StarException> write_text(TextBuffer& output,
                                                             InventorySlot const& slot) {
     if (std::holds_alternative<EquipmentSlot>(slot)) {
-        auto name = enum_name<equipment_slot_names>(std::get<EquipmentSlot>(slot));
+        auto name = enum_name<EQUIPMENT_SLOT_NAMES>(std::get<EquipmentSlot>(slot));
         if (!name)
             return std::unexpected(std::move(name.error()));
         output.append("InventorySlot{type: equipment, location: ");
@@ -125,7 +125,7 @@ json_from_inventory_slot(InventorySlot const& slot) {
     } else {
         auto const& bag = std::get<BagSlot>(slot);
         output.append("InventorySlot{type: ");
-        append_text(output, bag.bag_name);
+        append_text(output, bag.bagName);
         output.append(", location: ");
         std::format_to(std::back_inserter(output), "{}", bag.index);
         output.push_back('}');
@@ -139,7 +139,7 @@ json_to_selected_action_bar_location(Json const& json) {
         auto name = json.string_ptr();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto item = enum_value<essential_item_names>(**name);
+        auto item = enum_value<ESSENTIAL_ITEM_NAMES>(**name);
         if (!item)
             return std::unexpected(std::move(item.error()));
         return SelectedActionBarLocation(*item);
@@ -158,7 +158,7 @@ json_from_selected_action_bar_location(SelectedActionBarLocation const& location
     if (std::holds_alternative<CustomBarIndex>(location))
         return Json(std::get<CustomBarIndex>(location));
     if (std::holds_alternative<EssentialItem>(location)) {
-        auto name = enum_name<essential_item_names>(std::get<EssentialItem>(location));
+        auto name = enum_name<ESSENTIAL_ITEM_NAMES>(std::get<EssentialItem>(location));
         if (!name)
             return std::unexpected(std::move(name.error()));
         return Json(*name);

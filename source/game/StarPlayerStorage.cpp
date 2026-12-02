@@ -82,13 +82,13 @@ load_validated_player(EntityFactory const& factory, Uuid const& uuid, Json const
     auto player = convert<Player>(std::move(*entity));
     if (!player)
         return std::unexpected(std::move(player.error()));
-    auto id = (*player)->uniqueId();
+    auto id = (*player)->unique_id();
     if (!id)
         return std::unexpected(PlayerException("Player has no unique id"));
-    auto player_uuid = parse_player_uuid(*id);
-    if (!player_uuid)
-        return std::unexpected(std::move(player_uuid.error()));
-    if (*player_uuid != uuid)
+    auto playerUuid = parse_player_uuid(*id);
+    if (!playerUuid)
+        return std::unexpected(std::move(playerUuid.error()));
+    if (*playerUuid != uuid)
         return std::unexpected(PlayerException(
             Star::format("Uuid mismatch in loaded player with filename uuid '{}'", uuid.hex())));
     return std::move(*player);
@@ -98,102 +98,102 @@ load_validated_player(EntityFactory const& factory, Uuid const& uuid, Json const
 
 PlayerStorage::StoredPlayerSnapshot::StoredPlayerSnapshot(Uuid uuid,
                                                           std::shared_ptr<SavedPlayer const> entry)
-    : m_uuid(uuid),
-      m_entry(std::move(entry)) {}
+    : uuid_(uuid),
+      entry_(std::move(entry)) {}
 
 PlayerStorage::SavedPlayer
-PlayerStorage::make_saved_player(Json data, std::shared_ptr<String const> const& name) {
+PlayerStorage::make_saved_player_(Json data, std::shared_ptr<String const> const& name) {
     SavedPlayer saved{std::move(data), {}, 0};
     if (name) {
         if (auto normalized = normalize_search_name(*name)) {
-            saved.searchable_name = std::move(normalized->first);
-            saved.searchable_length = normalized->second;
+            saved.searchableName = std::move(normalized->first);
+            saved.searchableLength = normalized->second;
         }
     }
     return saved;
 }
 
-PlayerStorage::PlayerStorage(ConstructionKey, Root& root) : m_root(root) {}
+PlayerStorage::PlayerStorage(ConstructionKey, Root& root) : root_(root) {}
 
 std::expected<std::shared_ptr<PlayerStorage>, StarException>
-PlayerStorage::create(Root& root, String const& storage_dir) {
+PlayerStorage::create(Root& root, String const& storageDir) {
     auto storage = std::make_shared<PlayerStorage>(ConstructionKey{}, root);
-    auto initialized = storage->initialize(storage_dir);
+    auto initialized = storage->initialize_(storageDir);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    storage->m_initialized = true;
+    storage->initialized_ = true;
     return storage;
 }
 
-std::expected<void, StarException> PlayerStorage::initialize(String const& storage_dir) {
-    m_storage_directory = storage_dir;
-    m_backup_directory = File::relative_to(m_storage_directory, "backup");
-    auto directory = File::is_directory(m_storage_directory);
+std::expected<void, StarException> PlayerStorage::initialize_(String const& storageDir) {
+    storageDirectory_ = storageDir;
+    backupDirectory_ = File::relative_to(storageDirectory_, "backup");
+    auto directory = File::is_directory(storageDirectory_);
     if (!directory)
         return std::unexpected(std::move(directory.error()));
     if (!*directory) {
-        auto logged = m_root.logger().info("Creating player storage directory");
+        auto logged = root_.logger().info("Creating player storage directory");
         if (!logged)
             return std::unexpected(std::move(logged.error()));
-        return File::create_directory(m_storage_directory);
+        return File::create_directory(storageDirectory_);
     }
 
-    auto configuration = m_root.configuration();
+    auto configuration = root_.configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
-    auto clear_setting = (*configuration)->get("clearPlayerFiles");
-    if (!clear_setting)
-        return std::unexpected(std::move(clear_setting.error()));
-    auto clear_player_files = clear_setting->to_bool();
-    if (!clear_player_files)
-        return std::unexpected(std::move(clear_player_files.error()));
-    auto files = File::directory_entries(m_storage_directory);
+    auto clearSetting = (*configuration)->get("clearPlayerFiles");
+    if (!clearSetting)
+        return std::unexpected(std::move(clearSetting.error()));
+    auto clearPlayerFiles = clearSetting->to_bool();
+    if (!clearPlayerFiles)
+        return std::unexpected(std::move(clearPlayerFiles.error()));
+    auto files = File::directory_entries(storageDirectory_);
     if (!files)
         return std::unexpected(std::move(files.error()));
-    if (*clear_player_files) {
-        auto logged = m_root.logger().info("Clearing all player files");
+    if (*clearPlayerFiles) {
+        auto logged = root_.logger().info("Clearing all player files");
         if (!logged)
             return std::unexpected(std::move(logged.error()));
-        for (auto const& [file, is_directory] : *files) {
-            if (!is_directory) {
-                auto removed = File::remove(File::relative_to(m_storage_directory, file));
+        for (auto const& [file, isDirectory] : *files) {
+            if (!isDirectory) {
+                auto removed = File::remove(File::relative_to(storageDirectory_, file));
                 if (!removed)
                     return std::unexpected(std::move(removed.error()));
             }
         }
     } else {
-        auto entity_factory = m_root.entity_factory();
-        if (!entity_factory)
-            return std::unexpected(std::move(entity_factory.error()));
-        constexpr std::string_view extension = ".player";
+        auto entityFactory = root_.entity_factory();
+        if (!entityFactory)
+            return std::unexpected(std::move(entityFactory.error()));
+        constexpr std::string_view EXTENSION = ".player";
         struct ValidatedSave {
             Uuid uuid;
             Json data;
             std::shared_ptr<String const> name;
         };
-        for (auto const& [file, is_directory] : *files) {
+        for (auto const& [file, isDirectory] : *files) {
             std::string_view bytes = file.utf8();
-            if (is_directory || !bytes.ends_with(extension))
+            if (isDirectory || !bytes.ends_with(EXTENSION))
                 continue;
 
-            String basename(bytes.substr(0, bytes.size() - extension.size()));
-            String filename = File::relative_to(m_storage_directory, file);
-            std::optional<Uuid> validating_uuid;
+            String basename(bytes.substr(0, bytes.size() - EXTENSION.size()));
+            String filename = File::relative_to(storageDirectory_, file);
+            std::optional<Uuid> validatingUuid;
             auto loaded = [&]() -> std::expected<ValidatedSave, StarException> {
                 auto json = VersionedJson::read_file(filename);
                 if (!json)
                     return std::unexpected(std::move(json.error()));
-                auto uuid_text = json->content.get_string("uuid");
-                if (!uuid_text)
-                    return std::unexpected(std::move(uuid_text.error()));
-                auto uuid = parse_player_uuid(*uuid_text);
+                auto uuidText = json->content.get_string("uuid");
+                if (!uuidText)
+                    return std::unexpected(std::move(uuidText.error()));
+                auto uuid = parse_player_uuid(*uuidText);
                 if (!uuid)
                     return std::unexpected(std::move(uuid.error()));
-                auto data = (*entity_factory)->load_versioned_json(*json, EntityType::Player);
+                auto data = (*entityFactory)->load_versioned_json(*json, EntityType::Player);
                 if (!data)
                     return std::unexpected(std::move(data.error()));
 
-                validating_uuid = *uuid;
+                validatingUuid = *uuid;
                 auto name = stored_name(*data);
                 if (!name)
                     return std::unexpected(std::move(name.error()));
@@ -201,49 +201,49 @@ std::expected<void, StarException> PlayerStorage::initialize(String const& stora
                     if (auto length = (*name)->size(); !length)
                         return std::unexpected(std::move(length.error()));
                 }
-                if (auto validated = load_validated_player(**entity_factory, *uuid, *data);
+                if (auto validated = load_validated_player(**entityFactory, *uuid, *data);
                     !validated)
                     return std::unexpected(std::move(validated.error()));
                 return ValidatedSave{*uuid, std::move(*data), std::move(*name)};
             }();
             if (!loaded) {
                 auto message = [&] {
-                    if (!validating_uuid)
+                    if (!validatingUuid)
                         return Star::format("Error loading player file {}, ignoring", filename);
-                    auto hex = validating_uuid->hex();
+                    auto hex = validatingUuid->hex();
                     if (hex == basename)
                         return Star::format("Failed to validate player with uuid {}", hex);
                     return Star::format("Failed to validate player with uuid {} ({}.player)", hex,
                                         basename);
                 }();
                 auto logged =
-                    m_root.logger().error_exception(message, ExceptionDiagnostic(loaded.error()));
+                    root_.logger().error_exception(message, ExceptionDiagnostic(loaded.error()));
                 if (!logged)
                     return std::unexpected(std::move(logged.error()));
-                m_reserved_player_file_names.insert(std::move(basename));
+                reservedPlayerFileNames_.insert(std::move(basename));
                 continue;
             }
             auto& [uuid, data, name] = *loaded;
-            if (auto existing = m_player_file_names.find_right_ref(uuid)) {
-                auto logged = m_root.logger().warn("Duplicate player? Skipping player file {} "
-                                                   "because it has the same UUID as {}.player ({})",
-                                                   file, existing->get(), uuid.hex());
+            if (auto existing = playerFileNames_.find_right_ref(uuid)) {
+                auto logged = root_.logger().warn("Duplicate player? Skipping player file {} "
+                                                  "because it has the same UUID as {}.player ({})",
+                                                  file, existing->get(), uuid.hex());
                 if (!logged)
                     return std::unexpected(std::move(logged.error()));
-                m_reserved_player_file_names.insert(basename);
-                m_duplicate_player_files[uuid].push_back(std::move(basename));
+                reservedPlayerFileNames_.insert(basename);
+                duplicatePlayerFiles_[uuid].push_back(std::move(basename));
                 continue;
             }
-            auto named = m_player_file_names.add(uuid, std::move(basename));
+            auto named = playerFileNames_.add(uuid, std::move(basename));
             if (!named)
                 return std::unexpected(std::move(named.error()));
-            m_saved_players.try_emplace(uuid, std::make_shared<SavedPlayer const>(
-                                                  make_saved_player(std::move(data), name)));
+            savedPlayers_.try_emplace(uuid, std::make_shared<SavedPlayer const>(
+                                                make_saved_player_(std::move(data), name)));
         }
     }
 
     auto metadata = [&]() -> std::expected<void, StarException> {
-        auto contents = File::read_file_string(File::relative_to(m_storage_directory, "metadata"));
+        auto contents = File::read_file_string(File::relative_to(storageDirectory_, "metadata"));
         if (!contents)
             return std::unexpected(std::move(contents.error()));
         auto json = Json::parse_json(*contents);
@@ -253,15 +253,15 @@ std::expected<void, StarException> PlayerStorage::initialize(String const& stora
         if (!object)
             return std::unexpected(std::move(object.error()));
         // Validate the entire ordering before moving its first player or publishing metadata.
-        std::vector<decltype(m_saved_players.begin())> order;
-        bool canonical_order = false;
+        std::vector<decltype(savedPlayers_.begin())> order;
+        bool canonicalOrder = false;
         if (auto field = object->find("order");
             field != object->end() && !field->second.is_null()) {
             auto entries = field->second.array_ptr();
             if (!entries)
                 return std::unexpected(std::move(entries.error()));
-            canonical_order = (*entries)->size() == m_saved_players.size();
-            order.reserve(std::min((*entries)->size(), m_saved_players.size()));
+            canonicalOrder = (*entries)->size() == savedPlayers_.size();
+            order.reserve(std::min((*entries)->size(), savedPlayers_.size()));
             for (auto const& item : **entries) {
                 auto text = item.string_ptr();
                 if (!text)
@@ -271,35 +271,35 @@ std::expected<void, StarException> PlayerStorage::initialize(String const& stora
                     return std::unexpected(
                         std::move(uuid.error())
                             .with_context("Invalid player storage metadata order"));
-                canonical_order =
-                    canonical_order && (*text)->utf8().find_first_of("ABCDEF") == std::string::npos;
-                auto entry = m_saved_players.find(*uuid);
-                if (entry != m_saved_players.end())
+                canonicalOrder =
+                    canonicalOrder && (*text)->utf8().find_first_of("ABCDEF") == std::string::npos;
+                auto entry = savedPlayers_.find(*uuid);
+                if (entry != savedPlayers_.end())
                     order.push_back(entry);
             }
         }
         for (auto entry : order)
-            m_saved_players.move_to_back(entry);
-        auto next = m_saved_players.begin();
-        m_order_dirty = !canonical_order || order.size() != m_saved_players.size() ||
-                        !std::ranges::all_of(order, [&](auto entry) { return entry == next++; });
-        m_metadata = std::move(*object);
-        m_written_metadata = std::move(*json);
-        m_metadata_dirty = false;
+            savedPlayers_.move_to_back(entry);
+        auto next = savedPlayers_.begin();
+        orderDirty_ = !canonicalOrder || order.size() != savedPlayers_.size() ||
+                      !std::ranges::all_of(order, [&](auto entry) { return entry == next++; });
+        metadata_ = std::move(*object);
+        writtenMetadata_ = std::move(*json);
+        metadataDirty_ = false;
         return {};
     }();
     if (!metadata)
-        return m_root.logger()
+        return root_.logger()
             .warn_exception("Error loading player storage metadata file, resetting",
                             ExceptionDiagnostic(metadata.error()));
     return {};
 }
 
 PlayerStorage::~PlayerStorage() {
-    if (m_initialized) {
-        std::unique_lock locker(m_mutex, std::defer_lock);
+    if (initialized_) {
+        std::unique_lock locker(mutex_, std::defer_lock);
         lock_with_diagnostics(locker);
-        auto written = write_metadata_locked();
+        auto written = write_metadata_locked_();
         locker.unlock();
         if (!written)
             EmergencyLog::error("Error saving player storage metadata: {}",
@@ -309,16 +309,16 @@ PlayerStorage::~PlayerStorage() {
 }
 
 std::size_t PlayerStorage::player_count() const {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    return m_saved_players.size();
+    return savedPlayers_.size();
 }
 
 std::optional<Uuid> PlayerStorage::player_uuid_at(std::size_t index) const {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    if (index < m_saved_players.size())
-        return std::next(m_saved_players.begin(), index)->first;
+    if (index < savedPlayers_.size())
+        return std::next(savedPlayers_.begin(), index)->first;
     return {};
 }
 
@@ -329,16 +329,16 @@ PlayerStorage::player_uuid_by_name(String const& name, std::optional<Uuid> excep
         return std::unexpected(std::move(normalized.error()));
     std::string_view query = normalized->first.utf8();
     std::optional<Uuid> uuid;
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
     std::size_t shortest = std::numeric_limits<std::size_t>::max();
-    for (auto const& [id, saved] : m_saved_players) {
-        if (except == id || !saved->searchable_name || saved->searchable_length >= shortest)
+    for (auto const& [id, saved] : savedPlayers_) {
+        if (except == id || !saved->searchableName || saved->searchableLength >= shortest)
             continue;
         // The legacy single lookup requires the last occurrence to be at offset 0.
-        if (query.empty() ? saved->searchable_length == 0
-                          : saved->searchable_name->utf8().rfind(query) == 0) {
-            shortest = saved->searchable_length;
+        if (query.empty() ? saved->searchableLength == 0
+                          : saved->searchableName->utf8().rfind(query) == 0) {
+            shortest = saved->searchableLength;
             uuid = id;
             if (shortest == normalized->second)
                 break;
@@ -353,15 +353,15 @@ PlayerStorage::player_uuid_list_by_name(String const& name, std::optional<Uuid> 
     if (!normalized)
         return std::unexpected(std::move(normalized.error()));
     std::string_view query = normalized->first.utf8();
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
     List<Uuid> list;
     if (query.empty())
-        list.reserve(m_saved_players.size());
-    for (auto const& [id, saved] : m_saved_players) {
-        if (except == id || !saved->searchable_name)
+        list.reserve(savedPlayers_.size());
+    for (auto const& [id, saved] : savedPlayers_) {
+        if (except == id || !saved->searchableName)
             continue;
-        if (query.empty() || std::string_view(saved->searchable_name->utf8()).contains(query))
+        if (query.empty() || std::string_view(saved->searchableName->utf8()).contains(query))
             list.push_back(id);
     }
     return list;
@@ -371,10 +371,10 @@ std::expected<Json, StarException> PlayerStorage::save_player(Player& player) {
     if (player.is_temporary())
         return Json();
 
-    auto entity_factory = m_root.entity_factory();
-    if (!entity_factory)
-        return std::unexpected(std::move(entity_factory.error()));
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    auto entityFactory = root_.entity_factory();
+    if (!entityFactory)
+        return std::unexpected(std::move(entityFactory.error()));
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
     auto uuid = player.uuid();
     if (!uuid)
@@ -382,29 +382,29 @@ std::expected<Json, StarException> PlayerStorage::save_player(Player& player) {
     auto data = player.disk_store();
     if (!data)
         return std::unexpected(std::move(data.error()));
-    auto cached = m_saved_players.find(*uuid);
-    if (cached != m_saved_players.end() && cached->second->data == *data)
+    auto cached = savedPlayers_.find(*uuid);
+    if (cached != savedPlayers_.end() && cached->second->data == *data)
         return std::move(*data);
 
-    auto versioned_json = (*entity_factory)->store_versioned_json(EntityType::Player, *data);
-    if (!versioned_json)
-        return std::unexpected(std::move(versioned_json.error()));
+    auto versionedJson = (*entityFactory)->store_versioned_json(EntityType::Player, *data);
+    if (!versionedJson)
+        return std::unexpected(std::move(versionedJson.error()));
 
-    auto active_basename = m_player_file_names.find_right_ref(*uuid);
-    String new_basename;
+    auto activeBasename = playerFileNames_.find_right_ref(*uuid);
+    String newBasename;
     String filename;
     String path;
-    if (active_basename) {
-        filename = active_basename->get() + ".player";
-        path = File::relative_to(m_storage_directory, filename);
+    if (activeBasename) {
+        filename = activeBasename->get() + ".player";
+        path = File::relative_to(storageDirectory_, filename);
     } else {
         auto hex = uuid->hex();
-        new_basename = hex;
+        newBasename = hex;
         for (std::size_t suffix = 1;; ++suffix) {
-            if (!m_reserved_player_file_names.contains(new_basename) &&
-                !m_player_file_names.contains_right(new_basename)) {
-                filename = new_basename + ".player";
-                path = File::relative_to(m_storage_directory, filename);
+            if (!reservedPlayerFileNames_.contains(newBasename) &&
+                !playerFileNames_.contains_right(newBasename)) {
+                filename = newBasename + ".player";
+                path = File::relative_to(storageDirectory_, filename);
                 auto exists = File::exists(path);
                 if (!exists)
                     return std::unexpected(std::move(exists.error()));
@@ -416,41 +416,41 @@ std::expected<Json, StarException> PlayerStorage::save_player(Player& player) {
                         break;
                 }
             }
-            new_basename = Star::format("{}-{}", hex, suffix);
+            newBasename = Star::format("{}-{}", hex, suffix);
         }
     }
 
     auto name = stored_name(*data);
     auto saved = std::make_shared<SavedPlayer const>(
-        make_saved_player(*data, name ? *name : std::shared_ptr<String const>{}));
-    auto written = VersionedJson::write_file(*versioned_json, path);
+        make_saved_player_(*data, name ? *name : std::shared_ptr<String const>{}));
+    auto written = VersionedJson::write_file(*versionedJson, path);
     if (!written)
         return std::unexpected(std::move(written.error()));
-    if (cached != m_saved_players.end()) {
+    if (cached != savedPlayers_.end()) {
         cached->second = std::move(saved);
     } else {
-        auto entry = m_saved_players.try_emplace(*uuid, std::move(saved)).first;
-        auto rollback = make_scope_exit([&] { m_saved_players.erase(entry); });
-        auto named = m_player_file_names.add(*uuid, std::move(new_basename));
+        auto entry = savedPlayers_.try_emplace(*uuid, std::move(saved)).first;
+        auto rollback = make_scope_exit([&] { savedPlayers_.erase(entry); });
+        auto named = playerFileNames_.add(*uuid, std::move(newBasename));
         if (!named)
             return std::unexpected(std::move(named.error()));
         rollback.release();
-        m_order_dirty = true;
+        orderDirty_ = true;
     }
-    auto player_name = player.name();
-    if (!player_name)
-        return std::unexpected(std::move(player_name.error()));
-    auto logged = m_root.logger().debug("Saved player {} to {}",
-                                        text::strip_escape_codes(*player_name), filename);
+    auto playerName = player.name();
+    if (!playerName)
+        return std::unexpected(std::move(playerName.error()));
+    auto logged = root_.logger().debug("Saved player {} to {}",
+                                       text::strip_escape_codes(*playerName), filename);
     if (!logged)
         return std::unexpected(std::move(logged.error()));
     return std::move(*data);
 }
 
 std::optional<Json> PlayerStorage::maybe_get_player_data(Uuid const& uuid) const {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    if (auto saved = m_saved_players.find_ref(uuid))
+    if (auto saved = savedPlayers_.find_ref(uuid))
         return saved->get()->data;
     return {};
 }
@@ -465,9 +465,9 @@ std::expected<Json, StarException> PlayerStorage::get_player_data(Uuid const& uu
 
 std::optional<PlayerStorage::StoredPlayerSnapshot>
 PlayerStorage::player_snapshot(Uuid const& uuid) const {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    if (auto saved = m_saved_players.find_ref(uuid))
+    if (auto saved = savedPlayers_.find_ref(uuid))
         return StoredPlayerSnapshot(uuid, saved->get());
     return {};
 }
@@ -484,48 +484,48 @@ std::expected<std::shared_ptr<Player>, StarException>
 PlayerStorage::load_player(StoredPlayerSnapshot const& snapshot) {
     // Hold the exact version independently of the caller and release the lock
     // during construction: asset repair and logging can reenter storage.
-    auto uuid = snapshot.m_uuid;
-    auto entry = snapshot.m_entry;
+    auto uuid = snapshot.uuid_;
+    auto entry = snapshot.entry_;
     {
-        std::unique_lock locker(m_mutex, std::defer_lock);
+        std::unique_lock locker(mutex_, std::defer_lock);
         lock_with_diagnostics(locker);
-        auto current = m_saved_players.find_ref(uuid);
+        auto current = savedPlayers_.find_ref(uuid);
         if (!current || current->get() != entry)
             return std::shared_ptr<Player>{};
     }
 
-    auto entity_factory = m_root.entity_factory();
-    if (!entity_factory)
-        return std::unexpected(std::move(entity_factory.error()));
-    auto loaded = load_validated_player(**entity_factory, uuid, entry->data);
+    auto entityFactory = root_.entity_factory();
+    if (!entityFactory)
+        return std::unexpected(std::move(entityFactory.error()));
+    auto loaded = load_validated_player(**entityFactory, uuid, entry->data);
     if (!loaded) {
-        auto logged = m_root.logger().error_exception("Error loading player file, ignoring",
-                                                      ExceptionDiagnostic(loaded.error()));
+        auto logged = root_.logger().error_exception("Error loading player file, ignoring",
+                                                     ExceptionDiagnostic(loaded.error()));
         if (!logged)
             return std::unexpected(std::move(logged.error()));
     }
 
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto current = m_saved_players.find(uuid);
-    if (current == m_saved_players.end() || current->second != entry)
+    auto current = savedPlayers_.find(uuid);
+    if (current == savedPlayers_.end() || current->second != entry)
         return std::shared_ptr<Player>{};
     if (loaded)
         return std::move(*loaded);
 
-    auto basename = m_player_file_names.get_right(uuid);
+    auto basename = playerFileNames_.get_right(uuid);
     if (!basename)
         return std::unexpected(std::move(basename.error()));
-    m_reserved_player_file_names.insert(basename->get());
-    m_player_file_names.erase_left(uuid);
-    m_saved_players.erase(current);
-    m_order_dirty = true;
+    reservedPlayerFileNames_.insert(basename->get());
+    playerFileNames_.erase_left(uuid);
+    savedPlayers_.erase(current);
+    orderDirty_ = true;
     return std::shared_ptr<Player>{};
 }
 
 namespace {
 
-constexpr std::array player_file_extensions{std::string_view("player"),
+constexpr std::array PLAYER_FILE_EXTENSIONS{std::string_view("player"),
                                             std::string_view("shipworld"),
                                             std::string_view("metadata")};
 
@@ -556,27 +556,27 @@ std::expected<std::vector<unsigned>, StarException> player_backup_indices(String
         return std::unexpected(std::move(files.error()));
     for (auto const& entry : *files) {
         auto const& name = entry.first.utf8();
-        auto last_nondigit = name.find_last_not_of("0123456789");
-        if (last_nondigit == std::string::npos || last_nondigit < 3 ||
-            last_nondigit + 1 == name.size() || name[last_nondigit + 1] == '0' ||
-            name[last_nondigit - 3] != '.')
+        auto lastNondigit = name.find_last_not_of("0123456789");
+        if (lastNondigit == std::string::npos || lastNondigit < 3 ||
+            lastNondigit + 1 == name.size() || name[lastNondigit + 1] == '0' ||
+            name[lastNondigit - 3] != '.')
             continue;
-        auto b = name[last_nondigit - 2];
-        auto a = name[last_nondigit - 1];
-        auto k = name[last_nondigit];
+        auto b = name[lastNondigit - 2];
+        auto a = name[lastNondigit - 1];
+        auto k = name[lastNondigit];
         if ((b != 'b' && b != 'B') || (a != 'a' && a != 'A') || (k != 'k' && k != 'K'))
             continue;
         unsigned index = 0;
-        bool in_range = true;
-        for (char digit : std::string_view(name).substr(last_nondigit + 1)) {
+        bool inRange = true;
+        for (char digit : std::string_view(name).substr(lastNondigit + 1)) {
             auto value = static_cast<unsigned>(digit - '0');
             if (value > maximum || index > (maximum - value) / 10) {
-                in_range = false;
+                inRange = false;
                 break;
             }
             index = index * 10 + value;
         }
-        if (in_range)
+        if (inRange)
             indices.push_back(index);
     }
     std::ranges::sort(indices);
@@ -621,23 +621,23 @@ std::expected<void, StarException> copy_player_backup_if_regular(String const& s
 }  // namespace
 
 std::expected<void, StarException> PlayerStorage::delete_player(Uuid const& uuid) {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    if (!m_saved_players.contains(uuid))
+    if (!savedPlayers_.contains(uuid))
         return std::unexpected(
             PlayerException(Star::format("No such stored player with uuid '{}'", uuid.hex())));
-    auto count = player_backup_count(m_root);
+    auto count = player_backup_count(root_);
     if (!count)
         return std::unexpected(std::move(count.error()));
-    auto basename = m_player_file_names.get_right(uuid);
+    auto basename = playerFileNames_.get_right(uuid);
     if (!basename)
         return std::unexpected(std::move(basename.error()));
 
     // Do not delete files we did not publish, or let a skipped copy resurrect the character.
-    auto aliases = m_duplicate_player_files.find(uuid);
-    if (aliases != m_duplicate_player_files.end()) {
+    auto aliases = duplicatePlayerFiles_.find(uuid);
+    if (aliases != duplicatePlayerFiles_.end()) {
         for (auto const& alias : aliases->second) {
-            auto filename = File::relative_to(m_storage_directory, alias + ".player");
+            auto filename = File::relative_to(storageDirectory_, alias + ".player");
             auto exists = File::exists(filename);
             if (exists && !*exists)
                 exists = File::is_symlink(filename);
@@ -651,65 +651,65 @@ std::expected<void, StarException> PlayerStorage::delete_player(Uuid const& uuid
     }
 
     if (*count != 0) {
-        auto directory = File::is_directory(m_backup_directory);
+        auto directory = File::is_directory(backupDirectory_);
         if (!directory)
             return std::unexpected(std::move(directory.error()));
         if (*directory) {
-            auto indices = player_backup_indices(m_backup_directory, *count);
+            auto indices = player_backup_indices(backupDirectory_, *count);
             if (!indices)
                 return std::unexpected(std::move(indices.error()));
-            auto const backup_prefix = File::relative_to(m_backup_directory, basename->get());
+            auto const backupPrefix = File::relative_to(backupDirectory_, basename->get());
             for (auto index : *indices) {
-                for (auto extension : player_file_extensions) {
+                for (auto extension : PLAYER_FILE_EXTENSIONS) {
                     auto removed = remove_player_file_if_present(
-                        Star::format("{}.{}.bak{}", backup_prefix, extension, index));
+                        Star::format("{}.{}.bak{}", backupPrefix, extension, index));
                     if (!removed)
                         return std::unexpected(std::move(removed.error()));
                 }
             }
         }
     }
-    auto const storage_prefix = File::relative_to(m_storage_directory, basename->get());
-    for (auto extension : player_file_extensions | std::views::drop(1)) {
+    auto const storagePrefix = File::relative_to(storageDirectory_, basename->get());
+    for (auto extension : PLAYER_FILE_EXTENSIONS | std::views::drop(1)) {
         auto removed =
-            remove_player_file_if_present(Star::format("{}.{}", storage_prefix, extension));
+            remove_player_file_if_present(Star::format("{}.{}", storagePrefix, extension));
         if (!removed)
             return std::unexpected(std::move(removed.error()));
     }
     // Keep the primary save until backups and sidecars are gone, so a failed
     // delete can be retried even after storage is reopened.
-    auto removed = remove_player_file_if_present(storage_prefix + ".player");
+    auto removed = remove_player_file_if_present(storagePrefix + ".player");
     if (!removed)
         return std::unexpected(std::move(removed.error()));
     // Keep both indices intact until all removals succeed, including after partial I/O.
-    m_saved_players.remove(uuid);
-    m_player_file_names.erase_left(uuid);
-    if (aliases != m_duplicate_player_files.end())
-        m_duplicate_player_files.erase(aliases);
-    m_order_dirty = true;
+    savedPlayers_.remove(uuid);
+    playerFileNames_.erase_left(uuid);
+    if (aliases != duplicatePlayerFiles_.end())
+        duplicatePlayerFiles_.erase(aliases);
+    orderDirty_ = true;
     return {};
 }
 
 std::expected<WorldChunks, StarException> PlayerStorage::load_ship_data(Uuid const& uuid) {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    if (!m_saved_players.contains(uuid))
+    if (!savedPlayers_.contains(uuid))
         return std::unexpected(
             PlayerException(Star::format("No such stored player with uuid '{}'", uuid.hex())));
-    auto basename = m_player_file_names.get_right(uuid);
+    auto basename = playerFileNames_.get_right(uuid);
     if (!basename)
         return std::unexpected(std::move(basename.error()));
     String filename =
-        File::relative_to(m_storage_directory, Star::format("{}.shipworld", basename->get()));
+        File::relative_to(storageDirectory_, Star::format("{}.shipworld", basename->get()));
     auto exists = File::exists(filename);
     if (!exists)
         return std::unexpected(std::move(exists.error()));
     if (*exists) {
-        auto chunks = WorldStorage::getWorldChunksFromFile(m_root.logger(), filename);
+        auto chunks = WorldStorage::get_world_chunks_from_file(root_.logger(), filename);
         if (chunks)
             return std::move(*chunks);
         auto logged =
-            m_root.logger()
+            root_.logger()
                 .error_exception(Star::format("Failed to load shipworld file {}, removing",
                                               filename),
                                  ExceptionDiagnostic(chunks.error()));
@@ -724,134 +724,133 @@ std::expected<WorldChunks, StarException> PlayerStorage::load_ship_data(Uuid con
 
 std::expected<void, StarException> PlayerStorage::apply_ship_updates(Uuid const& uuid,
                                                                      WorldChunks const& updates) {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    if (!m_saved_players.contains(uuid))
+    if (!savedPlayers_.contains(uuid))
         return std::unexpected(
             PlayerException(Star::format("No such stored player with uuid '{}'", uuid.hex())));
     if (updates.empty())
         return {};
-    auto basename = m_player_file_names.get_right(uuid);
+    auto basename = playerFileNames_.get_right(uuid);
     if (!basename)
         return std::unexpected(std::move(basename.error()));
-    String file_path =
-        File::relative_to(m_storage_directory, Star::format("{}.shipworld", basename->get()));
-    return WorldStorage::applyWorldChunksUpdateToFile(m_root.logger(), file_path, updates);
+    String filePath =
+        File::relative_to(storageDirectory_, Star::format("{}.shipworld", basename->get()));
+    return WorldStorage::apply_world_chunks_update_to_file(root_.logger(), filePath, updates);
 }
 
 std::expected<void, StarException> PlayerStorage::move_to_front(Uuid const& uuid) {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    if (m_saved_players.empty() || m_saved_players.begin()->first != uuid) {
-        auto moved = m_saved_players.move_to_front(uuid);
+    if (savedPlayers_.empty() || savedPlayers_.begin()->first != uuid) {
+        auto moved = savedPlayers_.move_to_front(uuid);
         if (!moved)
             return std::unexpected(std::move(moved.error()));
-        m_order_dirty = true;
+        orderDirty_ = true;
     }
-    return write_metadata_locked();
+    return write_metadata_locked_();
 }
 
 std::expected<void, StarException> PlayerStorage::backup_cycle(Uuid const& uuid) {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto count = player_backup_count(m_root);
+    auto count = player_backup_count(root_);
     if (!count)
         return std::unexpected(std::move(count.error()));
-    auto basename = m_player_file_names.find_right_ref(uuid);
+    auto basename = playerFileNames_.find_right_ref(uuid);
     if (!basename || !*count)
         return {};
-    auto directory = File::is_directory(m_backup_directory);
+    auto directory = File::is_directory(backupDirectory_);
     if (!directory)
         return std::unexpected(std::move(directory.error()));
     std::vector<unsigned> indices;
     if (*directory) {
-        auto listed = player_backup_indices(m_backup_directory, *count - 1);
+        auto listed = player_backup_indices(backupDirectory_, *count - 1);
         if (!listed)
             return std::unexpected(std::move(listed.error()));
         indices = std::move(*listed);
     } else {
-        auto created = File::create_directory(m_backup_directory);
+        auto created = File::create_directory(backupDirectory_);
         if (!created)
             return std::unexpected(std::move(created.error()));
     }
-    for (auto extension : player_file_extensions) {
+    for (auto extension : PLAYER_FILE_EXTENSIONS) {
         auto filename = Star::format("{}.{}", basename->get(), extension);
-        auto target = File::relative_to(m_backup_directory, filename);
-        auto backup_path = [&](unsigned index) { return Star::format("{}.bak{}", target, index); };
+        auto target = File::relative_to(backupDirectory_, filename);
+        auto backupPath = [&](unsigned index) { return Star::format("{}.bak{}", target, index); };
         for (auto index : indices | std::views::reverse) {
-            auto rotated =
-                copy_player_backup_if_regular(backup_path(index), backup_path(index + 1));
+            auto rotated = copy_player_backup_if_regular(backupPath(index), backupPath(index + 1));
             if (!rotated)
                 return std::unexpected(std::move(rotated.error()));
         }
-        auto backed_up =
-            copy_player_backup_if_regular(File::relative_to(m_storage_directory, filename),
-                                          backup_path(1));
-        if (!backed_up)
-            return std::unexpected(std::move(backed_up.error()));
+        auto backedUp =
+            copy_player_backup_if_regular(File::relative_to(storageDirectory_, filename),
+                                          backupPath(1));
+        if (!backedUp)
+            return std::unexpected(std::move(backedUp.error()));
     }
     return {};
 }
 
 std::expected<void, StarException> PlayerStorage::set_metadata(String key, Json value) {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
     // The order key is owned by the player list, not by metadata callers.
     if (key != "order") {
-        auto [entry, inserted] = m_metadata.try_emplace(std::move(key), std::move(value));
+        auto [entry, inserted] = metadata_.try_emplace(std::move(key), std::move(value));
         if (inserted) {
-            m_metadata_dirty = true;
+            metadataDirty_ = true;
         } else {
-            m_metadata_dirty = m_metadata_dirty || entry->second != value;
+            metadataDirty_ = metadataDirty_ || entry->second != value;
             entry->second = std::move(value);
         }
     }
-    return write_metadata_locked();
+    return write_metadata_locked_();
 }
 
 Json PlayerStorage::get_metadata(String const& key) const {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto entry = m_metadata.find_ref(key);
+    auto entry = metadata_.find_ref(key);
     return entry ? entry->get() : Json();
 }
 
-std::expected<void, StarException> PlayerStorage::write_metadata_locked() {
-    if (m_order_dirty) {
+std::expected<void, StarException> PlayerStorage::write_metadata_locked_() {
+    if (orderDirty_) {
         JsonArray order;
-        order.reserve(m_saved_players.size());
-        for (auto const& [uuid, player] : m_saved_players)
+        order.reserve(savedPlayers_.size());
+        for (auto const& [uuid, player] : savedPlayers_)
             order.emplace_back(uuid.hex());
 
-        auto order_value = Json(std::move(order));
-        auto [entry, inserted] = m_metadata.try_emplace("order", std::move(order_value));
-        if (!inserted && entry->second != order_value) {
-            entry->second = std::move(order_value);
-            m_metadata_dirty = true;
+        auto orderValue = Json(std::move(order));
+        auto [entry, inserted] = metadata_.try_emplace("order", std::move(orderValue));
+        if (!inserted && entry->second != orderValue) {
+            entry->second = std::move(orderValue);
+            metadataDirty_ = true;
         }
-        m_metadata_dirty = m_metadata_dirty || inserted;
-        m_order_dirty = false;
+        metadataDirty_ = metadataDirty_ || inserted;
+        orderDirty_ = false;
     }
-    if (!m_metadata_dirty)
+    if (!metadataDirty_)
         return {};
-    Json metadata(m_metadata);
-    if (m_written_metadata && *m_written_metadata == metadata) {
-        m_metadata_dirty = false;
+    Json metadata(metadata_);
+    if (writtenMetadata_ && *writtenMetadata_ == metadata) {
+        metadataDirty_ = false;
         return {};
     }
     auto contents = metadata.print_json(0);
     if (!contents)
         return std::unexpected(std::move(contents.error()));
-    String filename = File::relative_to(m_storage_directory, "metadata");
+    String filename = File::relative_to(storageDirectory_, "metadata");
     auto written = File::overwrite_file_with_rename(*contents, filename);
     if (!written) {
         // Rename can succeed before directory sync fails. No old snapshot may
         // suppress the next attempt until durable state is acknowledged again.
-        m_written_metadata.reset();
+        writtenMetadata_.reset();
         return std::unexpected(std::move(written.error()));
     }
-    m_written_metadata = std::move(metadata);
-    m_metadata_dirty = false;
+    writtenMetadata_ = std::move(metadata);
+    metadataDirty_ = false;
     return {};
 }
 

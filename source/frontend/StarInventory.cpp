@@ -361,7 +361,7 @@ InventoryPane::initialize(std::shared_ptr<Player> player,
                     }
                 } else if (auto augment = as<AugmentItem>(swapItem)) {
                     {
-                        auto applyToResult17 = augment->applyTo(slotItem);
+                        auto applyToResult17 = augment->apply_to(slotItem);
                         if (!applyToResult17)
                             return std::unexpected(std::move(applyToResult17.error()));
                         if (auto augmented = std::move(*applyToResult17)) {
@@ -394,7 +394,7 @@ InventoryPane::initialize(std::shared_ptr<Player> player,
                     {
                         auto item_allowed_in_bag_result23 =
                             inventory->item_allowed_in_bag(swapSlot,
-                                                           std::get<BagSlot>(slot).bag_name);
+                                                           std::get<BagSlot>(slot).bagName);
                         if (!item_allowed_in_bag_result23)
                             return std::unexpected(std::move(item_allowed_in_bag_result23.error()));
                         if (std::move(*item_allowed_in_bag_result23)) {
@@ -432,7 +432,7 @@ InventoryPane::initialize(std::shared_ptr<Player> player,
     };
 
     auto middle_click = [this](Widget& widget) -> std::expected<void, StarException> {
-        if (!m_player->inWorld())
+        if (!m_player->in_world())
             return {};
 
         auto grid = convert_ref<ItemGridWidget>(widget);
@@ -463,7 +463,7 @@ InventoryPane::initialize(std::shared_ptr<Player> player,
                         *data = std::move(*updated);
                     }
                     return m_player->interact(
-                        InteractAction{*type, null_entity_id, std::move(*data)});
+                        InteractAction{*type, NULL_ENTITY_ID, std::move(*data)});
                 }
             }
         }
@@ -597,7 +597,7 @@ InventoryPane::initialize(std::shared_ptr<Player> player,
     };
 
     {
-        for (auto const& p : equipment_slot_names) {
+        for (auto const& p : EQUIPMENT_SLOT_NAMES) {
             EquipmentSlot slot = p.first;
             auto registerSlotCallbacksResult54 = registerSlotCallbacks(p.second, slot);
             if (!registerSlotCallbacksResult54)
@@ -628,7 +628,7 @@ InventoryPane::initialize(std::shared_ptr<Player> player,
         return std::unexpected(std::move(constructResult57.error()));
 
     for (std::size_t i = 0; i < m_tech_icons.size(); ++i)
-        m_tech_icons[i].widget_name = String("tech") + tech_type_names[i].second;
+        m_tech_icons[i].widget_name = String("tech") + TECH_TYPE_NAMES[i].second;
 
     auto fetchChildResult58 = fetchChild<ItemSlotWidget>("trash");
     if (!fetchChildResult58)
@@ -656,7 +656,7 @@ InventoryPane::initialize(std::shared_ptr<Player> player,
     m_disabledTechOverlays.push_back(std::move(*legs_overlay));
 
     {
-        for (auto const& p : equipment_slot_names) {
+        for (auto const& p : EQUIPMENT_SLOT_NAMES) {
             {
                 auto fetchChildResult65 = fetchChild<ItemSlotWidget>(p.second);
                 if (!fetchChildResult65)
@@ -754,7 +754,7 @@ InventoryPane::initialize(std::shared_ptr<Player> player,
             return std::unexpected(std::move(getBoolResult86.error()));
         if ((m_displayingCosmetics = m_alwaysDisplayCosmetics = std::move(*getBoolResult86))) {
             {
-                for (auto const& p : equipment_slot_names) {
+                for (auto const& p : EQUIPMENT_SLOT_NAMES) {
                     if (p.first >= EquipmentSlot::Cosmetic1) {
                         {
                             auto fetchChildResult88 = fetchChild<ItemSlotWidget>(p.second);
@@ -883,7 +883,7 @@ InventoryPane::createTooltip(Vec2I const& screenPosition) {
         auto catalog = context().root().tech_database();
         if (!catalog)
             return std::unexpected(std::move(catalog.error()));
-        if (auto tech = equipped_tech_config(**catalog, tech_type_names[i].first))
+        if (auto tech = equipped_tech_config(**catalog, TECH_TYPE_NAMES[i].first))
             return SimpleTooltipBuilder::buildTooltip(context(), tech->get().description);
     }
 
@@ -901,7 +901,7 @@ std::expected<bool, StarException> InventoryPane::sendEvent(InputEvent const& ev
     if (auto mousePosition = Widget::context().mousePosition(event)) {
         bool displayingCosmetics = false;
         {
-            for (auto const& p : equipment_slot_names) {
+            for (auto const& p : EQUIPMENT_SLOT_NAMES) {
                 if (p.first >= EquipmentSlot::HeadCosmetic) {
                     {
                         auto fetchChildResult115 = fetchChild<ItemSlotWidget>(p.second);
@@ -918,7 +918,7 @@ std::expected<bool, StarException> InventoryPane::sendEvent(InputEvent const& ev
 
         if (m_displayingCosmetics != displayingCosmetics) {
             {
-                for (auto const& p : equipment_slot_names) {
+                for (auto const& p : EQUIPMENT_SLOT_NAMES) {
                     if (p.first >= EquipmentSlot::Cosmetic1) {
                         {
                             auto fetchChildResult117 = fetchChild<ItemSlotWidget>(p.second);
@@ -1044,7 +1044,7 @@ std::expected<void, StarException> InventoryPane::update_tech_icons() {
         if (!widget)
             continue;
 
-        auto tech = equipped_tech_config(**catalog, tech_type_names[i].first);
+        auto tech = equipped_tech_config(**catalog, TECH_TYPE_NAMES[i].first);
         auto const& path = tech ? tech->get().icon : empty_path;
         if (binding.displayed_path && *binding.displayed_path == path)
             continue;
@@ -1225,7 +1225,7 @@ std::expected<void, StarException> InventoryPane::update(float dt) {
     m_trashSlot->setProgress(m_trash_burn.remaining_fraction());
 
     {
-        for (auto const& p : equipment_slot_names) {
+        for (auto const& p : EQUIPMENT_SLOT_NAMES) {
             {
                 auto fetchChildResult132 = fetchChild<ItemSlotWidget>(p.second);
                 if (!fetchChildResult132)

@@ -12,53 +12,53 @@ using MaterialHue = std::uint8_t;
 enum class FallingBehavior : std::uint8_t { Stationary, Falling, Cascading };
 
 // Empty and non-colliding.
-inline constexpr MaterialId empty_material_id = 65535;
+inline constexpr MaterialId EMPTY_MATERIAL_ID = 65535;
 
 // Empty and colliding. Also used as a placeholder in world generation, and to
 // signal a block which has not yet been loaded
-inline constexpr MaterialId null_material_id = 65534;
+inline constexpr MaterialId NULL_MATERIAL_ID = 65534;
 
 // Invisible colliding material used for pre-drawn world structures.
-inline constexpr MaterialId structure_material_id = 65533;
+inline constexpr MaterialId STRUCTURE_MATERIAL_ID = 65533;
 
 // Placeholder material used in dungeon generation for biome native ground
 // material.
-inline constexpr MaterialId biome5_material_id = 65532;
-inline constexpr MaterialId biome4_material_id = 65531;
-inline constexpr MaterialId biome3_material_id = 65530;
-inline constexpr MaterialId biome2_material_id = 65529;
-inline constexpr MaterialId biome1_material_id = 65528;
-inline constexpr MaterialId biome_material_id = 65527;
+inline constexpr MaterialId BIOME5_MATERIAL_ID = 65532;
+inline constexpr MaterialId BIOME4_MATERIAL_ID = 65531;
+inline constexpr MaterialId BIOME3_MATERIAL_ID = 65530;
+inline constexpr MaterialId BIOME2_MATERIAL_ID = 65529;
+inline constexpr MaterialId BIOME1_MATERIAL_ID = 65528;
+inline constexpr MaterialId BIOME_MATERIAL_ID = 65527;
 
 // invisible walls that can't be connected to or grappled
-inline constexpr MaterialId boundary_material_id = 65526;
+inline constexpr MaterialId BOUNDARY_MATERIAL_ID = 65526;
 
 // default generic object metamaterials
-inline constexpr MaterialId object_solid_material_id = 65500;
-inline constexpr MaterialId object_platform_material_id = 65501;
+inline constexpr MaterialId OBJECT_SOLID_MATERIAL_ID = 65500;
+inline constexpr MaterialId OBJECT_PLATFORM_MATERIAL_ID = 65501;
 
 // Material IDs 65500 and above are reserved for engine-specified metamaterials
-inline constexpr MaterialId first_engine_meta_material_id = 65500;
+inline constexpr MaterialId FIRST_ENGINE_META_MATERIAL_ID = 65500;
 
 // Material IDs 65000 - 65499 are reserved for configurable metamaterials
 // to be used by tile entities or scripts
-inline constexpr MaterialId first_meta_material_id = 65000;
+inline constexpr MaterialId FIRST_META_MATERIAL_ID = 65000;
 
 using MaterialColorVariant = std::uint8_t;
-inline constexpr MaterialColorVariant default_material_color_variant = 0;
-inline constexpr MaterialColorVariant max_material_color_variant = 8;
+inline constexpr MaterialColorVariant DEFAULT_MATERIAL_COLOR_VARIANT = 0;
+inline constexpr MaterialColorVariant MAX_MATERIAL_COLOR_VARIANT = 8;
 
 using ModId = std::uint16_t;
 
 // Tile has no tilemod
-inline constexpr ModId no_mod_id = 65535;
+inline constexpr ModId NO_MOD_ID = 65535;
 
 // Placeholder mod used in dungeon generation for biome native ground mod.
-inline constexpr ModId biome_mod_id = 65534;
-inline constexpr ModId underground_biome_mod_id = 65533;
+inline constexpr ModId BIOME_MOD_ID = 65534;
+inline constexpr ModId UNDERGROUND_BIOME_MOD_ID = 65533;
 
 // The first mod id that is reserved for special hard-coded mod values.
-inline constexpr ModId first_meta_mod = 65520;
+inline constexpr ModId FIRST_META_MOD = 65520;
 
 template <typename T>
 concept material_storage_value = std::same_as<T, MaterialId> || std::same_as<T, MaterialHue>;
@@ -92,10 +92,10 @@ template <material_storage_value T>
 
 [[nodiscard]] inline std::expected<MaterialId, StarException>
 biome_material_for_variant(std::int64_t variant) {
-    if (variant < 0 || variant > biome5_material_id - biome_material_id)
+    if (variant < 0 || variant > BIOME5_MATERIAL_ID - BIOME_MATERIAL_ID)
         return std::unexpected(
             StarException(Star::format("surface variant {} is out of range [0, 5]", variant)));
-    return static_cast<MaterialId>(biome_material_id + variant);
+    return static_cast<MaterialId>(BIOME_MATERIAL_ID + variant);
 }
 
 [[nodiscard]] constexpr float material_hue_to_degrees(MaterialHue hue) noexcept {
@@ -111,25 +111,25 @@ material_hue_from_degrees(float degrees) {
 }
 
 [[nodiscard]] constexpr bool is_real_material(MaterialId material) noexcept {
-    return material < first_meta_material_id;
+    return material < FIRST_META_MATERIAL_ID;
 }
 
 // Connectivity is independent of catalog registration and collision.
 [[nodiscard]] constexpr bool is_connectable_material(MaterialId material) noexcept {
-    return material != null_material_id && material != empty_material_id &&
-           material != boundary_material_id;
+    return material != NULL_MATERIAL_ID && material != EMPTY_MATERIAL_ID &&
+           material != BOUNDARY_MATERIAL_ID;
 }
 
 [[nodiscard]] constexpr bool is_biome_material(MaterialId material) noexcept {
-    return material >= biome_material_id && material <= biome5_material_id;
+    return material >= BIOME_MATERIAL_ID && material <= BIOME5_MATERIAL_ID;
 }
 
 [[nodiscard]] constexpr bool is_real_mod(ModId mod) noexcept {
-    return mod < first_meta_mod;
+    return mod < FIRST_META_MOD;
 }
 
 [[nodiscard]] constexpr bool is_biome_mod(ModId mod) noexcept {
-    return mod == biome_mod_id || mod == underground_biome_mod_id;
+    return mod == BIOME_MOD_ID || mod == UNDERGROUND_BIOME_MOD_ID;
 }
 }  // namespace Star
 
@@ -139,28 +139,28 @@ export namespace Star {
 using ::Star::MaterialId;
 using ::Star::MaterialHue;
 using ::Star::FallingBehavior;
-using ::Star::empty_material_id;
-using ::Star::null_material_id;
-using ::Star::structure_material_id;
-using ::Star::biome5_material_id;
-using ::Star::biome4_material_id;
-using ::Star::biome3_material_id;
-using ::Star::biome2_material_id;
-using ::Star::biome1_material_id;
-using ::Star::biome_material_id;
-using ::Star::boundary_material_id;
-using ::Star::object_solid_material_id;
-using ::Star::object_platform_material_id;
-using ::Star::first_engine_meta_material_id;
-using ::Star::first_meta_material_id;
+using ::Star::EMPTY_MATERIAL_ID;
+using ::Star::NULL_MATERIAL_ID;
+using ::Star::STRUCTURE_MATERIAL_ID;
+using ::Star::BIOME5_MATERIAL_ID;
+using ::Star::BIOME4_MATERIAL_ID;
+using ::Star::BIOME3_MATERIAL_ID;
+using ::Star::BIOME2_MATERIAL_ID;
+using ::Star::BIOME1_MATERIAL_ID;
+using ::Star::BIOME_MATERIAL_ID;
+using ::Star::BOUNDARY_MATERIAL_ID;
+using ::Star::OBJECT_SOLID_MATERIAL_ID;
+using ::Star::OBJECT_PLATFORM_MATERIAL_ID;
+using ::Star::FIRST_ENGINE_META_MATERIAL_ID;
+using ::Star::FIRST_META_MATERIAL_ID;
 using ::Star::MaterialColorVariant;
-using ::Star::default_material_color_variant;
-using ::Star::max_material_color_variant;
+using ::Star::DEFAULT_MATERIAL_COLOR_VARIANT;
+using ::Star::MAX_MATERIAL_COLOR_VARIANT;
 using ::Star::ModId;
-using ::Star::no_mod_id;
-using ::Star::biome_mod_id;
-using ::Star::underground_biome_mod_id;
-using ::Star::first_meta_mod;
+using ::Star::NO_MOD_ID;
+using ::Star::BIOME_MOD_ID;
+using ::Star::UNDERGROUND_BIOME_MOD_ID;
+using ::Star::FIRST_META_MOD;
 using ::Star::material_storage_value;
 using ::Star::checked_material_value;
 using ::Star::biome_material_for_variant;

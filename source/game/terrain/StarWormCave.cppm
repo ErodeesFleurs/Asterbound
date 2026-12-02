@@ -26,22 +26,22 @@ public:
     float get(int x, int y);
 private:
     WormCaveSector(int sectorSize, Vec2I sector)
-        : m_sectorSize(sectorSize),
-          m_sector(sector),
-          m_values(sectorSize * sectorSize) {}
-    bool inside(int x, int y);
-    void set(int x, int y, float value);
+        : sectorSize_(sectorSize),
+          sector_(sector),
+          values_(sectorSize * sectorSize) {}
+    bool inside_(int x, int y);
+    void set_(int x, int y, float value);
 
-    int m_sectorSize;
-    Vec2I m_sector;
-    List<float> m_values;
+    int sectorSize_;
+    Vec2I sector_;
+    List<float> values_;
 
-    float m_maxValue;
+    float maxValue_;
 };
 
 class WormCaveSelector : public TerrainSelector {
 public:
-    static std::string_view const Name;
+    static std::string_view const NAME;
 
     [[nodiscard]] static std::expected<std::shared_ptr<WormCaveSelector>, StarException>
     create(Json const& config, TerrainSelectorParameters const& parameters);
@@ -52,20 +52,20 @@ private:
 public:
     WormCaveSelector(ConstructionKey, Json const& config,
                      TerrainSelectorParameters const& parameters, int sectorSize)
-        : TerrainSelector(Name, config, parameters),
-          m_sectorSize(sectorSize) {}
+        : TerrainSelector(NAME, config, parameters),
+          sectorSize_(sectorSize) {}
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
 private:
-    int m_sectorSize;
-    mutable HashLruCache<Vec2I, WormCaveSector> m_cache;
+    int sectorSize_;
+    mutable HashLruCache<Vec2I, WormCaveSector> cache_;
 };
 
 }  // namespace Star
 
 namespace Star {
 
-std::string_view const WormCaveSelector::Name = "wormcave";
+std::string_view const WormCaveSelector::NAME = "wormcave";
 
 std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSize, Vec2I sector,
                                                                     Json const& config,
@@ -123,7 +123,7 @@ std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSi
 
     float twoPi = std::numbers::pi * 2;
 
-    result.m_maxValue = wormSizeRange[1] / 2;
+    result.maxValue_ = wormSizeRange[1] / 2;
 
     // determine worms for the neighbouring sectors
     auto configuredRadius = config.get_int("sectorRadius");
@@ -198,9 +198,9 @@ std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSi
                     if (m <= wormRadius) {
                         int x = std::floor(dx + worm.pos[0]);
                         int y = std::floor(dy + worm.pos[1]);
-                        if (result.inside(x, y)) {
+                        if (result.inside_(x, y)) {
                             float v = result.get(x, y);
-                            result.set(x, y, std::max(v, wormRadius - m));
+                            result.set_(x, y, std::max(v, wormRadius - m));
                         }
                     }
                 }
@@ -223,17 +223,17 @@ std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSi
 
             if (worm.angle != worm.goalAngle) {
                 // turn the worm toward goal angle
-                float angle_difference = worm.goalAngle - worm.angle;
+                float angleDifference = worm.goalAngle - worm.angle;
 
                 // stop if we're close enough
-                if (std::abs(angle_difference) < wormTurnRate * thisSpeed)
+                if (std::abs(angleDifference) < wormTurnRate * thisSpeed)
                     worm.angle = worm.goalAngle;
                 else {
                     // turn the shortest angular distance
-                    if (std::abs(angle_difference) > twoPi)
-                        angle_difference = -angle_difference;
+                    if (std::abs(angleDifference) > twoPi)
+                        angleDifference = -angleDifference;
                     worm.angle = positive_mod(worm.angle + std::copysign(wormTurnRate * thisSpeed,
-                                                                         angle_difference),
+                                                                         angleDifference),
                                               twoPi);
                 }
             }
@@ -245,25 +245,25 @@ std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSi
 }
 
 float WormCaveSector::get(int x, int y) {
-    auto val = m_values[(x - m_sector[0]) + m_sectorSize * (y - m_sector[1])];
+    auto val = values_[(x - sector_[0]) + sectorSize_ * (y - sector_[1])];
     if (val > 0)
         return val;
     else
-        return -m_maxValue;
+        return -maxValue_;
 }
 
-bool WormCaveSector::inside(int x, int y) {
-    int x_ = x - m_sector[0];
-    if (x_ < 0 || x_ >= m_sectorSize)
+bool WormCaveSector::inside_(int x, int y) {
+    int localX = x - sector_[0];
+    if (localX < 0 || localX >= sectorSize_)
         return false;
-    int y_ = y - m_sector[1];
-    if (y_ < 0 || y_ >= m_sectorSize)
+    int localY = y - sector_[1];
+    if (localY < 0 || localY >= sectorSize_)
         return false;
     return true;
 }
 
-void WormCaveSector::set(int x, int y, float value) {
-    m_values[(x - m_sector[0]) + m_sectorSize * (y - m_sector[1])] = value;
+void WormCaveSector::set_(int x, int y, float value) {
+    values_[(x - sector_[0]) + sectorSize_ * (y - sector_[1])] = value;
 }
 
 std::expected<std::shared_ptr<WormCaveSelector>, StarException>
@@ -276,14 +276,14 @@ WormCaveSelector::create(Json const& config, TerrainSelectorParameters const& pa
     auto cacheSize = config.get_uint("lruCacheSize", 16);
     if (!cacheSize)
         return std::unexpected(std::move(cacheSize.error()));
-    result->m_cache.set_capacity(*cacheSize);
+    result->cache_.set_capacity(*cacheSize);
     return result;
 }
 
 std::expected<float, StarException> WormCaveSelector::get(int x, int y) const {
-    Vec2I sector = Vec2I(x - positive_mod(x, m_sectorSize), y - positive_mod(y, m_sectorSize));
-    auto cached = m_cache.get(sector, [this](Vec2I const& sector) {
-        return WormCaveSector::create(m_sectorSize, sector, config, parameters.seed,
+    Vec2I sector = Vec2I(x - positive_mod(x, sectorSize_), y - positive_mod(y, sectorSize_));
+    auto cached = cache_.get(sector, [this](Vec2I const& sector) {
+        return WormCaveSector::create(sectorSize_, sector, config, parameters.seed,
                                       parameters.commonality);
     });
     if (!cached)

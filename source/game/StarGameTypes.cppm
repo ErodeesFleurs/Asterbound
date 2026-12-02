@@ -8,7 +8,7 @@ import std;
 namespace Star {
 
 enum class Direction : std::uint8_t { Left, Right };
-inline constexpr auto direction_names =
+inline constexpr auto DIRECTION_NAMES =
     sorted_enum_names(std::to_array<std::pair<Direction, std::string_view>>({
         {Direction::Left, "left"},
         {Direction::Right, "right"},
@@ -39,14 +39,14 @@ inline std::optional<Direction> direction_of(NumType const& n) {
 }
 
 enum class Gender : std::uint8_t { Male, Female };
-inline constexpr auto gender_names =
+inline constexpr auto GENDER_NAMES =
     sorted_enum_names(std::to_array<std::pair<Gender, std::string_view>>({
         {Gender::Male, "male"},
         {Gender::Female, "female"},
     }));
 
 enum class FireMode : std::uint8_t { None, Primary, Alt };
-inline constexpr auto fire_mode_names =
+inline constexpr auto FIRE_MODE_NAMES =
     sorted_enum_names(std::to_array<std::pair<FireMode, std::string_view>>({
         {FireMode::None, "none"},
         {FireMode::Primary, "primary"},
@@ -54,21 +54,21 @@ inline constexpr auto fire_mode_names =
     }));
 
 enum class ToolHand : std::uint8_t { Primary, Alt };
-inline constexpr auto tool_hand_names =
+inline constexpr auto TOOL_HAND_NAMES =
     sorted_enum_names(std::to_array<std::pair<ToolHand, std::string_view>>({
         {ToolHand::Primary, "primary"},
         {ToolHand::Alt, "alt"},
     }));
 
 enum class TileLayer : std::uint8_t { Foreground, Background };
-inline constexpr auto tile_layer_names =
+inline constexpr auto TILE_LAYER_NAMES =
     sorted_enum_names(std::to_array<std::pair<TileLayer, std::string_view>>({
         {TileLayer::Foreground, "foreground"},
         {TileLayer::Background, "background"},
     }));
 
 enum class MoveControlType : std::uint8_t { Left, Right, Down, Up, Jump };
-inline constexpr auto move_control_type_names =
+inline constexpr auto MOVE_CONTROL_TYPE_NAMES =
     sorted_enum_names(std::to_array<std::pair<MoveControlType, std::string_view>>({
         {MoveControlType::Left, "left"},
         {MoveControlType::Right, "right"},
@@ -78,7 +78,7 @@ inline constexpr auto move_control_type_names =
     }));
 
 enum class PortraitMode { Head, Bust, Full, FullNeutral, FullNude, FullNeutralNude };
-inline constexpr auto portrait_mode_names =
+inline constexpr auto PORTRAIT_MODE_NAMES =
     sorted_enum_names(std::to_array<std::pair<PortraitMode, std::string_view>>({
         {PortraitMode::Head, "head"},
         {PortraitMode::Bust, "bust"},
@@ -89,7 +89,7 @@ inline constexpr auto portrait_mode_names =
     }));
 
 enum class Rarity { Common, Uncommon, Rare, Legendary, Essential };
-inline constexpr auto rarity_names =
+inline constexpr auto RARITY_NAMES =
     sorted_enum_names(std::to_array<std::pair<Rarity, std::string_view>>({
         {Rarity::Common, "common"},
         {Rarity::Uncommon, "uncommon"},
@@ -100,21 +100,21 @@ inline constexpr auto rarity_names =
 
 // Transformation from tile space to pixel space.  Number of pixels in 1.0
 // distance (one tile).
-inline constexpr unsigned tile_pixels = 8;
+inline constexpr unsigned TILE_PIXELS = 8;
 
 struct GameTiming {
-    float time_scale = 1.0f;
-    float time_step = 1.0f / 60.0f;
-    float server_time_step = 1.0f / 60.0f;
+    float timeScale = 1.0f;
+    float timeStep = 1.0f / 60.0f;
+    float serverTimeStep = 1.0f / 60.0f;
 };
-inline constexpr float system_world_time_step = 1.0f / 20.0f;
+inline constexpr float SYSTEM_WORLD_TIME_STEP = 1.0f / 20.0f;
 
-inline constexpr std::size_t world_sector_size = 32;
+inline constexpr std::size_t WORLD_SECTOR_SIZE = 32;
 
 using EntityId = std::int32_t;
-inline constexpr EntityId null_entity_id = 0;
-inline constexpr EntityId min_server_entity_id = 1;
-inline constexpr EntityId max_server_entity_id = std::numeric_limits<EntityId>::max();
+inline constexpr EntityId NULL_ENTITY_ID = 0;
+inline constexpr EntityId MIN_SERVER_ENTITY_ID = 1;
+inline constexpr EntityId MAX_SERVER_ENTITY_ID = std::numeric_limits<EntityId>::max();
 
 // Whether this entity is controlled by it's world, or synced from a different
 // world.  Does not necessarily correspond to client / server world (player is
@@ -122,29 +122,29 @@ inline constexpr EntityId max_server_entity_id = std::numeric_limits<EntityId>::
 enum class EntityMode { Master, Slave };
 
 using ConnectionId = std::uint16_t;
-inline constexpr ConnectionId server_connection_id = 0;
+inline constexpr ConnectionId SERVER_CONNECTION_ID = 0;
 // Minimum and maximum valid client ids
-inline constexpr ConnectionId min_client_connection_id = 1;
-inline constexpr ConnectionId max_client_connection_id = 16383;
-inline constexpr ConnectionId min_client_sub_world_connection_id = max_client_connection_id + 1;
-inline constexpr ConnectionId sub_world_connection_offset =
-    min_client_sub_world_connection_id - min_client_connection_id;
-inline constexpr ConnectionId max_client_sub_world_connection_id =
-    max_client_connection_id + sub_world_connection_offset;
+inline constexpr ConnectionId MIN_CLIENT_CONNECTION_ID = 1;
+inline constexpr ConnectionId MAX_CLIENT_CONNECTION_ID = 16383;
+inline constexpr ConnectionId MIN_CLIENT_SUB_WORLD_CONNECTION_ID = MAX_CLIENT_CONNECTION_ID + 1;
+inline constexpr ConnectionId SUB_WORLD_CONNECTION_OFFSET =
+    MIN_CLIENT_SUB_WORLD_CONNECTION_ID - MIN_CLIENT_CONNECTION_ID;
+inline constexpr ConnectionId MAX_CLIENT_SUB_WORLD_CONNECTION_ID =
+    MAX_CLIENT_CONNECTION_ID + SUB_WORLD_CONNECTION_OFFSET;
 
 [[nodiscard]] constexpr ConnectionId main_to_sub_world_connection_id(ConnectionId id) {
-    return id + sub_world_connection_offset;
+    return id + SUB_WORLD_CONNECTION_OFFSET;
 }
 [[nodiscard]] constexpr ConnectionId sub_world_to_main_connection_id(ConnectionId id) {
-    return id - sub_world_connection_offset;
+    return id - SUB_WORLD_CONNECTION_OFFSET;
 }
 
 // for client sub-world threads. indexes by *world* rather than by thread.
 // this should allow the client to possibly split the subworlds to multiple threads in the future.
 using ClientSubWorldId = std::uint16_t;
-inline constexpr ClientSubWorldId main_client_world_id = 0;
-inline constexpr ClientSubWorldId min_client_sub_world_id = 1;
-inline constexpr ClientSubWorldId max_client_sub_world_id =
+inline constexpr ClientSubWorldId MAIN_CLIENT_WORLD_ID = 0;
+inline constexpr ClientSubWorldId MIN_CLIENT_SUB_WORLD_ID = 1;
+inline constexpr ClientSubWorldId MAX_CLIENT_SUB_WORLD_ID =
     std::numeric_limits<ClientSubWorldId>::max();
 
 template <typename T>
@@ -157,48 +157,48 @@ inline Vec2F center_of_tile(Vec2T const& tile) {
 
 using DungeonId = std::uint16_t;
 
-inline constexpr DungeonId no_dungeon_id = 65535;
-inline constexpr DungeonId spawn_dungeon_id = 65534;
-inline constexpr DungeonId biome_micro_dungeon_id = 65533;
+inline constexpr DungeonId NO_DUNGEON_ID = 65535;
+inline constexpr DungeonId SPAWN_DUNGEON_ID = 65534;
+inline constexpr DungeonId BIOME_MICRO_DUNGEON_ID = 65533;
 // meta dungeon signalling player built structures
-inline constexpr DungeonId construction_dungeon_id = 65532;
+inline constexpr DungeonId CONSTRUCTION_DUNGEON_ID = 65532;
 // indicates a block that has been destroyed
-inline constexpr DungeonId destroyed_block_dungeon_id = 65531;
+inline constexpr DungeonId DESTROYED_BLOCK_DUNGEON_ID = 65531;
 
 // dungeonId for zero-g areas with and without tile protection
-inline constexpr DungeonId zero_g_dungeon_id = 65525;
-inline constexpr DungeonId protected_zero_g_dungeon_id = 65524;
+inline constexpr DungeonId ZERO_G_DUNGEON_ID = 65525;
+inline constexpr DungeonId PROTECTED_ZERO_G_DUNGEON_ID = 65524;
 
 // The first dungeon id that is reserved for special hard-coded dungeon values.
-inline constexpr DungeonId first_meta_dungeon_id = 65520;
+inline constexpr DungeonId FIRST_META_DUNGEON_ID = 65520;
 
 inline bool is_real_dungeon(DungeonId dungeon) {
-    return dungeon < first_meta_dungeon_id;
+    return dungeon < FIRST_META_DUNGEON_ID;
 }
 
-inline constexpr EntityId entity_ids_per_connection = 65536;
+inline constexpr EntityId ENTITY_IDS_PER_CONNECTION = 65536;
 
 // Inclusive bounds. Clients occupy consecutive negative blocks; lower IDs are unassigned.
 [[nodiscard]] std::expected<std::pair<EntityId, EntityId>, StarException>
-connection_entity_space(ConnectionId connection_id);
+connection_entity_space(ConnectionId connectionId);
 
-[[nodiscard]] std::expected<bool, StarException> entity_id_in_space(EntityId entity_id,
-                                                                    ConnectionId connection_id);
+[[nodiscard]] std::expected<bool, StarException> entity_id_in_space(EntityId entityId,
+                                                                    ConnectionId connectionId);
 
-[[nodiscard]] constexpr std::optional<ConnectionId> connection_for_entity(EntityId entity_id) {
-    if (entity_id > null_entity_id)
-        return server_connection_id;
-    if (entity_id == null_entity_id ||
-        entity_id < -entity_ids_per_connection * max_client_sub_world_connection_id)
+[[nodiscard]] constexpr std::optional<ConnectionId> connection_for_entity(EntityId entityId) {
+    if (entityId > NULL_ENTITY_ID)
+        return SERVER_CONNECTION_ID;
+    if (entityId == NULL_ENTITY_ID ||
+        entityId < -ENTITY_IDS_PER_CONNECTION * MAX_CLIENT_SUB_WORLD_CONNECTION_ID)
         return {};
-    return static_cast<ConnectionId>(1 + (-(entity_id + 1)) / entity_ids_per_connection);
+    return static_cast<ConnectionId>(1 + (-(entityId + 1)) / ENTITY_IDS_PER_CONNECTION);
 }
 
 // Returns an angle in the range [-pi / 2, pi / 2], and the horizontal
 // hemisphere of the angle.  The angle is specified as positive being upward
 // rotation and negative being downward rotation, unless cc_rotation is true, in
 // which case the angle is always positive == counter-clocwise.
-std::pair<float, Direction> get_angle_side(float angle, bool cc_rotation = false);
+std::pair<float, Direction> get_angle_side(float angle, bool ccRotation = false);
 
 enum class TileDamageResult {
     None = 0,
@@ -212,58 +212,58 @@ export module star.game_types;
 
 export namespace Star {
 using ::Star::Direction;
-using ::Star::direction_names;
+using ::Star::DIRECTION_NAMES;
 using ::Star::operator-;
 using ::Star::numerical_direction;
 using ::Star::direction_scalar;
 using ::Star::direction_of;
 using ::Star::Gender;
-using ::Star::gender_names;
+using ::Star::GENDER_NAMES;
 using ::Star::FireMode;
-using ::Star::fire_mode_names;
+using ::Star::FIRE_MODE_NAMES;
 using ::Star::ToolHand;
-using ::Star::tool_hand_names;
+using ::Star::TOOL_HAND_NAMES;
 using ::Star::TileLayer;
-using ::Star::tile_layer_names;
+using ::Star::TILE_LAYER_NAMES;
 using ::Star::MoveControlType;
-using ::Star::move_control_type_names;
+using ::Star::MOVE_CONTROL_TYPE_NAMES;
 using ::Star::PortraitMode;
-using ::Star::portrait_mode_names;
+using ::Star::PORTRAIT_MODE_NAMES;
 using ::Star::Rarity;
-using ::Star::rarity_names;
-using ::Star::tile_pixels;
+using ::Star::RARITY_NAMES;
+using ::Star::TILE_PIXELS;
 using ::Star::GameTiming;
-using ::Star::system_world_time_step;
-using ::Star::world_sector_size;
+using ::Star::SYSTEM_WORLD_TIME_STEP;
+using ::Star::WORLD_SECTOR_SIZE;
 using ::Star::EntityId;
-using ::Star::null_entity_id;
-using ::Star::min_server_entity_id;
-using ::Star::max_server_entity_id;
+using ::Star::NULL_ENTITY_ID;
+using ::Star::MIN_SERVER_ENTITY_ID;
+using ::Star::MAX_SERVER_ENTITY_ID;
 using ::Star::EntityMode;
 using ::Star::ConnectionId;
-using ::Star::server_connection_id;
-using ::Star::min_client_connection_id;
-using ::Star::max_client_connection_id;
-using ::Star::min_client_sub_world_connection_id;
-using ::Star::max_client_sub_world_connection_id;
+using ::Star::SERVER_CONNECTION_ID;
+using ::Star::MIN_CLIENT_CONNECTION_ID;
+using ::Star::MAX_CLIENT_CONNECTION_ID;
+using ::Star::MIN_CLIENT_SUB_WORLD_CONNECTION_ID;
+using ::Star::MAX_CLIENT_SUB_WORLD_CONNECTION_ID;
 using ::Star::main_to_sub_world_connection_id;
-using ::Star::entity_ids_per_connection;
+using ::Star::ENTITY_IDS_PER_CONNECTION;
 using ::Star::sub_world_to_main_connection_id;
 using ::Star::ClientSubWorldId;
-using ::Star::main_client_world_id;
-using ::Star::min_client_sub_world_id;
-using ::Star::max_client_sub_world_id;
+using ::Star::MAIN_CLIENT_WORLD_ID;
+using ::Star::MIN_CLIENT_SUB_WORLD_ID;
+using ::Star::MAX_CLIENT_SUB_WORLD_ID;
 using ::Star::tile_coordinate;
 using ::Star::center_of_tile;
 using ::Star::DungeonId;
-using ::Star::no_dungeon_id;
-using ::Star::spawn_dungeon_id;
-using ::Star::biome_micro_dungeon_id;
-using ::Star::construction_dungeon_id;
-using ::Star::destroyed_block_dungeon_id;
-using ::Star::zero_g_dungeon_id;
-using ::Star::protected_zero_g_dungeon_id;
-using ::Star::first_meta_dungeon_id;
+using ::Star::NO_DUNGEON_ID;
+using ::Star::SPAWN_DUNGEON_ID;
+using ::Star::BIOME_MICRO_DUNGEON_ID;
+using ::Star::CONSTRUCTION_DUNGEON_ID;
+using ::Star::DESTROYED_BLOCK_DUNGEON_ID;
+using ::Star::ZERO_G_DUNGEON_ID;
+using ::Star::PROTECTED_ZERO_G_DUNGEON_ID;
+using ::Star::FIRST_META_DUNGEON_ID;
 using ::Star::is_real_dungeon;
 using ::Star::connection_entity_space;
 using ::Star::entity_id_in_space;

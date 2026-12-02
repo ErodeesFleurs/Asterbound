@@ -14,9 +14,9 @@ namespace {
 
 void expect_message(ChatReceivedMessage const& actual, ChatReceivedMessage const& expected) {
     EXPECT_EQ(actual.context.mode, expected.context.mode);
-    EXPECT_EQ(actual.context.channel_name, expected.context.channel_name);
-    EXPECT_EQ(actual.from_connection, expected.from_connection);
-    EXPECT_EQ(actual.from_nick, expected.from_nick);
+    EXPECT_EQ(actual.context.channelName, expected.context.channelName);
+    EXPECT_EQ(actual.fromConnection, expected.fromConnection);
+    EXPECT_EQ(actual.fromNick, expected.fromNick);
     EXPECT_EQ(actual.portrait, expected.portrait);
     EXPECT_EQ(actual.text, expected.text);
     EXPECT_EQ(actual.data, expected.data);
@@ -68,7 +68,7 @@ TEST(ChatWire, TruncatedStandaloneContextPreservesModeAndChannel) {
         DataStreamExternalBuffer stream(std::span{fixture}.first(n));
         EXPECT_FALSE(stream.read(target));
         EXPECT_EQ(target.mode, MessageContext::Whisper);
-        EXPECT_EQ(target.channel_name, "original");
+        EXPECT_EQ(target.channelName, "original");
     }
 }
 
@@ -92,7 +92,7 @@ TEST(ChatWire, SendPacketBytesAndReusedTarget) {
             truncated.set_stream_compatibility_version(version);
             EXPECT_FALSE(unchanged.read(truncated));
             EXPECT_EQ(unchanged.text, "original");
-            EXPECT_EQ(unchanged.send_mode, ChatSendMode::Local);
+            EXPECT_EQ(unchanged.sendMode, ChatSendMode::Local);
             EXPECT_EQ(unchanged.data, old_data);
         }
 
@@ -101,7 +101,7 @@ TEST(ChatWire, SendPacketBytesAndReusedTarget) {
         ASSERT_TRUE(target.read(stream));
         EXPECT_EQ(stream.remaining(), 0u);
         EXPECT_EQ(target.text, packet.text);
-        EXPECT_EQ(target.send_mode, packet.send_mode);
+        EXPECT_EQ(target.sendMode, packet.sendMode);
         if (version == 5) {
             EXPECT_EQ(target.data, packet.data);
         } else {
@@ -146,7 +146,7 @@ TEST(ChatWire, JsonAcceptsOnlyExactRepresentableConnectionIds) {
              {{Json(), 0}, {0, 0}, {-0.0, 0}, {1.0, 1}, {65535, 65535}, {65535.0, 65535}}}) {
         auto result = parse_id(value);
         ASSERT_TRUE(result);
-        EXPECT_EQ(result->from_connection, id);
+        EXPECT_EQ(result->fromConnection, id);
     }
     for (Json const& value :
          {Json(-1), Json(65536), Json(65536.0), Json(0.5), Json(-0.5), Json(65534.5),

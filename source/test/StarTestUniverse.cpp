@@ -214,7 +214,7 @@ TestUniverse::create(Root& root, Vec2U clientWindowSize, bool force_legacy,
     auto mode = fixture->m_mainPlayer->set_mode_type(PlayerMode::Survival);
     if (!mode)
         return std::unexpected(std::move(mode.error()));
-    auto mainPlayer = fixture->m_client->setMainPlayer(fixture->m_mainPlayer);
+    auto mainPlayer = fixture->m_client->set_main_player(fixture->m_mainPlayer);
     if (!mainPlayer)
         return std::unexpected(std::move(mainPlayer.error()));
     // The real client supplies input callbacks bound to its explicit Input owner.
@@ -302,10 +302,10 @@ TestUniverse::create(Root& root, Vec2U clientWindowSize, bool force_legacy,
         });
     if (!getBinds)
         return std::unexpected(std::move(getBinds.error()));
-    auto callbacks = fixture->m_client->setLuaCallbacks("input", inputCallbacks);
+    auto callbacks = fixture->m_client->set_lua_callbacks("input", inputCallbacks);
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
-    auto localClient = fixture->m_server->addLocalClient();
+    auto localClient = fixture->m_server->add_local_client();
     if (!localClient)
         return std::unexpected(std::move(localClient.error()));
     auto connected =
@@ -319,14 +319,14 @@ TestUniverse::create(Root& root, Vec2U clientWindowSize, bool force_legacy,
     auto uuid = fixture->m_mainPlayer->uuid();
     if (!uuid)
         return std::unexpected(std::move(uuid.error()));
-    auto id = fixture->m_server->clientForUuid(*uuid);
+    auto id = fixture->m_server->client_for_uuid(*uuid);
     auto context = fixture->m_client->client_context();
     if (!id || !context)
         return std::unexpected(TestUniverseException("Missing peer after local handshake"));
     if (context->connection_id() != *id)
         return std::unexpected(
             TestUniverseException("Handshake published a different client ID before WorldStart"));
-    auto server_version = fixture->m_server->clientConnectionVersion(*id);
+    auto server_version = fixture->m_server->client_connection_version(*id);
     if (!server_version)
         return std::unexpected(std::move(server_version.error()));
     auto client_version = context->net_compatibility_rules().version();
@@ -396,7 +396,7 @@ std::expected<void, StarException> TestUniverse::warpPlayer(WorldId worldId) {
     if (!m_client->client_context())
         return std::unexpected(
             StarException("Timed out waiting for the test universe login handshake"));
-    auto warped = m_client->warpPlayer(WarpToWorld(worldId), true);
+    auto warped = m_client->warp_player(WarpToWorld(worldId), true);
     if (!warped)
         return std::unexpected(std::move(warped.error()));
     // Bounded by wall clock: if the world cannot be loaded the player stays
@@ -444,21 +444,21 @@ std::expected<void, StarException> TestUniverse::update(unsigned times) {
 }
 
 std::shared_ptr<WorldClient> TestUniverse::worldClient() const {
-    return m_client ? m_client->worldClient() : nullptr;
+    return m_client ? m_client->world_client() : nullptr;
 }
 
 std::expected<List<Drawable>, StarException> TestUniverse::currentClientDrawables() {
     WorldRenderData renderData;
-    auto worldClient = m_client->worldClient();
+    auto worldClient = m_client->world_client();
     if (!worldClient)
         return std::unexpected(StarException("Test player has no world to render"));
-    worldClient->centerClientWindowOnPlayer(m_clientWindowSize);
+    worldClient->center_client_window_on_player(m_clientWindowSize);
     auto rendered = worldClient->render(renderData, 0, std::nullopt, PresentationContext());
     if (!rendered)
         return std::unexpected(std::move(rendered.error()));
 
     List<Drawable> drawables;
-    for (auto& ed : renderData.entity_drawables) {
+    for (auto& ed : renderData.entityDrawables) {
         for (auto& p : ed.layers)
             drawables.append_range(std::move(p.second));
     }
@@ -543,11 +543,11 @@ TestUniverse::waitForWorldReady(std::int64_t timeoutMilliseconds) {
         float expiry_time = 0;
         for (auto& [id, observation] : observedEntities)
             observation.present = false;
-        auto executed = m_server->executeForClient(
+        auto executed = m_server->execute_for_client(
             connectionId,
             [&](WorldServer& world,
                 std::shared_ptr<Player> player) -> std::expected<void, StarException> {
-                auto step = world.currentStep();
+                auto step = world.current_step();
                 ready.readyServerStep = step;
                 if (!sampled) {
                     ready.firstServerStep = step;
@@ -556,14 +556,13 @@ TestUniverse::waitForWorldReady(std::int64_t timeoutMilliseconds) {
                 // A rendered player does not imply its surrounding sectors have
                 // finished activation/generation (and thus instantiated their NPCs).
                 auto active =
-                    world.regionActive(RectI::with_center(Vec2I::floor(player->position()),
-                                                          Vec2I(m_clientWindowSize)));
+                    world.region_active(RectI::with_center(Vec2I::floor(player->position()),
+                                                           Vec2I(m_clientWindowSize)));
                 if (!active)
                     return std::unexpected(std::move(active.error()));
                 schedulesReady = *active && step > ready.firstServerStep;
                 expiry_time = world.expiry_time();
-                float dt =
-                    world.root().timing().server_time_step * world.root().timing().time_scale;
+                float dt = world.root().timing().serverTimeStep * world.root().timing().timeScale;
 
                 auto settled = [&](Observation& observation, double period) {
                     observation.present = true;
@@ -575,7 +574,7 @@ TestUniverse::waitForWorldReady(std::int64_t timeoutMilliseconds) {
                         schedulesReady = false;
                 };
                 for (auto const& [name, scripts] : *configuredContexts) {
-                    auto context = world.scriptContext(name);
+                    auto context = world.script_context(name);
                     if (!context || context->error() || !context->context())
                         return std::unexpected(StarException(
                             Star::format("Test world script context is not healthy: {}", name)));
@@ -634,7 +633,7 @@ TestUniverse::waitForWorldReady(std::int64_t timeoutMilliseconds) {
         // Reuse a real handler without altering its expiry setting. Its response
         // proves a *successful* later world update, not merely currentStep++, which
         // happens before entity/script execution and can precede a failure.
-        auto message = m_server->sendWorldMessage(worldId, "keepAlive", JsonArray{expiry_time});
+        auto message = m_server->send_world_message(worldId, "keepAlive", JsonArray{expiry_time});
         if (!message)
             return std::unexpected(std::move(message.error()));
         barrier = std::move(*message);

@@ -166,13 +166,13 @@ WorldServerThread::create(std::shared_ptr<WorldServer> server, WorldId worldId) 
 WorldServerThread::WorldServerThread(std::shared_ptr<WorldServer> server, WorldId worldId,
                                      String worldName)
     : Thread("WorldServerThread: " + worldName),
-      m_worldServer(std::move(server)),
-      m_worldId(std::move(worldId)),
-      m_worldName(std::move(worldName)),
-      m_stopSource(std::nostopstate),
-      m_errorOccurred(false),
-      m_shouldExpire(true) {
-    m_worldServer->setWorldId(m_worldName);
+      worldServer_(std::move(server)),
+      worldId_(std::move(worldId)),
+      worldName_(std::move(worldName)),
+      stopSource_(std::nostopstate),
+      errorOccurred_(false),
+      shouldExpire_(true) {
+    worldServer_->set_world_id(worldName_);
 }
 
 WorldServerThread::~WorldServerThread() {
@@ -186,25 +186,25 @@ WorldServerThread::~WorldServerThread() {
 }
 
 std::expected<void, StarException>
-WorldServerThread::recordError(StarException const& error) const {
-    m_errorOccurred = true;
-    auto logged = m_worldServer->root().logger().error_exception("WorldServerThread error",
-                                                                 ExceptionDiagnostic(error));
+WorldServerThread::record_error_(StarException const& error) const {
+    errorOccurred_ = true;
+    auto logged = worldServer_->root().logger().error_exception("WorldServerThread error",
+                                                                ExceptionDiagnostic(error));
     if (!logged)
         return std::unexpected(
             error.with_related(logged.error(), "World error logging also failed"));
     return {};
 }
 
-WorldId WorldServerThread::worldId() const {
-    return m_worldId;
+WorldId WorldServerThread::world_id() const {
+    return worldId_;
 }
 
 std::expected<void, StarException> WorldServerThread::start() {
     if (!is_joined())
         return {};
-    m_stopSource = std::stop_source();
-    m_errorOccurred = false;
+    stopSource_ = std::stop_source();
+    errorOccurred_ = false;
     auto started = Thread::start();
     if (!started)
         return std::unexpected(std::move(started.error()));
@@ -212,7 +212,7 @@ std::expected<void, StarException> WorldServerThread::start() {
 }
 
 std::expected<void, StarException> WorldServerThread::stop() {
-    m_stopSource.request_stop();
+    stopSource_.request_stop();
     auto joined = Thread::join();
     if (!joined)
         return std::unexpected(std::move(joined.error()));
@@ -225,28 +225,28 @@ std::expected<void, StarException> WorldServerThread::close() {
         auto error =
             stopped ? StarException("WorldServerThread native thread remains unjoined after stop")
                     : std::move(stopped.error());
-        auto drained = drainMessages();
+        auto drained = drain_messages_();
         if (!drained)
             return std::unexpected(
                 error.with_related(drained.error(), "World message drain also failed"));
         return std::unexpected(std::move(error));
     }
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
     std::optional<StarException> error;
     if (!stopped)
         error = std::move(stopped.error());
-    for (auto clientId : m_worldServer->clientIds()) {
-        auto removed = removeClient(clientId);
+    for (auto clientId : worldServer_->client_ids()) {
+        auto removed = remove_client(clientId);
         if (!removed && !error)
             error = std::move(removed.error());
     }
-    auto drained = drainMessages();
+    auto drained = drain_messages_();
     if (!drained && !error)
         error = std::move(drained.error());
-    auto closed = m_worldServer->close();
+    auto closed = worldServer_->close();
     if (!closed) {
-        auto logged = recordError(closed.error());
+        auto logged = record_error_(closed.error());
         if (!error)
             error = logged ? std::move(closed.error()) : std::move(logged.error());
         else if (!logged)
@@ -257,79 +257,79 @@ std::expected<void, StarException> WorldServerThread::close() {
     return {};
 }
 
-void WorldServerThread::setPause(std::shared_ptr<const std::atomic<bool>> pause) {
-    m_pause = std::move(pause);
+void WorldServerThread::set_pause(std::shared_ptr<const std::atomic<bool>> pause) {
+    pause_ = std::move(pause);
 }
 
-bool WorldServerThread::serverErrorOccurred() {
-    return m_errorOccurred;
+bool WorldServerThread::server_error_occurred() {
+    return errorOccurred_;
 }
 
-bool WorldServerThread::shouldExpire() {
-    return m_shouldExpire;
+bool WorldServerThread::should_expire() {
+    return shouldExpire_;
 }
 
 std::expected<bool, StarException>
-WorldServerThread::spawnTargetValid(SpawnTarget const& spawnTarget) {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+WorldServerThread::spawn_target_valid(SpawnTarget const& spawnTarget) {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto valid = m_worldServer->spawnTargetValid(spawnTarget);
+    auto valid = worldServer_->spawn_target_valid(spawnTarget);
     if (!valid) {
-        auto logged = recordError(valid.error());
+        auto logged = record_error_(valid.error());
         if (!logged)
             return std::unexpected(std::move(logged.error()));
     }
     return valid;
 }
 
-std::expected<bool, StarException> WorldServerThread::addClient(ConnectionId clientId,
-                                                                SpawnTarget const& spawnTarget,
-                                                                bool isLocal, bool isAdmin,
-                                                                NetCompatibilityRules netRules,
-                                                                ClientSubWorldId subWorldId) {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+std::expected<bool, StarException> WorldServerThread::add_client(ConnectionId clientId,
+                                                                 SpawnTarget const& spawnTarget,
+                                                                 bool isLocal, bool isAdmin,
+                                                                 NetCompatibilityRules netRules,
+                                                                 ClientSubWorldId subWorldId) {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
     auto added =
-        m_worldServer->addClient(clientId, spawnTarget, isLocal, isAdmin, netRules, subWorldId);
+        worldServer_->add_client(clientId, spawnTarget, isLocal, isAdmin, netRules, subWorldId);
     if (!added) {
-        auto logged = recordError(added.error());
+        auto logged = record_error_(added.error());
         if (!logged)
             return std::unexpected(std::move(logged.error()));
         return std::unexpected(std::move(added.error()));
     }
     if (*added)
-        m_clients.add(clientId);
+        clients_.add(clientId);
     return *added;
 }
 
 std::expected<List<std::shared_ptr<Packet>>, StarException>
-WorldServerThread::removeClient(ConnectionId clientId) {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+WorldServerThread::remove_client(ConnectionId clientId) {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    std::unique_lock queueLocker(m_queueMutex, std::defer_lock);
+    std::unique_lock queueLocker(queueMutex_, std::defer_lock);
     lock_with_diagnostics(queueLocker);
     List<std::shared_ptr<Packet>> incomingPackets;
-    if (auto queued = m_incomingPacketQueue.find_ref(clientId))
+    if (auto queued = incomingPacketQueue_.find_ref(clientId))
         incomingPackets = std::exchange(queued->get(), {});
     std::optional<StarException> error;
-    if (m_worldServer->hasClient(clientId)) {
-        m_clients.add(clientId);
-        if (m_removingClients.add(clientId)) {
+    if (worldServer_->has_client(clientId)) {
+        clients_.add(clientId);
+        if (removingClients_.add(clientId)) {
             auto handled =
-                m_worldServer->handleIncomingPackets(clientId, std::move(incomingPackets));
+                worldServer_->handle_incoming_packets(clientId, std::move(incomingPackets));
             if (!handled) {
-                auto logged = recordError(handled.error());
+                auto logged = record_error_(handled.error());
                 error = logged ? std::move(handled.error()) : std::move(logged.error());
             }
         }
     }
     List<std::shared_ptr<Packet>> outgoingPackets;
-    if (auto queued = m_outgoingPacketQueue.find_ref(clientId))
+    if (auto queued = outgoingPacketQueue_.find_ref(clientId))
         outgoingPackets = std::exchange(queued->get(), {});
-    if (m_worldServer->hasClient(clientId)) {
-        auto removed = m_worldServer->removeClient(clientId);
+    if (worldServer_->has_client(clientId)) {
+        auto removed = worldServer_->remove_client(clientId);
         if (!removed) {
-            auto logged = recordError(removed.error());
+            auto logged = record_error_(removed.error());
             if (!error)
                 error = logged ? std::move(removed.error()) : std::move(logged.error());
             else if (!logged)
@@ -339,71 +339,71 @@ WorldServerThread::removeClient(ConnectionId clientId) {
             outgoingPackets.append_range(std::move(*removed));
         }
     }
-    if (!m_worldServer->hasClient(clientId)) {
-        m_clients.remove(clientId);
-        m_removingClients.remove(clientId);
+    if (!worldServer_->has_client(clientId)) {
+        clients_.remove(clientId);
+        removingClients_.remove(clientId);
     }
-    m_incomingPacketQueue.remove(clientId);
+    incomingPacketQueue_.remove(clientId);
     if (error) {
-        m_outgoingPacketQueue[clientId] = std::move(outgoingPackets);
+        outgoingPacketQueue_[clientId] = std::move(outgoingPackets);
         return std::unexpected(std::move(*error));
     }
-    m_outgoingPacketQueue.remove(clientId);
+    outgoingPacketQueue_.remove(clientId);
     return outgoingPackets;
 }
 
 List<ConnectionId> WorldServerThread::clients() const {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    return m_clients.values();
+    return clients_.values();
 }
 
-bool WorldServerThread::hasClient(ConnectionId clientId) const {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+bool WorldServerThread::has_client(ConnectionId clientId) const {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    return m_clients.contains(clientId);
+    return clients_.contains(clientId);
 }
 
-bool WorldServerThread::noClients() const {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+bool WorldServerThread::no_clients() const {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    return m_clients.empty();
+    return clients_.empty();
 }
 
-ClientSubWorldId WorldServerThread::clientSubWorld(ConnectionId clientId) const {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+ClientSubWorldId WorldServerThread::client_sub_world(ConnectionId clientId) const {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    return m_worldServer->clientSubWorld(clientId);
+    return worldServer_->client_sub_world(clientId);
 }
 
-List<ConnectionId> WorldServerThread::erroredClients() const {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+List<ConnectionId> WorldServerThread::errored_clients() const {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto unerroredClients = HashSet<ConnectionId>::from(m_worldServer->clientIds());
-    return m_clients.difference(unerroredClients).values();
+    auto unerroredClients = HashSet<ConnectionId>::from(worldServer_->client_ids());
+    return clients_.difference(unerroredClients).values();
 }
 
-void WorldServerThread::pushIncomingPackets(ConnectionId clientId,
-                                            List<std::shared_ptr<Packet>> packets) {
-    std::unique_lock queueLocker(m_queueMutex, std::defer_lock);
+void WorldServerThread::push_incoming_packets(ConnectionId clientId,
+                                              List<std::shared_ptr<Packet>> packets) {
+    std::unique_lock queueLocker(queueMutex_, std::defer_lock);
     lock_with_diagnostics(queueLocker);
-    m_incomingPacketQueue[clientId].append_range(std::move(packets));
+    incomingPacketQueue_[clientId].append_range(std::move(packets));
 }
 
-List<std::shared_ptr<Packet>> WorldServerThread::pullOutgoingPackets(ConnectionId clientId) {
-    std::unique_lock queueLocker(m_queueMutex, std::defer_lock);
+List<std::shared_ptr<Packet>> WorldServerThread::pull_outgoing_packets(ConnectionId clientId) {
+    std::unique_lock queueLocker(queueMutex_, std::defer_lock);
     lock_with_diagnostics(queueLocker);
-    return std::exchange(m_outgoingPacketQueue[clientId], {});
+    return std::exchange(outgoingPacketQueue_[clientId], {});
 }
 
 std::expected<std::optional<Vec2F>, StarException>
-WorldServerThread::playerRevivePosition(ConnectionId clientId) const {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+WorldServerThread::player_revive_position(ConnectionId clientId) const {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    if (auto player = m_worldServer->clientPlayer(clientId)) {
+    if (auto player = worldServer_->client_player(clientId)) {
         auto feetOffset = player->feet_offset();
         if (!feetOffset) {
-            auto logged = recordError(feetOffset.error());
+            auto logged = record_error_(feetOffset.error());
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
             return std::unexpected(std::move(feetOffset.error()));
@@ -414,62 +414,62 @@ WorldServerThread::playerRevivePosition(ConnectionId clientId) const {
 }
 
 std::expected<std::optional<std::pair<String, String>>, StarException>
-WorldServerThread::pullNewPlanetType() {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+WorldServerThread::pull_new_planet_type() {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    return m_worldServer->pullNewPlanetType();
+    return worldServer_->pull_new_planet_type();
 }
 
-std::expected<void, StarException> WorldServerThread::executeAction(WorldServerAction action) {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+std::expected<void, StarException> WorldServerThread::execute_action(WorldServerAction action) {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
     if (!action)
         return std::unexpected(StarException("Cannot execute an empty server world action"));
-    return action(*this, *m_worldServer);
+    return action(*this, *worldServer_);
 }
 
-void WorldServerThread::setUpdateAction(WorldServerAction updateAction) {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+void WorldServerThread::set_update_action(WorldServerAction updateAction) {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    m_updateAction = std::move(updateAction);
+    updateAction_ = std::move(updateAction);
 }
 
-void WorldServerThread::passMessages(List<Message>&& messages) {
-    std::unique_lock locker(m_messageMutex, std::defer_lock);
+void WorldServerThread::pass_messages(List<Message>&& messages) {
+    std::unique_lock locker(messageMutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    m_messages.append_range(std::move(messages));
+    messages_.append_range(std::move(messages));
 }
 
-std::expected<void, StarException> WorldServerThread::unloadAll(bool force) {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+std::expected<void, StarException> WorldServerThread::unload_all(bool force) {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto unloaded = m_worldServer->unloadAll(force);
+    auto unloaded = worldServer_->unload_all(force);
     if (!unloaded) {
-        auto logged = recordError(unloaded.error());
+        auto logged = record_error_(unloaded.error());
         if (!logged)
             return std::unexpected(std::move(logged.error()));
     }
     return unloaded;
 }
 
-std::expected<WorldChunks, StarException> WorldServerThread::readChunks() {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+std::expected<WorldChunks, StarException> WorldServerThread::read_chunks() {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto chunks = m_worldServer->readChunks();
+    auto chunks = worldServer_->read_chunks();
     if (!chunks) {
-        auto logged = recordError(chunks.error());
+        auto logged = record_error_(chunks.error());
         if (!logged)
             return std::unexpected(std::move(logged.error()));
     }
     return chunks;
 }
 
-std::expected<void, StarException> WorldServerThread::drainMessages() {
+std::expected<void, StarException> WorldServerThread::drain_messages_() {
     List<Message> messages;
     {
-        std::unique_lock locker(m_messageMutex, std::defer_lock);
+        std::unique_lock locker(messageMutex_, std::defer_lock);
         lock_with_diagnostics(locker);
-        messages = std::move(m_messages);
+        messages = std::move(messages_);
     }
     std::optional<StarException> error;
     for (auto& message : messages) {
@@ -483,15 +483,15 @@ std::expected<void, StarException> WorldServerThread::drainMessages() {
 }
 
 std::expected<void, StarException> WorldServerThread::run() {
-    auto result = runLoop(m_stopSource.get_token());
+    auto result = run_loop_(stopSource_.get_token());
     if (!result) {
-        auto logged = recordError(result.error());
+        auto logged = record_error_(result.error());
         if (!logged)
             result = std::unexpected(std::move(logged.error()));
     }
-    auto drained = drainMessages();
+    auto drained = drain_messages_();
     if (!drained) {
-        auto logged = recordError(drained.error());
+        auto logged = record_error_(drained.error());
         if (result) {
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
@@ -504,8 +504,8 @@ std::expected<void, StarException> WorldServerThread::run() {
     return result;
 }
 
-std::expected<void, StarException> WorldServerThread::runLoop(std::stop_token stopToken) {
-    auto& root = m_worldServer->root();
+std::expected<void, StarException> WorldServerThread::run_loop_(std::stop_token stopToken) {
+    auto& root = worldServer_->root();
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -533,11 +533,11 @@ std::expected<void, StarException> WorldServerThread::runLoop(std::stop_token st
     auto automatic = serverFidelityMode->equals_ignore_case("automatic");
     if (!automatic)
         return std::unexpected(std::move(automatic.error()));
-    if (!WorldServerFidelityNames)
-        return std::unexpected(WorldServerFidelityNames.error());
+    if (!WORLD_SERVER_FIDELITY_NAMES)
+        return std::unexpected(WORLD_SERVER_FIDELITY_NAMES.error());
     std::optional<WorldServerFidelity> lockedFidelity;
     if (!*automatic) {
-        auto fidelity = WorldServerFidelityNames->get_left(*serverFidelityMode);
+        auto fidelity = WORLD_SERVER_FIDELITY_NAMES->get_left(*serverFidelityMode);
         if (!fidelity)
             return std::unexpected(std::move(fidelity.error()));
         lockedFidelity = fidelity->get();
@@ -547,36 +547,36 @@ std::expected<void, StarException> WorldServerThread::runLoop(std::stop_token st
         return std::unexpected(std::move(storageIntervalConfig.error()));
     double storageInterval = *storageIntervalConfig / 1000.0;
     Timer storageTimer = Timer::with_time(storageInterval);
-    double initial_step = root.timing().server_time_step;
-    if (!valid_tick_interval(initial_step) || !valid_tick_interval(*updateMeasureWindow))
+    double initialStep = root.timing().serverTimeStep;
+    if (!valid_tick_interval(initialStep) || !valid_tick_interval(*updateMeasureWindow))
         return std::unexpected(StarException("Invalid tick interval or measurement window"));
-    TickRateApproacher tick_approacher(1.0 / initial_step, *updateMeasureWindow);
+    TickRateApproacher tickApproacher(1.0 / initialStep, *updateMeasureWindow);
     double fidelityScore = 0.0;
     WorldServerFidelity automaticFidelity = WorldServerFidelity::Medium;
-    while (!stopToken.stop_requested() && !m_errorOccurred) {
+    while (!stopToken.stop_requested() && !errorOccurred_) {
         auto fidelity = lockedFidelity.value_or(automaticFidelity);
-        auto fidelityName = WorldServerFidelityNames->get_right(fidelity);
+        auto fidelityName = WORLD_SERVER_FIDELITY_NAMES->get_right(fidelity);
         if (!fidelityName)
             return std::unexpected(std::move(fidelityName.error()));
-        root.logMap().set(Star::format("server_{}_fidelity", m_worldName), fidelityName->get());
-        root.logMap().set(Star::format("server_{}_update", m_worldName),
-                          Star::format("{:4.2f}Hz", tick_approacher.rate()));
-        auto updated = update(fidelity);
+        root.log_map().set(Star::format("server_{}_fidelity", worldName_), fidelityName->get());
+        root.log_map().set(Star::format("server_{}_update", worldName_),
+                           Star::format("{:4.2f}Hz", tickApproacher.rate()));
+        auto updated = update_(fidelity);
         if (!updated)
             return std::unexpected(std::move(updated.error()));
-        double current_step = root.timing().server_time_step;
-        if (!valid_tick_interval(current_step))
+        double currentStep = root.timing().serverTimeStep;
+        if (!valid_tick_interval(currentStep))
             return std::unexpected(StarException("Invalid tick interval or measurement window"));
-        tick_approacher.set_target_rate(1.0 / current_step);
-        tick_approacher.tick();
+        tickApproacher.set_target_rate(1.0 / currentStep);
+        tickApproacher.tick();
         if (storageTimer.time_up()) {
-            auto synced = sync();
+            auto synced = sync_();
             if (!synced)
                 return std::unexpected(std::move(synced.error()));
             storageTimer.restart(storageInterval);
         }
-        double spare_time = tick_approacher.spare_time();
-        fidelityScore += spare_time;
+        double spareTime = tickApproacher.spare_time();
+        fidelityScore += spareTime;
         if (fidelityScore <= *fidelityDecrementScore) {
             if (automaticFidelity > WorldServerFidelity::Minimum)
                 automaticFidelity =
@@ -589,36 +589,36 @@ std::expected<void, StarException> WorldServerThread::runLoop(std::stop_token st
                     static_cast<WorldServerFidelity>(static_cast<int>(automaticFidelity) + 1);
             fidelityScore = 0.0;
         }
-        std::int64_t spare_milliseconds = std::floor(spare_time * 1000);
-        if (spare_milliseconds > 0)
-            Thread::sleep_precise(spare_milliseconds);
+        std::int64_t spareMilliseconds = std::floor(spareTime * 1000);
+        if (spareMilliseconds > 0)
+            Thread::sleep_precise(spareMilliseconds);
     }
     return {};
 }
 
-std::expected<void, StarException> WorldServerThread::update(WorldServerFidelity fidelity) {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelity fidelity) {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto unerroredClientIds = m_worldServer->clientIds();
-    for (auto clientId : m_worldServer->clientIds()) {
-        std::unique_lock queueLocker(m_queueMutex, std::defer_lock);
+    auto unerroredClientIds = worldServer_->client_ids();
+    for (auto clientId : worldServer_->client_ids()) {
+        std::unique_lock queueLocker(queueMutex_, std::defer_lock);
         lock_with_diagnostics(queueLocker);
-        auto incomingPackets = std::exchange(m_incomingPacketQueue[clientId], {});
+        auto incomingPackets = std::exchange(incomingPacketQueue_[clientId], {});
         queueLocker.unlock();
-        auto handled = m_worldServer->handleIncomingPackets(clientId, std::move(incomingPackets));
+        auto handled = worldServer_->handle_incoming_packets(clientId, std::move(incomingPackets));
         if (!handled) {
-            auto logged = m_worldServer->root()
+            auto logged = worldServer_->root()
                               .logger()
                               .error_exception(Star::format("WorldServerThread error handling "
                                                             "incoming packets for client {}",
                                                             clientId),
                                                ExceptionDiagnostic(handled.error()));
-            auto removed = m_worldServer->removeClient(clientId);
+            auto removed = worldServer_->remove_client(clientId);
             if (!removed)
                 return std::unexpected(std::move(removed.error()));
-            std::unique_lock outgoingLocker(m_queueMutex, std::defer_lock);
+            std::unique_lock outgoingLocker(queueMutex_, std::defer_lock);
             lock_with_diagnostics(outgoingLocker);
-            m_outgoingPacketQueue[clientId].append_range(std::move(*removed));
+            outgoingPacketQueue_[clientId].append_range(std::move(*removed));
             unerroredClientIds.remove(clientId);
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
@@ -626,50 +626,50 @@ std::expected<void, StarException> WorldServerThread::update(WorldServerFidelity
     }
 
     float dt =
-        m_worldServer->root().timing().server_time_step * m_worldServer->root().timing().time_scale;
-    if (auto set = m_worldServer->setFidelity(fidelity); !set)
+        worldServer_->root().timing().serverTimeStep * worldServer_->root().timing().timeScale;
+    if (auto set = worldServer_->set_fidelity(fidelity); !set)
         return std::unexpected(std::move(set.error()));
-    if (dt > 0.0f && (!m_pause || *m_pause == false)) {
-        auto updated = m_worldServer->update(dt);
+    if (dt > 0.0f && (!pause_ || *pause_ == false)) {
+        auto updated = worldServer_->update(dt);
         if (!updated)
             return std::unexpected(std::move(updated.error()));
     }
 
     List<Message> messages;
     {
-        std::unique_lock messageLocker(m_messageMutex, std::defer_lock);
+        std::unique_lock messageLocker(messageMutex_, std::defer_lock);
         lock_with_diagnostics(messageLocker);
-        messages = std::move(m_messages);
+        messages = std::move(messages_);
     }
     auto settled =
-        settleWorldMessageBatch(messages, [&](String const& message, JsonArray const& args) {
-            return m_worldServer->receive_message(server_connection_id, message, args);
+        settle_world_message_batch(messages, [&](String const& message, JsonArray const& args) {
+            return worldServer_->receive_message(SERVER_CONNECTION_ID, message, args);
         });
     if (!settled)
         return std::unexpected(std::move(settled.error()));
     for (auto clientId : unerroredClientIds) {
-        auto outgoingPackets = m_worldServer->getOutgoingPackets(clientId);
+        auto outgoingPackets = worldServer_->get_outgoing_packets(clientId);
         if (!outgoingPackets)
             return std::unexpected(std::move(outgoingPackets.error()));
-        std::unique_lock queueLocker(m_queueMutex, std::defer_lock);
+        std::unique_lock queueLocker(queueMutex_, std::defer_lock);
         lock_with_diagnostics(queueLocker);
-        m_outgoingPacketQueue[clientId].append_range(std::move(*outgoingPackets));
+        outgoingPacketQueue_[clientId].append_range(std::move(*outgoingPackets));
     }
-    m_shouldExpire = m_worldServer->shouldExpire();
-    if (m_updateAction)
-        return m_updateAction(*this, *m_worldServer);
+    shouldExpire_ = worldServer_->should_expire();
+    if (updateAction_)
+        return updateAction_(*this, *worldServer_);
     return {};
 }
 
-std::expected<void, StarException> WorldServerThread::sync() {
-    std::unique_lock locker(m_mutex, std::defer_lock);
+std::expected<void, StarException> WorldServerThread::sync_() {
+    std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
     auto logged =
-        m_worldServer->root().logger().debug("WorldServer: periodic sync to disk of world {}",
-                                             m_worldName);
+        worldServer_->root().logger().debug("WorldServer: periodic sync to disk of world {}",
+                                            worldName_);
     if (!logged)
         return std::unexpected(std::move(logged.error()));
-    return m_worldServer->sync();
+    return worldServer_->sync();
 }
 
 }  // namespace Star

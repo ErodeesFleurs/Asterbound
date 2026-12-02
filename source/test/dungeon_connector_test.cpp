@@ -40,14 +40,14 @@ const GameTestRegistration connector_candidates(
             return;
 
         struct Entry {
-            std::reference_wrapper<Dungeon::Connector const> connection;
+            std::reference_wrapper<dungeon::Connector const> connection;
             bool forward_only;
         };
         std::vector<Entry> full_scan;
         for (auto const& [name, part] : (*definition)->parts()) {
             std::size_t index = 0;
             auto visited = part->for_each_tile(
-                [&](Vec2I pos, Dungeon::Tile const& tile) -> std::expected<bool, StarException> {
+                [&](Vec2I pos, dungeon::Tile const& tile) -> std::expected<bool, StarException> {
                     if (!tile.connector)
                         return false;
                     if (!fixture.check(index < part->connections().size(),
@@ -59,7 +59,7 @@ const GameTestRegistration connector_candidates(
                                       name.utf8() + ": connector offset matches tile position");
                     if (tile.connector->value != connection.value())
                         fixture.check(false, name.utf8() + ": connector value matches tile");
-                    full_scan.push_back({std::cref(connection), tile.connector->forward_only});
+                    full_scan.push_back({std::cref(connection), tile.connector->forwardOnly});
                     return false;
                 });
             if (!check_result(fixture, visited, "visit part tiles"))
@@ -71,7 +71,7 @@ const GameTestRegistration connector_candidates(
 
         bool saw_multiple_matches = false;
         bool saw_direction_mismatch = false;
-        Dungeon::ConnectorCandidates indexed;
+        dungeon::ConnectorCandidates indexed;
         for (auto source : full_scan) {
             auto const& connector = source.connection.get();
             auto found = (*definition)->find_connectable_parts(connector, indexed);
@@ -104,8 +104,8 @@ const GameTestRegistration connector_candidates(
         if (!fixture.check(!full_scan.empty(), "find at least one prison connector"))
             return;
         auto first = full_scan.front().connection;
-        Dungeon::Connector const missing(first.get().part(), "connector-test-missing-value", false,
-                                         Dungeon::Direction::Any, {});
+        dungeon::Connector const missing(first.get().part(), "connector-test-missing-value", false,
+                                         dungeon::Direction::Any, {});
         indexed.push_back(first);
         auto found = (*definition)->find_connectable_parts(missing, indexed);
         if (!check_result(fixture, found, "look up missing connector"))
@@ -122,7 +122,7 @@ public:
 
     std::expected<DungeonId, StarException> get_dungeon_id_at(Vec2I const& pos) override {
         calls.emplace_back(FacadeCall::Probe, pos);
-        return blocked == pos ? 41 : no_dungeon_id;
+        return blocked == pos ? 41 : NO_DUNGEON_ID;
     }
 
     std::expected<void, StarException>
@@ -323,7 +323,7 @@ const GameTestRegistration connector_placement(
             if (!check_result(fixture, result, name.utf8()) ||
                 !fixture.check(result->has_value(), name.utf8() + ": place a dungeon"))
                 return;
-            fixture.check((**result).modified_tiles == expected,
+            fixture.check((**result).modifiedTiles == expected,
                           name.utf8() + ": return exactly the accepted placement tiles");
             fixture.check(facade.dungeon_ids == expected,
                           name.utf8() + ": write raw accepted dungeon ID positions");
@@ -370,9 +370,9 @@ const GameTestRegistration connector_placement(
                           force ? "forced placement preserves clear and mark order without probes"
                                 : "override anchor skips probes; connected candidates preserve "
                                   "probe, clear and mark order");
-            fixture.check((**placed).modified_tiles == Set<Vec2I>{base, near, far},
+            fixture.check((**placed).modifiedTiles == Set<Vec2I>{base, near, far},
                           "override candidate stays rejected and both raw endpoints place");
-            fixture.check(facade.dungeon_ids == (**placed).modified_tiles,
+            fixture.check(facade.dungeon_ids == (**placed).modifiedTiles,
                           "dungeon IDs retain raw coordinates");
             fixture.check(facade.clear_positions ==
                               std::vector<Set<Vec2I>>{{{127, 20}}, {near}, {near}},

@@ -52,21 +52,21 @@ public:
 
     virtual std::size_t node_count(WireDirection direction) const = 0;
     [[nodiscard]] virtual std::expected<Vec2I, StarException>
-    node_position(WireNode wire_node) const = 0;
+    node_position(WireNode wireNode) const = 0;
     [[nodiscard]] virtual std::expected<List<WireConnection>, StarException>
-    connections_for_node(WireNode wire_node) const = 0;
+    connections_for_node(WireNode wireNode) const = 0;
     [[nodiscard]] virtual std::expected<bool, StarException>
-    node_state(WireNode wire_node) const = 0;
+    node_state(WireNode wireNode) const = 0;
 
     [[nodiscard]] virtual std::expected<Color, StarException>
-    node_color(WireNode wire_node) const = 0;
+    node_color(WireNode wireNode) const = 0;
     [[nodiscard]] virtual std::expected<String, StarException>
-    node_icon(WireNode wire_node) const = 0;
+    node_icon(WireNode wireNode) const = 0;
 
     [[nodiscard]] virtual std::expected<void, StarException>
-    add_node_connection(WireNode wire_node, WireConnection node_connection) = 0;
+    add_node_connection(WireNode wireNode, WireConnection nodeConnection) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
-    remove_node_connection(WireNode wire_node, WireConnection node_connection) = 0;
+    remove_node_connection(WireNode wireNode, WireConnection nodeConnection) = 0;
 
     [[nodiscard]] virtual std::expected<void, StarException>
     evaluate(WireCoordinator& coordinator) = 0;

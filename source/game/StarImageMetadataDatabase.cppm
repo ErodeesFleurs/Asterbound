@@ -16,24 +16,24 @@ public:
     explicit ImageMetadataDatabase(Root& root);
     [[nodiscard]] std::expected<Vec2U, StarException> image_size(AssetPath const& path) const;
     [[nodiscard]] std::expected<List<Vec2I>, StarException>
-    image_spaces(AssetPath const& path, Vec2F position, float fill_limit, bool flip) const;
+    image_spaces(AssetPath const& path, Vec2F position, float fillLimit, bool flip) const;
     [[nodiscard]] std::expected<RectU, StarException> non_empty_region(AssetPath const& path) const;
     void cleanup() const;
 private:
-    static std::optional<AssetPath> filter_processing(AssetPath const& path);
+    static std::optional<AssetPath> filter_processing_(AssetPath const& path);
     using ImageLayout = std::pair<Vec2U, PixelFormat>;
     [[nodiscard]] std::expected<ImageLayout, StarException>
-    cached_image_layout(AssetPath const& path) const;
+    cached_image_layout_(AssetPath const& path) const;
     [[nodiscard]] std::expected<ImageLayout, StarException>
-    calculate_image_size(AssetPath const& path) const;
+    calculate_image_size_(AssetPath const& path) const;
 
     using SpacesEntry = std::tuple<AssetPath, Vec2F, float, bool>;
 
-    Root& m_root;
-    mutable std::mutex m_mutex;
-    mutable HashTtlCache<AssetPath, ImageLayout> m_size_cache;
-    mutable HashTtlCache<SpacesEntry, List<Vec2I>> m_spaces_cache;
-    mutable HashTtlCache<AssetPath, RectU> m_region_cache;
+    Root& root_;
+    mutable std::mutex mutex_;
+    mutable HashTtlCache<AssetPath, ImageLayout> sizeCache_;
+    mutable HashTtlCache<SpacesEntry, List<Vec2I>> spacesCache_;
+    mutable HashTtlCache<AssetPath, RectU> regionCache_;
 };
 
 }  // namespace Star

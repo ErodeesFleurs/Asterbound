@@ -262,7 +262,7 @@ const GameTestRegistration flat_and_declining(
                         "a plateau target does not need a unique input");
         auto exact = (*declining)->search(6, 0);
         GameTest::check(exact && exact->found && exact->solution == 3 && exact->value == 6 &&
-                            exact->target_value == 6 && exact->search_tolerance == 0,
+                            exact->targetValue == 6 && exact->searchTolerance == 0,
                         "search works with descending values and zero tolerance");
         auto below = (*declining)->search(-0.5, 0.5);
         GameTest::check(below && below->found && below->solution == 6 && below->value == 0,
@@ -290,7 +290,7 @@ const GameTestRegistration
         auto actual = (*curve)->evaluate(result->solution);
         GameTest::
             check(actual && *actual == result->value &&
-                      std::abs(*actual - result->target_value) <= result->search_tolerance,
+                      std::abs(*actual - result->targetValue) <= result->searchTolerance,
                   "search returns a root of forward Cubic evaluation, not a linear approximation");
     });
 

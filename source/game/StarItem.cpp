@@ -59,25 +59,25 @@ std::expected<void, StarException> normalize_icon_drawables(ImageMetadataDatabas
 }  // namespace
 
 Item::Item(Root& root)
-    : m_root(root),
-      m_count(1),
-      m_max_stack(0),
-      m_rarity(),
-      m_two_handed(false),
-      m_time_to_live(0),
-      m_price(0) {}
+    : root_(root),
+      count_(1),
+      maxStack_(0),
+      rarity_(),
+      twoHanded_(false),
+      timeToLive_(0),
+      price_(0) {}
 
 std::expected<void, StarException> Item::initialize(Json config, String directory,
                                                     Json parameters) {
-    m_config = std::move(config);
-    m_directory = std::move(directory);
-    m_parameters = std::move(parameters);
-    if (!m_parameters.is_type(Json::Type::Object))
+    config_ = std::move(config);
+    directory_ = std::move(directory);
+    parameters_ = std::move(parameters);
+    if (!parameters_.is_type(Json::Type::Object))
         return std::unexpected(ItemException("Item parameters not an object"));
-    auto name = m_config.get_string("itemName");
+    auto name = config_.get_string("itemName");
     if (!name)
         return std::unexpected(std::move(name.error()));
-    m_name = std::move(*name);
+    name_ = std::move(*name);
 
     auto assets = root().assets();
     if (!assets)
@@ -85,58 +85,58 @@ std::expected<void, StarException> Item::initialize(Json config, String director
     auto defaults = (*assets)->json("/items/defaultParameters.config");
     if (!defaults)
         return std::unexpected(std::move(defaults.error()));
-    auto default_max_stack =
+    auto defaultMaxStack =
         defaults->get("defaultMaxStack").and_then([](Json const& value) { return value.to_int(); });
-    if (!default_max_stack)
-        return std::unexpected(std::move(default_max_stack.error()));
-    auto max_stack = instance_value("maxStack", *default_max_stack).and_then([](Json const& value) {
+    if (!defaultMaxStack)
+        return std::unexpected(std::move(defaultMaxStack.error()));
+    auto maxStack = instance_value("maxStack", *defaultMaxStack).and_then([](Json const& value) {
         return value.to_int();
     });
-    if (!max_stack)
-        return std::unexpected(std::move(max_stack.error()));
-    m_max_stack = *max_stack;
-    auto short_description = instance_value("shortdescription", "").and_then([](Json const& value) {
+    if (!maxStack)
+        return std::unexpected(std::move(maxStack.error()));
+    maxStack_ = *maxStack;
+    auto shortDescription = instance_value("shortdescription", "").and_then([](Json const& value) {
         return value.to_string();
     });
-    if (!short_description)
-        return std::unexpected(std::move(short_description.error()));
-    m_short_description = std::move(*short_description);
+    if (!shortDescription)
+        return std::unexpected(std::move(shortDescription.error()));
+    shortDescription_ = std::move(*shortDescription);
     auto description = instance_value("description", "").and_then([](Json const& value) {
         return value.to_string();
     });
     if (!description)
         return std::unexpected(std::move(description.error()));
-    m_description = std::move(*description);
+    description_ = std::move(*description);
     auto rarity =
         instance_value("rarity").and_then([](Json const& value) { return value.to_string(); });
     if (!rarity)
         return std::unexpected(std::move(rarity.error()));
-    auto rarity_value = enum_value<rarity_names>(*rarity);
-    if (!rarity_value)
-        return std::unexpected(std::move(rarity_value.error()));
-    m_rarity = *rarity_value;
+    auto rarityValue = enum_value<RARITY_NAMES>(*rarity);
+    if (!rarityValue)
+        return std::unexpected(std::move(rarityValue.error()));
+    rarity_ = *rarityValue;
 
     auto metadata = root().image_metadata_database();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
-    auto load_icon = [&](Json const& icon) -> std::expected<List<Drawable>, StarException> {
+    auto loadIcon = [&](Json const& icon) -> std::expected<List<Drawable>, StarException> {
         List<Drawable> drawables;
         if (icon.type() == Json::Type::Array) {
             auto array = icon.iterate_array();
             if (!array)
                 return std::unexpected(std::move(array.error()));
-            for (auto image_config : *array) {
-                auto image = image_config.opt_string("image");
+            for (auto imageConfig : *array) {
+                auto image = imageConfig.opt_string("image");
                 if (!image)
                     return std::unexpected(std::move(image.error()));
                 if (*image) {
                     auto relative =
-                        image_config.set("image", AssetPath::relative_to(m_directory, **image));
+                        imageConfig.set("image", AssetPath::relative_to(directory_, **image));
                     if (!relative)
                         return std::unexpected(std::move(relative.error()));
-                    image_config = std::move(*relative);
+                    imageConfig = std::move(*relative);
                 }
-                auto drawable = Drawable::create(**metadata, image_config);
+                auto drawable = Drawable::create(**metadata, imageConfig);
                 if (!drawable)
                     return std::unexpected(std::move(drawable.error()));
                 drawables.push_back(std::move(*drawable));
@@ -146,7 +146,7 @@ std::expected<void, StarException> Item::initialize(Json config, String director
             if (!image)
                 return std::unexpected(std::move(image.error()));
             auto drawable =
-                Drawable::make_image(**metadata, AssetPath::relative_to(m_directory, *image), 1.0f,
+                Drawable::make_image(**metadata, AssetPath::relative_to(directory_, *image), 1.0f,
                                      true, Vec2F());
             if (!drawable)
                 return std::unexpected(std::move(drawable.error()));
@@ -154,94 +154,94 @@ std::expected<void, StarException> Item::initialize(Json config, String director
         }
         return drawables;
     };
-    auto missing_icon = defaults->get("missingIcon");
-    if (!missing_icon)
-        return std::unexpected(std::move(missing_icon.error()));
-    auto inventory_icon = instance_value("inventoryIcon", *missing_icon);
-    if (!inventory_icon)
-        return std::unexpected(std::move(inventory_icon.error()));
-    auto icons = load_icon(*inventory_icon);
+    auto missingIcon = defaults->get("missingIcon");
+    if (!missingIcon)
+        return std::unexpected(std::move(missingIcon.error()));
+    auto inventoryIcon = instance_value("inventoryIcon", *missingIcon);
+    if (!inventoryIcon)
+        return std::unexpected(std::move(inventoryIcon.error()));
+    auto icons = loadIcon(*inventoryIcon);
     if (!icons)
         return std::unexpected(std::move(icons.error()));
     if (auto result = normalize_icon_drawables(**metadata, *icons); !result)
         return result;
-    m_icon_drawables = std::move(*icons);
-    auto secondary_icon = instance_value("secondaryIcon", Json());
-    if (!secondary_icon)
-        return std::unexpected(std::move(secondary_icon.error()));
-    if (secondary_icon->is_type(Json::Type::Array) || secondary_icon->is_type(Json::Type::String)) {
-        auto secondary = load_icon(*secondary_icon);
+    iconDrawables_ = std::move(*icons);
+    auto secondaryIcon = instance_value("secondaryIcon", Json());
+    if (!secondaryIcon)
+        return std::unexpected(std::move(secondaryIcon.error()));
+    if (secondaryIcon->is_type(Json::Type::Array) || secondaryIcon->is_type(Json::Type::String)) {
+        auto secondary = loadIcon(*secondaryIcon);
         if (!secondary)
             return std::unexpected(std::move(secondary.error()));
         if (auto result = normalize_icon_drawables(**metadata, *secondary); !result)
             return result;
-        m_secondary_icon_drawables = std::move(*secondary);
+        secondaryIconDrawables_ = std::move(*secondary);
     } else {
-        m_secondary_icon_drawables.reset();
+        secondaryIconDrawables_.reset();
     }
 
-    auto two_handed = instance_value("twoHanded", false).and_then([](Json const& value) {
+    auto twoHanded = instance_value("twoHanded", false).and_then([](Json const& value) {
         return value.to_bool();
     });
-    if (!two_handed)
-        return std::unexpected(std::move(two_handed.error()));
-    m_two_handed = *two_handed;
-    auto default_price = defaults->get("defaultPrice");
-    if (!default_price)
-        return std::unexpected(std::move(default_price.error()));
-    auto price = instance_value("price", *default_price).and_then([](Json const& value) {
+    if (!twoHanded)
+        return std::unexpected(std::move(twoHanded.error()));
+    twoHanded_ = *twoHanded;
+    auto defaultPrice = defaults->get("defaultPrice");
+    if (!defaultPrice)
+        return std::unexpected(std::move(defaultPrice.error()));
+    auto price = instance_value("price", *defaultPrice).and_then([](Json const& value) {
         return value.to_int();
     });
     if (!price)
         return std::unexpected(std::move(price.error()));
-    m_price = *price;
-    auto tooltip_kind = instance_value("tooltipKind", "").and_then([](Json const& value) {
+    price_ = *price;
+    auto tooltipKind = instance_value("tooltipKind", "").and_then([](Json const& value) {
         return value.to_string();
     });
-    if (!tooltip_kind)
-        return std::unexpected(std::move(tooltip_kind.error()));
-    m_tooltip_kind = std::move(*tooltip_kind);
-    auto large_image = instance_value("largeImage");
-    if (!large_image)
-        return std::unexpected(std::move(large_image.error()));
-    if (!large_image->is_null()) {
-        auto image = large_image->to_string();
+    if (!tooltipKind)
+        return std::unexpected(std::move(tooltipKind.error()));
+    tooltipKind_ = std::move(*tooltipKind);
+    auto largeImage = instance_value("largeImage");
+    if (!largeImage)
+        return std::unexpected(std::move(largeImage.error()));
+    if (!largeImage->is_null()) {
+        auto image = largeImage->to_string();
         if (!image)
             return std::unexpected(std::move(image.error()));
-        m_large_image = AssetPath::relative_to(m_directory, *image);
+        largeImage_ = AssetPath::relative_to(directory_, *image);
     }
     auto category = instance_value("category", "").and_then([](Json const& value) {
         return value.to_string();
     });
     if (!category)
         return std::unexpected(std::move(category.error()));
-    m_category = std::move(*category);
-    auto pickup_sounds = m_config.get("pickupSounds", JsonArray{}).and_then([](Json const& value) {
+    category_ = std::move(*category);
+    auto pickupSounds = config_.get("pickupSounds", JsonArray{}).and_then([](Json const& value) {
         return json_to_string_set(value);
     });
-    if (!pickup_sounds)
-        return std::unexpected(std::move(pickup_sounds.error()));
-    m_pickup_sounds = std::move(*pickup_sounds);
-    if (m_pickup_sounds.empty()) {
+    if (!pickupSounds)
+        return std::unexpected(std::move(pickupSounds.error()));
+    pickupSounds_ = std::move(*pickupSounds);
+    if (pickupSounds_.empty()) {
         auto sounds = defaults->get("pickupSounds").and_then([](Json const& value) {
             return json_to_string_set(value);
         });
         if (!sounds)
             return std::unexpected(std::move(sounds.error()));
-        m_pickup_sounds = std::move(*sounds);
+        pickupSounds_ = std::move(*sounds);
     }
-    auto default_time_to_live = defaults->get("defaultTimeToLive").and_then([](Json const& value) {
+    auto defaultTimeToLive = defaults->get("defaultTimeToLive").and_then([](Json const& value) {
         return value.to_float();
     });
-    if (!default_time_to_live)
-        return std::unexpected(std::move(default_time_to_live.error()));
-    auto time_to_live =
-        instance_value("timeToLive", *default_time_to_live).and_then([](Json const& value) {
+    if (!defaultTimeToLive)
+        return std::unexpected(std::move(defaultTimeToLive.error()));
+    auto timeToLive =
+        instance_value("timeToLive", *defaultTimeToLive).and_then([](Json const& value) {
             return value.to_float();
         });
-    if (!time_to_live)
-        return std::unexpected(std::move(time_to_live.error()));
-    m_time_to_live = *time_to_live;
+    if (!timeToLive)
+        return std::unexpected(std::move(timeToLive.error()));
+    timeToLive_ = *timeToLive;
     auto blueprints =
         instance_value("learnBlueprintsOnPickup", JsonArray{}).and_then([](Json const& value) {
             return json_to_string_list(value);
@@ -252,7 +252,7 @@ std::expected<void, StarException> Item::initialize(Json config, String director
         auto descriptor = ItemDescriptor::create(Json(blueprint));
         if (!descriptor)
             return std::unexpected(std::move(descriptor.error()));
-        m_learn_blueprints_on_pickup.push_back(std::move(*descriptor));
+        learnBlueprintsOnPickup_.push_back(std::move(*descriptor));
     }
     auto collectables =
         instance_value("collectablesOnPickup", JsonObject{}).and_then([](Json const& value) {
@@ -264,7 +264,7 @@ std::expected<void, StarException> Item::initialize(Json config, String director
         auto value = pair.second.to_string();
         if (!value)
             return std::unexpected(std::move(value.error()));
-        m_collectables_on_pickup[pair.first] = std::move(*value);
+        collectablesOnPickup_[pair.first] = std::move(*value);
     }
     return {};
 }
@@ -272,23 +272,23 @@ std::expected<void, StarException> Item::initialize(Json config, String director
 Item::~Item() = default;
 
 Root& Item::root() const {
-    return m_root.get();
+    return root_.get();
 }
 
 String Item::name() const {
-    return m_name;
+    return name_;
 }
 
 std::uint64_t Item::count() const {
-    return m_count;
+    return count_;
 }
 
 std::uint64_t Item::set_count(std::uint64_t count, bool overfill) {
     if (overfill)
-        m_count = count;
+        count_ = count;
     else
-        m_count = std::min(count, m_max_stack);
-    return count - m_count;
+        count_ = std::min(count, maxStack_);
+    return count - count_;
 }
 
 bool Item::stackable_with(std::optional<std::reference_wrapper<Item const>> item) const {
@@ -296,37 +296,37 @@ bool Item::stackable_with(std::optional<std::reference_wrapper<Item const>> item
 }
 
 std::uint64_t Item::max_stack() const {
-    return m_max_stack;
+    return maxStack_;
 }
 
 std::uint64_t Item::could_stack(std::optional<std::reference_wrapper<Item const>> item) const {
-    if (m_count >= m_max_stack || !item || !item->get().count() || !stackable_with(item))
+    if (count_ >= maxStack_ || !item || !item->get().count() || !stackable_with(item))
         return 0;
-    return std::min(m_max_stack - m_count, item->get().count());
+    return std::min(maxStack_ - count_, item->get().count());
 }
 
 bool Item::stack_with(std::optional<std::reference_wrapper<Item>> item) {
     std::uint64_t taken = could_stack(item);
 
     if (taken > 0 && item->get().consume(taken)) {
-        m_count += taken;
+        count_ += taken;
         return true;
     } else {
         return false;
     }
 }
 
-bool Item::matches(ItemDescriptor const& descriptor, bool exact_match) const {
-    return descriptor.name() == m_name && (!exact_match || descriptor.parameters() == m_parameters);
+bool Item::matches(ItemDescriptor const& descriptor, bool exactMatch) const {
+    return descriptor.name() == name_ && (!exactMatch || descriptor.parameters() == parameters_);
 }
 
-bool Item::matches(Item const& other, bool exact_match) const {
-    return other.m_name == m_name && (!exact_match || other.m_parameters == m_parameters);
+bool Item::matches(Item const& other, bool exactMatch) const {
+    return other.name_ == name_ && (!exactMatch || other.parameters_ == parameters_);
 }
 
 bool Item::consume(std::uint64_t count) {
-    if (m_count >= count) {
-        m_count -= count;
+    if (count_ >= count) {
+        count_ -= count;
         return true;
     } else {
         return false;
@@ -334,56 +334,56 @@ bool Item::consume(std::uint64_t count) {
 }
 
 std::expected<std::shared_ptr<Item>, StarException> Item::take(std::uint64_t max) {
-    std::uint64_t take_count = std::min(m_count, max);
-    if (take_count == 0)
+    std::uint64_t takeCount = std::min(count_, max);
+    if (takeCount == 0)
         return std::shared_ptr<Item>();
-    auto new_items = clone();
-    if (!new_items)
-        return std::unexpected(std::move(new_items.error()));
-    if (*new_items) {
-        auto overflow = (*new_items)->set_count(take_count, false);
-        if (overflow == take_count)
+    auto newItems = clone();
+    if (!newItems)
+        return std::unexpected(std::move(newItems.error()));
+    if (*newItems) {
+        auto overflow = (*newItems)->set_count(takeCount, false);
+        if (overflow == takeCount)
             return std::shared_ptr<Item>();
-        m_count -= take_count - overflow;
-        return std::move(*new_items);
+        count_ -= takeCount - overflow;
+        return std::move(*newItems);
     }
     auto logged = root().logger().warn("Could not clone {}, not moving {} items as requested.",
-                                       friendly_name(), take_count);
+                                       friendly_name(), takeCount);
     if (!logged)
         return std::unexpected(std::move(logged.error()));
     return std::shared_ptr<Item>();
 }
 
 bool Item::empty() const {
-    return m_count == 0;
+    return count_ == 0;
 }
 
 ItemDescriptor Item::descriptor() const {
-    return ItemDescriptor(m_name, m_count, m_parameters);
+    return ItemDescriptor(name_, count_, parameters_);
 }
 
 String Item::description() const {
-    return m_description;
+    return description_;
 }
 
 String Item::friendly_name() const {
-    return m_short_description;
+    return shortDescription_;
 }
 
 Rarity Item::rarity() const {
-    return m_rarity;
+    return rarity_;
 }
 
 std::expected<List<Drawable>, StarException> Item::icon_drawables() const {
-    return m_icon_drawables;
+    return iconDrawables_;
 }
 
 std::expected<std::optional<List<Drawable>>, StarException> Item::secondary_drawables() const {
-    return m_secondary_icon_drawables;
+    return secondaryIconDrawables_;
 }
 
 bool Item::has_secondary_drawables() const {
-    return m_secondary_icon_drawables.has_value();
+    return secondaryIconDrawables_.has_value();
 }
 
 std::expected<List<Drawable>, StarException>
@@ -391,59 +391,59 @@ Item::drop_drawables(std::optional<std::reference_wrapper<TileDrawer>>) const {
     auto drawables = icon_drawables();
     if (!drawables)
         return std::unexpected(std::move(drawables.error()));
-    Drawable::scale_all(*drawables, 1.0f / tile_pixels);
+    Drawable::scale_all(*drawables, 1.0f / TILE_PIXELS);
     return drawables;
 }
 
 bool Item::two_handed() const {
-    return m_two_handed;
+    return twoHanded_;
 }
 
 float Item::time_to_live() const {
-    return m_time_to_live;
+    return timeToLive_;
 }
 
 std::uint64_t Item::price() const {
-    return m_price * count();
+    return price_ * count();
 }
 
 String Item::tooltip_kind() const {
-    return m_tooltip_kind;
+    return tooltipKind_;
 }
 
 String Item::large_image() const {
-    return m_large_image;
+    return largeImage_;
 }
 
 String Item::category() const {
-    return m_category;
+    return category_;
 }
 
 std::expected<String, StarException> Item::pickup_sound() const {
-    auto sound = root().random().sample_ref(m_pickup_sounds);
+    auto sound = root().random().sample_ref(pickupSounds_);
     if (!sound)
         return std::unexpected(std::move(sound.error()));
     return sound->get();
 }
 
-void Item::set_max_stack(std::uint64_t max_stack) {
-    m_max_stack = max_stack;
+void Item::set_max_stack(std::uint64_t maxStack) {
+    maxStack_ = maxStack;
 }
 
 void Item::set_description(String const& description) {
-    m_description = description;
+    description_ = description;
 }
 
 void Item::set_short_description(String const& description) {
-    m_short_description = description;
+    shortDescription_ = description;
 }
 
 void Item::set_rarity(Rarity rarity) {
-    m_rarity = rarity;
+    rarity_ = rarity;
 }
 
 void Item::set_price(std::uint64_t price) {
-    m_price = price;
+    price_ = price;
 }
 
 std::expected<void, StarException> Item::set_icon_drawables(List<Drawable> drawables) {
@@ -452,14 +452,14 @@ std::expected<void, StarException> Item::set_icon_drawables(List<Drawable> drawa
         return std::unexpected(std::move(metadata.error()));
     if (auto result = normalize_icon_drawables(**metadata, drawables); !result)
         return result;
-    m_icon_drawables = std::move(drawables);
+    iconDrawables_ = std::move(drawables);
     return {};
 }
 
 std::expected<void, StarException>
 Item::set_secondary_icon_drawables(std::optional<List<Drawable>> drawables) {
     if (!drawables) {
-        m_secondary_icon_drawables.reset();
+        secondaryIconDrawables_.reset();
         return {};
     }
     auto metadata = root().image_metadata_database();
@@ -467,16 +467,16 @@ Item::set_secondary_icon_drawables(std::optional<List<Drawable>> drawables) {
         return std::unexpected(std::move(metadata.error()));
     if (auto result = normalize_icon_drawables(**metadata, *drawables); !result)
         return result;
-    m_secondary_icon_drawables = std::move(drawables);
+    secondaryIconDrawables_ = std::move(drawables);
     return {};
 }
 
-void Item::set_two_handed(bool two_handed) {
-    m_two_handed = two_handed;
+void Item::set_two_handed(bool twoHanded) {
+    twoHanded_ = twoHanded;
 }
 
-void Item::set_time_to_live(float time_to_live) {
-    m_time_to_live = time_to_live;
+void Item::set_time_to_live(float timeToLive) {
+    timeToLive_ = timeToLive;
 }
 
 std::expected<List<QuestArcDescriptor>, StarException> Item::pickup_quest_templates() const {
@@ -497,18 +497,18 @@ std::expected<List<QuestArcDescriptor>, StarException> Item::pickup_quest_templa
 }
 
 std::expected<StringSet, StarException> Item::item_tags() const {
-    return m_config.get("itemTags", JsonArray{}).and_then([](Json const& value) {
+    return config_.get("itemTags", JsonArray{}).and_then([](Json const& value) {
         return json_to_string_set(value);
     });
 }
 
-std::expected<bool, StarException> Item::has_item_tag(String const& item_tag) const {
-    auto config_tags = m_config.find("itemTags");
-    if (!config_tags)
-        return std::unexpected(std::move(config_tags.error()));
-    if (!*config_tags)
+std::expected<bool, StarException> Item::has_item_tag(String const& itemTag) const {
+    auto configTags = config_.find("itemTags");
+    if (!configTags)
+        return std::unexpected(std::move(configTags.error()));
+    if (!*configTags)
         return false;
-    auto tags = (**config_tags).get().iterate_array();
+    auto tags = (**configTags).get().iterate_array();
     if (!tags)
         return std::unexpected(std::move(tags.error()));
     bool found = false;
@@ -516,13 +516,13 @@ std::expected<bool, StarException> Item::has_item_tag(String const& item_tag) co
         auto tag = entry.string_ptr();
         if (!tag)
             return std::unexpected(std::move(tag.error()));
-        found |= **tag == item_tag;
+        found |= **tag == itemTag;
     }
     return found;
 }
 
 std::expected<Json, StarException> Item::instance_value(String const& name, Json const& def) const {
-    return json_merge_query_def(name, def, m_config, m_parameters);
+    return json_merge_query_def(name, def, config_, parameters_);
 }
 
 std::expected<Json, StarException> Item::instance_value_of_type(String const& name, Json::Type type,
@@ -536,43 +536,43 @@ std::expected<Json, StarException> Item::instance_value_of_type(String const& na
 }
 
 std::expected<Json, StarException> Item::instance_values() const {
-    auto parameters = m_parameters.to_object();
+    auto parameters = parameters_.to_object();
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    return m_config.set_all(std::move(*parameters));
+    return config_.set_all(std::move(*parameters));
 }
 
 Json Item::config() const {
-    return m_config;
+    return config_;
 }
 
 Json Item::parameters() const {
-    return m_parameters;
+    return parameters_;
 }
 
 std::expected<void, StarException> Item::set_instance_value(String const& name, Json const& value) {
-    auto current = m_parameters.get(name, {});
+    auto current = parameters_.get(name, {});
     if (!current)
         return std::unexpected(std::move(current.error()));
     if (*current != value) {
-        auto parameters = m_parameters.set(name, value);
+        auto parameters = parameters_.set(name, value);
         if (!parameters)
             return std::unexpected(std::move(parameters.error()));
-        m_parameters = std::move(*parameters);
+        parameters_ = std::move(*parameters);
     }
     return {};
 }
 
 String const& Item::directory() const& {
-    return m_directory;
+    return directory_;
 }
 
 List<ItemDescriptor> const& Item::learn_blueprints_on_pickup() const& {
-    return m_learn_blueprints_on_pickup;
+    return learnBlueprintsOnPickup_;
 }
 
 StringMap<String> const& Item::collectables_on_pickup() const& {
-    return m_collectables_on_pickup;
+    return collectablesOnPickup_;
 }
 
 std::expected<std::shared_ptr<GenericItem>, StarException>

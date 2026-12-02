@@ -45,20 +45,20 @@ Json structure_store(Json background, Json foreground) {
 const GameTestRegistration stored_material_values(
     "WorldStructureMaterialInput", "StoredFieldsCheckWidthAndPreserveLayout", [](GameTest&) {
         Json legacy = JsonObject{{"position", JsonArray{0, 0}},
-                                 {"materialId", structure_material_id},
+                                 {"materialId", STRUCTURE_MATERIAL_ID},
                                  {"residual", false}};
         Json explicit_defaults = JsonObject{{"position", JsonArray{0, 0}},
-                                            {"materialId", structure_material_id},
+                                            {"materialId", STRUCTURE_MATERIAL_ID},
                                             {"residual", false},
                                             {"materialColor", 0},
                                             {"materialHue", 0},
-                                            {"modId", no_mod_id}};
+                                            {"modId", NO_MOD_ID}};
         Json extended = JsonObject{{"position", JsonArray{1, 0}},
                                    {"materialId", 65499},
                                    {"residual", true},
                                    {"materialColor", 255},
                                    {"materialHue", 255.0},
-                                   {"modId", biome_mod_id}};
+                                   {"modId", BIOME_MOD_ID}};
         auto restored = WorldStructure::create(structure_store(legacy, extended));
         if (!check_result(restored, "read a legacy save"))
             return;
@@ -178,16 +178,16 @@ const GameTestRegistration authored_block_keys(
             auto structure = WorldStructure::create(**root, Star::format("/valid-{}.structure", i));
             if (!check_result(structure, "load a valid structure"))
                 return;
-            auto const& foreground = structure->foregroundBlocks();
-            auto const& background = structure->backgroundBlocks();
+            auto const& foreground = structure->foreground_blocks();
+            auto const& background = structure->background_blocks();
             if (!check(foreground.size() == 1 && background.size() == 1,
                        "valid key matches the image pixel in both layers"))
                 return;
             auto const& block = foreground[0];
-            check(block.materialId == biome_material_id && block.materialMod == biome_mod_id &&
+            check(block.materialId == BIOME_MATERIAL_ID && block.materialMod == BIOME_MOD_ID &&
                       block.materialColor == 255 && block.materialHue == 225,
                   "registered names and raw byte values reach the structure block");
-            check(background[0].materialId == structure_material_id &&
+            check(background[0].materialId == STRUCTURE_MATERIAL_ID &&
                       background[0].materialColor == 0,
                   "omitted name and null variant use their legacy defaults");
         }
@@ -202,7 +202,7 @@ const GameTestRegistration tiled_material_settings(
     "TilesetMaterialInput", "TiledPropertiesCheckIntegerTextAndFiniteDegrees",
     [](GameTest& fixture) {
         auto create = [&](std::string_view brush, Json settings) {
-            return Tiled::Tileset::create(fixture.root(),
+            return tiled::Tileset::create(fixture.root(),
                                           JsonObject{{"tilecount", 1},
                                                      {"properties", std::move(settings)},
                                                      {"tileproperties",

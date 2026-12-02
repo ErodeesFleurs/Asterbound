@@ -22,13 +22,13 @@ struct WireNode {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, WireNode const& value);
     WireDirection direction;
-    std::size_t node_index;
+    std::size_t nodeIndex;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, WireNode& wire_node);
+operator>>(DataStream& ds, WireNode& wireNode);
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, WireNode const& wire_node);
+operator<<(DataStream& ds, WireNode const& wireNode);
 
 // Connection from a given WireNode to another WireNode, the direction must be
 // implied based on the context.
@@ -37,21 +37,21 @@ struct WireConnection {
     operator>>(DataStream& ds, WireConnection& value);
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, WireConnection const& value);
-    Vec2I entity_location;
-    std::size_t node_index;
+    Vec2I entityLocation;
+    std::size_t nodeIndex;
 
-    bool operator==(WireConnection const& wire_connection) const;
+    bool operator==(WireConnection const& wireConnection) const;
 };
 
 template <>
 struct ValueHash<WireConnection> {
-    std::size_t operator()(WireConnection const& wire_connection) const;
+    std::size_t operator()(WireConnection const& wireConnection) const;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, WireConnection& wire_connection);
+operator>>(DataStream& ds, WireConnection& wireConnection);
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, WireConnection const& wire_connection);
+operator<<(DataStream& ds, WireConnection const& wireConnection);
 
 class WireCoordinator {
 public:

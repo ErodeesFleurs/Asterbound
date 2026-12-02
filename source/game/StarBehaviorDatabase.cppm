@@ -36,7 +36,7 @@ enum class NodeParameterType : std::uint8_t {
     Table,
     String
 };
-inline constexpr auto node_parameter_type_names =
+inline constexpr auto NODE_PARAMETER_TYPE_NAMES =
     sorted_enum_names(std::to_array<std::pair<NodeParameterType, std::string_view>>(
         {{NodeParameterType::Json, "json"},
          {NodeParameterType::Entity, "entity"},
@@ -67,7 +67,7 @@ json_from_node_parameter(NodeParameter const& parameter);
 [[nodiscard]] std::expected<NodeOutput, StarException> json_to_node_output(Json const& json);
 
 enum class BehaviorNodeType : std::uint16_t { Action, Decorator, Composite, Module };
-inline constexpr auto behavior_node_type_names =
+inline constexpr auto BEHAVIOR_NODE_TYPE_NAMES =
     sorted_enum_names(std::to_array<std::pair<BehaviorNodeType, std::string_view>>(
         {{BehaviorNodeType::Action, "Action"},
          {BehaviorNodeType::Decorator, "Decorator"},
@@ -75,7 +75,7 @@ inline constexpr auto behavior_node_type_names =
          {BehaviorNodeType::Module, "Module"}}));
 
 enum class CompositeType : std::uint16_t { Sequence, Selector, Parallel, Dynamic, Randomize };
-inline constexpr auto composite_type_names =
+inline constexpr auto COMPOSITE_TYPE_NAMES =
     sorted_enum_names(std::to_array<std::pair<CompositeType, std::string_view>>(
         {{CompositeType::Sequence, "Sequence"},
          {CompositeType::Selector, "Selector"},
@@ -85,13 +85,13 @@ inline constexpr auto composite_type_names =
 
 [[nodiscard]] std::expected<NodeParameterValue, StarException>
 replace_behavior_tag(NodeParameterValue const& parameter,
-                     StringMap<NodeParameterValue> const& tree_parameters);
+                     StringMap<NodeParameterValue> const& treeParameters);
 [[nodiscard]] std::expected<std::optional<String>, StarException>
 replace_output_behavior_tag(std::optional<String> output,
-                            StringMap<NodeParameterValue> const& tree_parameters);
+                            StringMap<NodeParameterValue> const& treeParameters);
 [[nodiscard]] std::expected<void, StarException>
 apply_tree_parameters(StringMap<NodeParameter>& parameters,
-                      StringMap<NodeParameterValue> const& tree_parameters);
+                      StringMap<NodeParameterValue> const& treeParameters);
 
 struct ActionNode {
     ActionNode(String name, StringMap<NodeParameter> parameters, StringMap<NodeOutput> output);
@@ -100,7 +100,7 @@ struct ActionNode {
     String name;
     StringMap<NodeParameter> parameters;
     StringMap<NodeOutput> output;
-    std::uint64_t const node_id;
+    std::uint64_t const nodeId;
 };
 
 struct DecoratorNode {
@@ -111,7 +111,7 @@ struct DecoratorNode {
     String name;
     StringMap<NodeParameter> parameters;
     std::shared_ptr<BehaviorNode const> child;
-    std::uint64_t const node_id;
+    std::uint64_t const nodeId;
 };
 
 struct SequenceNode {
@@ -172,22 +172,22 @@ private:
         StringSet& functions;
         List<std::string_view>& modules;
     };
-    std::shared_ptr<Assets const> m_assets;
-    StringMap<TreeDefinition> m_behaviors;
-    StringMap<NodeDefinition> m_nodes;
+    std::shared_ptr<Assets const> assets_;
+    StringMap<TreeDefinition> behaviors_;
+    StringMap<NodeDefinition> nodes_;
 
     [[nodiscard]] std::expected<std::shared_ptr<BehaviorTree const>, StarException>
-    compile_tree(String name, Json const& config, StringMap<NodeParameterValue> const& overrides,
-                 List<std::string_view> modules) const;
+    compile_tree_(String name, Json const& config, StringMap<NodeParameterValue> const& overrides,
+                  List<std::string_view> modules) const;
     [[nodiscard]] std::expected<std::shared_ptr<BehaviorNode const>, StarException>
-    expand_tree(Json const& config, StringMap<NodeParameterValue> parameters,
-                Expansion& expansion) const;
-    [[nodiscard]] std::expected<CompositeNode, StarException> composite_node(
+    expand_tree_(Json const& config, StringMap<NodeParameterValue> parameters,
+                 Expansion& expansion) const;
+    [[nodiscard]] std::expected<CompositeNode, StarException> composite_node_(
         String const& name, Json const& config, StringMap<NodeParameter> const& parameters,
-        StringMap<NodeParameterValue> const& tree_parameters, Expansion& expansion) const;
+        StringMap<NodeParameterValue> const& treeParameters, Expansion& expansion) const;
     [[nodiscard]] std::expected<std::shared_ptr<BehaviorNode const>, StarException>
-    behavior_node(Json const& json, StringMap<NodeParameterValue> const& tree_parameters,
-                  Expansion& expansion) const;
+    behavior_node_(Json const& json, StringMap<NodeParameterValue> const& treeParameters,
+                   Expansion& expansion) const;
 };
 
 }  // namespace Star
@@ -198,7 +198,7 @@ export namespace Star {
 using ::Star::CompositeNode;
 using ::Star::BehaviorNode;
 using ::Star::NodeParameterType;
-using ::Star::node_parameter_type_names;
+using ::Star::NODE_PARAMETER_TYPE_NAMES;
 using ::Star::NodeParameterValue;
 using ::Star::NodeParameter;
 using ::Star::NodeOutput;
@@ -208,9 +208,9 @@ using ::Star::json_to_node_parameter;
 using ::Star::json_from_node_output;
 using ::Star::json_to_node_output;
 using ::Star::BehaviorNodeType;
-using ::Star::behavior_node_type_names;
+using ::Star::BEHAVIOR_NODE_TYPE_NAMES;
 using ::Star::CompositeType;
-using ::Star::composite_type_names;
+using ::Star::COMPOSITE_TYPE_NAMES;
 using ::Star::replace_behavior_tag;
 using ::Star::replace_output_behavior_tag;
 using ::Star::apply_tree_parameters;

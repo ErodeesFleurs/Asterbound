@@ -17,35 +17,35 @@ public:
     Codex(Codex const&) = delete;
     Codex& operator=(Codex const&) = delete;
     [[nodiscard]] static std::expected<std::shared_ptr<Codex const>, StarException>
-    create(Json const& config, String const& path, String const& default_icon);
+    create(Json const& config, String const& path, String const& defaultIcon);
 
     String const& id() const& {
-        return m_id;
+        return id_;
     }
     String const& species() const& {
-        return m_species;
+        return species_;
     }
     String const& title() const& {
-        return m_title;
+        return title_;
     }
     String const& description() const& {
-        return m_description;
+        return description_;
     }
     String const& icon() const& {
-        return m_icon;
+        return icon_;
     }
     String const& page(std::size_t index) const&;
     List<String> const& pages() const& {
-        return m_pages;
+        return pages_;
     }
     Json const& item_config() const& {
-        return m_item_config;
+        return itemConfig_;
     }
     String const& directory() const& {
-        return m_directory;
+        return directory_;
     }
     String const& filename() const& {
-        return m_filename;
+        return filename_;
     }
 
     String const& id() const&& = delete;
@@ -59,15 +59,15 @@ public:
     String const& directory() const&& = delete;
     String const& filename() const&& = delete;
 private:
-    String m_id;
-    String m_species;
-    String m_title;
-    String m_description;
-    String m_icon;
-    List<String> m_pages;
-    Json m_item_config;
-    String m_directory;
-    String m_filename;
+    String id_;
+    String species_;
+    String title_;
+    String description_;
+    String icon_;
+    List<String> pages_;
+    Json itemConfig_;
+    String directory_;
+    String filename_;
 };
 
 }  // namespace Star

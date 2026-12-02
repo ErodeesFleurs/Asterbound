@@ -66,30 +66,30 @@ class SlidingWindow {
 public:
     // Validate stored bits before passing potentially nonfinite values across a fast-math float ABI.
     [[nodiscard]] static std::expected<SlidingWindow, StarException>
-    create(float const& window_size, std::size_t resolution, float const& initial_value);
+    create(float const& windowSize, std::size_t resolution, float const& initialValue);
 
     template <sample_provider Provider>
     [[nodiscard]] std::expected<void, StarException> update(float dt, Provider&& sample) {
-        if (m_sample_timer.wrap_tick(dt)) {
+        if (sampleTimer_.wrap_tick(dt)) {
             auto value = sample();
             if (!value)
                 return std::unexpected(std::move(value.error()));
-            record_sample(*value);
+            record_sample_(*value);
         }
         return {};
     }
 
     float average() const {
-        return m_average;
+        return average_;
     }
 private:
-    SlidingWindow(float period, std::size_t resolution, float initial_value);
-    void record_sample(float value);
+    SlidingWindow(float period, std::size_t resolution, float initialValue);
+    void record_sample_(float value);
 
-    GameTimer m_sample_timer;
-    float m_average;
-    std::size_t m_index = 0;
-    std::vector<float> m_window;
+    GameTimer sampleTimer_;
+    float average_;
+    std::size_t index_ = 0;
+    std::vector<float> window_;
 };
 
 // A backward epoch does not reduce elapsed time; it becomes the next baseline.
@@ -98,13 +98,13 @@ public:
     [[nodiscard]] static std::expected<EpochTimer, StarException> from_json(Json const& json);
     Json to_json() const;
 
-    void update(double epoch_time) noexcept;
+    void update(double epochTime) noexcept;
 
     [[nodiscard]] double elapsed_time() const noexcept {
-        return m_elapsed_time;
+        return elapsedTime_;
     }
     void set_elapsed_time(double elapsed) noexcept {
-        m_elapsed_time = elapsed;
+        elapsedTime_ = elapsed;
     }
 
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -112,8 +112,8 @@ public:
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, EpochTimer const& et);
 private:
-    std::optional<double> m_last_epoch_time;
-    double m_elapsed_time = 0.0;
+    std::optional<double> lastEpochTime_;
+    double elapsedTime_ = 0.0;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>

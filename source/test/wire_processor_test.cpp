@@ -65,18 +65,18 @@ void exerciseNetwork(GameTest& fixture, bool cycle) {
     ASSERT_TRUE(created) << created.error().what();
     auto world = *created;
     auto close = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
-    world->setSpawningEnabled(false);
-    ASSERT_TRUE(world->setFidelity(WorldServerFidelity::High));
-    ASSERT_TRUE(world->generateRegion(RectI::with_size(Vec2I(992, 992), Vec2I(128, 64))));
+    world->set_spawning_enabled(false);
+    ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::High));
+    ASSERT_TRUE(world->generate_region(RectI::with_size(Vec2I(992, 992), Vec2I(128, 64))));
     world->set_tile_protection_enabled(false);
     // A real background wall supplies attachment surfaces for the installed
     // wiring object. Both factory validation and Object::init choose orientation.
     for (int y = 992; y < 1056; ++y) {
         for (int x = 992; x < 1120; ++x) {
-            auto tile = world->modifyServerTile(Vec2I(x, y), true);
+            auto tile = world->modify_server_tile(Vec2I(x, y), true);
             ASSERT_TRUE(tile) << tile.error().what();
             ASSERT_TRUE(*tile);
-            (*tile)->get().background = structure_material_id;
+            (*tile)->get().background = STRUCTURE_MATERIAL_ID;
         }
     }
     auto database = fixture.root().object_database();
@@ -94,7 +94,7 @@ void exerciseNetwork(GameTest& fixture, bool cycle) {
         objects[i] = *object;
         ASSERT_GT(objects[i]->node_count(WireDirection::Input), 0u);
         ASSERT_GT(objects[i]->node_count(WireDirection::Output), 0u);
-        ASSERT_TRUE(world->addEntity(objects[i]));
+        ASSERT_TRUE(world->add_entity(objects[i]));
     }
     auto connect = [&](std::size_t from, std::size_t to) -> std::expected<void, StarException> {
         auto output = objects[from]->add_node_connection({WireDirection::Output, 0},
@@ -134,7 +134,7 @@ void exerciseNetwork(GameTest& fixture, bool cycle) {
     }
     ASSERT_TRUE(removed);
     for (auto const& object : objects)
-        EXPECT_EQ(world->entity(object->entityId()).get(), object.get());
+        EXPECT_EQ(world->entity(object->entity_id()).get(), object.get());
     expectConnection(*objects[0], WireDirection::Output, {objects[1]->tile_position(), 0}, true);
     expectConnection(*objects[1], WireDirection::Input, {objects[0]->tile_position(), 0}, true);
     expectConnection(*objects[1], WireDirection::Output, {objects[2]->tile_position(), 0}, true);

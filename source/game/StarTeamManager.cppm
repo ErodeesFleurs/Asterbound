@@ -27,7 +27,7 @@ import star.version;
 
 namespace Star {
 
-extern VersionNumber const TeamManagerVersion;
+extern VersionNumber const TEAM_MANAGER_VERSION;
 class Root;
 class RandomService;
 
@@ -36,16 +36,16 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<TeamManager>, StarException>
     create(Root& root);
 
-    JsonRpcHandlers rpcHandlers();
+    JsonRpcHandlers rpc_handlers();
 
-    JsonRpcHandlers authenticatedRpcHandlers(Uuid const& callerUuid);
+    JsonRpcHandlers authenticated_rpc_handlers(Uuid const& callerUuid);
 
-    void setConnectedPlayers(StringMap<List<Uuid>> connectedPlayers);
-    void playerDisconnected(Uuid const& playerUuid);
+    void set_connected_players(StringMap<List<Uuid>> connectedPlayers);
+    void player_disconnected(Uuid const& playerUuid);
 
-    TeamNumber getPvpTeam(Uuid const& playerUuid);
-    HashMap<Uuid, TeamNumber> getPvpTeams();
-    std::optional<Uuid> getTeam(Uuid const& playerUuid) const;
+    TeamNumber get_pvp_team(Uuid const& playerUuid);
+    HashMap<Uuid, TeamNumber> get_pvp_teams();
+    std::optional<Uuid> get_team(Uuid const& playerUuid) const;
 private:
     TeamManager(Root& root, unsigned maxTeamSize, double invitationTimeout, bool secureTeams);
     struct TeamMember {
@@ -90,36 +90,36 @@ private:
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> polledAt;
     };
 
-    void purgeInvitationsFor(Uuid const& playerUuid);
-    void purgeInvitationsFrom(Uuid const& playerUuid);
-    void expirePolledInvitations();
+    void purge_invitations_for_(Uuid const& playerUuid);
+    void purge_invitations_from_(Uuid const& playerUuid);
+    void expire_polled_invitations_();
 
-    bool playerWithUuidExists(Uuid const& playerUuid) const;
+    bool player_with_uuid_exists_(Uuid const& playerUuid) const;
 
-    Uuid createTeam(Uuid const& leaderUuid);
-    bool addToTeam(Uuid const& playerUuid, Uuid const& teamUuid);
-    bool removeFromTeam(Uuid const& playerUuid, Uuid const& teamUuid);
+    Uuid create_team_(Uuid const& leaderUuid);
+    bool add_to_team_(Uuid const& playerUuid, Uuid const& teamUuid);
+    bool remove_from_team_(Uuid const& playerUuid, Uuid const& teamUuid);
 
-    Root& m_root;
-    std::recursive_mutex m_mutex;
-    Map<Uuid, Team> m_teams;
-    StringMap<List<Uuid>> m_connectedPlayers;
-    Map<Uuid, Invitation> m_invitations;
-    Map<Uuid, PolledInvitation> m_polledInvitations;
+    Root& root_;
+    std::recursive_mutex mutex_;
+    Map<Uuid, Team> teams_;
+    StringMap<List<Uuid>> connectedPlayers_;
+    Map<Uuid, Invitation> invitations_;
+    Map<Uuid, PolledInvitation> polledInvitations_;
 
-    unsigned m_maxTeamSize;
-    std::chrono::duration<double> m_polledInvitationTimeout;
-    bool m_secureTeams;
+    unsigned maxTeamSize_;
+    std::chrono::duration<double> polledInvitationTimeout_;
+    bool secureTeams_;
 
-    TeamNumber m_pvpTeamCounter;
+    TeamNumber pvpTeamCounter_;
 
-    [[nodiscard]] std::expected<Json, StarException> fetchTeamStatus(Json const& args);
-    [[nodiscard]] std::expected<Json, StarException> updateStatus(Json const& args);
-    [[nodiscard]] std::expected<Json, StarException> invite(Json const& args);
-    [[nodiscard]] std::expected<Json, StarException> pollInvitation(Json const& args);
-    [[nodiscard]] std::expected<Json, StarException> acceptInvitation(Json const& args);
-    [[nodiscard]] std::expected<Json, StarException> removeFromTeam(Json const& args);
-    [[nodiscard]] std::expected<Json, StarException> makeLeader(Json const& args);
+    [[nodiscard]] std::expected<Json, StarException> fetch_team_status_(Json const& args);
+    [[nodiscard]] std::expected<Json, StarException> update_status_(Json const& args);
+    [[nodiscard]] std::expected<Json, StarException> invite_(Json const& args);
+    [[nodiscard]] std::expected<Json, StarException> poll_invitation_(Json const& args);
+    [[nodiscard]] std::expected<Json, StarException> accept_invitation_(Json const& args);
+    [[nodiscard]] std::expected<Json, StarException> remove_from_team_(Json const& args);
+    [[nodiscard]] std::expected<Json, StarException> make_leader_(Json const& args);
 };
 
 }  // namespace Star
@@ -127,6 +127,6 @@ private:
 export module star.team_manager;
 
 export namespace Star {
-using ::Star::TeamManagerVersion;
+using ::Star::TEAM_MANAGER_VERSION;
 using ::Star::TeamManager;
 }  // namespace Star

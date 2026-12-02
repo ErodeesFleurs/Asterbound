@@ -67,10 +67,10 @@ template <std::movable T>
 class FrameLayers {
 public:
     void prepare_frame() {
-        m_spares.clear();
-        for (auto it = m_layers.begin(); it != m_layers.end();) {
+        spares_.clear();
+        for (auto it = layers_.begin(); it != layers_.end();) {
             if (it->second.empty()) {
-                m_spares.insert(m_spares.end(), m_layers.extract(it++));
+                spares_.insert(spares_.end(), layers_.extract(it++));
             } else {
                 it->second.clear();
                 ++it;
@@ -79,43 +79,43 @@ public:
     }
 
     void append(EntityRenderLayer key, T&& value) {
-        auto hint = m_layers.lower_bound(key);
-        if (hint == m_layers.end() || hint->first != key) {
-            if (m_spares.empty()) {
-                hint = m_layers.try_emplace(hint, key);
+        auto hint = layers_.lower_bound(key);
+        if (hint == layers_.end() || hint->first != key) {
+            if (spares_.empty()) {
+                hint = layers_.try_emplace(hint, key);
             } else {
-                auto node = m_spares.extract(m_spares.begin());
+                auto node = spares_.extract(spares_.begin());
                 node.key() = key;
-                hint = m_layers.insert(hint, std::move(node));
+                hint = layers_.insert(hint, std::move(node));
             }
         }
         hint->second.push_back(std::move(value));
     }
 
     auto begin() {
-        return m_layers.begin();
+        return layers_.begin();
     }
     auto end() {
-        return m_layers.end();
+        return layers_.end();
     }
     auto begin() const {
-        return m_layers.begin();
+        return layers_.begin();
     }
     auto end() const {
-        return m_layers.end();
+        return layers_.end();
     }
 private:
-    std::map<EntityRenderLayer, List<T>> m_layers;
-    std::map<EntityRenderLayer, List<T>> m_spares;
+    std::map<EntityRenderLayer, List<T>> layers_;
+    std::map<EntityRenderLayer, List<T>> spares_;
 };
 
 struct EntityDrawables {
-    EntityHighlightEffect highlight_effect;
+    EntityHighlightEffect highlightEffect;
     FrameLayers<Drawable> layers;
 };
 
 struct EntityDrawableGroup {
-    EntityHighlightEffect highlight_effect;
+    EntityHighlightEffect highlightEffect;
     std::reference_wrapper<List<Drawable> const> drawables;
 };
 
@@ -125,16 +125,16 @@ inline void route_entity_drawables(FrameLayers<EntityDrawableGroup>& routes,
     for (auto const& entity : entities)
         for (auto const& [key, drawables] : entity.layers)
             if (!drawables.empty())
-                routes.append(key, {entity.highlight_effect, std::cref(drawables)});
+                routes.append(key, {entity.highlightEffect, std::cref(drawables)});
 }
 
 struct ParallaxLayerSample {
     std::reference_wrapper<ParallaxLayer const> layer;
     float alpha;
-    Vec2F parallax_offset;
+    Vec2F parallaxOffset;
     Vec2F speed;
-    std::uint8_t source_index;
-    std::size_t submission_order;
+    std::uint8_t sourceIndex;
+    std::size_t submissionOrder;
 };
 
 class ParallaxRenderLayers {
@@ -144,55 +144,55 @@ public:
     std::span<ParallaxLayerSample> sample_sources(std::shared_ptr<Parallax const> const& current,
                                                   std::shared_ptr<Parallax const> const& next,
                                                   std::shared_ptr<Parallax const> const& weather) {
-        if (m_sources[0] != current || m_sources[1] != next || m_sources[2] != weather) {
-            m_samples.clear();
-            m_sources = {current, next, weather};
-            std::size_t layer_count = 0;
-            for (auto const& source : m_sources)
+        if (sources_[0] != current || sources_[1] != next || sources_[2] != weather) {
+            samples_.clear();
+            sources_ = {current, next, weather};
+            std::size_t layerCount = 0;
+            for (auto const& source : sources_)
                 if (source)
-                    layer_count += source->layers().size();
-            m_samples.reserve(layer_count);
-            for (std::uint8_t source_index = 0; source_index < m_sources.size(); ++source_index) {
-                if (auto const& source = m_sources[source_index]) {
+                    layerCount += source->layers().size();
+            samples_.reserve(layerCount);
+            for (std::uint8_t sourceIndex = 0; sourceIndex < sources_.size(); ++sourceIndex) {
+                if (auto const& source = sources_[sourceIndex]) {
                     for (auto const& layer : source->layers())
-                        m_samples.push_back({std::cref(layer), layer.alpha, layer.parallax_offset,
-                                             layer.speed, source_index, m_samples.size()});
+                        samples_.push_back({std::cref(layer), layer.alpha, layer.parallaxOffset,
+                                            layer.speed, sourceIndex, samples_.size()});
                 }
             }
             // Break equal display keys with submission order so an in-place sort
             // preserves current, next, weather and each source's internal order.
-            std::ranges::sort(m_samples, [](ParallaxLayerSample const& a,
-                                            ParallaxLayerSample const& b) {
+            std::ranges::sort(samples_, [](ParallaxLayerSample const& a,
+                                           ParallaxLayerSample const& b) {
                 auto key = [](ParallaxLayer const& layer) {
-                    return std::tie(layer.z_level, layer.vertical_origin);
+                    return std::tie(layer.zLevel, layer.verticalOrigin);
                 };
-                auto const a_key = key(a.layer.get());
-                auto const b_key = key(b.layer.get());
-                return a_key == b_key ? a.submission_order < b.submission_order : a_key > b_key;
+                auto const aKey = key(a.layer.get());
+                auto const bKey = key(b.layer.get());
+                return aKey == bKey ? a.submissionOrder < b.submissionOrder : aKey > bKey;
             });
         }
-        m_active = true;
-        return m_samples;
+        active_ = true;
+        return samples_;
     }
 
     std::span<ParallaxLayerSample const> samples() const {
-        return m_active ? std::span<ParallaxLayerSample const>(m_samples)
-                        : std::span<ParallaxLayerSample const>();
+        return active_ ? std::span<ParallaxLayerSample const>(samples_)
+                       : std::span<ParallaxLayerSample const>();
     }
 
     void prepare_frame() {
-        m_active = false;
+        active_ = false;
     }
 
     void clear() {
-        m_samples.clear();
-        m_sources = {};
-        m_active = false;
+        samples_.clear();
+        sources_ = {};
+        active_ = false;
     }
 private:
-    std::array<std::shared_ptr<Parallax const>, 3> m_sources;
-    List<ParallaxLayerSample> m_samples;
-    bool m_active = false;
+    std::array<std::shared_ptr<Parallax const>, 3> sources_;
+    List<ParallaxLayerSample> samples_;
+    bool active_ = false;
 };
 
 struct WorldRenderData {
@@ -202,43 +202,43 @@ struct WorldRenderData {
 
     WorldGeometry geometry;
 
-    Vec2I tile_min_position;
+    Vec2I tileMinPosition;
     RenderTileArray tiles;
-    Vec2I light_min_position;
-    Lightmap light_map;
+    Vec2I lightMinPosition;
+    Lightmap lightMap;
 
-    List<EntityDrawables> entity_drawables;
+    List<EntityDrawables> entityDrawables;
     List<Particle> particles;
 
-    List<OverheadBar> overhead_bars;
+    List<OverheadBar> overheadBars;
     List<Drawable> nametags;
 
-    List<Drawable> background_overlays;
-    List<Drawable> foreground_overlays;
+    List<Drawable> backgroundOverlays;
+    List<Drawable> foregroundOverlays;
 
-    ParallaxRenderLayers parallax_layers;
+    ParallaxRenderLayers parallaxLayers;
 
-    SkyRenderData sky_render_data;
+    SkyRenderData skyRenderData;
 
-    bool is_fullbright = false;
-    float dim_level = 0.0f;
-    Vec3B dim_color;
+    bool isFullbright = false;
+    float dimLevel = 0.0f;
+    Vec3B dimColor;
 };
 
 inline void WorldRenderData::prepare_frame() {
     tiles.clear();  // Retain storage for the next frame.
 
-    for (auto& entity : entity_drawables) {
-        entity.highlight_effect = {};
+    for (auto& entity : entityDrawables) {
+        entity.highlightEffect = {};
         entity.layers.prepare_frame();
     }
     // ParticleManager overwrites numeric presentation state in retained slots;
     // destroying them here would discard cached immutable payload every frame.
-    overhead_bars.clear();
+    overheadBars.clear();
     nametags.clear();
-    background_overlays.clear();
-    foreground_overlays.clear();
-    parallax_layers.prepare_frame();
+    backgroundOverlays.clear();
+    foregroundOverlays.clear();
+    parallaxLayers.prepare_frame();
 }
 
 }  // namespace Star

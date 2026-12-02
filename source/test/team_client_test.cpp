@@ -75,9 +75,9 @@ const GameTestRegistration teamStatusSynchronization(
         StringMap<List<Uuid>> connected;
         connected[*name] = {*uuid};
         connected["Team fixture peer"] = {peer};
-        (*manager)->setConnectedPlayers(std::move(connected));
-        auto ownHandlers = (*manager)->authenticatedRpcHandlers(*uuid);
-        auto peerHandlers = (*manager)->authenticatedRpcHandlers(peer);
+        (*manager)->set_connected_players(std::move(connected));
+        auto ownHandlers = (*manager)->authenticated_rpc_handlers(*uuid);
+        auto peerHandlers = (*manager)->authenticated_rpc_handlers(peer);
         auto formTeam = [&]() -> std::expected<void, StarException> {
             auto invited = invokeTeam(ownHandlers, "team.invite",
                                       JsonObject{{"inviteeName", "Team fixture peer"},
@@ -120,7 +120,7 @@ const GameTestRegistration teamStatusSynchronization(
             return team.update();
         };
         auto fetchTeam = [&]() -> std::expected<void, StarException> {
-            if (auto pulled = team.pullFullUpdate(); !pulled)
+            if (auto pulled = team.pull_full_update(); !pulled)
                 return std::unexpected(std::move(pulled.error()));
             auto packet = (*context)->write_update();
             if (!packet)
@@ -128,7 +128,7 @@ const GameTestRegistration teamStatusSynchronization(
             return exchange(*packet);
         };
         auto submit = [&]() -> std::expected<ByteArray, StarException> {
-            if (auto sent = team.statusUpdate(); !sent)
+            if (auto sent = team.status_update(); !sent)
                 return std::unexpected(std::move(sent.error()));
             return (*context)->write_update();
         };
@@ -147,14 +147,14 @@ const GameTestRegistration teamStatusSynchronization(
                 EXPECT_EQ(args->contains(String(std::string_view(key))), true);
         };
         ASSERT_TRUE(fetchTeam());
-        ASSERT_TRUE(team.currentTeam());
-        auto firstTeam = team.currentTeam();
+        ASSERT_TRUE(team.current_team());
+        auto firstTeam = team.current_team();
         auto initial = submit();
         ASSERT_TRUE(initial);
         checkPacket(*initial, true, "first membership");
         ASSERT_TRUE(exchange(*initial));
         ASSERT_TRUE(fetchTeam());
-        auto initialPortrait = team.memberPortrait(*uuid, {});
+        auto initialPortrait = team.member_portrait(*uuid, {});
         ASSERT_TRUE(initialPortrait);
         ASSERT_TRUE(*initialPortrait);
         auto savedPortrait = (**initialPortrait).get("portrait");
@@ -168,25 +168,25 @@ const GameTestRegistration teamStatusSynchronization(
                                       [&](auto const& member) { return member.uuid == *uuid; });
         ASSERT_NE(ownMember, team.members().end());
         EXPECT_EQ(ownMember->name, *name);
-        auto retainedPortrait = team.memberPortrait(*uuid, {});
+        auto retainedPortrait = team.member_portrait(*uuid, {});
         ASSERT_TRUE(retainedPortrait);
         ASSERT_TRUE(*retainedPortrait);
         auto actualPortrait = (**retainedPortrait).get("portrait");
         ASSERT_TRUE(actualPortrait);
         EXPECT_EQ(*actualPortrait, *savedPortrait);
 
-        team.forceUpdate();
+        team.force_update();
         auto forced = submit();
         ASSERT_TRUE(forced);
         checkPacket(*forced, true, "explicit force");
-        team.forceUpdate();  // A late acknowledgment must not consume this new force.
+        team.force_update();  // A late acknowledgment must not consume this new force.
         ASSERT_TRUE(exchange(*forced));
         auto stillForced = submit();
         ASSERT_TRUE(stillForced);
         checkPacket(*stillForced, true, "force while full reply is pending");
         ASSERT_TRUE(exchange(*stillForced));
 
-        team.forceUpdate();
+        team.force_update();
         auto failed = submit();
         ASSERT_TRUE(failed);
         checkPacket(*failed, true, "full update to be rejected");
@@ -210,10 +210,10 @@ const GameTestRegistration teamStatusSynchronization(
         checkPacket(*resumedDelta, false, "dynamic update after recovery");
         ASSERT_TRUE(exchange(*resumedDelta));
 
-        (*manager)->playerDisconnected(*uuid);
+        (*manager)->player_disconnected(*uuid);
         ASSERT_TRUE(formTeam());
         ASSERT_TRUE(fetchTeam());
-        EXPECT_NE(team.currentTeam(), firstTeam);
+        EXPECT_NE(team.current_team(), firstTeam);
         auto changedTeam = submit();
         ASSERT_TRUE(changedTeam);
         checkPacket(*changedTeam, true, "changed team");
@@ -222,14 +222,14 @@ const GameTestRegistration teamStatusSynchronization(
         ASSERT_TRUE(
             File::write_file(String(R"([{"op":"remove","path":"/invitationPollInterval"}])"),
                              intervalPath));
-        ASSERT_TRUE((*root)->hotReload());
+        ASSERT_TRUE((*root)->hot_reload());
         auto invalidInterval = team.update();
         ASSERT_FALSE(invalidInterval);
         EXPECT_TRUE(invalidInterval.error().is<AssetException>());
         EXPECT_EQ(invalidInterval.error().diagnostic_summary()->asset,
                   "/interface.config:invitationPollInterval");
         ASSERT_TRUE(File::write_file(intervalPatch, intervalPath));
-        ASSERT_TRUE((*root)->hotReload());
+        ASSERT_TRUE((*root)->hot_reload());
         ASSERT_TRUE(team.update());
     });
 }  // namespace

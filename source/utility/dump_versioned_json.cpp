@@ -35,7 +35,7 @@ int main(int argc, char** argv) {
         auto versionedJson = VersionedJson::read_file(String(std::string_view(argv[1])));
         if (!versionedJson)
             return std::unexpected(std::move(versionedJson.error()));
-        auto json = versionedJson->toJson();
+        auto json = versionedJson->to_json();
         auto text = json.print_json(2);
         if (!text)
             return std::unexpected(std::move(text.error()));

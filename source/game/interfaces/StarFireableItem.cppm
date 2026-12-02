@@ -89,32 +89,32 @@ public:
     FireableItem(FireableItem const& fireableItem);
 
     [[nodiscard]]
-    virtual std::expected<void, StarException> fire(FireMode mode, bool shifting,
+    virtual std::expected<void, StarException> fire(FireMode fireMode, bool shifting,
                                                     bool edgeTriggered);
     [[nodiscard]]
-    virtual std::expected<void, StarException> endFire(FireMode mode, bool shifting);
-    virtual FireMode fireMode() const;
-    virtual float fireTimer() const;
-    virtual void setFireTimer(float fireTimer);
+    virtual std::expected<void, StarException> end_fire(FireMode fireMode, bool shifting);
+    virtual FireMode fire_mode() const;
+    virtual float fire_timer() const;
+    virtual void set_fire_timer(float newFireTimer);
     virtual float cooldown_time() const;
-    virtual void setCooldownTime(float cooldownTime);
-    virtual float windupTime() const;
-    virtual void setWindupTime(float time);
+    virtual void set_cooldown_time(float newCooldownTime);
+    virtual float windup_time() const;
+    virtual void set_windup_time(float time);
     virtual bool ready() const;
     virtual bool firing() const;
-    virtual bool inUse() const;
-    virtual bool walkWhileFiring() const;
-    virtual bool stopWhileFiring() const;
+    virtual bool in_use() const;
+    virtual bool walk_while_firing() const;
+    virtual bool stop_while_firing() const;
     [[nodiscard]]
     virtual std::expected<bool, StarException> windup() const;
     [[nodiscard]]
-    virtual std::expected<void, StarException> triggerCooldown();
-    virtual bool coolingDown() const;
-    virtual void setCoolingDown(bool coolingdown);
-    virtual float timeFiring() const;
-    virtual void setTimeFiring(float timeFiring);
-    virtual Vec2F firePosition() const;
-    virtual Vec2F handPosition() const;
+    virtual std::expected<void, StarException> trigger_cooldown();
+    virtual bool cooling_down() const;
+    virtual void set_cooling_down(bool coolingdown);
+    virtual float time_firing() const;
+    virtual void set_time_firing(float newTimeFiring);
+    virtual Vec2F fire_position() const;
+    virtual Vec2F hand_position() const;
 
     [[nodiscard]]
     std::expected<void, StarException> init(ToolUserEntity& owner, ToolHand hand) override;
@@ -125,55 +125,55 @@ public:
                                               HashSet<MoveControlType> const& moves) override;
 
     [[nodiscard]]
-    std::expected<List<PersistentStatusEffect>, StarException> statusEffects() const override;
+    std::expected<List<PersistentStatusEffect>, StarException> status_effects() const override;
 
-    virtual bool validAimPos(Vec2F const& aimPos);
+    virtual bool valid_aim_pos(Vec2F const& aimPos);
 
     [[nodiscard]]
-    std::expected<Json, StarException> fireableParam(String const& key) const;
+    std::expected<Json, StarException> fireable_param(String const& key) const;
     [[nodiscard]]
-    std::expected<Json, StarException> fireableParam(String const& key,
-                                                     Json const& defaultVal) const;
+    std::expected<Json, StarException> fireable_param(String const& key,
+                                                      Json const& defaultVal) const;
 protected:
     [[nodiscard]]
-    std::expected<void, StarException> initializeFireable(Json const& params);
+    std::expected<void, StarException> initialize_fireable(Json const& params);
     [[nodiscard]]
-    std::expected<void, StarException> setParams(Json const& params);
+    std::expected<void, StarException> set_params(Json const& params);
     [[nodiscard]]
-    std::expected<void, StarException> setFireableParam(String const& key, Json const& value);
+    std::expected<void, StarException> set_fireable_param(String const& key, Json const& value);
     [[nodiscard]]
-    virtual std::expected<void, StarException> startTriggered();
+    virtual std::expected<void, StarException> start_triggered();
     [[nodiscard]]
     virtual std::expected<void, StarException> fire_triggered();
 
     // firePosition translated by the hand in the owner's space
     [[nodiscard]]
-    std::expected<Vec2F, StarException> ownerFirePosition() const;
+    std::expected<Vec2F, StarException> owner_fire_position() const;
 
-    float m_fireTimer;
-    float m_cooldownTime;
-    float m_windupTime;
-    bool m_fireWhenReady;
-    bool m_startWhenReady;
-    bool m_cooldown;
-    bool m_alreadyInit;
-    bool m_requireEdgeTrigger;
+    float fireTimer;
+    float cooldownTime;
+    float windupTime;
+    bool fireWhenReady;
+    bool startWhenReady;
+    bool cooldown;
+    bool alreadyInit;
+    bool requireEdgeTrigger;
 
-    bool m_attemptedFire;
-    bool m_fireOnRelease;
-    float m_timeFiring;
-    bool m_startTimingFire;
-    bool m_inUse;
-    bool m_walkWhileFiring;
-    bool m_stopWhileFiring;
+    bool attemptedFire;
+    bool fireOnRelease;
+    float timeFiring;
+    bool startTimingFire;
+    bool inUse;
+    bool walkWhileFiring;
+    bool stopWhileFiring;
 
-    mutable std::optional<LuaWorldScript> m_scriptComponent;
+    mutable std::optional<LuaWorldScript> scriptComponent;
 
-    Json m_fireableParams;
+    Json fireableParams;
 
-    Vec2F m_handPosition;
+    Vec2F handPosition;
 
-    FireMode m_mode;
+    FireMode mode;
 };
 
 }  // namespace Star

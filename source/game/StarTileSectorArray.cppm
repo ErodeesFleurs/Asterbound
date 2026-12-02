@@ -22,12 +22,12 @@ template <typename Target, typename Function, typename Tile>
 concept tile_array_writer =
     std::is_copy_constructible_v<std::decay_t<Function>> &&
     std::is_constructible_v<std::decay_t<Function>, Function&> &&
-    requires(Target& target, std::decay_t<Function> const& split_function, Function& function,
+    requires(Target& target, std::decay_t<Function> const& splitFunction, Function& function,
              Vec2I const& position, Tile const& tile, Vec2S const& shape, std::size_t index) {
         { target.set_size(shape) } -> std::same_as<std::expected<void, StarException>>;
         { target.extent(index) } -> std::convertible_to<std::size_t>;
         {
-            std::invoke(split_function, target[index], position, tile)
+            std::invoke(splitFunction, target[index], position, tile)
         } -> std::same_as<std::expected<void, StarException>>;
         {
             std::invoke(function, target(index, index), position, tile)
@@ -61,54 +61,54 @@ concept tile_array_result =
 
 // World tiles wrap horizontally. RectI bounds are right/top exclusive.
 // Sector replacement, unloading and reinitialization invalidate tile/sector borrows.
-template <typename TileT, unsigned sector_size_v>
-requires valid_sector_size<sector_size_v>
+template <typename TileT, unsigned sectorSizeV>
+requires valid_sector_size<sectorSizeV>
 class TileSectorArray {
 public:
     using Tile = TileT;
-    static constexpr unsigned sector_size = sector_size_v;
-    using SectorArray = SectorArray2D<Tile, sector_size>;
+    static constexpr unsigned SECTOR_SIZE = sectorSizeV;
+    using SectorArray = SectorArray2D<Tile, SECTOR_SIZE>;
     using Sector = typename SectorArray::Sector;
     using Array = typename SectorArray::Array;
 
     TileSectorArray() = default;
-    TileSectorArray(Vec2U const& size, Tile default_tile = Tile()) {
-        init(size, std::move(default_tile));
+    TileSectorArray(Vec2U const& size, Tile defaultTile = Tile()) {
+        init(size, std::move(defaultTile));
     }
 
-    void init(Vec2U const& size, Tile default_tile = Tile()) {
+    void init(Vec2U const& size, Tile defaultTile = Tile()) {
         // Wrapped positions and exclusive sector edges must fit the public RectI.
         if (!std::in_range<int>(size[0]) || !std::in_range<int>(size[1]))
             Star::fatal_error("TileSectorArray world dimensions exceed RectI bounds", false);
-        auto sector_count = [](unsigned n) { return n / sector_size + (n % sector_size != 0); };
-        m_tile_sectors.init(sector_count(size[0]), sector_count(size[1]));
-        m_world_size = size;
-        m_default = std::move(default_tile);
+        auto sectorCount = [](unsigned n) { return n / SECTOR_SIZE + (n % SECTOR_SIZE != 0); };
+        tileSectors_.init(sectorCount(size[0]), sectorCount(size[1]));
+        worldSize_ = size;
+        default_ = std::move(defaultTile);
     }
 
     Vec2U size() const {
-        return m_world_size;
+        return worldSize_;
     }
     Tile default_tile() const
     requires std::is_copy_constructible_v<Tile>
     {
-        return Tile(m_default);
+        return Tile(default_);
     }
 
     bool sector_valid(Sector const& sector) const {
-        return m_tile_sectors.sector_valid(sector);
+        return tileSectors_.sector_valid(sector);
     }
 
     Sector sector_for(Vec2I const& pos) const {
-        return m_tile_sectors.sector_for(wrapped_x(pos[0]), static_cast<unsigned>(pos[1]));
+        return tileSectors_.sector_for(wrapped_x_(pos[0]), static_cast<unsigned>(pos[1]));
     }
 
     [[nodiscard]] std::expected<List<Sector>, StarException>
     valid_sectors_for(RectI const& region) const {
         List<Sector> sectors;
-        for (auto const split : split_rects(y_clamp_rect(region))) {
-            auto range = m_tile_sectors.sector_range(split.rect.x_min(), split.rect.y_min(),
-                                                     split.rect.width(), split.rect.height());
+        for (auto const split : split_rects_(y_clamp_rect_(region))) {
+            auto range = tileSectors_.sector_range(split.rect.x_min(), split.rect.y_min(),
+                                                   split.rect.width(), split.rect.height());
             if (!range)
                 return std::unexpected(std::move(range.error()));
             auto width = range->max[0] - range->min[0];
@@ -128,88 +128,87 @@ public:
     RectI sector_region(Sector const& sector) const {
         if (!sector_valid(sector))
             return RectI::null();
-        auto corner = m_tile_sectors.sector_corner(sector);
+        auto corner = tileSectors_.sector_corner(sector);
         return RectI::with_size(Vec2I(corner),
                                 {static_cast<int>(
-                                     std::min<std::size_t>(sector_size,
-                                                           m_world_size[0] - corner[0])),
+                                     std::min<std::size_t>(SECTOR_SIZE, worldSize_[0] - corner[0])),
                                  static_cast<int>(
-                                     std::min<std::size_t>(sector_size,
-                                                           m_world_size[1] - corner[1]))});
+                                     std::min<std::size_t>(SECTOR_SIZE,
+                                                           worldSize_[1] - corner[1]))});
     }
 
     Sector adjacent_sector(Sector const& sector, Vec2I const& movement) const {
         if (!sector_valid(sector))
             return sector;
-        auto corner = m_tile_sectors.sector_corner(sector);
-        auto x = static_cast<std::int64_t>(corner[0]) + std::int64_t(movement[0]) * sector_size;
-        auto y = static_cast<std::int64_t>(corner[1]) + std::int64_t(movement[1]) * sector_size;
-        return m_tile_sectors.sector_for(wrapped_x(x), std::in_range<unsigned>(y)
-                                                           ? static_cast<unsigned>(y)
-                                                           : std::numeric_limits<unsigned>::max());
+        auto corner = tileSectors_.sector_corner(sector);
+        auto x = static_cast<std::int64_t>(corner[0]) + std::int64_t(movement[0]) * SECTOR_SIZE;
+        auto y = static_cast<std::int64_t>(corner[1]) + std::int64_t(movement[1]) * SECTOR_SIZE;
+        return tileSectors_.sector_for(wrapped_x_(x), std::in_range<unsigned>(y)
+                                                          ? static_cast<unsigned>(y)
+                                                          : std::numeric_limits<unsigned>::max());
     }
 
     void load_sector(Sector const& sector, std::unique_ptr<Array> array) {
         if (sector_valid(sector))
-            m_tile_sectors.load_sector(sector, std::move(array));
+            tileSectors_.load_sector(sector, std::move(array));
     }
 
     void load_default_sector(Sector const& sector)
     requires std::constructible_from<Array, Tile const&>
     {
         if (sector_valid(sector))
-            m_tile_sectors.load_sector(sector, std::make_unique<Array>(m_default));
+            tileSectors_.load_sector(sector, std::make_unique<Array>(default_));
     }
 
     std::unique_ptr<Array> copy_sector(Sector const& sector) const
     requires std::is_copy_constructible_v<Array>
     {
         if (sector_valid(sector))
-            return m_tile_sectors.copy_sector(sector);
+            return tileSectors_.copy_sector(sector);
         return {};
     }
 
     std::unique_ptr<Array> unload_sector(Sector const& sector) {
         if (sector_valid(sector))
-            return m_tile_sectors.take_sector(sector);
+            return tileSectors_.take_sector(sector);
         return {};
     }
 
     bool is_sector_loaded(Sector const& sector) const {
-        return m_tile_sectors.is_sector_loaded(sector);
+        return tileSectors_.is_sector_loaded(sector);
     }
     List<Sector> loaded_sectors() const {
-        return m_tile_sectors.loaded_sectors();
+        return tileSectors_.loaded_sectors();
     }
     std::size_t loaded_sector_count() const {
-        return m_tile_sectors.loaded_sector_count();
+        return tileSectors_.loaded_sector_count();
     }
 
     template <typename Self>
     requires(std::same_as<std::remove_cvref_t<Self>, TileSectorArray> &&
              std::is_lvalue_reference_v<Self>)
     auto sector_array(this Self&& self, Sector const& sector) {
-        using Borrow = decltype(self.m_tile_sectors.sector(sector));
-        return self.sector_valid(sector) ? self.m_tile_sectors.sector(sector) : Borrow{};
+        using Borrow = decltype(self.tileSectors_.sector(sector));
+        return self.sector_valid(sector) ? self.tileSectors_.sector(sector) : Borrow{};
     }
 
     bool tile_loaded(Vec2I const& pos) const {
-        return valid_row(pos[1]) && m_tile_sectors.is_sector_loaded(sector_for(pos));
+        return valid_row_(pos[1]) && tileSectors_.is_sector_loaded(sector_for(pos));
     }
 
     Tile const& tile(Vec2I const& pos) const& {
-        if (valid_row(pos[1])) {
-            if (auto value = m_tile_sectors.get(wrapped_x(pos[0]), static_cast<unsigned>(pos[1])))
+        if (valid_row_(pos[1])) {
+            if (auto value = tileSectors_.get(wrapped_x_(pos[0]), static_cast<unsigned>(pos[1])))
                 return value->get();
         }
-        return m_default;
+        return default_;
     }
     Tile const& tile(Vec2I const&) const&& = delete;
 
     std::optional<std::reference_wrapper<Tile>> modify_tile(Vec2I const& pos) & {
-        if (!valid_row(pos[1]))
+        if (!valid_row_(pos[1]))
             return std::nullopt;
-        return m_tile_sectors.get(wrapped_x(pos[0]), static_cast<unsigned>(pos[1]));
+        return tileSectors_.get(wrapped_x_(pos[0]), static_cast<unsigned>(pos[1]));
     }
 
     // Missing tiles and out-of-world rows are read as the default tile.
@@ -218,13 +217,13 @@ public:
     [[nodiscard]] std::expected<void, StarException> tile_each(RectI const& region,
                                                                Function&& function) const {
         auto r =
-            tile_each_abortable(region,
-                                [&](Vec2I const& pos,
-                                    Tile const& tile) -> std::expected<bool, StarException> {
-                                    if (auto result = std::invoke(function, pos, tile); !result)
-                                        return std::unexpected(std::move(result.error()));
-                                    return true;
-                                });
+            tile_each_abortable_(region,
+                                 [&](Vec2I const& pos,
+                                     Tile const& tile) -> std::expected<bool, StarException> {
+                                     if (auto result = std::invoke(function, pos, tile); !result)
+                                         return std::unexpected(std::move(result.error()));
+                                     return true;
+                                 });
         if (!r)
             return std::unexpected(std::move(r.error()));
         return {};
@@ -268,25 +267,25 @@ public:
             Vec2S(static_cast<std::size_t>(width), static_cast<std::size_t>(height)));
         if (!resized)
             return std::unexpected(std::move(resized.error()));
-        for (auto const split : split_rects(region, false)) {
-            auto rect = y_clamp_rect(split.rect);
+        for (auto const split : split_rects_(region, false)) {
+            auto rect = y_clamp_rect_(split.rect);
             if (!rect.is_empty()) {
                 // The original callable handles out-of-world rows. Each loaded-world
                 // split uses its own const copy (including the serial proxy path).
-                auto visit_column =
-                    [&, split_function =
+                auto visitColumn =
+                    [&, splitFunction =
                             function](std::size_t x, std::size_t y,
                                       std::optional<std::span<Tile const>> column,
                                       std::size_t count) -> std::expected<bool, StarException> {
-                    int source_x = split.source_x(x);
+                    int sourceX = split.source_x(x);
                     std::size_t base =
-                        static_cast<std::size_t>(std::int64_t(source_x) - region.x_min()) *
+                        static_cast<std::size_t>(std::int64_t(sourceX) - region.x_min()) *
                             results.extent(1) +
                         static_cast<std::size_t>(static_cast<std::int64_t>(y) - region.y_min());
                     for (std::size_t i = 0; i < count; ++i) {
-                        Vec2I const pos(source_x, static_cast<int>(y + i));
-                        if (auto r = std::invoke(split_function, results[base + i], pos,
-                                                 column ? (*column)[i] : m_default);
+                        Vec2I const pos(sourceX, static_cast<int>(y + i));
+                        if (auto r = std::invoke(splitFunction, results[base + i], pos,
+                                                 column ? (*column)[i] : default_);
                             !r)
                             return std::unexpected(std::move(r.error()));
                     }
@@ -294,30 +293,30 @@ public:
                 };
                 auto visited = [&] {
                     if constexpr (independent_tile_array<Target>)
-                        return m_tile_sectors.eval_columns_parallel(workers, rect.x_min(),
-                                                                    rect.y_min(), rect.width(),
-                                                                    rect.height(), visit_column,
-                                                                    true);
+                        return tileSectors_.eval_columns_parallel(workers, rect.x_min(),
+                                                                  rect.y_min(), rect.width(),
+                                                                  rect.height(), visitColumn, true);
                     else
-                        return m_tile_sectors.eval_columns(rect.x_min(), rect.y_min(), rect.width(),
-                                                           rect.height(), visit_column, true);
+                        return tileSectors_.eval_columns(rect.x_min(), rect.y_min(), rect.width(),
+                                                         rect.height(), visitColumn, true);
                 }();
                 if (!visited)
                     return std::unexpected(std::move(visited.error()));
             }
             auto defaults =
-                visit_default_rows(split,
-                                   [&](Vec2I const& pos,
-                                       Tile const& tile) -> std::expected<bool, StarException> {
-                                       auto x = static_cast<std::size_t>(std::int64_t(pos[0]) -
-                                                                         region.x_min());
-                                       auto y = static_cast<std::size_t>(std::int64_t(pos[1]) -
-                                                                         region.y_min());
-                                       if (auto r = std::invoke(function, results(x, y), pos, tile);
-                                           !r)
-                                           return std::unexpected(std::move(r.error()));
-                                       return true;
-                                   });
+                visit_default_rows_(split,
+                                    [&](Vec2I const& pos,
+                                        Tile const& tile) -> std::expected<bool, StarException> {
+                                        auto x = static_cast<std::size_t>(std::int64_t(pos[0]) -
+                                                                          region.x_min());
+                                        auto y = static_cast<std::size_t>(std::int64_t(pos[1]) -
+                                                                          region.y_min());
+                                        if (auto r =
+                                                std::invoke(function, results(x, y), pos, tile);
+                                            !r)
+                                            return std::unexpected(std::move(r.error()));
+                                        return true;
+                                    });
             if (!defaults)
                 return std::unexpected(std::move(defaults.error()));
         }
@@ -335,7 +334,7 @@ public:
     auto visit_loaded_sectors(RectI const& region, Function&& function)
         -> std::invoke_result_t<Function&, Array&, RectI const&, Vec2I const&> {
         using Result = std::invoke_result_t<Function&, Array&, RectI const&, Vec2I const&>;
-        for (auto const split : split_rects(y_clamp_rect(region))) {
+        for (auto const split : split_rects_(y_clamp_rect_(region))) {
             auto const& rect = split.rect;
             if (rect.is_empty())
                 continue;
@@ -343,19 +342,19 @@ public:
             auto last = SectorArray::sector_for(rect.x_max() - 1, rect.y_max() - 1);
             for (std::size_t x = first[0]; x <= last[0]; ++x) {
                 for (std::size_t y = first[1]; y <= last[1]; ++y) {
-                    auto sector = m_tile_sectors.sector({x, y});
+                    auto sector = tileSectors_.sector({x, y});
                     if (!sector)
                         continue;
                     auto corner = Vec2I(SectorArray::sector_corner({x, y}));
                     auto local = rect.translated(-corner);
                     RectI const window(std::max(local.x_min(), 0), std::max(local.y_min(), 0),
-                                       std::min(local.x_max(), static_cast<int>(sector_size)),
-                                       std::min(local.y_max(), static_cast<int>(sector_size)));
-                    Vec2I const source_min(split.source_x(corner[0] + window.x_min()),
-                                           corner[1] + window.y_min());
+                                       std::min(local.x_max(), static_cast<int>(SECTOR_SIZE)),
+                                       std::min(local.y_max(), static_cast<int>(SECTOR_SIZE)));
+                    Vec2I const sourceMin(split.source_x(corner[0] + window.x_min()),
+                                          corner[1] + window.y_min());
                     if constexpr (std::is_void_v<Result>)
-                        std::invoke(function, sector->get(), window, source_min);
-                    else if (auto result = std::invoke(function, sector->get(), window, source_min);
+                        std::invoke(function, sector->get(), window, sourceMin);
+                    else if (auto result = std::invoke(function, sector->get(), window, sourceMin);
                              !result)
                         return result;
                 }
@@ -369,20 +368,20 @@ public:
     requires tile_array_callback<Function, Tile&>
     [[nodiscard]] std::expected<void, StarException> tile_eval(RectI const& region,
                                                                Function&& function) {
-        for (auto const split : split_rects(region)) {
-            auto rect = y_clamp_rect(split.rect);
+        for (auto const split : split_rects_(region)) {
+            auto rect = y_clamp_rect_(split.rect);
             if (rect.is_empty())
                 continue;
             auto visited =
-                m_tile_sectors.eval(rect.x_min(), rect.y_min(), rect.width(), rect.height(),
-                                    [&](std::size_t x, std::size_t y,
-                                        std::optional<std::reference_wrapper<Tile>> tile)
-                                        -> std::expected<bool, StarException> {
-                                        Vec2I const pos(split.source_x(x), static_cast<int>(y));
-                                        if (auto r = std::invoke(function, pos, tile->get()); !r)
-                                            return std::unexpected(std::move(r.error()));
-                                        return true;
-                                    });
+                tileSectors_.eval(rect.x_min(), rect.y_min(), rect.width(), rect.height(),
+                                  [&](std::size_t x, std::size_t y,
+                                      std::optional<std::reference_wrapper<Tile>> tile)
+                                      -> std::expected<bool, StarException> {
+                                      Vec2I const pos(split.source_x(x), static_cast<int>(y));
+                                      if (auto r = std::invoke(function, pos, tile->get()); !r)
+                                          return std::unexpected(std::move(r.error()));
+                                      return true;
+                                  });
             if (!visited)
                 return std::unexpected(std::move(visited.error()));
         }
@@ -393,21 +392,21 @@ public:
     requires tile_array_callback<Function, std::span<Tile const>>
     [[nodiscard]] std::expected<void, StarException> tile_each_columns(RectI const& region,
                                                                        Function&& function) const {
-        return visit_columns(region, function, std::nullopt);
+        return visit_columns_(region, function, std::nullopt);
     }
 
     template <typename Function>
     requires tile_array_callback<Function, std::span<Tile>&>
     [[nodiscard]] std::expected<void, StarException> tile_eval_columns(RectI const& region,
                                                                        Function&& function) {
-        return visit_columns(region, function, std::nullopt);
+        return visit_columns_(region, function, std::nullopt);
     }
 
     template <typename Function>
     requires tile_array_callback<Function, std::span<Tile>&>
     [[nodiscard]] std::expected<void, StarException>
     tile_eval_columns_parallel(WorkerPool& workers, RectI const& region, Function&& function) {
-        return visit_columns(region, function, std::ref(workers));
+        return visit_columns_(region, function, std::ref(workers));
     }
 
     template <typename Function>
@@ -415,14 +414,14 @@ public:
     [[nodiscard]] std::expected<bool, StarException> tile_satisfies(RectI const& region,
                                                                     Function&& function) const {
         auto result =
-            tile_each_abortable(region,
-                                [&](Vec2I const& pos,
-                                    Tile const& tile) -> std::expected<bool, StarException> {
-                                    auto r = std::invoke(function, pos, tile);
-                                    if (!r)
-                                        return std::unexpected(std::move(r.error()));
-                                    return !*r;
-                                });
+            tile_each_abortable_(region,
+                                 [&](Vec2I const& pos,
+                                     Tile const& tile) -> std::expected<bool, StarException> {
+                                     auto r = std::invoke(function, pos, tile);
+                                     if (!r)
+                                         return std::unexpected(std::move(r.error()));
+                                     return !*r;
+                                 });
         if (!result)
             return std::unexpected(std::move(result.error()));
         return !*result;
@@ -433,66 +432,65 @@ public:
     [[nodiscard]] std::expected<bool, StarException>
     tile_satisfies(Vec2I const& pos, unsigned distance, Function&& function) const {
         auto radius = std::int64_t(distance);
-        auto x_min = pos[0] - radius, y_min = pos[1] - radius;
-        auto x_max = pos[0] + radius + 1, y_max = pos[1] + radius + 1;
-        if (!std::in_range<int>(x_min) || !std::in_range<int>(x_max) ||
-            !std::in_range<int>(y_min) || !std::in_range<int>(y_max))
+        auto xMin = pos[0] - radius, yMin = pos[1] - radius;
+        auto xMax = pos[0] + radius + 1, yMax = pos[1] + radius + 1;
+        if (!std::in_range<int>(xMin) || !std::in_range<int>(xMax) || !std::in_range<int>(yMin) ||
+            !std::in_range<int>(yMax))
             return std::unexpected(
                 MultiArrayException("TileSectorArray search bounds exceed RectI"));
-        return tile_satisfies(RectI(static_cast<int>(x_min), static_cast<int>(y_min),
-                                    static_cast<int>(x_max), static_cast<int>(y_max)),
+        return tile_satisfies(RectI(static_cast<int>(xMin), static_cast<int>(yMin),
+                                    static_cast<int>(xMax), static_cast<int>(yMax)),
                               function);
     }
 private:
     struct SplitRect {
         RectI rect;
-        std::int64_t x_offset;
+        std::int64_t xOffset;
         int source_x(std::int64_t x) const {
-            return static_cast<int>(x_offset + x);
+            return static_cast<int>(xOffset + x);
         }
     };
 
-    unsigned wrapped_x(std::int64_t x) const {
-        if (!m_world_size[0])
+    unsigned wrapped_x_(std::int64_t x) const {
+        if (!worldSize_[0])
             return 0;
-        auto remainder = x % m_world_size[0];
-        return static_cast<unsigned>(remainder < 0 ? remainder + m_world_size[0] : remainder);
+        auto remainder = x % worldSize_[0];
+        return static_cast<unsigned>(remainder < 0 ? remainder + worldSize_[0] : remainder);
     }
 
-    int row_limit() const {
-        return m_world_size[0] ? static_cast<int>(m_world_size[1]) : 0;
+    int row_limit_() const {
+        return worldSize_[0] ? static_cast<int>(worldSize_[1]) : 0;
     }
-    bool valid_row(int y) const {
-        return y >= 0 && y < row_limit();
+    bool valid_row_(int y) const {
+        return y >= 0 && y < row_limit_();
     }
 
-    RectI y_clamp_rect(RectI const& rect) const {
-        auto limit = row_limit();
+    RectI y_clamp_rect_(RectI const& rect) const {
+        auto limit = row_limit_();
         return {rect.x_min(), std::clamp(rect.y_min(), 0, limit), rect.x_max(),
                 std::clamp(rect.y_max(), 0, limit)};
     }
 
     // Full-world queries visit the canonical world once. Output arrays instead
     // cover every requested coordinate, repeating the world as often as needed.
-    auto split_rects(RectI const& rect, bool canonical = true) const {
-        std::int64_t world_width = m_world_size[0];
+    auto split_rects_(RectI const& rect, bool canonical = true) const {
+        std::int64_t worldWidth = worldSize_[0];
         std::int64_t begin = rect.x_min(), end = rect.x_max();
-        if (world_width && canonical && end - begin >= world_width) {
+        if (worldWidth && canonical && end - begin >= worldWidth) {
             begin = 0;
-            end = world_width;
+            end = worldWidth;
         }
-        auto offset = begin - wrapped_x(begin);
+        auto offset = begin - wrapped_x_(begin);
         std::int64_t count = rect.is_empty() ? 0
-                             : world_width   ? 1 + (end - offset - 1) / world_width
+                             : worldWidth    ? 1 + (end - offset - 1) / worldWidth
                                              : 1;
         return std::views::iota(std::int64_t{0}, count) |
                std::views::transform([=](std::int64_t i) -> SplitRect {
-                   if (!world_width)
+                   if (!worldWidth)
                        return {rect, 0};
-                   auto origin = offset + i * world_width;
+                   auto origin = offset + i * worldWidth;
                    return {RectI(static_cast<int>(std::max<std::int64_t>(0, begin - origin)),
-                                 rect.y_min(),
-                                 static_cast<int>(std::min(world_width, end - origin)),
+                                 rect.y_min(), static_cast<int>(std::min(worldWidth, end - origin)),
                                  rect.y_max()),
                            origin};
                });
@@ -500,17 +498,17 @@ private:
 
     template <typename Function>
     requires tile_array_callback<Function, Tile const&, bool>
-    std::expected<bool, StarException> visit_default_rows(SplitRect const& split,
-                                                          Function&& function) const {
+    std::expected<bool, StarException> visit_default_rows_(SplitRect const& split,
+                                                           Function&& function) const {
         auto const& rect = split.rect;
         for (auto [begin, end] : {std::pair{rect.y_min(), std::min(rect.y_max(), 0)},
-                                  std::pair{std::max(rect.y_min(), row_limit()), rect.y_max()}}) {
+                                  std::pair{std::max(rect.y_min(), row_limit_()), rect.y_max()}}) {
             if (begin >= end)
                 continue;
             for (int x = rect.x_min(); x < rect.x_max(); ++x) {
                 for (int y = begin; y < end; ++y) {
                     Vec2I const pos(split.source_x(x), y);
-                    auto r = std::invoke(function, pos, m_default);
+                    auto r = std::invoke(function, pos, default_);
                     if (!r || !*r)
                         return r;
                 }
@@ -521,23 +519,23 @@ private:
 
     template <typename Function>
     requires tile_array_callback<Function, Tile const&, bool>
-    std::expected<bool, StarException> tile_each_abortable(RectI const& region,
-                                                           Function&& function) const {
-        for (auto const split : split_rects(region)) {
-            auto rect = y_clamp_rect(split.rect);
+    std::expected<bool, StarException> tile_each_abortable_(RectI const& region,
+                                                            Function&& function) const {
+        for (auto const split : split_rects_(region)) {
+            auto rect = y_clamp_rect_(split.rect);
             if (!rect.is_empty()) {
-                auto visited = m_tile_sectors.eval(
+                auto visited = tileSectors_.eval(
                     rect.x_min(), rect.y_min(), rect.width(), rect.height(),
                     [&](std::size_t x, std::size_t y,
                         std::optional<std::reference_wrapper<Tile const>> tile) {
                         Vec2I const pos(split.source_x(x), static_cast<int>(y));
-                        return std::invoke(function, pos, tile ? tile->get() : m_default);
+                        return std::invoke(function, pos, tile ? tile->get() : default_);
                     },
                     true);
                 if (!visited || !*visited)
                     return visited;
             }
-            auto defaults = visit_default_rows(split, function);
+            auto defaults = visit_default_rows_(split, function);
             if (!defaults || !*defaults)
                 return defaults;
         }
@@ -550,16 +548,16 @@ private:
                  Function,
                  std::conditional_t<std::is_const_v<Self>, std::span<Tile const>, std::span<Tile>&>>
     std::expected<void, StarException>
-    visit_columns(this Self& self, RectI const& region, Function& function,
-                  std::optional<std::reference_wrapper<WorkerPool>> workers) {
+    visit_columns_(this Self& self, RectI const& region, Function& function,
+                   std::optional<std::reference_wrapper<WorkerPool>> workers) {
         using Value = std::conditional_t<std::is_const_v<Self>, Tile const, Tile>;
-        for (auto const split : self.split_rects(region)) {
-            auto rect = self.y_clamp_rect(split.rect);
+        for (auto const split : self.split_rects_(region)) {
+            auto rect = self.y_clamp_rect_(split.rect);
             if (rect.is_empty())
                 continue;
-            auto column_visitor = [&](std::size_t x, std::size_t y,
-                                      std::optional<std::span<Value>> column,
-                                      std::size_t) -> std::expected<bool, StarException> {
+            auto columnVisitor = [&](std::size_t x, std::size_t y,
+                                     std::optional<std::span<Value>> column,
+                                     std::size_t) -> std::expected<bool, StarException> {
                 Vec2I const pos(split.source_x(x), static_cast<int>(y));
                 auto r = [&] {
                     if constexpr (std::is_const_v<Self>)
@@ -572,20 +570,20 @@ private:
                 return true;
             };
             auto visited =
-                workers ? self.m_tile_sectors.eval_columns_parallel(workers->get(), rect.x_min(),
-                                                                    rect.y_min(), rect.width(),
-                                                                    rect.height(), column_visitor)
-                        : self.m_tile_sectors.eval_columns(rect.x_min(), rect.y_min(), rect.width(),
-                                                           rect.height(), column_visitor);
+                workers ? self.tileSectors_.eval_columns_parallel(workers->get(), rect.x_min(),
+                                                                  rect.y_min(), rect.width(),
+                                                                  rect.height(), columnVisitor)
+                        : self.tileSectors_.eval_columns(rect.x_min(), rect.y_min(), rect.width(),
+                                                         rect.height(), columnVisitor);
             if (!visited)
                 return std::unexpected(std::move(visited.error()));
         }
         return {};
     }
 
-    Vec2U m_world_size{};
-    Tile m_default{};
-    SectorArray m_tile_sectors;
+    Vec2U worldSize_{};
+    Tile default_{};
+    SectorArray tileSectors_;
 };
 
 }  // namespace Star

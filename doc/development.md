@@ -80,10 +80,11 @@ their required spellings. Prefer declaration-specific naming suppressions to
 new global exceptions. For example, the public `hasher` aliases preserve the
 unordered-container interface, while `ZSTD_CCtx` and `ZSTD_DCtx` match zstd's C API.
 
-The native naming migration covers `source/core` and `source/base`, including
-aggregate designators, dependent template uses, and fields read by friend
-test/benchmark fixtures. Examples include `AssetPath::basePath`,
-`Assets::Settings::workerPoolSize`, and `AnimatedPartSet::ActiveStateInformation::nextFrame`.
+The native naming migration covers `source/core`, `source/base`, and `source/game`.
+Rename interface methods together with their overrides, including test doubles.
+Check aggregate designators, dependent template uses, and friend fixtures.
+For example, `Assets::Settings::workerPoolSize` is native data;
+`VersioningDatabase::load_versioned_json` backs the unchanged Lua name `root.loadVersionedJson`.
 Keep `star.*` module names, existing enum enumerators, Lua binding hooks such as
 `LuaUserDataMethods<Image>::make`, and inherited contracts such as `IODevice`
 overrides. Update the native version constants in both `StarVersion.cppm` and

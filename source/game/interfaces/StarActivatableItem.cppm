@@ -17,7 +17,7 @@ public:
     virtual ~ActivatableItem() = default;
     [[nodiscard]]
     virtual std::expected<bool, StarException> active() const = 0;
-    virtual void setActive(bool active) = 0;
+    virtual void set_active(bool active) = 0;
     virtual bool usable() const = 0;
     [[nodiscard]]
     virtual std::expected<void, StarException> activate() = 0;

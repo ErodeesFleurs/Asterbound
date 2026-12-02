@@ -19,9 +19,9 @@ public:
     create(Root& root, CelestialCoordinate coordinate, std::uint64_t seed, String name,
            Json parameters);
     [[nodiscard]] static std::expected<CelestialParameters, StarException>
-    create(Json const& disk_store);
+    create(Json const& diskStore);
     [[nodiscard]] static std::expected<CelestialParameters, StarException>
-    create(ByteArray net_store);
+    create(ByteArray netStore);
 
     [[nodiscard]] std::expected<Json, StarException> disk_store() const;
     [[nodiscard]] std::expected<ByteArray, StarException> net_store() const;
@@ -51,13 +51,13 @@ public:
     bool is_visitable() const;
     std::shared_ptr<VisitableWorldParameters const> visitable_parameters() const;
     void set_visitable_parameters(
-        std::shared_ptr<VisitableWorldParameters> const& new_visitable_parameters);
+        std::shared_ptr<VisitableWorldParameters> const& newVisitableParameters);
 private:
-    CelestialCoordinate m_coordinate;
-    std::uint64_t m_seed;
-    String m_name;
-    Json m_parameters;
-    std::shared_ptr<VisitableWorldParameters const> m_visitable_parameters;
+    CelestialCoordinate coordinate_;
+    std::uint64_t seed_;
+    String name_;
+    Json parameters_;
+    std::shared_ptr<VisitableWorldParameters const> visitableParameters_;
 };
 
 }  // namespace Star

@@ -260,8 +260,8 @@ std::expected<Json, StarException> Tileset::getTilesetJson(String const& tileset
                           {"properties", JsonObject{}},
                           {"spacing", 0},
                           {"tilecount", m_tiles.size()},
-                          {"tileheight", tile_pixels},
-                          {"tilewidth", tile_pixels},
+                          {"tileheight", TILE_PIXELS},
+                          {"tilewidth", TILE_PIXELS},
                           {"tiles", JsonObject{}},
                           {"tileproperties", JsonObject{}}};
     }

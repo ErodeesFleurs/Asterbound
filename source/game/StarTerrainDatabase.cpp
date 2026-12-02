@@ -64,20 +64,20 @@ TerrainSelectorParameters::create(Json const& v) {
     return result;
 }
 
-Json TerrainSelectorParameters::toJson() const {
+Json TerrainSelectorParameters::to_json() const {
     return JsonObject{{"worldWidth", worldWidth},
                       {"baseHeight", baseHeight},
                       {"seed", seed},
                       {"commonality", commonality}};
 }
 
-TerrainSelectorParameters TerrainSelectorParameters::withSeed(std::uint64_t seed) const {
+TerrainSelectorParameters TerrainSelectorParameters::with_seed(std::uint64_t seed) const {
     TerrainSelectorParameters copy = *this;
     copy.seed = seed;
     return copy;
 }
 
-TerrainSelectorParameters TerrainSelectorParameters::withCommonality(float commonality) const {
+TerrainSelectorParameters TerrainSelectorParameters::with_commonality(float commonality) const {
     TerrainSelectorParameters copy = *this;
     copy.commonality = commonality;
     return copy;
@@ -90,7 +90,7 @@ TerrainSelector::TerrainSelector(String type, Json config, TerrainSelectorParame
 
 TerrainSelector::~TerrainSelector() = default;
 
-TerrainDatabase::TerrainDatabase(ConstructionKey, RandomService& random) : m_random(random) {}
+TerrainDatabase::TerrainDatabase(ConstructionKey, RandomService& random) : random_(random) {}
 
 std::expected<std::shared_ptr<TerrainDatabase>, StarException>
 TerrainDatabase::create(std::shared_ptr<Assets const> const& assets, RandomService& random) {
@@ -119,12 +119,12 @@ TerrainDatabase::create(std::shared_ptr<Assets const> const& assets, RandomServi
                         return std::unexpected(std::move(configuredType.error()));
                     selectorType = std::move(*configuredType);
                 }
-                if (result->m_terrainSelectors.contains(*name))
+                if (result->terrainSelectors_.contains(*name))
                     return std::unexpected(
                         TerrainException(Star::format("Duplicate {}terrain generator name '{}'",
                                                       composed ? "composed " : "", *name)));
-                result->m_terrainSelectors[*name] = {std::move(selectorType),
-                                                     std::move(*parameters)};
+                result->terrainSelectors_[*name] = {std::move(selectorType),
+                                                    std::move(*parameters)};
                 return {};
             }();
             if (!loaded)
@@ -135,7 +135,7 @@ TerrainDatabase::create(std::shared_ptr<Assets const> const& assets, RandomServi
         return {};
     };
     for (std::string_view type :
-         {KarstCaveSelector::Name, WormCaveSelector::Name, RidgeBlocksSelector::Name}) {
+         {KarstCaveSelector::NAME, WormCaveSelector::NAME, RidgeBlocksSelector::NAME}) {
         auto scanned = scanFiles(type, false);
         if (!scanned)
             return std::unexpected(std::move(scanned.error()));
@@ -147,30 +147,30 @@ TerrainDatabase::create(std::shared_ptr<Assets const> const& assets, RandomServi
 }
 
 std::expected<std::shared_ptr<TerrainSelector const>, StarException>
-TerrainDatabase::createNamedSelector(String const& name,
-                                     TerrainSelectorParameters const& parameters) const {
-    if (auto config = m_terrainSelectors.find_ref(name))
-        return createSelectorType(config->get().type, config->get().parameters, parameters);
+TerrainDatabase::create_named_selector(String const& name,
+                                       TerrainSelectorParameters const& parameters) const {
+    if (auto config = terrainSelectors_.find_ref(name))
+        return create_selector_type(config->get().type, config->get().parameters, parameters);
     return std::unexpected(TerrainException(Star::format("No such terrain selector '{}'", name)));
 }
 
 std::expected<std::shared_ptr<TerrainSelector const>, StarException>
-TerrainDatabase::constantSelector(float value) {
-    return createSelectorType(ConstantSelector::Name, JsonObject{{"value", value}},
-                              TerrainSelectorParameters(m_random));
+TerrainDatabase::constant_selector(float value) {
+    return create_selector_type(ConstantSelector::NAME, JsonObject{{"value", value}},
+                                TerrainSelectorParameters(random_));
 }
 
-Json TerrainDatabase::storeSelector(std::shared_ptr<TerrainSelector const> const& selector) const {
+Json TerrainDatabase::store_selector(std::shared_ptr<TerrainSelector const> const& selector) const {
     if (!selector)
         return {};
 
     return JsonObject{{"type", selector->type},
                       {"config", selector->config},
-                      {"parameters", selector->parameters.toJson()}};
+                      {"parameters", selector->parameters.to_json()}};
 }
 
 std::expected<std::shared_ptr<TerrainSelector const>, StarException>
-TerrainDatabase::loadSelector(Json const& store) const {
+TerrainDatabase::load_selector(Json const& store) const {
     if (store.is_null())
         return std::shared_ptr<TerrainSelector const>{};
     auto type = store.get_string("type");
@@ -185,37 +185,37 @@ TerrainDatabase::loadSelector(Json const& store) const {
     auto parameters = TerrainSelectorParameters::create(*storedParameters);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    return createSelectorType(*type, *config, *parameters);
+    return create_selector_type(*type, *config, *parameters);
 }
 
 std::expected<std::shared_ptr<TerrainSelector const>, StarException>
-TerrainDatabase::createSelectorType(String const& type, Json const& config,
-                                    TerrainSelectorParameters const& parameters) const {
-    if (type == WormCaveSelector::Name)
+TerrainDatabase::create_selector_type(String const& type, Json const& config,
+                                      TerrainSelectorParameters const& parameters) const {
+    if (type == WormCaveSelector::NAME)
         return WormCaveSelector::create(config, parameters);
-    else if (type == KarstCaveSelector::Name)
+    else if (type == KarstCaveSelector::NAME)
         return KarstCaveSelector::create(config, parameters);
-    else if (type == ConstantSelector::Name)
+    else if (type == ConstantSelector::NAME)
         return ConstantSelector::create(config, parameters);
-    else if (type == MaxSelector::Name)
+    else if (type == MaxSelector::NAME)
         return MaxSelector::create(config, parameters, *this);
-    else if (type == MinMaxSelector::Name)
+    else if (type == MinMaxSelector::NAME)
         return MinMaxSelector::create(config, parameters, *this);
-    else if (type == IslandSurfaceSelector::Name)
+    else if (type == IslandSurfaceSelector::NAME)
         return IslandSurfaceSelector::create(config, parameters);
-    else if (type == FlatSurfaceSelector::Name)
+    else if (type == FlatSurfaceSelector::NAME)
         return FlatSurfaceSelector::create(config, parameters);
-    else if (type == DisplacementSelector::Name)
+    else if (type == DisplacementSelector::NAME)
         return DisplacementSelector::create(config, parameters, *this);
-    else if (type == RotateSelector::Name)
+    else if (type == RotateSelector::NAME)
         return RotateSelector::create(config, parameters, *this);
-    else if (type == MixSelector::Name)
+    else if (type == MixSelector::NAME)
         return MixSelector::create(config, parameters, *this);
-    else if (type == PerlinSelector::Name)
+    else if (type == PerlinSelector::NAME)
         return PerlinSelector::create(config, parameters);
-    else if (type == RidgeBlocksSelector::Name)
+    else if (type == RidgeBlocksSelector::NAME)
         return RidgeBlocksSelector::create(config, parameters);
-    else if (type == CacheSelector::Name)
+    else if (type == CacheSelector::NAME)
         return CacheSelector::create(config, parameters, *this);
     return std::unexpected(
         TerrainException(Star::format("Unknown terrain selector type '{}'", type)));

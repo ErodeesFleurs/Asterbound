@@ -24,8 +24,8 @@ concept universe_bookmark_target = std::same_as<T, OrbitTarget> || std::same_as<
 template <universe_bookmark_target T>
 struct Bookmark {
     T target;
-    String target_name;
-    String bookmark_name;
+    String targetName;
+    String bookmarkName;
     String icon;
 
     [[nodiscard]] static std::expected<Bookmark, StarException> from_json(Json const& json);
@@ -70,7 +70,7 @@ public:
     [[nodiscard]] std::expected<bool, StarException>
     remove_teleport_bookmark(TeleportBookmark const& bookmark);
     [[nodiscard]] std::expected<void, StarException>
-    invalidate_warp_action(WarpAction const& warp_action);
+    invalidate_warp_action(WarpAction const& warpAction);
 
     [[nodiscard]] std::expected<bool, StarException>
     is_mapped(CelestialCoordinate const& coordinate) const;
@@ -80,7 +80,7 @@ public:
     add_mapped_coordinate(CelestialCoordinate const& coordinate);
     // Parameter snapshots are immutable; a null snapshot means an empty object.
     [[nodiscard]] std::expected<void, StarException>
-    add_mapped_object(CelestialCoordinate const& system, Uuid const& uuid, String const& type_name,
+    add_mapped_object(CelestialCoordinate const& system, Uuid const& uuid, String const& typeName,
                       std::optional<CelestialOrbit> const& orbit = {},
                       std::shared_ptr<JsonObject const> const& parameters = {});
     [[nodiscard]] std::expected<void, StarException>
@@ -92,17 +92,17 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     filter_mapped_objects(CelestialCoordinate const& system, Predicate const& allowed);
 
-    void set_server_uuid(std::optional<Uuid> server_uuid);
+    void set_server_uuid(std::optional<Uuid> serverUuid);
 private:
     struct MappedObject {
-        String type_name;
+        String typeName;
         std::optional<CelestialOrbit> orbit;
         std::shared_ptr<JsonObject const> parameters;
     };
 
     struct SystemMap {
-        Set<CelestialCoordinate> mapped_planets;
-        HashMap<Uuid, MappedObject> mapped_objects;
+        Set<CelestialCoordinate> mappedPlanets;
+        HashMap<Uuid, MappedObject> mappedObjects;
         Set<OrbitBookmark> bookmarks;
 
         [[nodiscard]] static std::expected<SystemMap, StarException> from_json(Json const& json);
@@ -112,18 +112,18 @@ private:
 
     struct UniverseMap {
         HashMap<Vec3I, SystemMap> systems;
-        Set<TeleportBookmark> teleport_bookmarks;
+        Set<TeleportBookmark> teleportBookmarks;
 
         [[nodiscard]] static std::expected<UniverseMap, StarException> from_json(Json const& json);
         [[nodiscard]] std::expected<Json, StarException> to_json() const;
     };
 
     [[nodiscard]] std::expected<std::reference_wrapper<UniverseMap const>, StarException>
-    universe_map() const;
-    [[nodiscard]] std::expected<std::reference_wrapper<UniverseMap>, StarException> universe_map();
+    universe_map_() const;
+    [[nodiscard]] std::expected<std::reference_wrapper<UniverseMap>, StarException> universe_map_();
 
-    std::optional<Uuid> m_server_uuid;
-    HashMap<Uuid, UniverseMap> m_universe_maps;
+    std::optional<Uuid> serverUuid_;
+    HashMap<Uuid, UniverseMap> universeMaps_;
 };
 
 template <typename Predicate>
@@ -131,11 +131,11 @@ requires std::predicate<Predicate const&, Uuid const&>
 std::expected<void, StarException>
 PlayerUniverseMap::filter_mapped_objects(CelestialCoordinate const& system,
                                          Predicate const& allowed) {
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
     if (auto entry = map->get().systems.find_ref(system.location())) {
-        auto& objects = entry->get().mapped_objects;
+        auto& objects = entry->get().mappedObjects;
         for (auto object = objects.begin(); object != objects.end();) {
             if (std::invoke(allowed, object->first))
                 ++object;

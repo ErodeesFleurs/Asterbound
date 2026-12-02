@@ -105,66 +105,66 @@ import star.stored_functions;
 import star.math_common;
 namespace Star {
 
-extern std::expected<EnumMap<ArmorType>, StarException> const ArmorTypeNames =
+extern std::expected<EnumMap<ArmorType>, StarException> const ARMOR_TYPE_NAMES =
     EnumMap<ArmorType>::create({{ArmorType::Head, "Head"},
                                 {ArmorType::Chest, "Chest"},
                                 {ArmorType::Legs, "Legs"},
                                 {ArmorType::Back, "Back"}});
 
 std::expected<void, StarException>
-ArmorItem::initializeArmor(Json const& config, String const& directory, Json const& data) {
+ArmorItem::initialize_armor(Json const& config, String const& directory, Json const& data) {
     auto initialized = initialize(config, directory, data);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto swingable = initializeSwingable(config);
+    auto swingable = initialize_swingable(config);
     if (!swingable)
         return std::unexpected(std::move(swingable.error()));
-    auto effects = refresh_status_effects();
+    auto effects = refresh_status_effects_();
     if (!effects)
         return std::unexpected(std::move(effects.error()));
     auto sources = instance_value("effectSources", JsonArray()).and_then(json_to_string_set);
     if (!sources)
         return std::unexpected(std::move(sources.error()));
-    m_effectSources = std::move(*sources);
+    effectSources_ = std::move(*sources);
     auto module = instance_value("techModule", "").and_then([](Json const& value) {
         return value.to_string();
     });
     if (!module)
         return std::unexpected(std::move(module.error()));
-    m_techModule = std::move(*module);
-    if (m_techModule->empty())
-        m_techModule = {};
+    techModule_ = std::move(*module);
+    if (techModule_->empty())
+        techModule_ = {};
     else
-        m_techModule = AssetPath::relative_to(directory, *m_techModule);
+        techModule_ = AssetPath::relative_to(directory, *techModule_);
     auto directives = instance_value("directives", "").and_then([](Json const& value) {
         return value.to_string();
     });
     if (!directives)
         return std::unexpected(std::move(directives.error()));
-    m_directives = *directives;
+    directives_ = *directives;
     auto fullbright = instance_value("fullbright", false).and_then([](Json const& value) {
         return value.to_bool();
     });
     if (!fullbright)
         return std::unexpected(std::move(fullbright.error()));
-    m_fullbright = *fullbright;
+    fullbright_ = *fullbright;
     auto options =
         config.get_array("colorOptions", JsonArray{""}).and_then(color_directives_from_config);
     if (!options)
         return std::unexpected(std::move(options.error()));
-    m_colorOptions = std::move(*options);
-    if (!m_directives) {
+    colorOptions_ = std::move(*options);
+    if (!directives_) {
         auto index = instance_value("colorIndex", 0).and_then([](Json const& value) {
             return value.to_uint();
         });
         if (!index)
             return std::unexpected(std::move(index.error()));
-        auto option = m_colorOptions.wrap(*index);
+        auto option = colorOptions_.wrap(*index);
         if (!option)
             return std::unexpected(std::move(option.error()));
-        m_directives = "?" + option->get();
+        directives_ = "?" + option->get();
     }
-    auto icons = refreshIconDrawables();
+    auto icons = refresh_icon_drawables_();
     if (!icons)
         return std::unexpected(std::move(icons.error()));
     auto flipValue = instance_value_of_type("flipDirectives", Json::Type::String);
@@ -174,7 +174,7 @@ ArmorItem::initializeArmor(Json const& config, String const& directory, Json con
         auto flipDirectives = flipValue->to_string();
         if (!flipDirectives)
             return std::unexpected(std::move(flipDirectives.error()));
-        auto directivesStr = m_directives.maybe_string();
+        auto directivesStr = directives_.maybe_string();
         auto append = flipDirectives->starts_with('+');
         if (!append)
             return std::unexpected(std::move(append.error()));
@@ -182,21 +182,21 @@ ArmorItem::initializeArmor(Json const& config, String const& directory, Json con
             auto suffix = flipDirectives->substr(1);
             if (!suffix)
                 return std::unexpected(std::move(suffix.error()));
-            m_flipDirectives = Directives(directivesStr->get() + *suffix);
+            flipDirectives_ = Directives(directivesStr->get() + *suffix);
         } else {
-            m_flipDirectives = Directives(std::move(*flipDirectives));
+            flipDirectives_ = Directives(std::move(*flipDirectives));
         }
     }
     auto bypass = instance_value_of_type("bypassNude", Json::Type::Bool, false)
                       .and_then([](Json const& value) { return value.to_bool(); });
     if (!bypass)
         return std::unexpected(std::move(bypass.error()));
-    m_bypassNude = *bypass;
+    bypassNude_ = *bypass;
     auto hideSlots = instance_value_of_type("hideInVanillaSlots", Json::Type::Bool, false)
                          .and_then([](Json const& value) { return value.to_bool(); });
     if (!hideSlots)
         return std::unexpected(std::move(hideSlots.error()));
-    m_hideInVanillaSlots = *hideSlots;
+    hideInVanillaSlots_ = *hideSlots;
     auto hiddenTypes = instance_value_of_type("armorTypesToHide", Json::Type::Array);
     if (!hiddenTypes)
         return std::unexpected(std::move(hiddenTypes.error()));
@@ -204,59 +204,59 @@ ArmorItem::initializeArmor(Json const& config, String const& directory, Json con
         auto types = hiddenTypes->to_array();
         if (!types)
             return std::unexpected(std::move(types.error()));
-        m_armorTypesToHide.emplace();
+        armorTypesToHide_.emplace();
         for (auto const& value : *types) {
             if (!value.is_type(Json::Type::String))
                 continue;
             auto name = value.to_string();
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            if (!ArmorTypeNames)
-                return std::unexpected(ArmorTypeNames.error());
-            auto type = ArmorTypeNames->find_left_ref(*name);
+            if (!ARMOR_TYPE_NAMES)
+                return std::unexpected(ARMOR_TYPE_NAMES.error());
+            auto type = ARMOR_TYPE_NAMES->find_left_ref(*name);
             if (!type)
                 return std::unexpected(std::move(type.error()));
             if (*type)
-                m_armorTypesToHide->add((*type)->get());
+                armorTypesToHide_->add((*type)->get());
         }
     }
     auto hideBody = config.get_bool("hideBody", false);
     if (!hideBody)
         return std::unexpected(std::move(hideBody.error()));
-    m_hideBody = *hideBody;
+    hideBody_ = *hideBody;
     auto cosmeticEffects = config.get_bool("statusEffectsInCosmeticSlots", false);
     if (!cosmeticEffects)
         return std::unexpected(std::move(cosmeticEffects.error()));
-    m_statusEffectsInCosmeticSlot = *cosmeticEffects;
+    statusEffectsInCosmeticSlot_ = *cosmeticEffects;
     return {};
 }
 
-std::expected<List<PersistentStatusEffect>, StarException> ArmorItem::statusEffects() const {
-    return m_statusEffects;
+std::expected<List<PersistentStatusEffect>, StarException> ArmorItem::status_effects() const {
+    return statusEffects_;
 }
 
 bool ArmorItem::status_effects_in_cosmetic_slot() const noexcept {
-    return m_statusEffectsInCosmeticSlot;
+    return statusEffectsInCosmeticSlot_;
 }
 
 List<PersistentStatusEffect> const& ArmorItem::cosmetic_status_effects() const& noexcept {
-    return m_cosmeticStatusEffects;
+    return cosmeticStatusEffects_;
 }
 
-std::expected<StringSet, StarException> ArmorItem::effectSources() const {
-    return m_effectSources;
+std::expected<StringSet, StarException> ArmorItem::effect_sources() const {
+    return effectSources_;
 }
 
 std::expected<List<Drawable>, StarException> ArmorItem::drawables() const {
     auto drawables = icon_drawables();
     if (!drawables)
         return std::unexpected(std::move(drawables.error()));
-    Drawable::scale_all(*drawables, 1.0f / tile_pixels);
-    Drawable::translate_all(*drawables, -handPosition() / tile_pixels);
+    Drawable::scale_all(*drawables, 1.0f / TILE_PIXELS);
+    Drawable::translate_all(*drawables, -hand_position() / TILE_PIXELS);
     return drawables;
 }
 
-std::expected<float, StarException> ArmorItem::getAngle(float) {
+std::expected<float, StarException> ArmorItem::get_angle(float) {
     return -25.0f * constants::DEGREES_TO_RADIANS;
 }
 
@@ -267,47 +267,47 @@ std::expected<void, StarException> ArmorItem::fire_triggered() {
     return {};
 }
 
-List<String> const& ArmorItem::colorOptions() {
-    return m_colorOptions;
+List<String> const& ArmorItem::color_options() {
+    return colorOptions_;
 }
 
 Directives const& ArmorItem::directives(bool flip) const {
-    return (flip && m_flipDirectives) ? *m_flipDirectives : m_directives;
+    return (flip && flipDirectives_) ? *flipDirectives_ : directives_;
 }
 
 bool ArmorItem::fullbright() const {
-    return m_fullbright;
+    return fullbright_;
 }
 
 bool ArmorItem::flipping() const {
-    return m_flipDirectives.has_value();
+    return flipDirectives_.has_value();
 }
 
 bool ArmorItem::visible(bool extraCosmetic) const {
-    return extraCosmetic || !m_hideInVanillaSlots;
+    return extraCosmetic || !hideInVanillaSlots_;
 }
 
-HashSet<ArmorType> const& ArmorItem::armorTypesToHide() {
-    if (!m_armorTypesToHide) {
-        m_armorTypesToHide.emplace();
-        m_armorTypesToHide->add(armorType());
+HashSet<ArmorType> const& ArmorItem::armor_types_to_hide() {
+    if (!armorTypesToHide_) {
+        armorTypesToHide_.emplace();
+        armorTypesToHide_->add(armor_type());
     }
-    return *m_armorTypesToHide;
+    return *armorTypesToHide_;
 }
 
-bool ArmorItem::hideBody() const {
-    return m_hideBody;
+bool ArmorItem::hide_body() const {
+    return hideBody_;
 }
 
-bool ArmorItem::bypassNude() const {
-    return m_bypassNude;
+bool ArmorItem::bypass_nude() const {
+    return bypassNude_;
 }
 
-std::optional<String> const& ArmorItem::techModule() const {
-    return m_techModule;
+std::optional<String> const& ArmorItem::tech_module() const {
+    return techModule_;
 }
 
-std::expected<void, StarException> ArmorItem::refreshIconDrawables() {
+std::expected<void, StarException> ArmorItem::refresh_icon_drawables_() {
     auto drawables = icon_drawables();
     if (!drawables)
         return std::unexpected(std::move(drawables.error()));
@@ -319,7 +319,7 @@ std::expected<void, StarException> ArmorItem::refreshIconDrawables() {
             auto removed = drawable.image_part().remove_directives(**metadata, true);
             if (!removed)
                 return std::unexpected(std::move(removed.error()));
-            auto added = drawable.image_part().add_directives(**metadata, m_directives, true);
+            auto added = drawable.image_part().add_directives(**metadata, directives_, true);
             if (!added)
                 return std::unexpected(std::move(added.error()));
         }
@@ -327,9 +327,9 @@ std::expected<void, StarException> ArmorItem::refreshIconDrawables() {
     return set_icon_drawables(std::move(*drawables));
 }
 
-std::expected<void, StarException> ArmorItem::refresh_status_effects() {
-    auto append_effects = [](List<PersistentStatusEffect>& target,
-                             Json const& source) -> std::expected<void, StarException> {
+std::expected<void, StarException> ArmorItem::refresh_status_effects_() {
+    auto appendEffects = [](List<PersistentStatusEffect>& target,
+                            Json const& source) -> std::expected<void, StarException> {
         auto values = source.array_ref();
         if (!values)
             return std::unexpected(std::move(values.error()));
@@ -342,16 +342,15 @@ std::expected<void, StarException> ArmorItem::refresh_status_effects() {
         }
         return {};
     };
-    static Json const empty_effects = JsonArray{};
+    static Json const emptyEffects = JsonArray{};
     for (auto const& [key, target] :
-         {std::pair{std::string_view("statusEffects"), std::ref(m_statusEffects)},
-          std::pair{std::string_view("cosmeticStatusEffects"),
-                    std::ref(m_cosmeticStatusEffects)}}) {
-        auto source = instance_value(key, empty_effects);
+         {std::pair{std::string_view("statusEffects"), std::ref(statusEffects_)},
+          std::pair{std::string_view("cosmeticStatusEffects"), std::ref(cosmeticStatusEffects_)}}) {
+        auto source = instance_value(key, emptyEffects);
         if (!source)
             return std::unexpected(std::move(source.error()));
         target.get().clear();
-        if (auto appended = append_effects(target.get(), *source); !appended)
+        if (auto appended = appendEffects(target.get(), *source); !appended)
             return appended;
     }
     auto leveled = instance_value("leveledStatusEffects", Json());
@@ -368,27 +367,27 @@ std::expected<void, StarException> ArmorItem::refresh_status_effects() {
         auto values = leveled->array_ref();
         if (!values)
             return std::unexpected(std::move(values.error()));
-        m_statusEffects.reserve(m_statusEffects.size() + values->get().size());
-        for (auto const& effect_config : values->get()) {
-            auto name = effect_config.get_string("levelFunction");
+        statusEffects_.reserve(statusEffects_.size() + values->get().size());
+        for (auto const& effectConfig : values->get()) {
+            auto name = effectConfig.get_string("levelFunction");
             if (!name)
                 return std::unexpected(std::move(name.error()));
             auto factor = (*database)->evaluate(*name, *level);
             if (!factor)
                 return std::unexpected(std::move(factor.error()));
-            auto stat_modifier = json_to_stat_modifier(effect_config);
-            if (!stat_modifier)
-                return std::unexpected(std::move(stat_modifier.error()));
-            if (std::holds_alternative<StatBaseMultiplier>(*stat_modifier)) {
-                auto& modifier = std::get<StatBaseMultiplier>(*stat_modifier);
-                modifier.base_multiplier = 1 + (modifier.base_multiplier - 1) * *factor;
-            } else if (std::holds_alternative<StatValueModifier>(*stat_modifier)) {
-                std::get<StatValueModifier>(*stat_modifier).value *= *factor;
-            } else if (std::holds_alternative<StatEffectiveMultiplier>(*stat_modifier)) {
-                auto& modifier = std::get<StatEffectiveMultiplier>(*stat_modifier);
-                modifier.effective_multiplier = 1 + (modifier.effective_multiplier - 1) * *factor;
+            auto statModifier = json_to_stat_modifier(effectConfig);
+            if (!statModifier)
+                return std::unexpected(std::move(statModifier.error()));
+            if (std::holds_alternative<StatBaseMultiplier>(*statModifier)) {
+                auto& modifier = std::get<StatBaseMultiplier>(*statModifier);
+                modifier.baseMultiplier = 1 + (modifier.baseMultiplier - 1) * *factor;
+            } else if (std::holds_alternative<StatValueModifier>(*statModifier)) {
+                std::get<StatValueModifier>(*statModifier).value *= *factor;
+            } else if (std::holds_alternative<StatEffectiveMultiplier>(*statModifier)) {
+                auto& modifier = std::get<StatEffectiveMultiplier>(*statModifier);
+                modifier.effectiveMultiplier = 1 + (modifier.effectiveMultiplier - 1) * *factor;
             }
-            m_statusEffects.push_back(std::move(*stat_modifier));
+            statusEffects_.push_back(std::move(*statModifier));
         }
     }
     auto augment = instance_value("currentAugment", Json());
@@ -399,7 +398,7 @@ std::expected<void, StarException> ArmorItem::refresh_status_effects() {
         if (!values)
             return std::unexpected(std::move(values.error()));
         if (*values && !(*values)->get().is_null())
-            return append_effects(m_statusEffects, (*values)->get());
+            return appendEffects(statusEffects_, (*values)->get());
     }
     return {};
 }
@@ -407,17 +406,17 @@ std::expected<void, StarException> ArmorItem::refresh_status_effects() {
 std::expected<std::shared_ptr<HeadArmor>, StarException>
 HeadArmor::create(Root& root, Json const& config, String const& directory, Json const& data) {
     auto item = std::shared_ptr<HeadArmor>(new HeadArmor(root));
-    auto initialized = item->initializeArmor(config, directory, data);
+    auto initialized = item->initialize_armor(config, directory, data);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     auto male = config.get_string("maleFrames");
     if (!male)
         return std::unexpected(std::move(male.error()));
-    item->m_maleImage = AssetPath::relative_to(directory, *male);
+    item->maleImage_ = AssetPath::relative_to(directory, *male);
     auto female = config.get_string("femaleFrames");
     if (!female)
         return std::unexpected(std::move(female.error()));
-    item->m_femaleImage = AssetPath::relative_to(directory, *female);
+    item->femaleImage_ = AssetPath::relative_to(directory, *female);
     auto mask =
         item->instance_value("mask").and_then([](Json const& value) { return value.to_string(); });
     if (!mask)
@@ -427,12 +426,11 @@ HeadArmor::create(Root& root, Json const& config, String const& directory, Json 
         if (!contains)
             return std::unexpected(std::move(contains.error()));
         if (!*contains)
-            item->m_maskDirectives =
-                "?addmask=" + AssetPath::relative_to(directory, *mask) + ";0;0";
+            item->maskDirectives_ = "?addmask=" + AssetPath::relative_to(directory, *mask) + ";0;0";
         else
-            item->m_maskDirectives = *mask;
+            item->maskDirectives_ = *mask;
     } else {
-        item->m_maskDirectives = *mask;
+        item->maskDirectives_ = *mask;
     }
     return item;
 }
@@ -441,19 +439,19 @@ std::expected<std::shared_ptr<Item>, StarException> HeadArmor::clone() const {
     return std::make_shared<HeadArmor>(*this);
 }
 
-ArmorType HeadArmor::armorType() const {
+ArmorType HeadArmor::armor_type() const {
     return ArmorType::Head;
 }
 
 String const& HeadArmor::frameset(Gender gender) const {
     if (gender == Gender::Male)
-        return m_maleImage;
+        return maleImage_;
     else
-        return m_femaleImage;
+        return femaleImage_;
 }
 
-Directives const& HeadArmor::maskDirectives() const {
-    return m_maskDirectives;
+Directives const& HeadArmor::mask_directives() const {
+    return maskDirectives_;
 }
 
 std::expected<List<Drawable>, StarException>
@@ -472,16 +470,16 @@ HeadArmor::preview(std::optional<std::reference_wrapper<TileDrawer>>,
 std::expected<std::shared_ptr<ChestArmor>, StarException>
 ChestArmor::create(Root& root, Json const& config, String const& directory, Json const& data) {
     auto item = std::shared_ptr<ChestArmor>(new ChestArmor(root));
-    auto initialized = item->initializeArmor(config, directory, data);
+    auto initialized = item->initialize_armor(config, directory, data);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     auto male = config.get("maleFrames");
     if (!male)
         return std::unexpected(std::move(male.error()));
     for (auto const& [key, target] :
-         {std::pair{std::string_view("body"), std::ref(item->m_maleBodyImage)},
-          std::pair{std::string_view("frontSleeve"), std::ref(item->m_maleFrontSleeveImage)},
-          std::pair{std::string_view("backSleeve"), std::ref(item->m_maleBackSleeveImage)}}) {
+         {std::pair{std::string_view("body"), std::ref(item->maleBodyImage_)},
+          std::pair{std::string_view("frontSleeve"), std::ref(item->maleFrontSleeveImage_)},
+          std::pair{std::string_view("backSleeve"), std::ref(item->maleBackSleeveImage_)}}) {
         auto path = male->get_string(key);
         if (!path)
             return std::unexpected(std::move(path.error()));
@@ -491,9 +489,9 @@ ChestArmor::create(Root& root, Json const& config, String const& directory, Json
     if (!female)
         return std::unexpected(std::move(female.error()));
     for (auto const& [key, target] :
-         {std::pair{std::string_view("body"), std::ref(item->m_femaleBodyImage)},
-          std::pair{std::string_view("frontSleeve"), std::ref(item->m_femaleFrontSleeveImage)},
-          std::pair{std::string_view("backSleeve"), std::ref(item->m_femaleBackSleeveImage)}}) {
+         {std::pair{std::string_view("body"), std::ref(item->femaleBodyImage_)},
+          std::pair{std::string_view("frontSleeve"), std::ref(item->femaleFrontSleeveImage_)},
+          std::pair{std::string_view("backSleeve"), std::ref(item->femaleBackSleeveImage_)}}) {
         auto path = female->get_string(key);
         if (!path)
             return std::unexpected(std::move(path.error()));
@@ -506,29 +504,29 @@ std::expected<std::shared_ptr<Item>, StarException> ChestArmor::clone() const {
     return std::make_shared<ChestArmor>(*this);
 }
 
-ArmorType ChestArmor::armorType() const {
+ArmorType ChestArmor::armor_type() const {
     return ArmorType::Chest;
 }
 
-String const& ChestArmor::bodyFrameset(Gender gender) const {
+String const& ChestArmor::body_frameset(Gender gender) const {
     if (gender == Gender::Male)
-        return m_maleBodyImage;
+        return maleBodyImage_;
     else
-        return m_femaleBodyImage;
+        return femaleBodyImage_;
 }
 
-String const& ChestArmor::frontSleeveFrameset(Gender gender) const {
+String const& ChestArmor::front_sleeve_frameset(Gender gender) const {
     if (gender == Gender::Male)
-        return m_maleFrontSleeveImage;
+        return maleFrontSleeveImage_;
     else
-        return m_femaleFrontSleeveImage;
+        return femaleFrontSleeveImage_;
 }
 
-String const& ChestArmor::backSleeveFrameset(Gender gender) const {
+String const& ChestArmor::back_sleeve_frameset(Gender gender) const {
     if (gender == Gender::Male)
-        return m_maleBackSleeveImage;
+        return maleBackSleeveImage_;
     else
-        return m_femaleBackSleeveImage;
+        return femaleBackSleeveImage_;
 }
 
 std::expected<List<Drawable>, StarException>
@@ -547,17 +545,17 @@ ChestArmor::preview(std::optional<std::reference_wrapper<TileDrawer>>,
 std::expected<std::shared_ptr<LegsArmor>, StarException>
 LegsArmor::create(Root& root, Json const& config, String const& directory, Json const& data) {
     auto item = std::shared_ptr<LegsArmor>(new LegsArmor(root));
-    auto initialized = item->initializeArmor(config, directory, data);
+    auto initialized = item->initialize_armor(config, directory, data);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     auto male = config.get_string("maleFrames");
     if (!male)
         return std::unexpected(std::move(male.error()));
-    item->m_maleImage = AssetPath::relative_to(directory, *male);
+    item->maleImage_ = AssetPath::relative_to(directory, *male);
     auto female = config.get_string("femaleFrames");
     if (!female)
         return std::unexpected(std::move(female.error()));
-    item->m_femaleImage = AssetPath::relative_to(directory, *female);
+    item->femaleImage_ = AssetPath::relative_to(directory, *female);
     return item;
 }
 
@@ -565,15 +563,15 @@ std::expected<std::shared_ptr<Item>, StarException> LegsArmor::clone() const {
     return std::make_shared<LegsArmor>(*this);
 }
 
-ArmorType LegsArmor::armorType() const {
+ArmorType LegsArmor::armor_type() const {
     return ArmorType::Legs;
 }
 
 String const& LegsArmor::frameset(Gender gender) const {
     if (gender == Gender::Male)
-        return m_maleImage;
+        return maleImage_;
     else
-        return m_femaleImage;
+        return femaleImage_;
 }
 
 std::expected<List<Drawable>, StarException>
@@ -592,17 +590,17 @@ LegsArmor::preview(std::optional<std::reference_wrapper<TileDrawer>>,
 std::expected<std::shared_ptr<BackArmor>, StarException>
 BackArmor::create(Root& root, Json const& config, String const& directory, Json const& data) {
     auto item = std::shared_ptr<BackArmor>(new BackArmor(root));
-    auto initialized = item->initializeArmor(config, directory, data);
+    auto initialized = item->initialize_armor(config, directory, data);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     auto male = config.get_string("maleFrames");
     if (!male)
         return std::unexpected(std::move(male.error()));
-    item->m_maleImage = AssetPath::relative_to(directory, *male);
+    item->maleImage_ = AssetPath::relative_to(directory, *male);
     auto female = config.get_string("femaleFrames");
     if (!female)
         return std::unexpected(std::move(female.error()));
-    item->m_femaleImage = AssetPath::relative_to(directory, *female);
+    item->femaleImage_ = AssetPath::relative_to(directory, *female);
     return item;
 }
 
@@ -610,15 +608,15 @@ std::expected<std::shared_ptr<Item>, StarException> BackArmor::clone() const {
     return std::make_shared<BackArmor>(*this);
 }
 
-ArmorType BackArmor::armorType() const {
+ArmorType BackArmor::armor_type() const {
     return ArmorType::Back;
 }
 
 String const& BackArmor::frameset(Gender gender) const {
     if (gender == Gender::Male)
-        return m_maleImage;
+        return maleImage_;
     else
-        return m_femaleImage;
+        return femaleImage_;
 }
 
 std::expected<List<Drawable>, StarException>

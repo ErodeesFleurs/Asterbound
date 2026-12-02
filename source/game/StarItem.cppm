@@ -65,7 +65,7 @@ public:
     std::uint64_t set_count(std::uint64_t count, bool overfill = false);
 
     // Is this item type stackable with the given item type at all?  Base class
-    // implementation compares name(), and m_parameters fields and returns true
+    // implementation compares name(), and parameters_ fields and returns true
     // if they are both the same, similarly to matches. Null is not stackable.
     virtual bool stackable_with(std::optional<std::reference_wrapper<Item const>> item) const;
     std::uint64_t max_stack() const;
@@ -81,8 +81,8 @@ public:
     bool stack_with(std::optional<std::reference_wrapper<Item>> item);
 
     // Does this item match the given item or descriptor?
-    bool matches(ItemDescriptor const& descriptor, bool exact_match = false) const;
-    bool matches(Item const& other, bool exact_match = false) const;
+    bool matches(ItemDescriptor const& descriptor, bool exactMatch = false) const;
+    bool matches(Item const& other, bool exactMatch = false) const;
 
     // If the given number of this item is available, consumes that number and
     // returns true, otherwise returns false.
@@ -96,7 +96,7 @@ public:
     // count() is 0
     bool empty() const;
 
-    // Builds a descriptor out of name(), count(), and m_parameters
+    // Builds a descriptor out of name(), count(), and parameters_
     ItemDescriptor descriptor() const;
 
     String description() const;
@@ -113,7 +113,7 @@ public:
 
     [[nodiscard]]
     virtual std::expected<List<Drawable>, StarException>
-    drop_drawables(std::optional<std::reference_wrapper<TileDrawer>> tile_drawer) const;
+    drop_drawables(std::optional<std::reference_wrapper<TileDrawer>> tileDrawer) const;
     String large_image() const;
 
     String tooltip_kind() const;
@@ -137,7 +137,7 @@ public:
     [[nodiscard]]
     std::expected<StringSet, StarException> item_tags() const;
     [[nodiscard]]
-    std::expected<bool, StarException> has_item_tag(String const& item_tag) const;
+    std::expected<bool, StarException> has_item_tag(String const& itemTag) const;
 
     // Return either a parameter given to the item or a config value, if no such
     // parameter exists.
@@ -167,7 +167,7 @@ protected:
                                                   Json parameters = JsonObject());
     Root& root() const;
 
-    void set_max_stack(std::uint64_t max_stack);
+    void set_max_stack(std::uint64_t maxStack);
     void set_description(String const& description);
     void set_short_description(String const& description);
 
@@ -179,36 +179,36 @@ protected:
     [[nodiscard]]
     std::expected<void, StarException>
     set_secondary_icon_drawables(std::optional<List<Drawable>> drawables);
-    void set_two_handed(bool two_handed);
-    void set_time_to_live(float time_to_live);
+    void set_two_handed(bool twoHanded);
+    void set_time_to_live(float timeToLive);
 
     [[nodiscard]]
     std::expected<void, StarException> set_instance_value(String const& name, Json const& value);
 private:
-    std::reference_wrapper<Root> m_root;
-    Json m_config;
-    String m_directory;
+    std::reference_wrapper<Root> root_;
+    Json config_;
+    String directory_;
 
-    String m_name;
-    std::uint64_t m_count;
-    Json m_parameters;
+    String name_;
+    std::uint64_t count_;
+    Json parameters_;
 
-    std::uint64_t m_max_stack;
-    String m_short_description;
-    String m_description;
-    Rarity m_rarity;
-    List<Drawable> m_icon_drawables;
-    std::optional<List<Drawable>> m_secondary_icon_drawables;
-    bool m_two_handed;
-    float m_time_to_live;
-    std::uint64_t m_price;
-    String m_tooltip_kind;
-    String m_large_image;
-    String m_category;
-    StringSet m_pickup_sounds;
+    std::uint64_t maxStack_;
+    String shortDescription_;
+    String description_;
+    Rarity rarity_;
+    List<Drawable> iconDrawables_;
+    std::optional<List<Drawable>> secondaryIconDrawables_;
+    bool twoHanded_;
+    float timeToLive_;
+    std::uint64_t price_;
+    String tooltipKind_;
+    String largeImage_;
+    String category_;
+    StringSet pickupSounds_;
 
-    List<ItemDescriptor> m_learn_blueprints_on_pickup;
-    StringMap<String> m_collectables_on_pickup;
+    List<ItemDescriptor> learnBlueprintsOnPickup_;
+    StringMap<String> collectablesOnPickup_;
 };
 
 class GenericItem : public Item {

@@ -29,17 +29,17 @@ struct ContextNetState {
                                                                   NetCompatibilityRules rules);
     void publish_to(ContextNetState& target);
 
-    NetElementData<std::optional<std::pair<WarpAction, WarpMode>>> orbit_warp_action;
-    NetElementData<WorldId> player_world_id;
-    NetElementBool is_admin;
+    NetElementData<std::optional<std::pair<WarpAction, WarpMode>>> orbitWarpAction;
+    NetElementData<WorldId> playerWorldId;
+    NetElementBool isAdmin;
     NetElementData<EntityDamageTeam> team;
-    NetElementData<ShipUpgrades> ship_upgrades;
-    NetElementData<CelestialCoordinate> ship_coordinate;
+    NetElementData<ShipUpgrades> shipUpgrades;
+    NetElementData<CelestialCoordinate> shipCoordinate;
     NetElementTopGroup group;
 private:
     enum class Stage { Clean, Reading, Ready };
-    Stage stage = Stage::Clean;
-    void consume_fields(ContextNetState& target, bool publish);
+    Stage stage_ = Stage::Clean;
+    void consume_fields_(ContextNetState& target, bool publish);
 };
 
 }  // namespace Star

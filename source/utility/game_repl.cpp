@@ -48,13 +48,13 @@ int main(int argc, char** argv) {
         if (!context)
             return std::unexpected(std::move(context.error()));
         auto utilityCallbacks =
-            lua_bindings::make_utility_callbacks(root->random(), root->logger(), root->logMap());
+            lua_bindings::make_utility_callbacks(root->random(), root->logger(), root->log_map());
         if (!utilityCallbacks)
             return std::unexpected(std::move(utilityCallbacks.error()));
         auto registered = context->set_callbacks("sb", *utilityCallbacks);
         if (!registered)
             return std::unexpected(std::move(registered.error()));
-        auto rootCallbacks = lua_bindings::makeRootCallbacks(*root);
+        auto rootCallbacks = lua_bindings::make_root_callbacks(*root);
         if (!rootCallbacks)
             return std::unexpected(std::move(rootCallbacks.error()));
         registered = context->set_callbacks("root", *rootCallbacks);

@@ -31,10 +31,10 @@ public:
     virtual ~PointableItem() = default;
 
     [[nodiscard]]
-    virtual std::expected<float, StarException> getAngleDir(float aimAngle,
-                                                            Direction facingDirection);
+    virtual std::expected<float, StarException> get_angle_dir(float aimAngle,
+                                                              Direction facingDirection);
     [[nodiscard]]
-    virtual std::expected<float, StarException> getAngle(float angle);
+    virtual std::expected<float, StarException> get_angle(float angle);
     [[nodiscard]]
     virtual std::expected<List<Drawable>, StarException> drawables() const = 0;
 };

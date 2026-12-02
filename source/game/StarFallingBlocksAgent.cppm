@@ -46,19 +46,19 @@ public:
     void visit_location(Vec2I const& location);
     void visit_region(RectI const& region);
 private:
-    void begin_wave(HashSet<Vec2I>& candidates);
+    void begin_wave_(HashSet<Vec2I>& candidates);
     [[nodiscard]] std::expected<std::optional<Vec2I>, StarException>
-    choose_target(Vec2I const& pos);
-    void schedule_change(Vec2I const& from, Vec2I const& to);
+    choose_target_(Vec2I const& pos);
+    void schedule_change_(Vec2I const& from, Vec2I const& to);
 
-    std::shared_ptr<FallingBlocksFacade> m_facade;
-    float m_propagate_probability;
-    HashSet<Vec2I> m_pending;
-    HashSet<Vec2I> m_next_wave;
-    List<Vec2I> m_positions;
-    std::size_t m_cursor = 0;
-    std::optional<bool> m_prefer_left;
-    RandomSource m_random;
+    std::shared_ptr<FallingBlocksFacade> facade_;
+    float propagateProbability_;
+    HashSet<Vec2I> pending_;
+    HashSet<Vec2I> nextWave_;
+    List<Vec2I> positions_;
+    std::size_t cursor_ = 0;
+    std::optional<bool> preferLeft_;
+    RandomSource random_;
 };
 
 }  // namespace Star

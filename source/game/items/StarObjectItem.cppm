@@ -116,7 +116,7 @@ public:
     ObjectItem(ConstructionKey, Root& root) : Item(root), BeamItem(root) {}
     [[nodiscard]]
     static std::expected<std::shared_ptr<ObjectItem>, StarException>
-    create(Root& root, Json const& config, String const& directory, Json const& object_parameters);
+    create(Root& root, Json const& config, String const& directory, Json const& objectParameters);
     ~ObjectItem() override = default;
 
     [[nodiscard]]
@@ -125,7 +125,7 @@ public:
     [[nodiscard]]
     std::expected<void, StarException> init(ToolUserEntity& owner, ToolHand hand) override;
     [[nodiscard]]
-    std::expected<void, StarException> update(float dt, FireMode fire_mode, bool shifting,
+    std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting,
                                               HashSet<MoveControlType> const& moves) override;
 
     [[nodiscard]]
@@ -134,7 +134,7 @@ public:
     float cooldown_time() const override;
     [[nodiscard]]
     std::expected<void, StarException> fire(FireMode mode, bool shifting,
-                                            bool edge_triggered) override;
+                                            bool edgeTriggered) override;
 
     [[nodiscard]]
     std::expected<String, StarException> object_name() const;
@@ -146,9 +146,9 @@ public:
     [[nodiscard]]
     std::expected<bool, StarException> can_place(bool shifting) const;
 private:
-    [[nodiscard]] std::expected<bool, StarException> placement_in_range() const;
+    [[nodiscard]] std::expected<bool, StarException> placement_in_range_() const;
 
-    bool m_shifting;
+    bool shifting_;
 };
 
 }  // namespace Star
@@ -157,21 +157,21 @@ namespace Star {
 
 std::expected<std::shared_ptr<ObjectItem>, StarException>
 ObjectItem::create(Root& root, Json const& config, String const& directory,
-                   Json const& object_parameters) {
+                   Json const& objectParameters) {
     auto item = std::make_shared<ObjectItem>(ConstructionKey{}, root);
-    auto initialized = item->initialize(config, directory, object_parameters);
+    auto initialized = item->initialize(config, directory, objectParameters);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto fireable = item->initializeFireable(config);
+    auto fireable = item->initialize_fireable(config);
     if (!fireable)
         return std::unexpected(std::move(fireable.error()));
-    auto beam = item->initializeBeam(config);
+    auto beam = item->initialize_beam(config);
     if (!beam)
         return std::unexpected(std::move(beam.error()));
-    auto two_handed = config.get_bool("twoHanded", true);
-    if (!two_handed)
-        return std::unexpected(std::move(two_handed.error()));
-    item->set_two_handed(*two_handed);
+    auto twoHanded = config.get_bool("twoHanded", true);
+    if (!twoHanded)
+        return std::unexpected(std::move(twoHanded.error()));
+    item->set_two_handed(*twoHanded);
     // Retained script storage participates in the existing item stacking contract.
     auto retain =
         item->instance_value("retainObjectParametersInItem", false).and_then([](Json const& value) {
@@ -189,7 +189,7 @@ ObjectItem::create(Root& root, Json const& config, String const& directory,
                 return std::unexpected(std::move(stored.error()));
         }
     }
-    item->m_shifting = false;
+    item->shifting_ = false;
     return item;
 }
 
@@ -204,21 +204,21 @@ std::expected<void, StarException> ObjectItem::init(ToolUserEntity& owner, ToolH
     return BeamItem::init(owner, hand);
 }
 
-std::expected<void, StarException> ObjectItem::update(float dt, FireMode fire_mode, bool shifting,
+std::expected<void, StarException> ObjectItem::update(float dt, FireMode fireMode, bool shifting,
                                                       HashSet<MoveControlType> const& moves) {
-    auto fireable = FireableItem::update(dt, fire_mode, shifting, moves);
+    auto fireable = FireableItem::update(dt, fireMode, shifting, moves);
     if (!fireable)
         return std::unexpected(std::move(fireable.error()));
-    setEnd(BeamItem::EndType::Object);
-    m_shifting = shifting;
-    auto beam = BeamItem::update(dt, fire_mode, shifting, moves);
+    set_end(BeamItem::EndType::Object);
+    shifting_ = shifting;
+    auto beam = BeamItem::update(dt, fireMode, shifting, moves);
     if (!beam)
         return std::unexpected(std::move(beam.error()));
     return {};
 }
 
 std::expected<bool, StarException> ObjectItem::beam_can_place() const {
-    return can_place(m_shifting);
+    return can_place(shifting_);
 }
 
 float ObjectItem::cooldown_time() const {
@@ -227,14 +227,14 @@ float ObjectItem::cooldown_time() const {
 }
 
 std::expected<void, StarException> ObjectItem::fire(FireMode mode, bool shifting,
-                                                    bool edge_triggered) {
+                                                    bool edgeTriggered) {
     if (!ready())
         return {};
     auto placed = place_in_world(mode, shifting);
     if (!placed)
         return std::unexpected(std::move(placed.error()));
     if (*placed)
-        return FireableItem::fire(mode, shifting, edge_triggered);
+        return FireableItem::fire(mode, shifting, edgeTriggered);
     return {};
 }
 
@@ -245,13 +245,13 @@ std::expected<String, StarException> ObjectItem::object_name() const {
 }
 
 std::expected<Json, StarException> ObjectItem::object_parameters() const {
-    Json object_parameters = parameters().opt().value_or(JsonObject{});
+    Json objectParameters = parameters().opt().value_or(JsonObject{});
     if (!initialized())
-        return object_parameters;
-    auto item_owner = owner();
-    if (!item_owner)
-        return std::unexpected(std::move(item_owner.error()));
-    return object_parameters.set("owner", json_from_optional(item_owner->get().uniqueId()));
+        return objectParameters;
+    auto itemOwner = owner();
+    if (!itemOwner)
+        return std::unexpected(std::move(itemOwner.error()));
+    return objectParameters.set("owner", json_from_optional(itemOwner->get().unique_id()));
 }
 
 std::expected<bool, StarException> ObjectItem::place_in_world(FireMode, bool) {
@@ -260,20 +260,20 @@ std::expected<bool, StarException> ObjectItem::place_in_world(FireMode, bool) {
             ItemException("ObjectItem not init'd properly, or user not recognized as Tool User."));
     if (!ready() || empty())
         return false;
-    auto in_range = placement_in_range();
-    if (!in_range)
-        return std::unexpected(std::move(in_range.error()));
-    if (!*in_range)
+    auto inRange = placement_in_range_();
+    if (!inRange)
+        return std::unexpected(std::move(inRange.error()));
+    if (!*inRange)
         return false;
-    auto item_owner = owner();
-    if (!item_owner)
-        return std::unexpected(std::move(item_owner.error()));
-    auto item_world = world();
-    if (!item_world)
-        return std::unexpected(std::move(item_world.error()));
-    auto aim_position = item_owner->get().aim_position();
-    if (!aim_position)
-        return std::unexpected(std::move(aim_position.error()));
+    auto itemOwner = owner();
+    if (!itemOwner)
+        return std::unexpected(std::move(itemOwner.error()));
+    auto itemWorld = world();
+    if (!itemWorld)
+        return std::unexpected(std::move(itemWorld.error()));
+    auto aimPosition = itemOwner->get().aim_position();
+    if (!aimPosition)
+        return std::unexpected(std::move(aimPosition.error()));
     auto database = root().object_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -286,24 +286,23 @@ std::expected<bool, StarException> ObjectItem::place_in_world(FireMode, bool) {
 
     auto attempted = [&]() -> std::expected<bool, StarException> {
         auto object =
-            (*database)->create_for_placement(item_world->get(), *name,
-                                              Vec2I(aim_position->floor()),
-                                              item_owner->get().walking_direction(), *parameters);
+            (*database)->create_for_placement(itemWorld->get(), *name, Vec2I(aimPosition->floor()),
+                                              itemOwner->get().walking_direction(), *parameters);
         if (!object)
             return std::unexpected(std::move(object.error()));
         if (!*object)
             return false;
-        auto const original_count = count();
+        auto const originalCount = count();
         if (!consume(1))
             return false;
 
         // World insertion may initialize scripts. Keep the reserved unit only
         // after the insertion commits.
-        auto restore_count = make_scope_exit([&] { set_count(original_count, true); });
-        auto added = item_world->get().addEntity(*object);
+        auto restoreCount = make_scope_exit([&] { set_count(originalCount, true); });
+        auto added = itemWorld->get().add_entity(*object);
         if (!added)
             return std::unexpected(std::move(added.error()));
-        restore_count.release();
+        restoreCount.release();
         return true;
     }();
     if (attempted)
@@ -325,41 +324,41 @@ std::expected<bool, StarException> ObjectItem::place_in_world(FireMode, bool) {
     return false;
 }
 
-std::expected<bool, StarException> ObjectItem::placement_in_range() const {
+std::expected<bool, StarException> ObjectItem::placement_in_range_() const {
     if (!initialized())
         return false;
-    auto item_owner = owner();
-    if (!item_owner)
-        return std::unexpected(std::move(item_owner.error()));
-    if (item_owner->get().is_admin())
+    auto itemOwner = owner();
+    if (!itemOwner)
+        return std::unexpected(std::move(itemOwner.error()));
+    if (itemOwner->get().is_admin())
         return true;
-    return item_owner->get().in_tool_range();
+    return itemOwner->get().in_tool_range();
 }
 
 std::expected<bool, StarException> ObjectItem::can_place(bool) const {
-    auto in_range = placement_in_range();
-    if (!in_range || !*in_range)
-        return in_range;
-    auto item_owner = owner();
-    if (!item_owner)
-        return std::unexpected(std::move(item_owner.error()));
-    auto aim_position = item_owner->get().aim_position();
-    if (!aim_position)
-        return std::unexpected(std::move(aim_position.error()));
+    auto inRange = placement_in_range_();
+    if (!inRange || !*inRange)
+        return inRange;
+    auto itemOwner = owner();
+    if (!itemOwner)
+        return std::unexpected(std::move(itemOwner.error()));
+    auto aimPosition = itemOwner->get().aim_position();
+    if (!aimPosition)
+        return std::unexpected(std::move(aimPosition.error()));
     auto database = root().object_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto item_world = world();
-    if (!item_world)
-        return std::unexpected(std::move(item_world.error()));
+    auto itemWorld = world();
+    if (!itemWorld)
+        return std::unexpected(std::move(itemWorld.error()));
     auto name = object_name();
     if (!name)
         return std::unexpected(std::move(name.error()));
     auto parameters = object_parameters();
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    return (*database)->can_place_object(item_world->get(), Vec2I(aim_position->floor()), *name,
-                                         *parameters, item_owner->get().walking_direction());
+    return (*database)->can_place_object(itemWorld->get(), Vec2I(aimPosition->floor()), *name,
+                                         *parameters, itemOwner->get().walking_direction());
 }
 
 }  // namespace Star

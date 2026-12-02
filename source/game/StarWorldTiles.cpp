@@ -42,7 +42,7 @@ import star.world_tiles;
 
 namespace Star {
 
-bool WorldTile::isConnectable(TileLayer layer, bool materialOnly) const {
+bool WorldTile::is_connectable(TileLayer layer, bool materialOnly) const {
     if (layer == TileLayer::Foreground) {
         if (is_connectable_material(foreground))
             return true;
@@ -59,11 +59,11 @@ bool WorldTile::isConnectable(TileLayer layer, bool materialOnly) const {
         return false;
 }
 
-bool WorldTile::isColliding(CollisionSet const& collisionSet) const {
-    return Star::isColliding(collision, collisionSet);
+bool WorldTile::is_colliding(CollisionSet const& collisionSet) const {
+    return Star::is_colliding(collision, collisionSet);
 }
 
-VersionNumber const ServerTile::CurrentSerializationVersion = 418;
+VersionNumber const ServerTile::CURRENT_SERIALIZATION_VERSION = 418;
 
 ServerTile::ServerTile() : objectCollision(CollisionKind::None) {}
 
@@ -71,8 +71,8 @@ ServerTile::ServerTile(ServerTile const& serverTile) : WorldTile() {
     *this = serverTile;
 }
 
-bool ServerTile::isColliding(CollisionSet const& collisionSet) const {
-    return Star::isColliding(getCollision(), collisionSet);
+bool ServerTile::is_colliding(CollisionSet const& collisionSet) const {
+    return Star::is_colliding(get_collision(), collisionSet);
 }
 
 ServerTile& ServerTile::operator=(ServerTile const& serverTile) = default;
@@ -91,11 +91,11 @@ std::expected<void, StarException> ServerTile::write(DataStream& ds) const {
 
 std::expected<void, StarException> ServerTile::read(DataStream& ds,
                                                     VersionNumber serializationVersion) {
-    if (serializationVersion < 416 || serializationVersion > CurrentSerializationVersion)
+    if (serializationVersion < 416 || serializationVersion > CURRENT_SERIALIZATION_VERSION)
         return std::unexpected(
             StarException::format("Cannot read ServerTile - serialization version {} incompatible "
                                   "with current version {}\n",
-                                  serializationVersion, CurrentSerializationVersion));
+                                  serializationVersion, CURRENT_SERIALIZATION_VERSION));
 
     auto result = ds >> foreground >> foregroundHueShift >> foregroundColorVariant >>
                   foregroundMod >> foregroundModHueShift >> background >> backgroundHueShift >>
@@ -121,27 +121,27 @@ std::expected<void, StarException> ServerTile::read(DataStream& ds,
         if (!source)
             return std::unexpected(std::move(source.error()));
     }
-    collision_cache_dirty = true;
+    collisionCacheDirty = true;
     return {};
 }
 
 bool ServerTile::update_collision(CollisionKind kind) {
-    auto before = getCollision();
+    auto before = get_collision();
     collision = kind;
-    bool changed = before != getCollision();
-    collision_cache_dirty |= changed;
+    bool changed = before != get_collision();
+    collisionCacheDirty |= changed;
     return changed;
 }
 
 bool ServerTile::update_object_collision(CollisionKind kind) {
-    auto before = getCollision();
+    auto before = get_collision();
     objectCollision = kind;
-    bool changed = before != getCollision();
-    collision_cache_dirty |= changed;
+    bool changed = before != get_collision();
+    collisionCacheDirty |= changed;
     return changed;
 }
 
-CollisionKind ServerTile::getCollision() const {
+CollisionKind ServerTile::get_collision() const {
     CollisionKind kind = collision;
     if (objectCollision != CollisionKind::None &&
         (objectCollision != CollisionKind::Platform || kind == CollisionKind::None)) {
@@ -153,7 +153,7 @@ CollisionKind ServerTile::getCollision() const {
 PredictedTile::operator bool() const {
     return background || backgroundHueShift || backgroundColorVariant || backgroundMod ||
            backgroundModHueShift || foreground || foregroundHueShift || foregroundColorVariant ||
-           foregroundMod || foregroundModHueShift || liquid_remainder || liquid_delta || collision;
+           foregroundMod || foregroundModHueShift || liquidRemainder || liquidDelta || collision;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
@@ -162,10 +162,10 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
     if (!background)
         return std::unexpected(std::move(background.error()));
     if (tile.background == 0) {
-        tile.background = empty_material_id;
+        tile.background = EMPTY_MATERIAL_ID;
         tile.backgroundHueShift = MaterialHue();
-        tile.backgroundColorVariant = default_material_color_variant;
-        tile.backgroundMod = no_mod_id;
+        tile.backgroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+        tile.backgroundMod = NO_MOD_ID;
         tile.backgroundModHueShift = MaterialHue();
     } else {
         auto appearance =
@@ -173,7 +173,7 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
         if (!appearance)
             return std::unexpected(std::move(appearance.error()));
         if (tile.backgroundMod == 0) {
-            tile.backgroundMod = no_mod_id;
+            tile.backgroundMod = NO_MOD_ID;
             tile.backgroundModHueShift = MaterialHue();
         } else {
             auto hue = ds.read(tile.backgroundModHueShift);
@@ -185,10 +185,10 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
     if (!foreground)
         return std::unexpected(std::move(foreground.error()));
     if (tile.foreground == 0) {
-        tile.foreground = empty_material_id;
+        tile.foreground = EMPTY_MATERIAL_ID;
         tile.foregroundHueShift = MaterialHue();
-        tile.foregroundColorVariant = default_material_color_variant;
-        tile.foregroundMod = no_mod_id;
+        tile.foregroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+        tile.foregroundMod = NO_MOD_ID;
         tile.foregroundModHueShift = MaterialHue();
     } else {
         auto appearance =
@@ -196,7 +196,7 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
         if (!appearance)
             return std::unexpected(std::move(appearance.error()));
         if (tile.foregroundMod == 0) {
-            tile.foregroundMod = no_mod_id;
+            tile.foregroundMod = NO_MOD_ID;
             tile.foregroundModHueShift = MaterialHue();
         } else {
             auto hue = ds.read(tile.foregroundModHueShift);
@@ -208,7 +208,7 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
                  tile.liquid.liquid;
     if (!state)
         return std::unexpected(std::move(state.error()));
-    if (tile.liquid.liquid != empty_liquid_id) {
+    if (tile.liquid.liquid != EMPTY_LIQUID_ID) {
         auto level = ds.read(tile.liquid.level);
         if (!level)
             return std::unexpected(std::move(level.error()));
@@ -223,7 +223,7 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds,
                                                                             NetTile const& tile) {
-    if (tile.background == empty_material_id) {
+    if (tile.background == EMPTY_MATERIAL_ID) {
         auto empty = ds.cwrite<MaterialId>(0);
         if (!empty)
             return std::unexpected(std::move(empty.error()));
@@ -232,7 +232,7 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(Data
                              << tile.backgroundColorVariant;
         if (!appearance)
             return std::unexpected(std::move(appearance.error()));
-        if (tile.backgroundMod == no_mod_id) {
+        if (tile.backgroundMod == NO_MOD_ID) {
             auto empty = ds.write<ModId>(0);
             if (!empty)
                 return std::unexpected(std::move(empty.error()));
@@ -242,7 +242,7 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(Data
                 return std::unexpected(std::move(mod.error()));
         }
     }
-    if (tile.foreground == empty_material_id) {
+    if (tile.foreground == EMPTY_MATERIAL_ID) {
         auto empty = ds.cwrite<MaterialId>(0);
         if (!empty)
             return std::unexpected(std::move(empty.error()));
@@ -251,7 +251,7 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(Data
                              << tile.foregroundColorVariant;
         if (!appearance)
             return std::unexpected(std::move(appearance.error()));
-        if (tile.foregroundMod == no_mod_id) {
+        if (tile.foregroundMod == NO_MOD_ID) {
             auto empty = ds.write<ModId>(0);
             if (!empty)
                 return std::unexpected(std::move(empty.error()));
@@ -265,7 +265,7 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(Data
                     << tile.liquid.liquid;
     if (!state)
         return std::unexpected(std::move(state.error()));
-    if (tile.liquid.liquid != empty_liquid_id) {
+    if (tile.liquid.liquid != EMPTY_LIQUID_ID) {
         auto level = ds.write(tile.liquid.level);
         if (!level)
             return std::unexpected(std::move(level.error()));

@@ -58,50 +58,50 @@ std::expected<BiomePlaceables, StarException> BiomePlaceables::create(Assets con
     auto grass = stored_field<ModId>(variant, "grassMod");
     if (!grass)
         return std::unexpected(std::move(grass.error()));
-    result.grass_mod = *grass;
+    result.grassMod = *grass;
     auto density = variant.get_float("grassModDensity");
     if (!density)
         return std::unexpected(std::move(density.error()));
-    result.grass_mod_density = *density;
+    result.grassModDensity = *density;
     auto ceiling = stored_field<ModId>(variant, "ceilingGrassMod");
     if (!ceiling)
         return std::unexpected(std::move(ceiling.error()));
-    result.ceiling_grass_mod = *ceiling;
-    auto ceiling_density = variant.get_float("ceilingGrassModDensity");
-    if (!ceiling_density)
-        return std::unexpected(std::move(ceiling_density.error()));
-    result.ceiling_grass_mod_density = *ceiling_density;
+    result.ceilingGrassMod = *ceiling;
+    auto ceilingDensity = variant.get_float("ceilingGrassModDensity");
+    if (!ceilingDensity)
+        return std::unexpected(std::move(ceilingDensity.error()));
+    result.ceilingGrassModDensity = *ceilingDensity;
     auto items = variant.get("itemDistributions").and_then(&Json::array_ptr);
     if (!items)
         return std::unexpected(std::move(items.error()));
-    result.item_distributions.reserve((*items)->size());
+    result.itemDistributions.reserve((*items)->size());
     for (auto const& item : **items) {
         auto distribution = BiomeItemDistribution::create(assets, item);
         if (!distribution)
             return std::unexpected(std::move(distribution.error()));
-        result.item_distributions.push_back(std::move(*distribution));
+        result.itemDistributions.push_back(std::move(*distribution));
     }
     return result;
 }
 
 std::expected<Json, StarException> BiomePlaceables::to_json() const {
     JsonArray distributions;
-    distributions.reserve(item_distributions.size());
-    for (auto const& distribution : item_distributions) {
+    distributions.reserve(itemDistributions.size());
+    for (auto const& distribution : itemDistributions) {
         auto json = distribution.to_json();
         if (!json)
             return std::unexpected(std::move(json.error()));
         distributions.push_back(std::move(*json));
     }
-    return JsonObject{{"grassMod", grass_mod},
-                      {"grassModDensity", grass_mod_density},
-                      {"ceilingGrassMod", ceiling_grass_mod},
-                      {"ceilingGrassModDensity", ceiling_grass_mod_density},
+    return JsonObject{{"grassMod", grassMod},
+                      {"grassModDensity", grassModDensity},
+                      {"ceilingGrassMod", ceilingGrassMod},
+                      {"ceilingGrassModDensity", ceilingGrassModDensity},
                       {"itemDistributions", std::move(distributions)}};
 }
 
 std::optional<std::reference_wrapper<TreeVariant const>> BiomePlaceables::first_tree() const& {
-    for (auto const& distribution : item_distributions)
+    for (auto const& distribution : itemDistributions)
         if (auto tree = distribution.first_tree())
             return tree;
     return {};
@@ -113,7 +113,7 @@ std::expected<Biome, StarException> Biome::create(Root& root, Json const& store)
         auto value = store.get_string("baseName");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        result.base_name = std::move(*value);
+        result.baseName = std::move(*value);
     }
     {
         auto value = store.get_string("description");
@@ -124,24 +124,24 @@ std::expected<Biome, StarException> Biome::create(Root& root, Json const& store)
     auto main = stored_field<MaterialId>(store, "mainBlock");
     if (!main)
         return std::unexpected(std::move(main.error()));
-    result.main_block = *main;
+    result.mainBlock = *main;
     auto hue = store.get_float("hueShift");
     if (!hue)
         return std::unexpected(std::move(hue.error()));
-    result.hue_shift = *hue;
-    auto material_hue = stored_field<MaterialHue>(store, "materialHueShift");
-    if (!material_hue)
-        return std::unexpected(std::move(material_hue.error()));
-    result.material_hue_shift = *material_hue;
+    result.hueShift = *hue;
+    auto materialHue = stored_field<MaterialHue>(store, "materialHueShift");
+    if (!materialHue)
+        return std::unexpected(std::move(materialHue.error()));
+    result.materialHueShift = *materialHue;
     auto blocks = store.get("subBlocks").and_then(&Json::array_ptr);
     if (!blocks)
         return std::unexpected(std::move(blocks.error()));
-    result.sub_blocks.reserve((*blocks)->size());
+    result.subBlocks.reserve((*blocks)->size());
     for (auto const& entry : **blocks) {
         auto block = stored_id<MaterialId>(entry, "subBlocks");
         if (!block)
             return std::unexpected(std::move(block.error()));
-        result.sub_blocks.push_back(*block);
+        result.subBlocks.push_back(*block);
     }
     auto ores = store.get("ores").and_then(&Json::array_ptr);
     if (!ores)
@@ -160,32 +160,32 @@ std::expected<Biome, StarException> Biome::create(Root& root, Json const& store)
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto read_placeables = [&](String const& key) {
+    auto readPlaceables = [&](String const& key) {
         return store.get(key).and_then(
             [&](Json const& config) { return BiomePlaceables::create(**assets, config); });
     };
-    auto surface = read_placeables("surfacePlaceables");
+    auto surface = readPlaceables("surfacePlaceables");
     if (!surface)
         return std::unexpected(std::move(surface.error()));
-    result.surface_placeables = std::move(*surface);
-    auto underground = read_placeables("undergroundPlaceables");
+    result.surfacePlaceables = std::move(*surface);
+    auto underground = readPlaceables("undergroundPlaceables");
     if (!underground)
         return std::unexpected(std::move(underground.error()));
-    result.underground_placeables = std::move(*underground);
-    auto spawn_config = store.opt("spawnProfile");
-    if (!spawn_config)
-        return std::unexpected(std::move(spawn_config.error()));
-    if (*spawn_config) {
-        auto profile = SpawnProfile::create(**spawn_config);
+    result.undergroundPlaceables = std::move(*underground);
+    auto spawnConfig = store.opt("spawnProfile");
+    if (!spawnConfig)
+        return std::unexpected(std::move(spawnConfig.error()));
+    if (*spawnConfig) {
+        auto profile = SpawnProfile::create(**spawnConfig);
         if (!profile)
             return std::unexpected(std::move(profile.error()));
-        result.spawn_profile = std::move(*profile);
+        result.spawnProfile = std::move(*profile);
     }
-    auto parallax_config = store.opt("parallax");
-    if (!parallax_config)
-        return std::unexpected(std::move(parallax_config.error()));
-    if (*parallax_config) {
-        auto parsed = Parallax::create(root, **parallax_config);
+    auto parallaxConfig = store.opt("parallax");
+    if (!parallaxConfig)
+        return std::unexpected(std::move(parallaxConfig.error()));
+    if (*parallaxConfig) {
+        auto parsed = Parallax::create(root, **parallaxConfig);
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         result.parallax = std::move(*parsed);
@@ -193,43 +193,43 @@ std::expected<Biome, StarException> Biome::create(Root& root, Json const& store)
     auto ambient = stored_ambient(store, "ambientNoises");
     if (!ambient)
         return std::unexpected(std::move(ambient.error()));
-    result.ambient_noises = std::move(*ambient);
+    result.ambientNoises = std::move(*ambient);
     auto music = stored_ambient(store, "musicTrack");
     if (!music)
         return std::unexpected(std::move(music.error()));
-    result.music_track = std::move(*music);
+    result.musicTrack = std::move(*music);
     return result;
 }
 
 std::expected<Json, StarException> Biome::to_json() const {
-    auto surface = surface_placeables.to_json();
+    auto surface = surfacePlaceables.to_json();
     if (!surface)
         return std::unexpected(std::move(surface.error()));
-    auto underground = underground_placeables.to_json();
+    auto underground = undergroundPlaceables.to_json();
     if (!underground)
         return std::unexpected(std::move(underground.error()));
-    Json parallax_store;
+    Json parallaxStore;
     if (parallax) {
         auto value = parallax->store();
         if (!value)
             return std::unexpected(std::move(value.error()));
-        parallax_store = std::move(*value);
+        parallaxStore = std::move(*value);
     }
-    return JsonObject{{"baseName", base_name},
+    return JsonObject{{"baseName", baseName},
                       {"description", description},
-                      {"mainBlock", main_block},
-                      {"subBlocks", sub_blocks.transformed([](MaterialId id) { return Json(id); })},
+                      {"mainBlock", mainBlock},
+                      {"subBlocks", subBlocks.transformed([](MaterialId id) { return Json(id); })},
                       {"ores", ores.transformed([](std::pair<ModId, float> const& ore) -> Json {
                            return JsonArray{ore.first, ore.second};
                        })},
-                      {"hueShift", hue_shift},
-                      {"materialHueShift", material_hue_shift},
+                      {"hueShift", hueShift},
+                      {"materialHueShift", materialHueShift},
                       {"surfacePlaceables", std::move(*surface)},
                       {"undergroundPlaceables", std::move(*underground)},
-                      {"spawnProfile", spawn_profile.to_json()},
-                      {"parallax", std::move(parallax_store)},
-                      {"ambientNoises", ambient_noises ? ambient_noises->to_json() : Json()},
-                      {"musicTrack", music_track ? music_track->to_json() : Json()}};
+                      {"spawnProfile", spawnProfile.to_json()},
+                      {"parallax", std::move(parallaxStore)},
+                      {"ambientNoises", ambientNoises ? ambientNoises->to_json() : Json()},
+                      {"musicTrack", musicTrack ? musicTrack->to_json() : Json()}};
 }
 
 }  // namespace Star

@@ -68,7 +68,7 @@ operator>>(DataStream& ds, MaterialSpace& materialSpace) {
 }
 
 TileEntity::TileEntity() {
-    setPersistent(true);
+    set_persistent(true);
 }
 
 Vec2F TileEntity::position() const {
@@ -117,7 +117,8 @@ std::expected<Vec2F, StarException> TileEntity::quest_indicator_position() const
     return position();
 }
 
-std::expected<bool, StarException> TileEntity::anySpacesOccupied(List<Vec2I> const& spaces) const {
+std::expected<bool, StarException>
+TileEntity::any_spaces_occupied(List<Vec2I> const& spaces) const {
     auto currentWorld = world();
     if (!currentWorld)
         return std::unexpected(std::move(currentWorld.error()));
@@ -131,7 +132,8 @@ std::expected<bool, StarException> TileEntity::anySpacesOccupied(List<Vec2I> con
     return false;
 }
 
-std::expected<bool, StarException> TileEntity::allSpacesOccupied(List<Vec2I> const& spaces) const {
+std::expected<bool, StarException>
+TileEntity::all_spaces_occupied(List<Vec2I> const& spaces) const {
     auto currentWorld = world();
     if (!currentWorld)
         return std::unexpected(std::move(currentWorld.error()));
@@ -146,14 +148,14 @@ std::expected<bool, StarException> TileEntity::allSpacesOccupied(List<Vec2I> con
 }
 
 std::expected<float, StarException>
-TileEntity::spacesLiquidFillLevel(List<Vec2I> const& relativeSpaces) const {
+TileEntity::spaces_liquid_fill_level(List<Vec2I> const& relativeSpaces) const {
     auto currentWorld = world();
     if (!currentWorld)
         return std::unexpected(std::move(currentWorld.error()));
     float total = 0.0f;
     for (auto pos : relativeSpaces) {
         pos += tile_position();
-        total += currentWorld->get().liquidLevel(pos).level;
+        total += currentWorld->get().liquid_level(pos).level;
     }
     return total / relativeSpaces.size();
 }

@@ -44,7 +44,7 @@ TEST(ParallaxWindPresentationTest, DirectionMagnitudeAndSignedTimeSampleWithoutI
         EXPECT_EQ(wind.sample(alpha), Vec3D(0.25, 1.0, 1.0) * static_cast<double>(alpha));
         EXPECT_EQ(wind.current, Vec3D(0.25, 1.0, 1.0));
         EXPECT_EQ(wind.previous, Vec3D());
-        EXPECT_EQ(wind.last_epoch, 10.25);
+        EXPECT_EQ(wind.lastEpoch, 10.25);
     }
     wind.begin_update(10.25);
     wind.update(10.5, -2.0f);
@@ -85,7 +85,7 @@ namespace {
 
 std::vector<String> sample_textures(WorldRenderData const& frame) {
     std::vector<String> textures;
-    for (auto const& sample : frame.parallax_layers.samples())
+    for (auto const& sample : frame.parallaxLayers.samples())
         textures.push_back(sample.layer.get().textures.front());
     return textures;
 }
@@ -132,7 +132,7 @@ const GameTestRegistration weather_retry_and_transition_snapshots(
         settings.runtimeConfigFile = {};
         settings.logFile = {};
         settings.includeUGC = false;
-        settings.mix_random_entropy = false;
+        settings.mixRandomEntropy = false;
         auto isolated = Root::create(std::move(settings));
         ASSERT_TRUE(isolated) << isolated.error().what();
         auto& root = **isolated;
@@ -146,7 +146,7 @@ const GameTestRegistration weather_retry_and_transition_snapshots(
         ASSERT_TRUE(universe) << universe.error().what();
         auto input_callbacks = lua_bindings::make_input_callbacks(**input);
         ASSERT_TRUE(input_callbacks) << input_callbacks.error().what();
-        auto installed = (*universe)->setLuaCallbacks("input", *input_callbacks);
+        auto installed = (*universe)->set_lua_callbacks("input", *input_callbacks);
         ASSERT_TRUE(installed) << installed.error().what();
         auto players = root.player_factory();
         ASSERT_TRUE(players) << players.error().what();
@@ -156,10 +156,10 @@ const GameTestRegistration weather_retry_and_transition_snapshots(
         auto uuid = (*player)->uuid();
         ASSERT_TRUE(uuid) << uuid.error().what();
         auto context =
-            ClientContext::create(root.logger(), Uuid::nil(), *uuid, min_client_connection_id, {});
+            ClientContext::create(root.logger(), Uuid::nil(), *uuid, MIN_CLIENT_CONNECTION_ID, {});
         ASSERT_TRUE(context) << context.error().what();
         (*player)->set_client_context(*context);
-        auto client = WorldClient::create(root, *player, (*universe)->luaRoot(), **universe);
+        auto client = WorldClient::create(root, *player, (*universe)->lua_root(), **universe);
         ASSERT_TRUE(client) << client.error().what();
         auto& world = **client;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
@@ -175,22 +175,22 @@ const GameTestRegistration weather_retry_and_transition_snapshots(
         auto sky_update = (*sky)->write_update();
         ASSERT_TRUE(sky_update) << sky_update.error().what();
         auto start = std::make_shared<WorldStartPacket>();
-        start->client_id = min_client_connection_id;
-        start->template_data = std::move(*template_data);
-        start->sky_data = std::move(sky_update->first);
-        start->player_start = start->player_respawn = {64, 64};
-        start->respawn_in_world = true;
-        start->world_properties = JsonObject{};
-        auto started = world.handleIncomingPackets({start});
+        start->clientId = MIN_CLIENT_CONNECTION_ID;
+        start->templateData = std::move(*template_data);
+        start->skyData = std::move(sky_update->first);
+        start->playerStart = start->playerRespawn = {64, 64};
+        start->respawnInWorld = true;
+        start->worldProperties = JsonObject{};
+        auto started = world.handle_incoming_packets({start});
         ASSERT_TRUE(started) << started.error().what();
-        world.setClientWindow({60, 60, 68, 68});
-        world.setFullBright(true);
+        world.set_client_window({60, 60, 68, 68});
+        world.set_full_bright(true);
 
         auto current = Parallax::create(root, "/snapshot-current.parallax", 17,
-                                        (*world_template)->surfaceLevel(), 0.0f);
+                                        (*world_template)->surface_level(), 0.0f);
         ASSERT_TRUE(current) << current.error().what();
         auto next = Parallax::create(root, "/snapshot-next.parallax", 29,
-                                     (*world_template)->surfaceLevel(), 0.0f);
+                                     (*world_template)->surface_level(), 0.0f);
         ASSERT_TRUE(next) << next.error().what();
         world.set_parallax(*current);
         WeatherPool pool;
@@ -202,16 +202,16 @@ const GameTestRegistration weather_retry_and_transition_snapshots(
         (*weather)->setup(std::move(pool), 0, WorldGeometry(world_size), {});
         auto change_weather = [&](String const& name,
                                   bool warmup) -> std::expected<void, StarException> {
-            if (auto changed = (*weather)->setWeather(name, !warmup); !changed)
+            if (auto changed = (*weather)->set_weather(name, !warmup); !changed)
                 return changed;
             if (warmup) {
                 if (auto warmed = (*weather)->update(1.0); !warmed)
                     return warmed;
             }
-            auto packet = (*weather)->writeUpdate(0);
+            auto packet = (*weather)->write_update(0);
             if (!packet)
                 return std::unexpected(std::move(packet.error()));
-            if (auto received = world.handleIncomingPackets(
+            if (auto received = world.handle_incoming_packets(
                     {std::make_shared<EnvironmentUpdatePacket>(ByteArray{},
                                                                std::move(packet->first))});
                 !received)
@@ -220,7 +220,7 @@ const GameTestRegistration weather_retry_and_transition_snapshots(
         };
         auto active_a = change_weather("snapshot-a", true);
         ASSERT_TRUE(active_a) << active_a.error().what();
-        ASSERT_FLOAT_EQ((*weather)->weatherIntensity(), 0.25f);
+        ASSERT_FLOAT_EQ((*weather)->weather_intensity(), 0.25f);
 
         auto texture = [](String const& kind) {
             return "/parallax/images/" + kind + "/base/1.png";
@@ -236,15 +236,16 @@ const GameTestRegistration weather_retry_and_transition_snapshots(
             auto rendered = render(frame, alpha);
             ASSERT_TRUE(rendered) << rendered.error().what();
             ASSERT_EQ(sample_textures(frame), expected_a);
-            auto const& sample = frame.parallax_layers.samples().back();
+            auto const& sample = frame.parallaxLayers.samples().back();
             EXPECT_FLOAT_EQ(sample.alpha, 0.25f);
             EXPECT_EQ(sample.speed, Vec2F(0, 3));
             EXPECT_EQ(sample.layer.get().speed, Vec2F(4, 3));
-            EXPECT_EQ(sample.layer.get().parallax_offset, Vec2F(10, 20));
-            EXPECT_NEAR(sample.parallax_offset[0],
-                        10.0 - 4.0 * (0.125 * (*weather)->wind() * alpha * 2.0) / world.dayLength(),
+            EXPECT_EQ(sample.layer.get().parallaxOffset, Vec2F(10, 20));
+            EXPECT_NEAR(sample.parallaxOffset[0],
+                        10.0 -
+                            4.0 * (0.125 * (*weather)->wind() * alpha * 2.0) / world.day_length(),
                         1e-6);
-            EXPECT_FLOAT_EQ(sample.parallax_offset[1], 20);
+            EXPECT_FLOAT_EQ(sample.parallaxOffset[1], 20);
             EXPECT_FALSE(sample.layer.get().directives.empty());
         }
 
@@ -258,7 +259,7 @@ const GameTestRegistration weather_retry_and_transition_snapshots(
         auto transition = render(archived_frame);
         ASSERT_TRUE(transition) << transition.error().what();
         ASSERT_EQ(sample_textures(archived_frame), expected_transition);
-        auto archived_samples = archived_frame.parallax_layers.samples();
+        auto archived_samples = archived_frame.parallaxLayers.samples();
         EXPECT_FLOAT_EQ(archived_samples[2].alpha, 1.0f);
         EXPECT_FLOAT_EQ(archived_samples[3].alpha, 0.5f);
         EXPECT_FLOAT_EQ(archived_samples[4].alpha, 0.25f);
@@ -270,7 +271,7 @@ const GameTestRegistration weather_retry_and_transition_snapshots(
             ASSERT_FALSE(broken)
                 << "Malformed weather B was incorrectly cached as a successful empty overlay";
             EXPECT_TRUE(broken.error().is<JsonException>()) << broken.error().what();
-            EXPECT_TRUE(frame.parallax_layers.samples().empty());
+            EXPECT_TRUE(frame.parallaxLayers.samples().empty());
         }
         ASSERT_TRUE(write_asset("snapshot-b.parallax", R"({"verticalOrigin":8,"layers":[
       {"kind":"snapshot-b","parallax":1,"noRandomOffset":true}]})"));
@@ -292,7 +293,7 @@ const GameTestRegistration weather_retry_and_transition_snapshots(
         std::vector<String> const expected_b = {expected_a[0], texture("snapshot-b"), expected_a[1],
                                                 expected_a[2], texture("snapshot-next")};
         ASSERT_EQ(sample_textures(frame), expected_b);
-        auto const retried_samples = frame.parallax_layers.samples();
+        auto const retried_samples = frame.parallaxLayers.samples();
         EXPECT_FLOAT_EQ(retried_samples[1].alpha, 1.0f);
         EXPECT_FLOAT_EQ(retried_samples[2].alpha, 0.75f);
         EXPECT_FLOAT_EQ(retried_samples[4].alpha, 1.0f);
@@ -309,11 +310,11 @@ const GameTestRegistration weather_retry_and_transition_snapshots(
         // them, including the weather overlay no longer present in the active cache.
         current->reset();
         next->reset();
-        frame.parallax_layers.clear();
+        frame.parallaxLayers.clear();
         ASSERT_TRUE(
-            world.handleIncomingPackets({std::make_shared<WorldStopPacket>("fixture exit")}));
+            world.handle_incoming_packets({std::make_shared<WorldStopPacket>("fixture exit")}));
         ASSERT_TRUE(render(frame));
-        EXPECT_TRUE(frame.parallax_layers.samples().empty());
+        EXPECT_TRUE(frame.parallaxLayers.samples().empty());
         EXPECT_EQ(sample_textures(archived_frame), expected_transition);
     });
 

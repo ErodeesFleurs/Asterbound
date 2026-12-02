@@ -38,7 +38,7 @@ class ItemDrop : public virtual MobileEntity, public virtual ScriptedEntity {
         explicit ConstructionKey() = default;
     };
 public:
-    ItemDrop(ConstructionKey, Root& root_context);
+    ItemDrop(ConstructionKey, Root& rootContext);
 
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<ItemDrop, MobileEntity, ScriptedEntity>(*this, query);
@@ -50,32 +50,32 @@ public:
     // Randomizes the creation position and initial velocity using itemdrop.config.
     [[nodiscard]]
     static std::expected<std::shared_ptr<ItemDrop>, StarException>
-    create_randomized_drop(Root& root_context, std::shared_ptr<Item> const& item,
+    create_randomized_drop(Root& rootContext, std::shared_ptr<Item> const& item,
                            Vec2F const& position, bool eternal = false);
     [[nodiscard]]
     static std::expected<std::shared_ptr<ItemDrop>, StarException>
-    create_randomized_drop(Root& root_context, ItemDescriptor const& item_descriptor,
+    create_randomized_drop(Root& rootContext, ItemDescriptor const& itemDescriptor,
                            Vec2F const& position, bool eternal = false);
 
     // Throw speed and the delay before pickup come from itemdrop.config.
     [[nodiscard]]
     static std::expected<std::shared_ptr<ItemDrop>, StarException>
-    throw_drop(Root& root_context, std::shared_ptr<Item> const& item, Vec2F const& position,
+    throw_drop(Root& rootContext, std::shared_ptr<Item> const& item, Vec2F const& position,
                Vec2F const& velocity, Vec2F const& direction, bool eternal = false);
     [[nodiscard]]
     static std::expected<std::shared_ptr<ItemDrop>, StarException>
-    throw_drop(Root& root_context, ItemDescriptor const& item_descriptor, Vec2F const& position,
+    throw_drop(Root& rootContext, ItemDescriptor const& itemDescriptor, Vec2F const& position,
                Vec2F const& velocity, Vec2F const& direction, bool eternal = false);
 
     [[nodiscard]]
     static std::expected<std::shared_ptr<ItemDrop>, StarException>
-    create(Root& root_context, std::shared_ptr<Item> item);
+    create(Root& rootContext, std::shared_ptr<Item> item);
     [[nodiscard]]
-    static std::expected<std::shared_ptr<ItemDrop>, StarException> create(Root& root_context,
-                                                                          Json const& disk_store);
+    static std::expected<std::shared_ptr<ItemDrop>, StarException> create(Root& rootContext,
+                                                                          Json const& diskStore);
     [[nodiscard]]
     static std::expected<std::shared_ptr<ItemDrop>, StarException>
-    create(Root& root_context, ByteArray net_store, NetCompatibilityRules rules = {});
+    create(Root& rootContext, ByteArray netStore, NetCompatibilityRules rules = {});
 
     [[nodiscard]]
     std::expected<Json, StarException> disk_store() const;
@@ -85,7 +85,7 @@ public:
     EntityType entity_type() const override;
 
     [[nodiscard]]
-    std::expected<void, StarException> init(World& world, EntityId entity_id,
+    std::expected<void, StarException> init(World& world, EntityId entityId,
                                             EntityMode mode) override;
     [[nodiscard]]
     std::expected<void, StarException> uninit() override;
@@ -97,15 +97,15 @@ public:
 
     [[nodiscard]]
     std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
-    write_net_state(std::uint64_t from_version = 0, NetCompatibilityRules rules = {}) override;
+    write_net_state(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {}) override;
     [[nodiscard]]
     std::expected<void, StarException> read_net_state(ByteArray const& data,
-                                                      float interpolation_time = 0.0f,
+                                                      float interpolationTime = 0.0f,
                                                       NetCompatibilityRules rules = {}) override;
 
     [[nodiscard]]
     std::expected<void, StarException>
-    enable_interpolation(float extrapolation_hint = 0.0f) override;
+    enable_interpolation(float extrapolationHint = 0.0f) override;
     [[nodiscard]]
     std::expected<void, StarException> disable_interpolation() override;
 
@@ -117,7 +117,7 @@ public:
     RectF collision_area() const override;
 
     [[nodiscard]]
-    std::expected<void, StarException> update(float dt, std::uint64_t current_step) override;
+    std::expected<void, StarException> update(float dt, std::uint64_t currentStep) override;
 
     [[nodiscard]]
     std::expected<bool, StarException> should_destroy() const override;
@@ -125,10 +125,10 @@ public:
     std::uint64_t presentation_epoch() const override;
 
     [[nodiscard]]
-    std::expected<void, StarException> render(RenderCallback& render_callback) override;
+    std::expected<void, StarException> render(RenderCallback& renderCallback) override;
     [[nodiscard]]
     std::expected<void, StarException>
-    render_light_sources(RenderCallback& render_callback) override;
+    render_light_sources(RenderCallback& renderCallback) override;
 
     MovementController& movement_controller() override;
 
@@ -138,13 +138,13 @@ public:
     void set_eternal(bool eternal);
 
     // Delay pickup by the given amount of game time.
-    void set_intangible_time(float intangible_time);
+    void set_intangible_time(float intangibleTime);
 
     // Mark this drop as taken by the given entity.  The drop will animate
     // towards them for a while and then disappear.
     [[nodiscard]]
-    std::expected<std::shared_ptr<Item>, StarException> take_by(EntityId entity_id,
-                                                                float time_offset = 0.0f);
+    std::expected<std::shared_ptr<Item>, StarException> take_by(EntityId entityId,
+                                                                float timeOffset = 0.0f);
 
     // Mark this drop as taken, but do not animate it towards a player simply
     // disappear next step.
@@ -174,57 +174,57 @@ public:
     ClientEntityMode client_entity_mode() const override;
 private:
     enum class Mode { Intangible, Available, Taken, Dead };
-    static std::expected<EnumMap<Mode>, StarException> const mode_names;
+    static std::expected<EnumMap<Mode>, StarException> const MODE_NAMES;
 
     [[nodiscard]]
-    std::expected<void, StarException> initialize();
+    std::expected<void, StarException> initialize_();
     [[nodiscard]]
-    std::expected<void, StarException> initialize_item(std::shared_ptr<Item> item);
-    void replace_item(std::shared_ptr<Item> replacement);
+    std::expected<void, StarException> initialize_item_(std::shared_ptr<Item> item);
+    void replace_item_(std::shared_ptr<Item> replacement);
     [[nodiscard]]
-    std::expected<void, StarException> update_taken(bool master);
+    std::expected<void, StarException> update_taken_(bool master);
 
     [[nodiscard]]
-    std::expected<LuaCallbacks, StarException> make_item_drop_callbacks();
+    std::expected<LuaCallbacks, StarException> make_item_drop_callbacks_();
 
-    Json m_config;
-    Json m_parameters;
-    std::shared_ptr<Item> m_item;
-    RectF m_bound_box;
-    float m_after_taken_life;
-    float m_overhead_time;
-    float m_pickup_distance;
-    float m_velocity;
-    float m_velocity_approach;
-    float m_overhead_approach;
-    Vec2F m_overhead_offset;
+    Json config_;
+    Json parameters_;
+    std::shared_ptr<Item> item_;
+    RectF boundBox_;
+    float afterTakenLife_;
+    float overheadTime_;
+    float pickupDistance_;
+    float velocity_;
+    float velocityApproach_;
+    float overheadApproach_;
+    Vec2F overheadOffset_;
 
-    float m_combine_chance;
-    float m_combine_radius;
-    double m_age_items_every;
+    float combineChance_;
+    float combineRadius_;
+    double ageItemsEvery_;
 
-    NetElementTopGroup m_net_group;
-    NetElementEnum<Mode> m_mode;
-    NetElementIntegral<EntityId> m_owning_entity;
-    NetElementData<ItemDescriptor> m_item_descriptor;
-    bool m_item_descriptor_pending = false;
-    std::shared_ptr<MovementController> m_movement_controller;
+    NetElementTopGroup netGroup_;
+    NetElementEnum<Mode> mode_;
+    NetElementIntegral<EntityId> owningEntity_;
+    NetElementData<ItemDescriptor> itemDescriptor_;
+    bool itemDescriptorPending_ = false;
+    std::shared_ptr<MovementController> movementController_;
 
     // Only updated on master
-    bool m_eternal;
-    EpochTimer m_drop_age;
-    GameTimer m_intangible_timer;
-    EpochTimer m_age_items_timer;
+    bool eternal_;
+    EpochTimer dropAge_;
+    GameTimer intangibleTimer_;
+    EpochTimer ageItemsTimer_;
 
-    bool m_draw_rarity_beam;
-    bool m_over_foreground;
-    std::optional<List<Drawable>> m_drawables;
+    bool drawRarityBeam_;
+    bool overForeground_;
+    std::optional<List<Drawable>> drawables_;
 
-    ClientEntityMode m_client_entity_mode;
+    ClientEntityMode clientEntityMode_;
 
-    mutable LuaEntityScript m_script_component;
-    mutable bool m_checking_pickup = false;
-    std::optional<Mode> m_override_mode;
+    mutable LuaEntityScript scriptComponent_;
+    mutable bool checkingPickup_ = false;
+    std::optional<Mode> overrideMode_;
 };
 
 }  // namespace Star

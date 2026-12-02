@@ -9,7 +9,7 @@ import star.terrain_database;
 export namespace Star {
 
 struct ConstantSelector : TerrainSelector {
-    static std::string_view const Name;
+    static std::string_view const NAME;
 
     [[nodiscard]] static std::expected<std::shared_ptr<ConstantSelector>, StarException>
     create(Json const& config, TerrainSelectorParameters const& parameters);
@@ -23,11 +23,11 @@ public:
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
 
-    float m_value;
+    float value;
 };
 
 struct FlatSurfaceSelector : TerrainSelector {
-    static std::string_view const Name;
+    static std::string_view const NAME;
 
     [[nodiscard]] static std::expected<std::shared_ptr<FlatSurfaceSelector>, StarException>
     create(Json const& config, TerrainSelectorParameters const& parameters);
@@ -50,7 +50,7 @@ public:
 
 namespace Star {
 
-std::string_view const ConstantSelector::Name = "constant";
+std::string_view const ConstantSelector::NAME = "constant";
 
 std::expected<std::shared_ptr<ConstantSelector>, StarException>
 ConstantSelector::create(Json const& config, TerrainSelectorParameters const& parameters) {
@@ -62,14 +62,14 @@ ConstantSelector::create(Json const& config, TerrainSelectorParameters const& pa
 
 ConstantSelector::ConstantSelector(ConstructionKey, Json const& config,
                                    TerrainSelectorParameters const& parameters, float value)
-    : TerrainSelector(Name, config, parameters),
-      m_value(value) {}
+    : TerrainSelector(NAME, config, parameters),
+      value(value) {}
 
 std::expected<float, StarException> ConstantSelector::get(int, int) const {
-    return m_value;
+    return value;
 }
 
-std::string_view const FlatSurfaceSelector::Name = "flatSurface";
+std::string_view const FlatSurfaceSelector::NAME = "flatSurface";
 
 std::expected<std::shared_ptr<FlatSurfaceSelector>, StarException>
 FlatSurfaceSelector::create(Json const& config, TerrainSelectorParameters const& parameters) {
@@ -86,7 +86,7 @@ FlatSurfaceSelector::create(Json const& config, TerrainSelectorParameters const&
 FlatSurfaceSelector::FlatSurfaceSelector(ConstructionKey, Json const& config,
                                          TerrainSelectorParameters const& parameters,
                                          float adjustmentValue, float flipValue)
-    : TerrainSelector(Name, config, parameters),
+    : TerrainSelector(NAME, config, parameters),
       surfaceLevel(parameters.baseHeight),
       adjustment(adjustmentValue),
       flip(flipValue) {}

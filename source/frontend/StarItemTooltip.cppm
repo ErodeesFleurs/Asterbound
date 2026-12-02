@@ -307,18 +307,18 @@ describe_persistent_effects(Root& root, Assets const& assets, ListWidget& status
                 [&]<typename Modifier>(
                     Modifier const& modifier) -> std::expected<void, StarException> {
                     if constexpr (std::same_as<Modifier, StatValueModifier>) {
-                        return append_stat(modifier.stat_name, [&] {
+                        return append_stat(modifier.statName, [&] {
                             return Star::format("{}{:.2f}", modifier.value < 0 ? "-" : "",
                                                 modifier.value);
                         });
                     } else if constexpr (std::same_as<Modifier, StatBaseMultiplier>) {
-                        return append_stat(modifier.stat_name, [&] {
-                            return Star::format("{:.1f}%", (modifier.base_multiplier - 1) * 100);
+                        return append_stat(modifier.statName, [&] {
+                            return Star::format("{:.1f}%", (modifier.baseMultiplier - 1) * 100);
                         });
                     } else if constexpr (std::same_as<Modifier, StatEffectiveMultiplier>) {
-                        return append_stat(modifier.stat_name, [&] {
+                        return append_stat(modifier.statName, [&] {
                             return Star::format("{:.1f}%",
-                                                (modifier.effective_multiplier - 1) * 100);
+                                                (modifier.effectiveMultiplier - 1) * 100);
                         });
                     } else {
                         static_assert(std::same_as<Modifier, std::monostate>);
@@ -378,7 +378,7 @@ std::expected<void, StarException> ItemTooltipBuilder::buildItemDescriptionInner
     if (!setLabelResult787)
         return std::unexpected(std::move(setLabelResult787.error()));
 
-    auto rarityName = enum_name<rarity_names>(item->rarity());
+    auto rarityName = enum_name<RARITY_NAMES>(item->rarity());
     if (!rarityName)
         return std::unexpected(std::move(rarityName.error()));
     auto rarityTitle = String(*rarityName).title_case();
@@ -648,13 +648,13 @@ std::expected<void, StarException> ItemTooltipBuilder::buildItemDescriptionInner
         if (!setLabelResult840)
             return std::unexpected(std::move(setLabelResult840.error()));
         auto setLabelResult841 =
-            container->setLabel("windupTimeLabel", Star::format("{:.2f}", fireable->windupTime()));
+            container->setLabel("windupTimeLabel", Star::format("{:.2f}", fireable->windup_time()));
         if (!setLabelResult841)
             return std::unexpected(std::move(setLabelResult841.error()));
         auto setLabelResult842 =
             container->setLabel("speedLabel",
                                 Star::format("{:.2f}", 1.0f / (fireable->cooldown_time() +
-                                                               fireable->windupTime())));
+                                                               fireable->windup_time())));
         if (!setLabelResult842)
             return std::unexpected(std::move(setLabelResult842.error()));
     }
@@ -686,7 +686,7 @@ std::expected<void, StarException> ItemTooltipBuilder::buildItemDescriptionInner
             return std::unexpected(std::move(has_status_list.error()));
         if (*has_status_list) {
             if (auto status_item = as<StatusEffectItem>(item)) {
-                auto effects = status_item->statusEffects();
+                auto effects = status_item->status_effects();
                 if (!effects)
                     return std::unexpected(std::move(effects.error()));
                 if (!effects->empty()) {

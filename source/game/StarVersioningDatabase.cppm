@@ -30,9 +30,9 @@ struct VersioningDatabaseExceptionTag {
 using VersioningDatabaseException = StarError<VersioningDatabaseExceptionTag, StarException>;
 
 struct VersionedJson {
-    static std::string_view const Magic;
-    static std::size_t const MagicStringSize;
-    static VersionNumber const SubVersioning;
+    static std::string_view const MAGIC;
+    static std::size_t const MAGIC_STRING_SIZE;
+    static VersionNumber const SUB_VERSIONING;
 
     // Writes and reads a binary file containing a versioned json with a magic
     // header marking it as a starbound versioned json file.  Writes using a
@@ -42,20 +42,20 @@ struct VersionedJson {
     [[nodiscard]] static std::expected<void, StarException>
     write_file(VersionedJson const& versionedJson, String const& filename);
     [[nodiscard]] static std::expected<void, StarException>
-    writeSubVersioning(DataStream& ds, VersionedJson const& versionedJson);
+    write_sub_versioning(DataStream& ds, VersionedJson const& versionedJson);
     [[nodiscard]] static std::expected<void, StarException>
-    readSubVersioning(DataStream& ds, VersionedJson& versionedJson);
+    read_sub_versioning(DataStream& ds, VersionedJson& versionedJson);
 
     // Writes and reads a json containing a versioned json
     // This allows embedding versioned metadata within a file
-    [[nodiscard]] static std::expected<VersionedJson, StarException> fromJson(Json const& source);
-    Json toJson() const;
+    [[nodiscard]] static std::expected<VersionedJson, StarException> from_json(Json const& source);
+    Json to_json() const;
 
     bool empty() const;
 
     // Returns a VersionedJsonException if the identifier does not match.
     [[nodiscard]] std::expected<void, StarException>
-    expectIdentifier(String const& expectedIdentifier) const;
+    expect_identifier(String const& expectedIdentifier) const;
 
     String identifier;
     VersionNumber version;
@@ -77,55 +77,55 @@ public:
     // given identifier and the current version configured in the versioning
     // config file.
     [[nodiscard]] std::expected<VersionedJson, StarException>
-    makeCurrentVersionedJson(String const& identifier, Json const& content) const;
+    make_current_versioned_json(String const& identifier, Json const& content) const;
 
     // Only the configured main version and installed sub-identifiers matter.
     // Unknown mod metadata is preserved, not treated as a reason to migrate.
     [[nodiscard]] std::expected<bool, StarException>
-    versionedJsonCurrent(VersionedJson const& versionedJson) const;
+    versioned_json_current(VersionedJson const& versionedJson) const;
 
     // Run sub-version scripts at every reached main version, including the last.
     // Script failures and incomplete migration chains return VersioningDatabaseException.
     [[nodiscard]] std::expected<VersionedJson, StarException>
-    updateVersionedJson(VersionedJson const& versionedJson) const;
-    [[nodiscard]] std::expected<VersionedJson, StarException> updateVersionedJson(
+    update_versioned_json(VersionedJson const& versionedJson) const;
+    [[nodiscard]] std::expected<VersionedJson, StarException> update_versioned_json(
         VersionedJson const& versionedJson,
         std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const;
 
     // Convenience method, checkts the versionedJson expected identifier and then
     // brings the given versionedJson up to date and returns the content.
     [[nodiscard]] std::expected<Json, StarException>
-    loadVersionedJson(VersionedJson const& versionedJson, String const& expectedIdentifier) const;
-    [[nodiscard]] std::expected<Json, StarException>
-    loadVersionedJson(VersionedJson const& versionedJson, String const& expectedIdentifier,
-                      std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const;
+    load_versioned_json(VersionedJson const& versionedJson, String const& expectedIdentifier) const;
+    [[nodiscard]] std::expected<Json, StarException> load_versioned_json(
+        VersionedJson const& versionedJson, String const& expectedIdentifier,
+        std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const;
     // Accumulates whether any of a caller's related records ran migration scripts.
     [[nodiscard]] std::expected<Json, StarException>
-    loadVersionedJson(VersionedJson const& versionedJson, String const& expectedIdentifier,
-                      std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog,
-                      std::optional<std::reference_wrapper<bool>> migration_used) const;
+    load_versioned_json(VersionedJson const& versionedJson, String const& expectedIdentifier,
+                        std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog,
+                        std::optional<std::reference_wrapper<bool>> migrationUsed) const;
 private:
-    explicit VersioningDatabase(Root& root) : m_root(root) {}
-    [[nodiscard]] std::expected<void, StarException> init();
+    explicit VersioningDatabase(Root& root) : root_(root) {}
+    [[nodiscard]] std::expected<void, StarException> init_();
     struct VersionUpdateScript {
         String script;
         VersionNumber fromVersion;
         VersionNumber toVersion;
     };
 
-    [[nodiscard]] std::expected<LuaCallbacks, StarException> makeVersioningCallbacks(
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_versioning_callbacks_(
         std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const;
 
-    Root& m_root;
-    mutable std::recursive_mutex m_mutex;
-    std::shared_ptr<LuaRoot> m_luaRoot;
+    Root& root_;
+    mutable std::recursive_mutex mutex_;
+    std::shared_ptr<LuaRoot> luaRoot_;
 
-    StringMap<VersionNumber> m_currentVersions;
-    StringMap<List<VersionUpdateScript>> m_versionUpdateScripts;
+    StringMap<VersionNumber> currentVersions_;
+    StringMap<List<VersionUpdateScript>> versionUpdateScripts_;
 
-    StringMap<StringMap<VersionNumber>> m_currentSubVersions;
+    StringMap<StringMap<VersionNumber>> currentSubVersions_;
     StringMap<HashMap<VersionNumber, StringMap<List<VersionUpdateScript>>>>
-        m_subVersionUpdateScripts;
+        subVersionUpdateScripts_;
 };
 
 }  // namespace Star

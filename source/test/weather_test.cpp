@@ -58,7 +58,7 @@ parallax_fixture_root(GameTest& fixture, String const& directory, String const& 
     settings.runtimeConfigFile = {};
     settings.logFile = {};
     settings.includeUGC = false;
-    settings.mix_random_entropy = false;
+    settings.mixRandomEntropy = false;
     return Root::create(std::move(settings));
 }
 
@@ -69,7 +69,7 @@ const GameTestRegistration weatherNoParallax("WeatherTest", "NoParallax", [](Gam
     ASSERT_TRUE(weather);
 
     EXPECT_FALSE(weather->parallax);
-    auto stored = weather->toJson();
+    auto stored = weather->to_json();
     ASSERT_TRUE(stored);
     auto parallax = stored->get("parallax");
     ASSERT_TRUE(parallax);
@@ -99,7 +99,7 @@ const GameTestRegistration
         ASSERT_TRUE(weather->parallax);
         EXPECT_EQ(*weather->parallax, "/parallax/weather/rain.parallax");
 
-        auto stored = weather->toJson();
+        auto stored = weather->to_json();
         ASSERT_TRUE(stored);
         auto roundTrip = WeatherType::create(fixture.root(), *stored);
         ASSERT_TRUE(roundTrip);
@@ -127,24 +127,24 @@ const GameTestRegistration weatherCompleteStateRestoresAfterLocalClear(
         auto server = ServerWeather::create(fixture.root());
         ASSERT_TRUE(server);
         (*server)->setup(pool, 0, geometry, {});
-        ASSERT_TRUE((*server)->setWeather("rain", true));
-        auto update = (*server)->writeUpdate(0);
+        ASSERT_TRUE((*server)->set_weather("rain", true));
+        auto update = (*server)->write_update(0);
         ASSERT_TRUE(update);
 
         auto client = ClientWeather::create(fixture.root());
         ASSERT_TRUE(client);
         (*client)->setup(geometry, {});
-        (*client)->setVisibleRegion({0, 100, 100, 200});
-        ASSERT_TRUE((*client)->readUpdate(update->first, {}));
+        (*client)->set_visible_region({0, 100, 100, 200});
+        ASSERT_TRUE((*client)->read_update(update->first, {}));
         ASSERT_TRUE((*client)->update(0));
-        EXPECT_FALSE((*client)->statusEffects().empty());
+        EXPECT_FALSE((*client)->status_effects().empty());
 
         // Narrow the viewport while exposing strips above and below the old one.
         // Rain must not be emitted across the old viewport's wider x range.
-        (void)(*client)->pullNewParticles();
-        (*client)->setVisibleRegion({40, 50, 60, 250});
+        (void)(*client)->pull_new_particles();
+        (*client)->set_visible_region({40, 50, 60, 250});
         ASSERT_TRUE((*client)->update(0));
-        auto particles = (*client)->pullNewParticles();
+        auto particles = (*client)->pull_new_particles();
         ASSERT_FALSE(particles.empty());
         for (auto const& particle : particles) {
             EXPECT_GE(particle.position[0], 40);
@@ -152,12 +152,12 @@ const GameTestRegistration weatherCompleteStateRestoresAfterLocalClear(
         }
 
         ASSERT_TRUE((*client)->clear());
-        EXPECT_TRUE((*client)->statusEffects().empty());
+        EXPECT_TRUE((*client)->status_effects().empty());
 
-        ASSERT_TRUE((*client)->readUpdate(update->first, {}));
-        (*client)->setVisibleRegion({0, 100, 100, 200});
+        ASSERT_TRUE((*client)->read_update(update->first, {}));
+        (*client)->set_visible_region({0, 100, 100, 200});
         ASSERT_TRUE((*client)->update(0));
-        EXPECT_FALSE((*client)->statusEffects().empty());
+        EXPECT_FALSE((*client)->status_effects().empty());
     });
 
 const GameTestRegistration
@@ -166,21 +166,21 @@ const GameTestRegistration
         auto restored = ParallaxLayer::create(layer.store());
         ASSERT_TRUE(restored);
 
-        EXPECT_FALSE(restored->follows_wind);
-        EXPECT_FALSE(restored->wind_speed_multiplier);
+        EXPECT_FALSE(restored->followsWind);
+        EXPECT_FALSE(restored->windSpeedMultiplier);
     });
 
 const GameTestRegistration
     parallax_wind_settings_round_trip("ParallaxTest", "WindSettingsRoundTrip", [](GameTest&) {
         ParallaxLayer layer;
-        layer.follows_wind = true;
-        layer.wind_speed_multiplier = 0.25f;
+        layer.followsWind = true;
+        layer.windSpeedMultiplier = 0.25f;
         auto restored = ParallaxLayer::create(layer.store());
         ASSERT_TRUE(restored);
 
-        EXPECT_TRUE(restored->follows_wind);
-        ASSERT_TRUE(restored->wind_speed_multiplier);
-        EXPECT_FLOAT_EQ(*restored->wind_speed_multiplier, 0.25f);
+        EXPECT_TRUE(restored->followsWind);
+        ASSERT_TRUE(restored->windSpeedMultiplier);
+        EXPECT_FLOAT_EQ(*restored->windSpeedMultiplier, 0.25f);
     });
 
 const GameTestRegistration
@@ -219,29 +219,29 @@ const GameTestRegistration
         auto const& plain = layers[1];
         auto const& varied = layers[2];
         EXPECT_EQ(far.textures, (StringList{"/parallax/images/fixture/far/base/1.png"}));
-        EXPECT_EQ(far.parallax_value, Vec2F(-2, 10));
-        EXPECT_EQ(far.z_level, 8.0f);
+        EXPECT_EQ(far.parallaxValue, Vec2F(-2, 10));
+        EXPECT_EQ(far.zLevel, 8.0f);
         EXPECT_TRUE(far.directives.empty());
         EXPECT_EQ(plain.textures, (StringList{"/parallax/images/fixture/plain/base/1.png"}));
-        EXPECT_EQ(plain.parallax_value, Vec2F(2, 2));
-        EXPECT_EQ(plain.z_level, 4.0f);
-        EXPECT_EQ(plain.vertical_origin, 7.0f);
-        EXPECT_EQ(plain.parallax_offset, Vec2F(0, 0));
+        EXPECT_EQ(plain.parallaxValue, Vec2F(2, 2));
+        EXPECT_EQ(plain.zLevel, 4.0f);
+        EXPECT_EQ(plain.verticalOrigin, 7.0f);
+        EXPECT_EQ(plain.parallaxOffset, Vec2F(0, 0));
         EXPECT_FLOAT_EQ(plain.speed[0], 3.62977314f);
         EXPECT_EQ(plain.speed[1], 0.0f);
         EXPECT_EQ(plain.directives.string(), "flipx?hueshift=15");
         EXPECT_EQ(varied.textures, (StringList{"/parallax/images/fixture/varied/base/1.png",
                                                "/parallax/images/fixture/varied/mod/2.png"}));
-        EXPECT_EQ(varied.parallax_value, Vec2F(1, 3));
-        EXPECT_EQ(varied.z_level, plain.z_level);
-        EXPECT_EQ(varied.parallax_offset, Vec2F(6, 5));
+        EXPECT_EQ(varied.parallaxValue, Vec2F(1, 3));
+        EXPECT_EQ(varied.zLevel, plain.zLevel);
+        EXPECT_EQ(varied.parallaxOffset, Vec2F(6, 5));
         EXPECT_FLOAT_EQ(varied.speed[0], 2.52928948f);
         EXPECT_FLOAT_EQ(varied.speed[1], 2.16429925f);
         EXPECT_EQ(varied.directives.string(), "?flipy?hueshift=15");
-        EXPECT_EQ(varied.tile_limit_top, 6.0f);
-        EXPECT_EQ(varied.frame_number, 3u);
-        EXPECT_EQ(varied.frame_offset, -1);
-        EXPECT_EQ(varied.animation_cycle, 3.0f);
+        EXPECT_EQ(varied.tileLimitTop, 6.0f);
+        EXPECT_EQ(varied.frameNumber, 3u);
+        EXPECT_EQ(varied.frameOffset, -1);
+        EXPECT_EQ(varied.animationCycle, 3.0f);
 
         ASSERT_TRUE((*generated)->fade_to_sky_color(Color::rgba(0x11, 0x22, 0x33, 0x44)));
         EXPECT_EQ(plain.directives.string(), "flipx?hueshift=15");
@@ -261,11 +261,11 @@ const GameTestRegistration
     parallax_json_numeric_bounds("ParallaxTest", "JsonNumericBounds", [](GameTest&) {
         ParallaxLayer layer;
         layer.textures = {"/legacy.png"};
-        layer.parallax_value = {-2.0f, 3.0f};
+        layer.parallaxValue = {-2.0f, 3.0f};
         layer.speed = {4.0f, -1.5f};
-        layer.frame_number = 3;
-        layer.frame_offset = -1;
-        layer.animation_cycle = 3.0f;
+        layer.frameNumber = 3;
+        layer.frameOffset = -1;
+        layer.animationCycle = 3.0f;
         layer.alpha = 0.125f;
         auto store = layer.store();
         EXPECT_EQ(store.contains("alpha"), false);
@@ -281,9 +281,9 @@ const GameTestRegistration
         EXPECT_EQ(restored->animation_frame(3.0), 2u);
         EXPECT_EQ(restored->animation_frame(1.0e300),
                   restored->animation_frame(std::fmod(1.0e300, 3.0)));
-        restored->frame_offset = std::numeric_limits<int>::min();
+        restored->frameOffset = std::numeric_limits<int>::min();
         EXPECT_EQ(restored->animation_frame(0.0), 1u);
-        restored->frame_offset = std::numeric_limits<int>::max();
+        restored->frameOffset = std::numeric_limits<int>::max();
         EXPECT_EQ(restored->animation_frame(2.0), 0u);
 
         auto legacy_zero = store.set("frameNumber", 0);
@@ -390,26 +390,26 @@ const GameTestRegistration
         expected.textures = {"base", "mod"};
         expected.directives = String("?flipx");
         expected.alpha = 0.5f;
-        expected.parallax_value = {2, -4};
+        expected.parallaxValue = {2, -4};
         expected.repeat = {1, 0};
-        expected.tile_limit_top = 7.5f;
-        expected.vertical_origin = 12;
-        expected.z_level = -2;
-        expected.parallax_offset = {3, -0.25f};
-        expected.time_of_day_correlation = "day";
+        expected.tileLimitTop = 7.5f;
+        expected.verticalOrigin = 12;
+        expected.zLevel = -2;
+        expected.parallaxOffset = {3, -0.25f};
+        expected.timeOfDayCorrelation = "day";
         expected.speed = {6.25f, -1};
-        expected.follows_wind = true;
-        expected.wind_speed_multiplier = 0.25f;
+        expected.followsWind = true;
+        expected.windSpeedMultiplier = 0.25f;
         expected.unlit = true;
-        expected.fade_percent = 0.125f;
+        expected.fadePercent = 0.125f;
 
         ParallaxLayer destination;
         destination.textures = {"retained"};
         destination.alpha = 0.75f;
-        destination.tile_limit_bottom = -3.0f;
-        destination.frame_number = 12;
-        destination.frame_offset = -20;
-        destination.animation_cycle = 8.0f;
+        destination.tileLimitBottom = -3.0f;
+        destination.frameNumber = 12;
+        destination.frameOffset = -20;
+        destination.animationCycle = 8.0f;
         auto retained = destination.store();
         for (std::size_t n = 0; n < bytes.size(); ++n) {
             auto decoded = DataStreamBuffer::deserialize(destination, bytes.first(n));
@@ -421,9 +421,9 @@ const GameTestRegistration
         EXPECT_EQ(destination.store(), expected.store());
         EXPECT_EQ(destination.alpha, expected.alpha);
 
-        expected.frame_number = 7;
-        expected.frame_offset = -2;
-        expected.animation_cycle = 6.0f;
+        expected.frameNumber = 7;
+        expected.frameOffset = -2;
+        expected.animationCycle = 6.0f;
         auto encoded = DataStreamBuffer::serialize(expected);
         ASSERT_TRUE(encoded);
         EXPECT_EQ(*encoded, ByteArray(bytes));

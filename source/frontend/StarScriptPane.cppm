@@ -58,7 +58,7 @@ public:
 
     [[nodiscard]] static std::expected<std::shared_ptr<ScriptPane>, StarException>
     create(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, Json config,
-           EntityId sourceEntityId = null_entity_id);
+           EntityId sourceEntityId = NULL_ENTITY_ID);
 
     [[nodiscard]] std::expected<void, StarException> displayed() override;
     [[nodiscard]] std::expected<void, StarException> dismissed() override;

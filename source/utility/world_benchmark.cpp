@@ -252,19 +252,20 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
             if (j % *signal_every == 0) {
                 entityCount = 0;
                 auto signaled =
-                    worldServer.forEachEntity(RectF(Vec2F(), Vec2F(worldServer.geometry().size())),
-                                              [&](auto const& entity)
-                                                  -> std::expected<void, StarException> {
-                                                  ++entityCount;
-                                                  auto result =
-                                                      worldServer.signalRegion(RectI::integral(
-                                                          entity->meta_bound_box().translated(
-                                                              entity->position())));
-                                                  if (!result)
-                                                      return std::unexpected(
-                                                          std::move(result.error()));
-                                                  return {};
-                                              });
+                    worldServer.for_each_entity(RectF(Vec2F(),
+                                                      Vec2F(worldServer.geometry().size())),
+                                                [&](auto const& entity)
+                                                    -> std::expected<void, StarException> {
+                                                    ++entityCount;
+                                                    auto result =
+                                                        worldServer.signal_region(RectI::integral(
+                                                            entity->meta_bound_box().translated(
+                                                                entity->position())));
+                                                    if (!result)
+                                                        return std::unexpected(
+                                                            std::move(result.error()));
+                                                    return {};
+                                                });
                 if (!signaled)
                     return std::unexpected(std::move(signaled.error()));
             }
@@ -283,7 +284,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                     return std::unexpected(std::move(written.error()));
             }
             auto updated =
-                worldServer.update(root->timing().server_time_step * root->timing().time_scale);
+                worldServer.update(root->timing().serverTimeStep * root->timing().timeScale);
             if (!updated)
                 return std::unexpected(std::move(updated.error()));
         }

@@ -63,8 +63,8 @@ std::expected<void, StarException> writeReferenceCacheAssets(GameTest& fixture,
 
 std::expected<std::shared_ptr<Assets>, StarException>
 referenceCacheAssets(GameTest& fixture, String const& directory, Assets::Settings const& settings) {
-    return Assets::create(fixture.root().logger(), fixture.root().random(), fixture.root().logMap(),
-                          settings, {directory});
+    return Assets::create(fixture.root().logger(), fixture.root().random(),
+                          fixture.root().log_map(), settings, {directory});
 }
 
 // No decoded strong handle escapes this helper, including the expected result.

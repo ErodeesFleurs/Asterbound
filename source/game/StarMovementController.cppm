@@ -67,49 +67,49 @@ struct MovementParameters {
     [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
     std::optional<float> mass;
-    std::optional<float> gravity_multiplier;
-    std::optional<float> liquid_buoyancy;
-    std::optional<float> air_buoyancy;
-    std::optional<float> bounce_factor;
+    std::optional<float> gravityMultiplier;
+    std::optional<float> liquidBuoyancy;
+    std::optional<float> airBuoyancy;
+    std::optional<float> bounceFactor;
     // If set to true, during an update that has more than one internal movement
     // step, the movement will stop on the first bounce.
-    std::optional<bool> stop_on_first_bounce;
+    std::optional<bool> stopOnFirstBounce;
     // Cheat when sliding on the ground, by trying to correct upwards before
     // other directions (within a set limit).  Allows smooth sliding along
     // horizontal ground without losing horizontal speed.
-    std::optional<bool> enable_surface_slope_correction;
-    std::optional<float> slope_sliding_factor;
-    std::optional<float> max_movement_per_step;
-    std::optional<float> maximum_correction;
-    std::optional<float> speed_limit;
-    std::optional<float> discontinuity_threshold;
+    std::optional<bool> enableSurfaceSlopeCorrection;
+    std::optional<float> slopeSlidingFactor;
+    std::optional<float> maxMovementPerStep;
+    std::optional<float> maximumCorrection;
+    std::optional<float> speedLimit;
+    std::optional<float> discontinuityThreshold;
 
-    std::optional<PolyF> collision_poly;
+    std::optional<PolyF> collisionPoly;
 
-    std::optional<bool> sticky_collision;
-    std::optional<float> sticky_force;
+    std::optional<bool> stickyCollision;
+    std::optional<float> stickyForce;
 
-    std::optional<float> air_friction;
-    std::optional<float> liquid_friction;
-    std::optional<float> ground_friction;
+    std::optional<float> airFriction;
+    std::optional<float> liquidFriction;
+    std::optional<float> groundFriction;
 
-    std::optional<bool> collision_enabled;
-    std::optional<bool> friction_enabled;
-    std::optional<bool> gravity_enabled;
+    std::optional<bool> collisionEnabled;
+    std::optional<bool> frictionEnabled;
+    std::optional<bool> gravityEnabled;
 
-    std::optional<bool> ignore_platform_collision;
-    std::optional<float> maximum_platform_correction;
-    std::optional<float> maximum_platform_correction_velocity_factor;
+    std::optional<bool> ignorePlatformCollision;
+    std::optional<float> maximumPlatformCorrection;
+    std::optional<float> maximumPlatformCorrectionVelocityFactor;
 
-    std::optional<StringSet> physics_effect_categories;
+    std::optional<StringSet> physicsEffectCategories;
 
-    std::optional<int> rest_duration;
+    std::optional<int> restDuration;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, MovementParameters& movement_parameters);
+operator>>(DataStream& ds, MovementParameters& movementParameters);
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, MovementParameters const& movement_parameters);
+operator<<(DataStream& ds, MovementParameters const& movementParameters);
 
 class MovementController : public NetElementGroup {
 public:
@@ -181,32 +181,32 @@ public:
     bool on_ground() const;
     bool zero_g() const;
 
-    bool at_world_limit(bool bottom_only = false) const;
+    bool at_world_limit(bool bottomOnly = false) const;
 
     void set_position(Vec2F position);
     // Explicit presentation discontinuities are separate from physics integration,
     // which also uses setPosition internally.
     void reset_presentation() {
-        ++m_presentation_epoch;
+        ++presentationEpoch_;
     }
     std::uint64_t presentation_epoch() const {
-        return m_presentation_epoch;
+        return presentationEpoch_;
     }
-    void set_x_position(float x_position);
-    void set_y_position(float y_position);
+    void set_x_position(float xPosition);
+    void set_y_position(float yPosition);
 
     void translate(Vec2F const& direction);
 
     void set_velocity(Vec2F velocity);
-    void set_x_velocity(float x_velocity);
-    void set_y_velocity(float y_velocity);
+    void set_x_velocity(float xVelocity);
+    void set_y_velocity(float yVelocity);
 
     void add_momentum(Vec2F const& momentum);
 
     void set_rotation(float angle);
 
     // Apply one timestep of rotation.
-    void rotate(float rotation_rate);
+    void rotate(float rotationRate);
 
     // Apply one timestep of acceleration.
     void accelerate(Vec2F const& acceleration);
@@ -215,18 +215,18 @@ public:
     void force(Vec2F const& force);
 
     // Apply up to the maxControlForce of force to approach the given velocity.
-    void approach_velocity(Vec2F const& target_velocity, float max_control_force);
+    void approach_velocity(Vec2F const& targetVelocity, float maxControlForce);
 
     // Approach a velocity in the given angle, ignoring the component of velocity
     // normal to that angle.  If positiveOnly is true, then only approaches the
     // velocity by applying force in the direction of the given angle, never
     // opposite it, so avoids slowing down.
-    void approach_velocity_along_angle(float angle, float target_velocity, float max_control_force,
-                                       bool positive_only = false);
+    void approach_velocity_along_angle(float angle, float targetVelocity, float maxControlForce,
+                                       bool positiveOnly = false);
 
     // Shorthand for approachVelocityAlongAngle with 0 and pi/2.
-    void approach_x_velocity(float target_x_velocity, float max_control_force);
-    void approach_y_velocity(float target_y_velocity, float max_control_force);
+    void approach_x_velocity(float targetXVelocity, float maxControlForce);
+    void approach_y_velocity(float targetYVelocity, float maxControlForce);
 
     void init(World& world);
     virtual void uninit();
@@ -242,7 +242,7 @@ public:
     // fields based on local data
     [[nodiscard]] std::expected<void, StarException> tick_slave(float dt);
 
-    void set_ignore_physics_entities(Set<EntityId> ignore_physics_entities);
+    void set_ignore_physics_entities(Set<EntityId> ignorePhysicsEntities);
     // Transfers each world-space shape to the callback; false stops enumeration.
     using MovingCollisionCallback =
         std::function<std::expected<bool, StarException>(MovingCollisionId, CollisionKind, PolyF&&,
@@ -253,7 +253,7 @@ protected:
     [[nodiscard]] std::expected<void, StarException> update_force_regions();
     [[nodiscard]] std::expected<void, StarException> update_liquid_percentage();
     // Force the onGround status when movement is controlled outside this controller.
-    void set_on_ground(bool on_ground);
+    void set_on_ground(bool onGround);
 
     // True for an actionable force, even when velocity already matches its target.
     bool applied_force_region() const;
@@ -278,94 +278,93 @@ private:
     struct CollisionResult {
         Vec2F movement;
         Vec2F correction;
-        std::optional<MovingCollisionId> surface_moving_collision_id;
-        bool is_stuck = false;
-        bool on_ground = false;
-        Vec2F ground_slope;
-        CollisionKind collision_kind = CollisionKind::Null;
+        std::optional<MovingCollisionId> surfaceMovingCollisionId;
+        bool isStuck = false;
+        bool onGround = false;
+        Vec2F groundSlope;
+        CollisionKind collisionKind = CollisionKind::Null;
     };
 
     struct CollisionSeparation {
         Vec2F correction;
-        bool solution_found = false;
-        std::optional<MovingCollisionId> moving_collision_id;
-        CollisionKind collision_kind = CollisionKind::Null;
+        bool solutionFound = false;
+        std::optional<MovingCollisionId> movingCollisionId;
+        CollisionKind collisionKind = CollisionKind::Null;
     };
 
     struct CollisionPoly {
         PolyF poly;
-        RectF poly_bounds;
-        Vec2F sort_position;
-        std::optional<MovingCollisionId> moving_collision_id;
-        CollisionKind collision_kind = CollisionKind::Null;
-        float sort_distance;
+        RectF polyBounds;
+        Vec2F sortPosition;
+        std::optional<MovingCollisionId> movingCollisionId;
+        CollisionKind collisionKind = CollisionKind::Null;
+        float sortDistance;
     };
 
-    static CollisionKind max_or_null_collision(CollisionKind a, CollisionKind b);
-    static CollisionResult collision_move(List<CollisionPoly>& collision_polys, PolyF const& body,
-                                          Vec2F const& movement, bool ignore_platforms,
-                                          bool enable_surface_slope_correction,
-                                          float maximum_correction,
-                                          float maximum_platform_correction, Vec2F sort_center,
-                                          float dt);
-    static CollisionSeparation collision_separate(List<CollisionPoly> const& collision_polys,
-                                                  PolyF const& poly, bool ignore_platforms,
-                                                  float maximum_platform_correction, bool upward,
-                                                  float separation_tolerance, PolyF& scratch);
+    static CollisionKind max_or_null_collision_(CollisionKind a, CollisionKind b);
+    static CollisionResult collision_move_(List<CollisionPoly>& collisionPolys, PolyF const& body,
+                                           Vec2F const& movement, bool ignorePlatforms,
+                                           bool enableSurfaceSlopeCorrection,
+                                           float maximumCorrection, float maximumPlatformCorrection,
+                                           Vec2F sortCenter, float dt);
+    static CollisionSeparation collision_separate_(List<CollisionPoly> const& collisionPolys,
+                                                   PolyF const& poly, bool ignorePlatforms,
+                                                   float maximumPlatformCorrection, bool upward,
+                                                   float separationTolerance, PolyF& scratch);
 
     [[nodiscard]] static std::expected<void, StarException>
-    validate_parameters(MovementParameters const& parameters);
-    void update_parameters(bool refresh_interpolators);
-    void update_position_interpolators();
+    validate_parameters_(MovementParameters const& parameters);
+    void update_parameters_(bool refreshInterpolators);
+    void update_position_interpolators_();
 
-    [[nodiscard]] std::expected<void, StarException> query_collisions(RectF const& region);
-    [[nodiscard]] std::expected<void, StarException> sample_liquid(World& world, Vec2F const& pos,
-                                                                   RectF const& bounds);
+    [[nodiscard]] std::expected<void, StarException> query_collisions_(RectF const& region);
+    [[nodiscard]] std::expected<void, StarException> sample_liquid_(World& world, Vec2F const& pos,
+                                                                    RectF const& bounds);
     [[nodiscard]] std::expected<void, StarException>
-    apply_force_regions(World& world, Vec2F const& pos, PolyF const& body, RectF const& bounds);
+    apply_force_regions_(World& world, Vec2F const& pos, PolyF const& body, RectF const& bounds);
 
-    MovementParameters m_parameters;
-    Root& m_root;
+    MovementParameters parameters_;
+    Root& root_;
 
-    std::optional<std::reference_wrapper<World>> m_world;
+    std::optional<std::reference_wrapper<World>> world_;
 
-    Set<EntityId> m_ignore_physics_entities;
+    Set<EntityId> ignorePhysicsEntities_;
 
-    NetElementData<PolyF> m_collision_poly;
-    NetElementFloat m_mass;
-    NetElementFloat m_x_position;
-    NetElementFloat m_y_position;
-    NetElementFloat m_x_velocity;
-    NetElementFloat m_y_velocity;
-    NetElementFloat m_rotation;
+    NetElementData<PolyF> collisionPoly_;
+    NetElementFloat mass_;
+    NetElementFloat xPosition_;
+    NetElementFloat yPosition_;
+    NetElementFloat xVelocity_;
+    NetElementFloat yVelocity_;
+    NetElementFloat rotation_;
 
-    NetElementBool m_colliding;
-    NetElementBool m_collision_stuck;
-    NetElementBool m_null_colliding;
-    NetElementData<std::optional<float>> m_sticking_direction;
-    NetElementBool m_on_ground;
-    NetElementBool m_zero_g;
+    NetElementBool colliding_;
+    NetElementBool collisionStuck_;
+    NetElementBool nullColliding_;
+    NetElementData<std::optional<float>> stickingDirection_;
+    NetElementBool onGround_;
+    NetElementBool zeroG_;
 
-    float m_liquid_percentage;
-    LiquidId m_liquid_id;
+    float liquidPercentage_;
+    LiquidId liquidId_;
 
-    NetElementData<std::optional<MovingCollisionId>> m_surface_moving_collision;
-    NetElementFloat m_x_relative_surface_moving_collision_position;
-    NetElementFloat m_y_relative_surface_moving_collision_position;
+    NetElementData<std::optional<MovingCollisionId>> surfaceMovingCollision_;
+    NetElementFloat xRelativeSurfaceMovingCollisionPosition_;
+    NetElementFloat yRelativeSurfaceMovingCollisionPosition_;
 
-    bool m_applied_force_region = false;
-    Vec2F m_collision_correction;
-    Vec2F m_surface_slope;
-    Vec2F m_surface_moving_collision_position;
-    Vec2F m_surface_velocity;
+    bool appliedForceRegion_ = false;
+    Vec2F collisionCorrection_;
+    Vec2F surfaceSlope_;
+    Vec2F surfaceMovingCollisionPosition_;
+    Vec2F surfaceVelocity_;
 
-    bool m_resting;
-    int m_rest_ticks;
-    float m_time_step;
-    std::uint64_t m_presentation_epoch = 0;
+    bool resting_;
+    int restTicks_;
+    float timeStep_;
+    std::uint64_t presentationEpoch_ = 0;
 
-    List<CollisionPoly> m_working_collisions;
-    List<PolyF> m_collision_buffers;
+    List<CollisionPoly> workingCollisions_;
+    List<PolyF> collisionBuffers_;
 };
 
 }  // namespace Star

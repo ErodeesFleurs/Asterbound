@@ -17,11 +17,11 @@ namespace Star {
 using CelestialConstellation = List<std::pair<Vec2I, Vec2I>>;
 
 struct CelestialOrbitRegion {
-    String region_name;
-    Vec2I orbit_range;
-    float body_probability;
-    WeightedPool<String> planetary_types;
-    WeightedPool<String> satellite_types;
+    String regionName;
+    Vec2I orbitRange;
+    float bodyProbability;
+    WeightedPool<String> planetaryTypes;
+    WeightedPool<String> satelliteTypes;
 };
 
 struct CelestialPlanet {
@@ -29,8 +29,8 @@ struct CelestialPlanet {
     operator>>(DataStream& ds, CelestialPlanet& value);
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, CelestialPlanet const& value);
-    CelestialParameters planet_parameters;
-    HashMap<int, CelestialParameters> satellite_parameters;
+    CelestialParameters planetParameters;
+    HashMap<int, CelestialParameters> satelliteParameters;
 };
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, CelestialPlanet& planet);
@@ -42,13 +42,13 @@ struct CelestialSystemObjects {
     operator>>(DataStream& ds, CelestialSystemObjects& value);
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, CelestialSystemObjects const& value);
-    Vec3I system_location;
+    Vec3I systemLocation;
     HashMap<int, CelestialPlanet> planets;
 };
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, CelestialSystemObjects& system_objects);
+operator>>(DataStream& ds, CelestialSystemObjects& systemObjects);
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, CelestialSystemObjects const& system_objects);
+operator<<(DataStream& ds, CelestialSystemObjects const& systemObjects);
 
 struct CelestialChunk {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -60,14 +60,14 @@ struct CelestialChunk {
 
     [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
-    Vec2I chunk_index;
+    Vec2I chunkIndex;
     List<CelestialConstellation> constellations;
-    HashMap<Vec3I, CelestialParameters> system_parameters;
+    HashMap<Vec3I, CelestialParameters> systemParameters;
 
     // System objects are kept separate from system_parameters here so that there
     // can be two phases of loading, one for basic system-level parameters for an
     // entire chunk the other for each set of sub objects for each system.
-    HashMap<Vec3I, HashMap<int, CelestialPlanet>> system_objects;
+    HashMap<Vec3I, HashMap<int, CelestialPlanet>> systemObjects;
 
     // only persistent chunks are saved to storage
     bool persistent = false;
@@ -85,17 +85,17 @@ struct CelestialBaseInformation {
     operator>>(DataStream& ds, CelestialBaseInformation& value);
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, CelestialBaseInformation const& value);
-    int planet_orbital_levels;
-    int satellite_orbital_levels;
-    int chunk_size;
-    Vec2I xy_coord_range;
-    Vec2I z_coord_range;
-    bool enforce_coord_range;
+    int planetOrbitalLevels;
+    int satelliteOrbitalLevels;
+    int chunkSize;
+    Vec2I xyCoordRange;
+    Vec2I zCoordRange;
+    bool enforceCoordRange;
 };
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, CelestialBaseInformation& celestial_information);
+operator>>(DataStream& ds, CelestialBaseInformation& celestialInformation);
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, CelestialBaseInformation const& celestial_information);
+operator<<(DataStream& ds, CelestialBaseInformation const& celestialInformation);
 }  // namespace Star
 
 export module star.celestial_types;

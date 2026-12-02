@@ -16,8 +16,8 @@ using TargetMaterial = String;
 
 struct ElementalType {
     String name;
-    String resistance_stat;
-    HashMap<HitType, String> damage_number_particles;
+    String resistanceStat;
+    HashMap<HitType, String> damageNumberParticles;
 };
 
 struct DamageEffect {
@@ -28,7 +28,7 @@ struct DamageEffect {
 struct DamageKind {
     String name;
     HashMap<TargetMaterial, HashMap<HitType, DamageEffect>> effects;
-    std::reference_wrapper<ElementalType const> elemental_type;
+    std::reference_wrapper<ElementalType const> elementalType;
 };
 
 class DamageDatabase {
@@ -58,14 +58,14 @@ public:
     std::expected<std::reference_wrapper<ElementalType const>, StarException>
     elemental_type(String const&) const&& = delete;
 private:
-    std::expected<void, StarException> load_elemental_types(Assets const& assets,
-                                                            String const& path);
-    std::expected<void, StarException> register_damage_kind(Assets const& assets,
-                                                            String const& path);
+    std::expected<void, StarException> load_elemental_types_(Assets const& assets,
+                                                             String const& path);
+    std::expected<void, StarException> register_damage_kind_(Assets const& assets,
+                                                             String const& path);
 
     // Fully loaded before any kind binds an element, then never mutated again.
-    StringMap<ElementalType> m_elemental_types;
-    CaseInsensitiveStringMap<DamageKind> m_damage_kinds;
+    StringMap<ElementalType> elementalTypes_;
+    CaseInsensitiveStringMap<DamageKind> damageKinds_;
 };
 
 }  // namespace Star

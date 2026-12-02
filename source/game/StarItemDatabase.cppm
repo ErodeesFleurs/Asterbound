@@ -69,7 +69,7 @@ enum class ItemType {
     ActiveItem,
     AugmentItem
 };
-inline constexpr auto item_type_names =
+inline constexpr auto ITEM_TYPE_NAMES =
     sorted_enum_names(std::to_array<std::pair<ItemType, std::string_view>>({
         {ItemType::Generic, "generic"},
         {ItemType::LiquidItem, "liquid"},
@@ -130,16 +130,16 @@ public:
     };
 
     static std::uint64_t get_count_of_item(RecipeStock const& bag, ItemDescriptor const& item,
-                                           bool exact_match = false);
+                                           bool exactMatch = false);
     static RecipeStock normalize_bag(std::span<std::shared_ptr<Item> const> bag);
     [[nodiscard]] std::expected<bool, StarException>
     craft_recipe(Player& player, ItemRecipe const& recipe, std::uint64_t batches) const;
-    static bool can_make_recipe(ItemRecipe const& recipe, RecipeStock const& available_ingredients,
-                                StringMap<std::uint64_t> const& available_currencies);
+    static bool can_make_recipe(ItemRecipe const& recipe, RecipeStock const& availableIngredients,
+                                StringMap<std::uint64_t> const& availableCurrencies);
     static HashSet<ItemRecipe>
-    recipes_from_subset(RecipeStock const& normalized_bag,
-                        StringMap<std::uint64_t> const& available_currencies,
-                        HashSet<ItemRecipe> const& subset, StringSet const& allowed_types);
+    recipes_from_subset(RecipeStock const& normalizedBag,
+                        StringMap<std::uint64_t> const& availableCurrencies,
+                        HashSet<ItemRecipe> const& subset, StringSet const& allowedTypes);
     [[nodiscard]]
     static std::expected<String, StarException>
     gui_filter_string(std::shared_ptr<Item> const& item);
@@ -171,27 +171,27 @@ public:
 
     Json to_json(std::shared_ptr<Item const> const& item) const;
 
-    bool has_item(String const& item_name) const;
+    bool has_item(String const& itemName) const;
     [[nodiscard]]
-    std::expected<ItemType, StarException> item_type(String const& item_name) const;
+    std::expected<ItemType, StarException> item_type(String const& itemName) const;
     // Friendly name here can be different than the final friendly name, as it
     // can be modified by custom config or builder scripts.
     [[nodiscard]]
-    std::expected<String, StarException> item_friendly_name(String const& item_name) const;
+    std::expected<String, StarException> item_friendly_name(String const& itemName) const;
     [[nodiscard]]
-    std::expected<StringSet, StarException> item_tags(String const& item_name) const;
+    std::expected<StringSet, StarException> item_tags(String const& itemName) const;
 
     // Generate an item config for the given item name, parameters, level and seed.
     // Level and seed are used by generation in some item types, and may be stored as part
     // of the unique item data or may be ignored.
     [[nodiscard]]
     std::expected<ItemConfig, StarException>
-    item_config(String const& item_name, Json parameters, std::optional<float> level = {},
+    item_config(String const& itemName, Json parameters, std::optional<float> level = {},
                 std::optional<std::uint64_t> seed = {}) const;
 
     // Returns the path to the item's json file in the assets.
     [[nodiscard]]
-    std::expected<std::optional<String>, StarException> item_file(String const& item_name) const;
+    std::expected<std::optional<String>, StarException> item_file(String const& itemName) const;
 
     // Generates the config for the given item descriptor and then loads the item
     // from the appropriate factory.  If there is a problem instantiating the
@@ -207,23 +207,23 @@ public:
     [[nodiscard]]
     std::expected<std::shared_ptr<Item>, StarException>
     item(ItemDescriptor descriptor, std::optional<float> level = {},
-         std::optional<std::uint64_t> seed = {}, bool ignore_invalid = false) const;
+         std::optional<std::uint64_t> seed = {}, bool ignoreInvalid = false) const;
 
-    HashSet<ItemRecipe> recipes_for_output_item(String const& item_name) const;
+    HashSet<ItemRecipe> recipes_for_output_item(String const& itemName) const;
 
     HashSet<ItemRecipe>
     recipes_from_bag_contents(RecipeStock const& bag,
-                              StringMap<std::uint64_t> const& available_currencies,
-                              StringSet const& allowed_types) const;
+                              StringMap<std::uint64_t> const& availableCurrencies,
+                              StringSet const& allowedTypes) const;
 
     static std::uint64_t max_craftable_in_bag(RecipeStock const& bag,
-                                              StringMap<std::uint64_t> const& available_currencies,
+                                              StringMap<std::uint64_t> const& availableCurrencies,
                                               ItemRecipe const& recipe);
 
     ItemRecipe
     get_precise_recipe_for_materials(String const& group,
                                      std::span<std::shared_ptr<Item> const> bag,
-                                     StringMap<std::uint64_t> const& available_currencies) const;
+                                     StringMap<std::uint64_t> const& availableCurrencies) const;
 
     [[nodiscard]]
     std::expected<ItemRecipe, StarException> parse_recipe(Json const& config) const;
@@ -241,73 +241,72 @@ public:
 private:
     struct ItemData {
         ItemType type;
-        String friendly_name;
-        StringSet item_tags;
-        StringList aging_scripts;
+        String friendlyName;
+        StringSet itemTags;
+        StringList agingScripts;
         Json config;
         String directory;
-        String source_path;
-        bool asset_config = false;
+        String sourcePath;
+        bool assetConfig = false;
     };
 
     [[nodiscard]]
-    std::expected<std::shared_ptr<Item>, StarException> create_item(ItemType type,
-                                                                    ItemConfig const& config) const;
+    std::expected<std::shared_ptr<Item>, StarException>
+    create_item_(ItemType type, ItemConfig const& config) const;
     [[nodiscard]]
-    std::expected<ItemDescriptor, StarException> load_descriptor(Json const& store) const;
+    std::expected<ItemDescriptor, StarException> load_descriptor_(Json const& store) const;
     [[nodiscard]]
     std::expected<std::shared_ptr<Item>, StarException>
-    try_create_item(ItemDescriptor const& descriptor, std::optional<float> level = {},
-                    std::optional<std::uint64_t> seed = {}, bool ignore_invalid = false) const;
+    try_create_item_(ItemDescriptor const& descriptor, std::optional<float> level = {},
+                     std::optional<std::uint64_t> seed = {}, bool ignoreInvalid = false) const;
 
     [[nodiscard]]
     std::expected<std::shared_ptr<ItemData const>, StarException>
-    item_data(String const& name) const;
+    item_data_(String const& name) const;
     [[nodiscard]]
     std::expected<ItemConfig, StarException>
-    build_item_config(ItemData const& data, Json parameters, std::optional<float> level,
-                      std::optional<std::uint64_t> seed) const;
+    build_item_config_(ItemData const& data, Json parameters, std::optional<float> level,
+                       std::optional<std::uint64_t> seed) const;
 
     using RecipeDefaultDuration = std::optional<std::expected<float, StarException>>;
     [[nodiscard]]
     std::expected<ItemRecipe, StarException>
-    parse_recipe(Json const& config, RecipeDefaultDuration& default_duration) const;
+    parse_recipe_(Json const& config, RecipeDefaultDuration& defaultDuration) const;
 
     using ItemPaths = std::ranges::subrange<CaseInsensitiveStringSet::const_iterator>;
 
     [[nodiscard]]
-    std::expected<void, StarException> add_item_set(Assets const& assets, ItemType type,
-                                                    ItemPaths const& files);
+    std::expected<void, StarException> add_item_set_(Assets const& assets, ItemType type,
+                                                     ItemPaths const& files);
     [[nodiscard]]
-    std::expected<void, StarException> add_object_drop_item(Assets const& assets,
-                                                            String const& object_path,
-                                                            Json const& object_config);
+    std::expected<void, StarException>
+    add_object_drop_item_(Assets const& assets, String const& objectPath, Json const& objectConfig);
 
     [[nodiscard]]
-    std::expected<void, StarException> scan_items();
+    std::expected<void, StarException> scan_items_();
     [[nodiscard]]
-    std::expected<void, StarException> add_object_items();
+    std::expected<void, StarException> add_object_items_();
     [[nodiscard]]
-    std::expected<void, StarException> scan_recipes();
+    std::expected<void, StarException> scan_recipes_();
     [[nodiscard]]
-    std::expected<void, StarException> add_blueprints();
+    std::expected<void, StarException> add_blueprints_();
     [[nodiscard]]
-    std::expected<void, StarException> add_codexes();
-    Root& m_root;
+    std::expected<void, StarException> add_codexes_();
+    Root& root_;
 
     // Retain an immutable entry across reentrant Lua without borrowing flat-map storage.
-    StringMap<std::shared_ptr<ItemData const>> m_items;
-    HashSet<ItemRecipe> m_recipes;
+    StringMap<std::shared_ptr<ItemData const>> items_;
+    HashSet<ItemRecipe> recipes_;
 
-    mutable std::recursive_mutex m_lua_mutex;
-    std::shared_ptr<LuaRoot> m_lua_root;
-    std::shared_ptr<Rebuilder> m_rebuilder;
+    mutable std::recursive_mutex luaMutex_;
+    std::shared_ptr<LuaRoot> luaRoot_;
+    std::shared_ptr<Rebuilder> rebuilder_;
 
     using ItemCacheEntry =
         std::tuple<ItemDescriptor, std::optional<float>, std::optional<std::uint64_t>>;
 
-    mutable std::mutex m_cache_mutex;
-    mutable HashTtlCache<ItemCacheEntry, std::shared_ptr<Item>> m_item_cache;
+    mutable std::mutex cacheMutex_;
+    mutable HashTtlCache<ItemCacheEntry, std::shared_ptr<Item>> itemCache_;
 };
 
 template <loadable_item ItemT>
@@ -338,7 +337,7 @@ std::expected<bool, StarException> ItemDatabase::disk_load(Json const& store,
                                                            std::shared_ptr<ItemT>& slot) const {
     if (store.is_null())
         return static_cast<bool>(std::exchange(slot, {}));
-    auto descriptor = load_descriptor(store);
+    auto descriptor = load_descriptor_(store);
     if (!descriptor)
         return std::unexpected(std::move(descriptor.error()));
     return load_item(*descriptor, slot);
@@ -350,7 +349,7 @@ export module star.item_database;
 
 export namespace Star {
 using ::Star::ItemType;
-using ::Star::item_type_names;
+using ::Star::ITEM_TYPE_NAMES;
 using ::Star::AugmentItem;
 using ::Star::ItemDatabase;
 using ::Star::Rebuilder;

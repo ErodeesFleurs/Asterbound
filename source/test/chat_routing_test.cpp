@@ -32,7 +32,7 @@ TEST(ChatRouting, NickIndexReservesServerAndTracksTheActualSession) {
     ASSERT_EQ(chat.connect_client(2, "Beta"), String("Beta"));
     expect_inbox(chat, 1, {"Player 'Beta' connected"});
     EXPECT_FALSE(chat.connect_client(2, "Impostor"));
-    EXPECT_FALSE(chat.connect_client(server_connection_id, "Impostor"));
+    EXPECT_FALSE(chat.connect_client(SERVER_CONNECTION_ID, "Impostor"));
     EXPECT_FALSE(chat.find_nick("Impostor"));
     expect_inbox(chat, 1, {});
     expect_inbox(chat, 2, {});
@@ -49,8 +49,8 @@ TEST(ChatRouting, NickIndexReservesServerAndTracksTheActualSession) {
     ASSERT_TRUE(received);
     ASSERT_EQ(received->size(), 1u);
     EXPECT_EQ(received->front().context.mode, MessageContext::Whisper);
-    EXPECT_EQ(received->front().from_connection, 1);
-    EXPECT_EQ(received->front().from_nick, "Alpha");
+    EXPECT_EQ(received->front().fromConnection, 1);
+    EXPECT_EQ(received->front().fromNick, "Alpha");
     EXPECT_EQ(received->front().text, "hello");
     expect_inbox(chat, 1, {"hello"});
 
@@ -61,7 +61,7 @@ TEST(ChatRouting, NickIndexReservesServerAndTracksTheActualSession) {
     EXPECT_EQ(chat.connection_nick(3), String("server_"));
     ASSERT_TRUE(chat.broadcast(1, "/nick server"));
     EXPECT_EQ(chat.connection_nick(1), String("server__"));
-    EXPECT_EQ(chat.find_nick("server"), server_connection_id);
+    EXPECT_EQ(chat.find_nick("server"), SERVER_CONNECTION_ID);
     EXPECT_EQ(chat.find_nick("server_"), 3);
     EXPECT_EQ(chat.find_nick("server__"), 1);
     EXPECT_FALSE(chat.find_nick("Alpha"));
@@ -89,7 +89,7 @@ TEST(ChatRouting, WhispersValidateBothEndpointsBeforeCommandsOrEcho) {
     ASSERT_EQ(self->size(), 2u);
     for (auto const& msg : *self) {
         EXPECT_EQ(msg.context.mode, MessageContext::Whisper);
-        EXPECT_EQ(msg.from_connection, 1);
+        EXPECT_EQ(msg.fromConnection, 1);
         EXPECT_EQ(msg.text, "/escaped");
         EXPECT_EQ(msg.data, (JsonObject{{"tag", 42}}));
     }

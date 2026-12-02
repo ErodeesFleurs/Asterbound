@@ -36,7 +36,7 @@ void expect_action(InteractiveEntity& entity, InteractRequest const& request,
     EXPECT_EQ(action->type, type);
     EXPECT_EQ(action->data, data);
     if (type != InteractActionType::None)
-        EXPECT_EQ(action->entity_id, request.target_id);
+        EXPECT_EQ(action->entityId, request.targetId);
 }
 
 void expect_actor_script(InteractiveEntity& entity, ScriptedEntity& script, EntityId id) {
@@ -124,7 +124,7 @@ const GameTestRegistration vehicle_seats(
             auto vehicle = Vehicle::create(root, *config, "/",
                                            JsonObject{{"loungePositions", std::move(seats)}});
             ASSERT_TRUE(vehicle) << vehicle.error().what();
-            (*vehicle)->setPosition({20, 20});
+            (*vehicle)->set_position({20, 20});
             ASSERT_TRUE((*vehicle)->init(**world, 1, EntityMode::Master));
             auto release = make_scope_exit([&] { EXPECT_TRUE((*vehicle)->uninit()); });
             expect_action(**vehicle, request, type, data);
@@ -144,14 +144,14 @@ const GameTestRegistration vehicle_seats(
                  InteractActionType::SitDown, 1);
         exercise({{"a", seat("left", true)}, {"b", seat("right", true)}},
                  InteractActionType::SitDown, 0);
-        request.interact_position = {21, 20};
+        request.interactPosition = {21, 20};
         auto contested = Vehicle::create(root, *config, "/",
                                          JsonObject{{"loungePositions",
                                                      JsonObject{{"a", seat("left", true)},
                                                                 {"b", seat("right", true)},
                                                                 {"c", seat("right", true)}}}});
         ASSERT_TRUE(contested) << contested.error().what();
-        (*contested)->setPosition({20, 20});
+        (*contested)->set_position({20, 20});
         ASSERT_TRUE((*contested)->init(**world, 1, EntityMode::Master));
         auto release = make_scope_exit([&] { EXPECT_TRUE((*contested)->uninit()); });
         expect_action(**contested, request, InteractActionType::SitDown, 1);
@@ -162,7 +162,7 @@ const GameTestRegistration vehicle_seats(
                                         JsonObject{{"a", seat("missing-winner", true)},
                                                    {"b", seat("missing-candidate", true)}}}});
         ASSERT_TRUE(broken) << broken.error().what();
-        request.target_id = 2;
+        request.targetId = 2;
         ASSERT_TRUE((*broken)->init(**world, 2, EntityMode::Master));
         auto release_broken = make_scope_exit([&] { EXPECT_TRUE((*broken)->uninit()); });
         auto error = (*broken)->interact(request);
@@ -226,7 +226,7 @@ const GameTestRegistration entity_disk_repair(
         auto monster = (*monsters)->create_monster(std::move(*poptop), 1);
         ASSERT_TRUE(monster) << monster.error().what();
         Vec2F monster_position(17.5f, 27.25f);
-        (*monster)->setPosition(monster_position);
+        (*monster)->set_position(monster_position);
         auto monster_store = (*monster)->disk_store().and_then(remove_script_storage);
         ASSERT_TRUE(monster_store) << monster_store.error().what();
         auto restored_monster = (*monsters)->disk_load_monster(*monster_store);
@@ -251,12 +251,12 @@ const GameTestRegistration entity_disk_repair(
         EXPECT_EQ((*restored_npc)->position(), npc_position);
         EXPECT_EQ((*restored_npc)->disk_store().and_then(script_storage), restored_storage);
 
-        auto vehicles = (*root)->vehicleDatabase();
+        auto vehicles = (*root)->vehicle_database();
         ASSERT_TRUE(vehicles) << vehicles.error().what();
         auto vehicle = (*vehicles)->create("entity-disk-repair-vehicle", JsonObject{});
         ASSERT_TRUE(vehicle) << vehicle.error().what();
         Vec2F vehicle_position(57.5f, 67.25f);
-        (*vehicle)->setPosition(vehicle_position);
+        (*vehicle)->set_position(vehicle_position);
         auto vehicle_store = (*vehicles)->disk_store(**vehicle);
         ASSERT_TRUE(vehicle_store) << vehicle_store.error().what();
         auto broken_state = vehicle_store->get("state").and_then(remove_script_storage);

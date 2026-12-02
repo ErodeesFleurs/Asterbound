@@ -26,7 +26,7 @@ public:
     create(Root& root);
     ~EffectEmitter() override;
 
-    void add_effect_sources(String const& position, StringSet const& effect_sources);
+    void add_effect_sources(String const& position, StringSet const& effectSources);
     void set_source_position(String name, Vec2F const& position);
     void set_direction(Direction direction);
     void set_base_velocity(Vec2F const& velocity);
@@ -35,27 +35,27 @@ public:
     void reset();
 
     [[nodiscard]] std::expected<void, StarException>
-    collect_render_events(RenderCallback& render_callback);
+    collect_render_events(RenderCallback& renderCallback);
 
     [[nodiscard]] std::expected<Json, StarException> to_json() const;
-    [[nodiscard]] std::expected<void, StarException> from_json(Json const& disk_store);
+    [[nodiscard]] std::expected<void, StarException> from_json(Json const& diskStore);
 private:
     using RequestedSource = std::pair<String, String>;
     struct RunningSource;
     struct PendingEvents;
-    [[nodiscard]] std::expected<void, StarException> reconcile_sources();
-    Root& m_root;
-    Set<RequestedSource> m_new_sources;
-    std::vector<RunningSource> m_sources;
-    NetElementData<Set<RequestedSource>> m_active_sources;
-    std::unique_ptr<PendingEvents> m_pending_events;
-    bool m_reconcile = true;
+    [[nodiscard]] std::expected<void, StarException> reconcile_sources_();
+    Root& root_;
+    Set<RequestedSource> newSources_;
+    std::vector<RunningSource> sources_;
+    NetElementData<Set<RequestedSource>> activeSources_;
+    std::unique_ptr<PendingEvents> pendingEvents_;
+    bool reconcile_ = true;
 
-    StringMap<Vec2F> m_positions;
-    Direction m_direction = Direction::Right;
-    Vec2F m_base_velocity;
+    StringMap<Vec2F> positions_;
+    Direction direction_ = Direction::Right;
+    Vec2F baseVelocity_;
 
-    bool m_collects_events = false;
+    bool collectsEvents_ = false;
 };
 
 }  // namespace Star

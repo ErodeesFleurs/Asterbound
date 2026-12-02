@@ -97,8 +97,8 @@ public:
     std::expected<void, StarException> append_light_sources(List<LightSource>& lights) const;
 private:
     explicit Flashlight(Root& root) : Item(root) {}
-    String m_image;
-    HandheldLight m_light;
+    String image_;
+    HandheldLight light_;
 };
 
 }  // namespace Star
@@ -116,12 +116,12 @@ Flashlight::create(Root& root, Json const& config, String const& directory,
         item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
     if (!image)
         return std::unexpected(std::move(image.error()));
-    item->m_image = AssetPath::relative_to(directory, *image);
+    item->image_ = AssetPath::relative_to(directory, *image);
     // Flashlight assets express the two offsets in pixels.
-    auto light = parse_handheld_light(*item, tile_pixels);
+    auto light = parse_handheld_light(*item, TILE_PIXELS);
     if (!light)
         return std::unexpected(std::move(light.error()));
-    item->m_light = *light;
+    item->light_ = *light;
     return item;
 }
 
@@ -133,8 +133,8 @@ std::expected<List<Drawable>, StarException> Flashlight::drawables() const {
     auto metadata = root().image_metadata_database();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
-    auto drawable = Drawable::make_image(**metadata, m_image, 1.0f / tile_pixels, true,
-                                         m_light.drawable_offset);
+    auto drawable =
+        Drawable::make_image(**metadata, image_, 1.0f / TILE_PIXELS, true, light_.drawableOffset);
     if (!drawable)
         return std::unexpected(std::move(drawable.error()));
     return List<Drawable>{std::move(*drawable)};
@@ -142,7 +142,7 @@ std::expected<List<Drawable>, StarException> Flashlight::drawables() const {
 
 std::expected<void, StarException>
 Flashlight::append_light_sources(List<LightSource>& lights) const {
-    return append_handheld_light(lights, m_light);
+    return append_handheld_light(lights, light_);
 }
 
 }  // namespace Star

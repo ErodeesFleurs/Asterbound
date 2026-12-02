@@ -36,10 +36,10 @@ struct Biome;
 struct TerrainSelector;
 
 using BiomeIndex = std::uint8_t;
-inline constexpr BiomeIndex NullBiomeIndex = 0;
+inline constexpr BiomeIndex NULL_BIOME_INDEX = 0;
 
 using TerrainSelectorIndex = std::uint32_t;
-inline constexpr TerrainSelectorIndex NullTerrainSelectorIndex = 0;
+inline constexpr TerrainSelectorIndex NULL_TERRAIN_SELECTOR_INDEX = 0;
 
 struct WorldRegionLiquids {
     LiquidId caveLiquid;
@@ -56,7 +56,7 @@ struct WorldRegion {
     WorldRegion();
     [[nodiscard]] static std::expected<WorldRegion, StarException> create(Json const& store);
 
-    Json toJson() const;
+    Json to_json() const;
 
     TerrainSelectorIndex terrainSelectorIndex;
     TerrainSelectorIndex foregroundCaveSelectorIndex;
@@ -74,9 +74,9 @@ struct WorldRegion {
 
 class Root;
 class WorldLayout {
-    Root& m_root;
-    Root& root() const {
-        return m_root;
+    Root& root_;
+    Root& get_root_() const {
+        return root_;
     }
 public:
     struct BlockNoise {
@@ -86,7 +86,7 @@ public:
         BlockNoise();
         [[nodiscard]] static std::expected<BlockNoise, StarException> create(Json const& store);
 
-        [[nodiscard]] std::expected<Json, StarException> toJson() const;
+        [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
         [[nodiscard]] std::expected<Vec2I, StarException> apply(Vec2I const& input,
                                                                 Vec2U const& worldSize) const;
@@ -107,56 +107,56 @@ public:
     };
 
     [[nodiscard]] static std::expected<WorldLayout, StarException>
-    buildTerrestrialLayout(Root& root, TerrestrialWorldParameters const& terrestrialParameters,
+    build_terrestrial_layout(Root& root, TerrestrialWorldParameters const& terrestrialParameters,
+                             std::uint64_t seed);
+    [[nodiscard]] static std::expected<WorldLayout, StarException>
+    build_asteroids_layout(Root& root, AsteroidsWorldParameters const& asteroidParameters,
                            std::uint64_t seed);
     [[nodiscard]] static std::expected<WorldLayout, StarException>
-    buildAsteroidsLayout(Root& root, AsteroidsWorldParameters const& asteroidParameters,
-                         std::uint64_t seed);
-    [[nodiscard]] static std::expected<WorldLayout, StarException>
     build_floating_dungeon_layout(Root& root,
-                                  FloatingDungeonWorldParameters const& floating_dungeon_parameters,
+                                  FloatingDungeonWorldParameters const& floatingDungeonParameters,
                                   std::uint64_t seed);
 
     WorldLayout(Root& root);
     [[nodiscard]] static std::expected<std::shared_ptr<WorldLayout>, StarException>
     create(Root& root, Json const& store);
 
-    [[nodiscard]] std::expected<Json, StarException> toJson() const;
+    [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
-    std::optional<BlockNoise> const& blockNoise() const;
-    std::optional<PerlinF> const& blendNoise() const;
+    std::optional<BlockNoise> const& block_noise() const;
+    std::optional<PerlinF> const& blend_noise() const;
 
-    List<RectI> playerStartSearchRegions() const;
+    List<RectI> player_start_search_regions() const;
 
     [[nodiscard]] std::expected<std::reference_wrapper<std::shared_ptr<Biome const> const>,
                                 StarException>
-    getBiome(BiomeIndex index) const;
+    get_biome(BiomeIndex index) const;
     [[nodiscard]] std::expected<
         std::reference_wrapper<std::shared_ptr<TerrainSelector const> const>, StarException>
-    getTerrainSelector(TerrainSelectorIndex index) const;
+    get_terrain_selector(TerrainSelectorIndex index) const;
 
     // Will return region weighting in order of greatest to least weighting.
-    [[nodiscard]] std::expected<List<RegionWeighting>, StarException> getWeighting(int x,
-                                                                                   int y) const;
+    [[nodiscard]] std::expected<List<RegionWeighting>, StarException> get_weighting(int x,
+                                                                                    int y) const;
 
     [[nodiscard]] std::expected<List<RectI>, StarException>
-    previewAddBiomeRegion(Vec2I const& position, int width) const;
+    preview_add_biome_region(Vec2I const& position, int width) const;
     [[nodiscard]] std::expected<List<RectI>, StarException>
-    previewExpandBiomeRegion(Vec2I const& position, int width) const;
+    preview_expand_biome_region(Vec2I const& position, int width) const;
 
     [[nodiscard]] std::expected<void, StarException>
-    addBiomeRegion(TerrestrialWorldParameters const& terrestrialParameters, std::uint64_t seed,
-                   Vec2I const& position, String biomeName, String const& subBlockSelector,
-                   int width);
-    [[nodiscard]] std::expected<void, StarException> expandBiomeRegion(Vec2I const& position,
-                                                                       int newWidth);
+    add_biome_region(TerrestrialWorldParameters const& terrestrialParameters, std::uint64_t seed,
+                     Vec2I const& position, String biomeName, String const& subBlockSelector,
+                     int width);
+    [[nodiscard]] std::expected<void, StarException> expand_biome_region(Vec2I const& position,
+                                                                         int newWidth);
 
     // sets the environment biome index for all regions in the current layer
     // to the biome at the specified position, and returns the name of the biome
     [[nodiscard]] std::expected<String, StarException>
-    setLayerEnvironmentBiome(Vec2I const& position);
+    set_layer_environment_biome(Vec2I const& position);
 
-    std::pair<std::size_t, std::size_t> findLayerAndCell(int x, int y) const;
+    std::pair<std::size_t, std::size_t> find_layer_and_cell(int x, int y) const;
 private:
     struct WorldLayer {
         WorldLayer();
@@ -180,58 +180,58 @@ private:
     };
 
     [[nodiscard]] std::expected<std::pair<WorldLayer, List<RectI>>, StarException>
-    expandRegionInLayer(WorldLayer targetLayer, std::size_t cellIndex, int newWidth) const;
+    expand_region_in_layer_(WorldLayer targetLayer, std::size_t cellIndex, int newWidth) const;
 
-    BiomeIndex registerBiome(std::shared_ptr<Biome const> biome);
+    BiomeIndex register_biome_(std::shared_ptr<Biome const> biome);
     TerrainSelectorIndex
-    registerTerrainSelector(std::shared_ptr<TerrainSelector const> terrainSelector);
+    register_terrain_selector_(std::shared_ptr<TerrainSelector const> terrainSelector);
 
     [[nodiscard]] std::expected<WorldRegion, StarException>
-    buildRegion(std::uint64_t seed, RegionParams const& regionParams);
-    [[nodiscard]] std::expected<void, StarException> addLayer(std::uint64_t seed, int yStart,
-                                                              RegionParams regionParams);
+    build_region_(std::uint64_t seed, RegionParams const& regionParams);
+    [[nodiscard]] std::expected<void, StarException> add_layer_(std::uint64_t seed, int yStart,
+                                                                RegionParams regionParams);
     [[nodiscard]] std::expected<void, StarException>
-    addLayer(std::uint64_t seed, int yStart, int yBase, String const& primaryBiome,
-             RegionParams primaryRegionParams, RegionParams primarySubRegionParams,
-             List<RegionParams> secondaryRegions, List<RegionParams> secondarySubRegions,
-             Vec2F secondaryRegionSize, Vec2F subRegionSize);
-    [[nodiscard]] std::expected<void, StarException> finalize(Color mainSkyColor);
+    add_layer_(std::uint64_t seed, int yStart, int yBase, String const& primaryBiome,
+               RegionParams primaryRegionParams, RegionParams primarySubRegionParams,
+               List<RegionParams> secondaryRegions, List<RegionParams> secondarySubRegions,
+               Vec2F secondaryRegionSize, Vec2F subRegionSize);
+    [[nodiscard]] std::expected<void, StarException> finalize_(Color mainSkyColor);
 
-    std::pair<std::size_t, int> findContainingCell(WorldLayer const& layer, int x) const;
-    std::pair<std::size_t, int> leftCell(WorldLayer const& layer, std::size_t cellIndex,
-                                         int x) const;
-    std::pair<std::size_t, int> rightCell(WorldLayer const& layer, std::size_t cellIndex,
-                                          int x) const;
+    std::pair<std::size_t, int> find_containing_cell_(WorldLayer const& layer, int x) const;
+    std::pair<std::size_t, int> left_cell_(WorldLayer const& layer, std::size_t cellIndex,
+                                           int x) const;
+    std::pair<std::size_t, int> right_cell_(WorldLayer const& layer, std::size_t cellIndex,
+                                            int x) const;
 
-    Vec2U m_worldSize;
+    Vec2U worldSize_;
 
-    List<std::shared_ptr<Biome const>> m_biomes;
-    List<std::shared_ptr<TerrainSelector const>> m_terrainSelectors;
+    List<std::shared_ptr<Biome const>> biomes_;
+    List<std::shared_ptr<TerrainSelector const>> terrainSelectors_;
 
-    List<WorldLayer> m_layers;
+    List<WorldLayer> layers_;
 
-    float m_regionBlending;
-    std::optional<BlockNoise> m_blockNoise;
-    std::optional<PerlinF> m_blendNoise;
-    List<RectI> m_playerStartSearchRegions;
+    float regionBlending_;
+    std::optional<BlockNoise> blockNoise_;
+    std::optional<PerlinF> blendNoise_;
+    List<RectI> playerStartSearchRegions_;
 };
 
 [[nodiscard]] inline std::expected<std::reference_wrapper<std::shared_ptr<Biome const> const>,
                                    StarException>
-WorldLayout::getBiome(BiomeIndex index) const {
-    if (index == NullBiomeIndex || index > m_biomes.size())
+WorldLayout::get_biome(BiomeIndex index) const {
+    if (index == NULL_BIOME_INDEX || index > biomes_.size())
         return std::unexpected(StarException(
             "WorldLayout::getTerrainSelector called with null or out of range BiomeIndex"));
-    return std::cref(m_biomes[index - 1]);
+    return std::cref(biomes_[index - 1]);
 }
 
 [[nodiscard]] inline std::expected<
     std::reference_wrapper<std::shared_ptr<TerrainSelector const> const>, StarException>
-WorldLayout::getTerrainSelector(TerrainSelectorIndex index) const {
-    if (index == NullBiomeIndex || index > m_terrainSelectors.size())
+WorldLayout::get_terrain_selector(TerrainSelectorIndex index) const {
+    if (index == NULL_BIOME_INDEX || index > terrainSelectors_.size())
         return std::unexpected(StarException("WorldLayout::getTerrainSelector called with null or "
                                              "out of range TerrainSelectorIndex"));
-    return std::cref(m_terrainSelectors[index - 1]);
+    return std::cref(terrainSelectors_[index - 1]);
 }
 
 }  // namespace Star
@@ -244,8 +244,8 @@ using ::Star::TerrainSelector;
 using ::Star::WorldRegion;
 using ::Star::WorldLayout;
 using ::Star::BiomeIndex;
-using ::Star::NullBiomeIndex;
+using ::Star::NULL_BIOME_INDEX;
 using ::Star::TerrainSelectorIndex;
-using ::Star::NullTerrainSelectorIndex;
+using ::Star::NULL_TERRAIN_SELECTOR_INDEX;
 using ::Star::WorldRegionLiquids;
 }  // namespace Star

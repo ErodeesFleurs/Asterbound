@@ -20,12 +20,12 @@ public:
     std::string_view dynamic_type_name() const noexcept override {
         return type_name<LuaExecutionScope>();
     }
-    explicit LuaExecutionScope(Root& root) : m_root(root) {}
+    explicit LuaExecutionScope(Root& root) : root_(root) {}
     Root& root() const {
-        return m_root;
+        return root_;
     }
 private:
-    Root& m_root;
+    Root& root_;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<Root>, StarException>
@@ -45,7 +45,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> restart();
     [[nodiscard]] std::expected<void, StarException> shutdown();
     bool available() const {
-        return bool(m_luaEngine);
+        return bool(luaEngine_);
     }
 
     // A script context can be created from the combination of several scripts,
@@ -74,13 +74,13 @@ public:
     LuaEngine& lua_engine() const;
     // Changes only after a replacement engine has been successfully published.
     std::uint64_t generation() const {
-        return m_generation;
+        return generation_;
     }
 private:
     explicit LuaRoot(Root& root);
     class ScriptCache {
     public:
-        explicit ScriptCache(Root& root) : m_root(root) {}
+        explicit ScriptCache(Root& root) : root_(root) {}
         [[nodiscard]] std::expected<std::shared_ptr<ByteArray const>, StarException>
         script(LuaEngine& engine, String const& path, std::uint64_t revision,
                StringMap<String>& sourceDiagnostics);
@@ -89,23 +89,23 @@ private:
         std::uint64_t revision() const;
         std::size_t memory_usage() const;
     private:
-        Root& m_root;
-        mutable std::mutex mutex;
-        std::uint64_t m_revision = 0;
-        StringMap<std::shared_ptr<ByteArray const>> scripts;
+        Root& root_;
+        mutable std::mutex mutex_;
+        std::uint64_t revision_ = 0;
+        StringMap<std::shared_ptr<ByteArray const>> scripts_;
     };
 
-    Root& m_root;
-    LuaEnginePtr m_luaEngine;
-    std::uint64_t m_generation = 0;
-    StringMap<LuaCallbacks> m_luaCallbacks;
-    std::shared_ptr<ScriptCache> m_scriptCache;
-    std::shared_ptr<StringMap<String>> m_sourceDiagnostics;
+    Root& root_;
+    LuaEnginePtr luaEngine_;
+    std::uint64_t generation_ = 0;
+    StringMap<LuaCallbacks> luaCallbacks_;
+    std::shared_ptr<ScriptCache> scriptCache_;
+    std::shared_ptr<StringMap<String>> sourceDiagnostics_;
 
-    std::shared_ptr<Listener> m_root_reload_listener;
-    ListenerSubscription m_root_reload_subscription;
+    std::shared_ptr<Listener> rootReloadListener_;
+    ListenerSubscription rootReloadSubscription_;
 
-    String m_storageDirectory;
+    String storageDirectory_;
 };
 
 }  // namespace Star

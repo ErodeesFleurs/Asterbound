@@ -17,27 +17,27 @@ namespace Star {
 // Derived renderer settings are initialized only by the paths that need them.
 struct SkyRenderDefinition {
     SkyRenderDefinition() = default;
-    SkyRenderDefinition(Json settings_json, SkyParameters sky_parameters, std::size_t frame_count,
-                        StringList stars, StringList hyper_stars)
-        : settings(std::move(settings_json)),
-          parameters(std::move(sky_parameters)),
-          star_frames(frame_count),
-          star_list(std::move(stars)),
-          hyper_star_list(std::move(hyper_stars)) {}
+    SkyRenderDefinition(Json settingsJson, SkyParameters skyParameters, std::size_t frameCount,
+                        StringList stars, StringList hyperStars)
+        : settings(std::move(settingsJson)),
+          parameters(std::move(skyParameters)),
+          starFrames(frameCount),
+          starList(std::move(stars)),
+          hyperStarList(std::move(hyperStars)) {}
 
     Json settings;
     SkyParameters parameters;
-    std::size_t star_frames = 0;
-    StringList star_list;
-    StringList hyper_star_list;
+    std::size_t starFrames = 0;
+    StringList starList;
+    StringList hyperStarList;
 private:
     friend struct SkyRenderData;
 
     struct BackOrbiterSettings {
-        float planet_scale;
-        float moon_scale;
+        float planetScale;
+        float moonScale;
         Vec2F area;
-        std::size_t layer_count;
+        std::size_t layerCount;
     };
 
     struct SunOrbiterSettings {
@@ -47,7 +47,7 @@ private:
     };
 
     struct HorizonCloud {
-        float start_angle;
+        float startAngle;
         String image;
         float speed;
         float radius;
@@ -55,23 +55,23 @@ private:
 
     struct OrbitalCloudSettings {
         List<HorizonCloud> clouds;
-        float y_center;
+        float yCenter;
         float scale;
     };
 
-    std::expected<BackOrbiterSettings, StarException> const& back_orbiter_settings() const;
-    std::expected<SunOrbiterSettings, StarException> const& sun_orbiter_settings() const;
-    std::expected<float, StarException> const& horizon_scale() const;
-    std::expected<OrbitalCloudSettings, StarException> const& orbital_cloud_settings() const;
+    std::expected<BackOrbiterSettings, StarException> const& back_orbiter_settings_() const;
+    std::expected<SunOrbiterSettings, StarException> const& sun_orbiter_settings_() const;
+    std::expected<float, StarException> const& horizon_scale_() const;
+    std::expected<OrbitalCloudSettings, StarException> const& orbital_cloud_settings_() const;
 
-    mutable std::once_flag back_orbiter_init;
-    mutable std::once_flag sun_orbiter_init;
-    mutable std::once_flag horizon_scale_init;
-    mutable std::once_flag orbital_cloud_init;
-    mutable std::expected<BackOrbiterSettings, StarException> cached_back_orbiter_settings;
-    mutable std::expected<SunOrbiterSettings, StarException> cached_sun_orbiter_settings;
-    mutable std::expected<float, StarException> cached_horizon_scale;
-    mutable std::expected<OrbitalCloudSettings, StarException> cached_orbital_cloud_settings;
+    mutable std::once_flag backOrbiterInit_;
+    mutable std::once_flag sunOrbiterInit_;
+    mutable std::once_flag horizonScaleInit_;
+    mutable std::once_flag orbitalCloudInit_;
+    mutable std::expected<BackOrbiterSettings, StarException> cachedBackOrbiterSettings_;
+    mutable std::expected<SunOrbiterSettings, StarException> cachedSunOrbiterSettings_;
+    mutable std::expected<float, StarException> cachedHorizonScale_;
+    mutable std::expected<OrbitalCloudSettings, StarException> cachedOrbitalCloudSettings_;
 };
 
 struct SkyRenderData {
@@ -82,35 +82,35 @@ struct SkyRenderData {
     std::shared_ptr<SkyRenderDefinition const> definition;
 
     SkyType type = SkyType::Barren;
-    float day_level = 0;
-    float sky_alpha = 0;
+    float dayLevel = 0;
+    float skyAlpha = 0;
 
-    float day_length = 0;
-    float time_of_day = 0;
-    double epoch_time = 0;
+    float dayLength = 0;
+    float timeOfDay = 0;
+    double epochTime = 0;
 
-    Vec2F star_offset;
-    float star_rotation = 0;
-    Vec2F world_offset;
-    float world_rotation = 0;
-    float orbit_angle = 0;
+    Vec2F starOffset;
+    float starRotation = 0;
+    Vec2F worldOffset;
+    float worldRotation = 0;
+    float orbitAngle = 0;
 
-    Color environment_light;
-    Color main_sky_color;
-    Color top_rect_color;
-    Color bottom_rect_color;
-    Color flash_color;
+    Color environmentLight;
+    Color mainSkyColor;
+    Color topRectColor;
+    Color bottomRectColor;
+    Color flashColor;
 
     StringList const& star_types() const&;
     StringList const& star_types() const&& = delete;
 
     // Star and orbiter positions here are in view space, from (0, 0) to view_size.
     [[nodiscard]] std::expected<List<SkyOrbiter>, StarException>
-    back_orbiters(Vec2F const& view_size) const;
+    back_orbiters(Vec2F const& viewSize) const;
     [[nodiscard]] std::expected<SkyWorldHorizon, StarException>
-    world_horizon(Vec2F const& view_size) const;
+    world_horizon(Vec2F const& viewSize) const;
     [[nodiscard]] std::expected<List<SkyOrbiter>, StarException>
-    front_orbiters(Vec2F const& view_size) const;
+    front_orbiters(Vec2F const& viewSize) const;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>

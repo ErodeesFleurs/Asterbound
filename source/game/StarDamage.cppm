@@ -35,18 +35,18 @@ struct DamageSource {
 
     [[nodiscard]] std::expected<bool, StarException>
     intersects_with_poly(WorldGeometry const& geometry, PolyF const& poly) const;
-    Vec2F knockback_momentum(WorldGeometry const& geometry, Vec2F const& target_center) const;
+    Vec2F knockback_momentum(WorldGeometry const& geometry, Vec2F const& targetCenter) const;
 
     bool operator==(DamageSource const&) const = default;
 
-    DamageType damage_type = DamageType::NoDamage;
-    DamageArea damage_area;
+    DamageType damageType = DamageType::NoDamage;
+    DamageArea damageArea;
     float damage = 0;
 
-    bool track_source_entity = true;
+    bool trackSourceEntity = true;
     // The originating entity for the damage, which can be different than the
     // actual causing entity.  Optional, defaults to null_entity_id.
-    EntityId source_entity_id = null_entity_id;
+    EntityId sourceEntityId = NULL_ENTITY_ID;
     EntityDamageTeam team;
 
     // Applying damage will block other DamageSources with the same
@@ -54,17 +54,17 @@ struct DamageSource {
     // prevent damages being applied every tick.  This is optional, and if it is
     // omitted then the repeat group will instead be based on the causing entity
     // id.
-    std::optional<String> damage_repeat_group;
+    std::optional<String> damageRepeatGroup;
     // Can override the default repeat damage timeout with a custom timeout.
-    std::optional<float> damage_repeat_timeout;
+    std::optional<float> damageRepeatTimeout;
 
-    String damage_source_kind;
-    List<EphemeralStatusEffect> status_effects;
+    String damageSourceKind;
+    List<EphemeralStatusEffect> statusEffects;
     // Either directionless knockback momentum or directional knockback momentum
     Knockback knockback;
     // Should a collision check from the source entity to the impact center be
     // performed before applying the damage?
-    bool ray_check = false;
+    bool rayCheck = false;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -83,15 +83,15 @@ struct DamageRequest {
     [[nodiscard]] std::expected<Json, StarException> to_json() const;
     bool operator==(DamageRequest const&) const = default;
 
-    HitType hit_type = HitType::Hit;
-    DamageType damage_type = DamageType::Damage;
+    HitType hitType = HitType::Hit;
+    DamageType damageType = DamageType::Damage;
     float damage = 0;
-    Vec2F knockback_momentum;
+    Vec2F knockbackMomentum;
     // May be different than the entity that actually caused damage, for example,
     // a player firing a projectile.
-    EntityId source_entity_id = null_entity_id;
-    String damage_source_kind;
-    List<EphemeralStatusEffect> status_effects;
+    EntityId sourceEntityId = NULL_ENTITY_ID;
+    String damageSourceKind;
+    List<EphemeralStatusEffect> statusEffects;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -110,14 +110,14 @@ struct DamageNotification {
     [[nodiscard]] std::expected<Json, StarException> to_json() const;
     bool operator==(DamageNotification const&) const = default;
 
-    EntityId source_entity_id = null_entity_id;
-    EntityId target_entity_id = null_entity_id;
+    EntityId sourceEntityId = NULL_ENTITY_ID;
+    EntityId targetEntityId = NULL_ENTITY_ID;
     Vec2F position;
-    float damage_dealt = 0;
-    float health_lost = 0;
-    HitType hit_type = HitType::Hit;
-    String damage_source_kind;
-    String target_material_kind;
+    float damageDealt = 0;
+    float healthLost = 0;
+    HitType hitType = HitType::Hit;
+    String damageSourceKind;
+    String targetMaterialKind;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>

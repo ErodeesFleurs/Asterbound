@@ -21,16 +21,15 @@ class Companion {
         explicit ConstructionKey() = default;
     };
 public:
-    Companion(ConstructionKey, Json json, List<Drawable> portrait,
-              bool portrait_uses_image_metadata)
-        : m_json(std::move(json)),
-          m_portrait(std::move(portrait)),
-          m_portrait_uses_image_metadata(portrait_uses_image_metadata) {}
+    Companion(ConstructionKey, Json json, List<Drawable> portrait, bool portraitUsesImageMetadata)
+        : json_(std::move(json)),
+          portrait_(std::move(portrait)),
+          portraitUsesImageMetadata_(portraitUsesImageMetadata) {}
 
     [[nodiscard]] static std::expected<std::shared_ptr<Companion const>, StarException>
     create(Root& root, Json const& json);
     [[nodiscard]] Json const& to_json() const& {
-        return m_json;
+        return json_;
     }
     Json const& to_json() const&& = delete;
 
@@ -39,7 +38,7 @@ public:
     [[nodiscard]] std::expected<std::optional<String>, StarException> description() const;
 
     [[nodiscard]] List<Drawable> const& portrait() const& {
-        return m_portrait;
+        return portrait_;
     }
     List<Drawable> const& portrait() const&& = delete;
 
@@ -53,13 +52,13 @@ private:
 
     // A successful null result means the original portrait is still current.
     [[nodiscard]] std::expected<std::shared_ptr<Companion const>, StarException>
-    refresh_portrait(Root& root) const;
+    refresh_portrait_(Root& root) const;
     [[nodiscard]] std::expected<std::optional<float>, StarException>
-    status_value(String const& group, String const& name) const;
+    status_value_(String const& group, String const& name) const;
 
-    Json m_json;
-    List<Drawable> m_portrait;
-    bool m_portrait_uses_image_metadata;
+    Json json_;
+    List<Drawable> portrait_;
+    bool portraitUsesImageMetadata_;
 };
 
 using CompanionGroup = List<std::shared_ptr<Companion const>>;
@@ -80,20 +79,20 @@ public:
     [[nodiscard]] std::expected<void, StarException> uninit();
 
     [[nodiscard]] std::expected<void, StarException> dismiss_companion(String const& category,
-                                                                       Uuid const& pod_uuid);
+                                                                       Uuid const& podUuid);
 
-    [[nodiscard]] MessageResponseResult receive_message(String const& message, bool local_message,
+    [[nodiscard]] MessageResponseResult receive_message(String const& message, bool localMessage,
                                                         JsonArray const& args = {});
     [[nodiscard]] std::expected<void, StarException> update(float dt);
 private:
-    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_companions_callbacks();
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_companions_callbacks_();
     [[nodiscard]] std::expected<std::shared_ptr<CompanionGroup const>, StarException>
-    decode_category(String const& category, JsonArray const& entries) const;
+    decode_category_(String const& category, JsonArray const& entries) const;
 
-    Root& m_root;
-    Json m_config;
-    StringMap<std::shared_ptr<CompanionGroup const>> m_companions;
-    LuaStoredEntityScript m_script_component;
+    Root& root_;
+    Json config_;
+    StringMap<std::shared_ptr<CompanionGroup const>> companions_;
+    LuaStoredEntityScript scriptComponent_;
 };
 
 }  // namespace Star

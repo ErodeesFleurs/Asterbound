@@ -91,18 +91,18 @@ PhysicsObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> con
     auto operation1 = object->initialize(std::move(config), parameters);
     if (!operation1)
         return std::unexpected(std::move(operation1.error()));
-    auto config_forces = object->config_value("physicsForces", JsonObject());
-    if (!config_forces)
-        return std::unexpected(std::move(config_forces.error()));
-    auto forces = config_forces->iterate_object();
+    auto configForces = object->config_value("physicsForces", JsonObject());
+    if (!configForces)
+        return std::unexpected(std::move(configForces.error()));
+    auto forces = configForces->iterate_object();
     if (!forces)
         return std::unexpected(std::move(forces.error()));
     for (auto const& [name, entry] : *forces) {
-        auto& force = object->m_physics_forces[name];
+        auto& force = object->physicsForces_[name];
         auto region = json_to_physics_force_region(entry);
         if (!region)
             return std::unexpected(std::move(region.error()));
-        force.force_region = std::move(*region);
+        force.forceRegion = std::move(*region);
         auto enabled = entry.get_bool("enabled", true);
         if (!enabled)
             return std::unexpected(std::move(enabled.error()));
@@ -117,8 +117,8 @@ PhysicsObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> con
         return std::unexpected(std::move(collisionsResult.error()));
     auto collisions = std::move(*collisionsResult);
     for (auto const& pair : collisions) {
-        auto& collision = object->m_physicsCollisions[pair.first];
-        auto movingCollisionResult = PhysicsMovingCollision::fromJson(pair.second);
+        auto& collision = object->physicsCollisions_[pair.first];
+        auto movingCollisionResult = PhysicsMovingCollision::from_json(pair.second);
         if (!movingCollisionResult)
             return std::unexpected(std::move(movingCollisionResult.error()));
         auto movingCollision = std::move(*movingCollisionResult);
@@ -131,35 +131,35 @@ PhysicsObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> con
         auto enabled = std::move(*enabledResult);
         collision.enabled.set(enabled);
     }
-    object->m_physics_forces.sort_by_key();
-    for (auto& pair : object->m_physics_forces) {
-        auto operation2 = object->m_net_group.add_net_element(pair.second.enabled);
+    object->physicsForces_.sort_by_key();
+    for (auto& pair : object->physicsForces_) {
+        auto operation2 = object->netGroup.add_net_element(pair.second.enabled);
         if (!operation2)
             return std::unexpected(std::move(operation2.error()));
     }
-    object->m_physicsCollisions.sort_by_key();
-    for (auto& pair : object->m_physicsCollisions) {
-        auto operation3 = object->m_net_group.add_net_element(pair.second.xPosition);
+    object->physicsCollisions_.sort_by_key();
+    for (auto& pair : object->physicsCollisions_) {
+        auto operation3 = object->netGroup.add_net_element(pair.second.xPosition);
         if (!operation3)
             return std::unexpected(std::move(operation3.error()));
-        auto operation4 = object->m_net_group.add_net_element(pair.second.yPosition);
+        auto operation4 = object->netGroup.add_net_element(pair.second.yPosition);
         if (!operation4)
             return std::unexpected(std::move(operation4.error()));
         pair.second.xPosition.set_interpolator(lerp<float, float>);
         pair.second.yPosition.set_interpolator(lerp<float, float>);
-        auto operation5 = object->m_net_group.add_net_element(pair.second.enabled);
+        auto operation5 = object->netGroup.add_net_element(pair.second.enabled);
         if (!operation5)
             return std::unexpected(std::move(operation5.error()));
     }
     return object;
 }
 
-std::expected<void, StarException> PhysicsObject::enable_interpolation(float extrapolation_hint) {
-    return m_net_group.enable_net_interpolation(extrapolation_hint);
+std::expected<void, StarException> PhysicsObject::enable_interpolation(float extrapolationHint) {
+    return netGroup.enable_net_interpolation(extrapolationHint);
 }
 
 std::expected<void, StarException> PhysicsObject::disable_interpolation() {
-    return m_net_group.disable_net_interpolation();
+    return netGroup.disable_net_interpolation();
 }
 
 std::expected<void, StarException> PhysicsObject::init(World& world, EntityId entityId,
@@ -170,7 +170,7 @@ std::expected<void, StarException> PhysicsObject::init(World& world, EntityId en
             callbacks.register_callback("setForceEnabled",
                                         [this](String const& force,
                                                bool enabled) -> std::expected<void, StarException> {
-                                            auto configResult = m_physics_forces.get(force);
+                                            auto configResult = physicsForces_.get(force);
                                             if (!configResult)
                                                 return std::unexpected(
                                                     std::move(configResult.error()));
@@ -184,7 +184,7 @@ std::expected<void, StarException> PhysicsObject::init(World& world, EntityId en
             callbacks.register_callback("setCollisionPosition",
                                         [this](String const& collision, Vec2F const& pos)
                                             -> std::expected<void, StarException> {
-                                            auto configResult = m_physicsCollisions.get(collision);
+                                            auto configResult = physicsCollisions_.get(collision);
                                             if (!configResult)
                                                 return std::unexpected(
                                                     std::move(configResult.error()));
@@ -199,7 +199,7 @@ std::expected<void, StarException> PhysicsObject::init(World& world, EntityId en
             callbacks.register_callback("setCollisionEnabled",
                                         [this](String const& collision,
                                                bool enabled) -> std::expected<void, StarException> {
-                                            auto configResult = m_physicsCollisions.get(collision);
+                                            auto configResult = physicsCollisions_.get(collision);
                                             if (!configResult)
                                                 return std::unexpected(
                                                     std::move(configResult.error()));
@@ -209,29 +209,29 @@ std::expected<void, StarException> PhysicsObject::init(World& world, EntityId en
                                         });
         if (!operation8)
             return std::unexpected(std::move(operation8.error()));
-        auto operation9 = m_script_component.add_callbacks("physics", std::move(callbacks));
+        auto operation9 = scriptComponent.add_callbacks("physics", std::move(callbacks));
         if (!operation9)
             return std::unexpected(std::move(operation9.error()));
     }
     auto initialized = Object::init(world, entityId, mode);
     if (!initialized) {
-        auto removed = m_script_component.remove_callbacks("physics");
+        auto removed = scriptComponent.remove_callbacks("physics");
         if (!removed)
             return std::unexpected(initialized.error().with_context(
                 Star::format("Physics callback cleanup failed: {}",
                              Star::output_exception(removed.error(), false))));
         return std::unexpected(std::move(initialized.error()));
     }
-    m_meta_bound_box = Object::meta_bound_box();
-    for (auto const& pair : m_physics_forces)
-        m_meta_bound_box.combine(
+    metaBoundBox_ = Object::meta_bound_box();
+    for (auto const& pair : physicsForces_)
+        metaBoundBox_.combine(
             std::visit([](physics_force_region auto const& force) { return force.bounding_box(); },
-                       pair.second.force_region));
+                       pair.second.forceRegion));
     return {};
 }
 
 std::expected<void, StarException> PhysicsObject::uninit() {
-    auto callbacks = m_script_component.remove_callbacks("physics");
+    auto callbacks = scriptComponent.remove_callbacks("physics");
     auto uninitialized = Object::uninit();
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
@@ -242,26 +242,26 @@ std::expected<void, StarException> PhysicsObject::update(float dt, std::uint64_t
     auto operation10 = Object::update(dt, currentStep);
     if (!operation10)
         return std::unexpected(std::move(operation10.error()));
-    if (isSlave())
-        return m_net_group.tick_net_interpolation(dt);
+    if (is_slave())
+        return netGroup.tick_net_interpolation(dt);
     return {};
 }
 
 RectF PhysicsObject::meta_bound_box() const {
-    return m_meta_bound_box;
+    return metaBoundBox_;
 }
 
 std::expected<List<PhysicsForceRegion>, StarException> PhysicsObject::force_regions() const {
-    return collect_force_regions(m_physics_forces, *this);
+    return collect_force_regions(physicsForces_, *this);
 }
 
 std::size_t PhysicsObject::moving_collision_count() const {
-    return m_physicsCollisions.size();
+    return physicsCollisions_.size();
 }
 
 std::expected<std::optional<PhysicsMovingCollision>, StarException>
 PhysicsObject::moving_collision(std::size_t positionIndex) const {
-    auto config = m_physicsCollisions.value_at(positionIndex);
+    auto config = physicsCollisions_.value_at(positionIndex);
     if (!config)
         return std::unexpected(std::move(config.error()));
     if (!config->get().enabled.get())

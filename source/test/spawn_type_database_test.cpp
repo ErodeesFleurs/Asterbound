@@ -51,7 +51,7 @@ void with_catalog_assets(GameTest& test, std::initializer_list<String> paths, Bo
     settings.assetTimeToLive = 10;
     Logger logger;
     auto assets =
-        Assets::create(logger, test.root().random(), test.root().logMap(), settings, {*directory});
+        Assets::create(logger, test.root().random(), test.root().log_map(), settings, {*directory});
     if (checked(test, assets, "open isolated spawn assets"))
         body(**assets, *directory);
 }
@@ -124,16 +124,16 @@ const GameTestRegistration catalog_bounds(
                                     !checked(test, finite, "find finite entry") ||
                                     !checked(test, negative, "find negative finite chance"))
                                     return;
-                                test.check(zero->get().group_size == Vec2I(0, 0) &&
-                                               zero->get().spawn_chance == 0.0f,
+                                test.check(zero->get().groupSize == Vec2I(0, 0) &&
+                                               zero->get().spawnChance == 0.0f,
                                            "zero group size and zero chance are valid");
                                 auto const& value = finite->get();
-                                test.check(value.group_size ==
+                                test.check(value.groupSize ==
                                                    Vec2I(0, std::numeric_limits<int>::max()) &&
-                                               value.spawn_chance == 1.5f &&
-                                               value.day_level_adjustment == Vec2F(-1.25f, 2.5f) &&
-                                               value.night_level_adjustment == Vec2F(-5, -1) &&
-                                               negative->get().spawn_chance == -0.5f,
+                                               value.spawnChance == 1.5f &&
+                                               value.dayLevelAdjustment == Vec2F(-1.25f, 2.5f) &&
+                                               value.nightLevelAdjustment == Vec2F(-5, -1) &&
+                                               negative->get().spawnChance == -0.5f,
                                            "finite chances and adjustments retain their values");
                             });
     });
@@ -180,7 +180,7 @@ const GameTestRegistration catalog_identity(
                     auto found = (*generation)->spawn_type(String(name));
                     if (!checked(test, found, "look up assigned seedMix"))
                         return;
-                    test.check(found->get().seed_mix == seed,
+                    test.check(found->get().seedMix == seed,
                                Star::format("seedMix of {} is {}", name, seed));
                 }
                 auto original = (*generation)->spawn_type("firstImplicit");
@@ -215,9 +215,9 @@ const GameTestRegistration catalog_identity(
                     return;
                 test.check(std::addressof(original->get()) == std::addressof(previous->get()) &&
                                std::addressof(original->get()) != std::addressof(current->get()) &&
-                               original->get().seed_mix == 1 &&
-                               original->get().spawn_chance == 1.0f &&
-                               current->get().seed_mix == 44 && current->get().spawn_chance == 0.0f,
+                               original->get().seedMix == 1 &&
+                               original->get().spawnChance == 1.0f &&
+                               current->get().seedMix == 44 && current->get().spawnChance == 0.0f,
                            "retained type borrow still denotes exactly the old catalog entry after "
                            "repair");
                 test.check(!(*replacement)->spawn_type("thirdImplicit"),
@@ -251,7 +251,7 @@ const GameTestRegistration
                                        std::pair{Area::Air, std::string_view("air")},
                                        std::pair{Area::Liquid, std::string_view("liquid")},
                                        std::pair{Area::Solid, std::string_view("solid")}};
-        test.check(std::ranges::equal(SpawnParameters::area_names, ordered_names),
+        test.check(std::ranges::equal(SpawnParameters::AREA_NAMES, ordered_names),
                    "debug area name order is unchanged");
         for (auto [area, name] : ordered_names) {
             test.check(all->areas.contains(area) && wildcard->areas.contains(area),
@@ -330,7 +330,7 @@ const GameTestRegistration biome_groups(
         settings.logDirectory = {};
         settings.logFile = {};
         settings.includeUGC = false;
-        settings.mix_random_entropy = false;
+        settings.mixRandomEntropy = false;
         auto root = Root::create(std::move(settings));
         if (!checked(test, root, "open root with biome fixtures"))
             return;
@@ -368,13 +368,13 @@ const GameTestRegistration biome_groups(
             StringSet expected;
             expected.insert_range(selected_entries);
             expected.insert_range(final_entry);
-            auto const& generated = (*biome)->spawn_profile;
-            test.check(std::ranges::equal(generated.spawn_types, expected) &&
-                           !generated.spawn_types.contains("not-selected"),
+            auto const& generated = (*biome)->spawnProfile;
+            test.check(std::ranges::equal(generated.spawnTypes, expected) &&
+                           !generated.spawnTypes.contains("not-selected"),
                        Star::format("seed {} preserves pool-index selection, final deduplication "
                                     "and name traversal",
                                     seed));
-            test.check(generated.monster_parameters == Json(JsonObject{}),
+            test.check(generated.monsterParameters == Json(JsonObject{}),
                        "generated default monster parameters are an object");
 
             if (seed == 0) {
@@ -392,8 +392,8 @@ const GameTestRegistration biome_groups(
                         return profile.get("monsterParameters");
                     });
                 test.check(generated_parameters && *generated_parameters == Json(JsonObject{}) &&
-                               generated_round_trip->spawn_profile.spawn_types ==
-                                   generated.spawn_types,
+                               generated_round_trip->spawnProfile.spawnTypes ==
+                                   generated.spawnTypes,
                            "generated object and spawn names survive biome store round-trip");
                 auto names = generated.to_json().get("spawnTypes");
                 if (!checked(test, names, "read stored spawn names"))
@@ -412,9 +412,8 @@ const GameTestRegistration biome_groups(
                         return profile.get("monsterParameters");
                     });
                 test.check(saved_parameters && saved_parameters->is_null() &&
-                               legacy_round_trip->spawn_profile.monster_parameters.is_null() &&
-                               legacy_round_trip->spawn_profile.spawn_types ==
-                                   generated.spawn_types,
+                               legacy_round_trip->spawnProfile.monsterParameters.is_null() &&
+                               legacy_round_trip->spawnProfile.spawnTypes == generated.spawnTypes,
                            "legacy omission retains null, not the generated empty object, and "
                            "preserves spawn names");
             }
@@ -433,17 +432,18 @@ const GameTestRegistration biome_groups(
             auto generated = (*biomes)->create_biome("spawn-audit-common", 42, 32, 1);
             if (!checked(test, generated, "generate named group after asset reload"))
                 return;
-            auto const& group = (*generated)->spawn_profile.spawn_types;
+            auto const& group = (*generated)->spawnProfile.spawnTypes;
             test.check(group.size() == 1 && group.contains(name),
                        Star::format("named pool yields only {}", name));
         };
         if (!put("spawning.config", R"({"spawnGroups":{"spawn-audit-common":[[1,"repaired"]]}})") ||
-            !checked(test, (*root)->hotReload(), "repair common pool in existing asset generation"))
+            !checked(test, (*root)->hot_reload(),
+                     "repair common pool in existing asset generation"))
             return;
         expect_common("repaired");
         if (!put("spawning.config",
                  R"({"spawnGroups":{"spawn-audit-common":[[1,"replacement"]]}})") ||
-            !checked(test, (*root)->hotReload(), "replace previously cached common pool"))
+            !checked(test, (*root)->hot_reload(), "replace previously cached common pool"))
             return;
         expect_common("replacement");
     });

@@ -78,20 +78,20 @@ using MonsterException = StarError<MonsterExceptionTag, StarException>;
 struct MonsterVariant {
     String type;
     std::uint64_t seed;
-    Json unique_parameters;
+    Json uniqueParameters;
 
-    std::optional<String> short_description;
+    std::optional<String> shortDescription;
     std::optional<String> description;
 
-    Json animator_config;
-    StringMap<String> animator_part_tags;
+    Json animatorConfig;
+    StringMap<String> animatorPartTags;
     // Is the animator specified Left facing?
     bool reversed;
 
     // Either is a String which specifies a dropPool, or a map which maps
     // damageSourceKind to the appropriate treasure pool for this monster, with a
     // "default" key as a catch-all.
-    Json drop_pool_config;
+    Json dropPoolConfig;
 
     // Every parameter specified in each section of the monster configuration is
     // stored here.  The base parameters, size parameters, variation parameters,
@@ -101,46 +101,46 @@ struct MonsterVariant {
     // Parameters common to all Monsters
 
     StringList scripts;
-    unsigned initial_script_delta;
-    StringList animation_scripts;
+    unsigned initialScriptDelta;
+    StringList animationScripts;
 
-    RectF meta_bound_box;
-    EntityRenderLayer render_layer;
+    RectF metaBoundBox;
+    EntityRenderLayer renderLayer;
     float scale;
 
-    ActorMovementParameters movement_settings;
-    float walk_multiplier;
-    float run_multiplier;
-    float jump_multiplier;
-    float weight_multiplier;
-    float health_multiplier;
-    float touch_damage_multiplier;
+    ActorMovementParameters movementSettings;
+    float walkMultiplier;
+    float runMultiplier;
+    float jumpMultiplier;
+    float weightMultiplier;
+    float healthMultiplier;
+    float touchDamageMultiplier;
 
-    Json touch_damage_config;
-    StringMap<Json> animation_damage_parts;
-    Json status_settings;
-    Vec2F mouth_offset;
-    Vec2F feet_offset;
+    Json touchDamageConfig;
+    StringMap<Json> animationDamageParts;
+    Json statusSettings;
+    Vec2F mouthOffset;
+    Vec2F feetOffset;
 
-    String power_level_function;
-    String health_level_function;
+    String powerLevelFunction;
+    String healthLevelFunction;
 
-    ClientEntityMode client_entity_mode;
+    ClientEntityMode clientEntityMode;
     bool persistent;
 
-    TeamType damage_team_type;
-    std::uint8_t damage_team;
+    TeamType damageTeamType;
+    std::uint8_t damageTeam;
 
-    PolyF self_damage_poly;
+    PolyF selfDamagePoly;
 
-    std::optional<String> portrait_icon;
+    std::optional<String> portraitIcon;
 
-    float damage_received_aggressive_duration;
-    float on_damaged_others_aggressive_duration;
-    float on_fire_aggressive_duration;
+    float damageReceivedAggressiveDuration;
+    float onDamagedOthersAggressiveDuration;
+    float onFireAggressiveDuration;
 
-    Vec3B nametag_color;
-    std::optional<ColorReplaceMap> color_swap;
+    Vec3B nametagColor;
+    std::optional<ColorReplaceMap> colorSwap;
 };
 
 class MonsterDatabase {
@@ -158,10 +158,10 @@ public:
     StringList monster_types() const;
 
     [[nodiscard]] std::expected<MonsterVariant, StarException>
-    random_monster(String const& type_name, Json const& unique_parameters = JsonObject()) const;
+    random_monster(String const& typeName, Json const& uniqueParameters = JsonObject()) const;
     [[nodiscard]] std::expected<MonsterVariant, StarException>
-    monster_variant(String const& type_name, std::uint64_t seed,
-                    Json const& unique_parameters = JsonObject()) const;
+    monster_variant(String const& typeName, std::uint64_t seed,
+                    Json const& uniqueParameters = JsonObject()) const;
 
     [[nodiscard]] std::expected<ByteArray, StarException>
     write_monster_variant(MonsterVariant const& variant, NetCompatibilityRules rules = {}) const;
@@ -177,62 +177,62 @@ public:
     // whatever world they're spawned in.
     [[nodiscard]] std::expected<std::shared_ptr<Monster>, StarException>
     create_monster(MonsterVariant variant, std::optional<float> level = {},
-                   Json unique_parameters = {}) const;
+                   Json uniqueParameters = {}) const;
     [[nodiscard]] std::expected<std::shared_ptr<Monster>, StarException>
-    disk_load_monster(Json const& disk_store) const;
+    disk_load_monster(Json const& diskStore) const;
     [[nodiscard]] std::expected<std::shared_ptr<Monster>, StarException>
-    net_load_monster(ByteArray const& net_store, NetCompatibilityRules rules = {}) const;
+    net_load_monster(ByteArray const& netStore, NetCompatibilityRules rules = {}) const;
 
     [[nodiscard]] std::expected<List<Drawable>, StarException>
     monster_portrait(MonsterVariant const& variant) const;
 
     [[nodiscard]] std::expected<std::pair<String, String>, StarException>
-    skill_info(String const& skill_name) const;
+    skill_info(String const& skillName) const;
     [[nodiscard]] std::expected<Json, StarException>
-    skill_config_parameter(String const& skill_name, String const& config_parameter_name) const;
+    skill_config_parameter(String const& skillName, String const& configParameterName) const;
 
-    [[nodiscard]] std::expected<Json, StarException> monster_config(String const& type_name) const;
+    [[nodiscard]] std::expected<Json, StarException> monster_config(String const& typeName) const;
 private:
     friend class Monster;
 
     [[nodiscard]] std::expected<void, StarException>
-    apply_appearance(MonsterVariant const& variant, NetworkedAnimator& animator) const;
+    apply_appearance_(MonsterVariant const& variant, NetworkedAnimator& animator) const;
     [[nodiscard]] std::expected<std::reference_wrapper<ColorReplaceMap const>, StarException>
-    select_color_swap(String const& set_name, std::uint64_t seed) const;
+    select_color_swap_(String const& setName, std::uint64_t seed) const;
 
-    [[nodiscard]] std::expected<void, StarException> initialize();
+    [[nodiscard]] std::expected<void, StarException> initialize_();
 
     enum class PartMergeMethod : std::uint8_t { Add, Multiply, Merge, Override, Unrecognized };
 
     [[nodiscard]] static std::expected<PartMergeMethod, StarException>
-    read_part_merge_method(Json const& method_json);
+    read_part_merge_method_(Json const& methodJson);
 
     struct MonsterType {
-        String type_name;
-        std::optional<String> short_description;
+        String typeName;
+        std::optional<String> shortDescription;
         std::optional<String> description;
 
         StringList categories;
-        StringList part_types;
+        StringList partTypes;
 
-        String animation_config_path;
+        String animationConfigPath;
         String colors;
         bool reversed;
 
-        JsonArray drop_pools;
+        JsonArray dropPools;
 
-        Json base_parameters;
+        Json baseParameters;
 
         // Additional part-specific parameters which will override any part-specific
         // parameters (such as skills, sounds, etc.) defined in individual .monsterpart files
-        Json part_parameter_overrides;
+        Json partParameterOverrides;
 
         // Description of all part parameters, and how they are combined and with
         // what defaults.
-        Json part_parameter_description;
-        JsonObject part_parameter_defaults;
-        StringMap<std::optional<PartMergeMethod>> part_parameter_methods;
-        std::optional<Json> invalid_part_parameter_default;
+        Json partParameterDescription;
+        JsonObject partParameterDefaults;
+        StringMap<std::optional<PartMergeMethod>> partParameterMethods;
+        std::optional<Json> invalidPartParameterDefault;
 
         void compile_part_parameter_rules();
 
@@ -243,7 +243,7 @@ private:
         String name;
         String path;
         std::shared_ptr<JsonObject const> frames;
-        Json part_parameters;
+        Json partParameters;
     };
 
     struct MonsterSkill {
@@ -253,25 +253,25 @@ private:
 
         Json config;
         Json parameters;
-        Json animation_parameters;
+        Json animationParameters;
     };
 
     // Merges part configuration by the method specified in the part parameter
     // config.
     [[nodiscard]] static std::expected<Json, StarException>
-    merge_part_parameters(MonsterType const& monster_type, JsonArray const& parameters);
+    merge_part_parameters_(MonsterType const& monsterType, JsonArray const& parameters);
 
     // Merges final monster variant parameters together according to the
     // hard-coded variant merge rules (handles things like scripts which are
     // combined rather than overwritten)
     [[nodiscard]] static std::expected<JsonObject, StarException>
-    merge_final_parameters(JsonArray const& parameters);
+    merge_final_parameters_(JsonArray const& parameters);
 
     // Reads common parameters out of parameters map
     [[nodiscard]] static std::expected<void, StarException>
-    read_common_parameters(MonsterVariant& variant);
+    read_common_parameters_(MonsterVariant& variant);
 
-    Root& m_root;
+    Root& root_;
 
     // Each category and part type has a contiguous pool in the original Map<String, ...> key order.
     // A slot's position in that order is part of the seeded generation contract.
@@ -279,24 +279,24 @@ private:
     using PartDirectory = StringMap<StringMap<PartPool>>;
 
     [[nodiscard]] std::expected<MonsterVariant, StarException>
-    produce_monster(String const& type_name, std::uint64_t seed,
-                    Json const& unique_parameters) const;
+    produce_monster_(String const& typeName, std::uint64_t seed,
+                     Json const& uniqueParameters) const;
 
     // Selects ordered skills and merges their parameters and animation configs into the variant.
-    [[nodiscard]] std::expected<void, StarException> choose_skills(MonsterVariant& variant,
-                                                                   RandomSource& random) const;
+    [[nodiscard]] std::expected<void, StarException> choose_skills_(MonsterVariant& variant,
+                                                                    RandomSource& random) const;
 
-    StringMap<MonsterType> m_monster_types;
-    PartDirectory m_part_directory;
-    StringMap<MonsterSkill> m_skills;
-    StringMap<List<ColorReplaceMap>> m_color_swaps;
+    StringMap<MonsterType> monsterTypes_;
+    PartDirectory partDirectory_;
+    StringMap<MonsterSkill> skills_;
+    StringMap<List<ColorReplaceMap>> colorSwaps_;
 
-    mutable std::mutex m_cache_mutex;
+    mutable std::mutex cacheMutex_;
 
-    std::shared_ptr<Rebuilder> m_rebuilder;
+    std::shared_ptr<Rebuilder> rebuilder_;
 
     // Key here is the type name, seed, and unique parameters JSON.
-    mutable HashTtlCache<std::tuple<String, std::uint64_t, Json>, MonsterVariant> m_monster_cache;
+    mutable HashTtlCache<std::tuple<String, std::uint64_t, Json>, MonsterVariant> monsterCache_;
 };
 
 }  // namespace Star

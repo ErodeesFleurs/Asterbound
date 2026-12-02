@@ -23,17 +23,17 @@ class StagehandDatabase {
         explicit ConstructionKey() = default;
     };
 public:
-    explicit StagehandDatabase(ConstructionKey, Root& root) : m_root(root) {}
+    explicit StagehandDatabase(ConstructionKey, Root& root) : root_(root) {}
     [[nodiscard]] static std::expected<std::shared_ptr<StagehandDatabase>, StarException>
     create(Root& root);
 
     [[nodiscard]] std::expected<std::shared_ptr<Stagehand>, StarException>
-    create_stagehand(String const& stagehand_type, Json const& overrides = {}) const;
+    create_stagehand(String const& stagehandType, Json const& overrides = {}) const;
 private:
-    [[nodiscard]] std::expected<void, StarException> register_type(Json&& config);
+    [[nodiscard]] std::expected<void, StarException> register_type_(Json&& config);
 
-    Root& m_root;
-    StringMap<Json> m_stagehand_types;
+    Root& root_;
+    StringMap<Json> stagehandTypes_;
 };
 
 }  // namespace Star

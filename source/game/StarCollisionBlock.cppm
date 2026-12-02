@@ -24,7 +24,7 @@ enum class CollisionKind : std::uint8_t {
 
 enum class TileCollisionOverride : std::uint8_t { None, Empty, Platform, Block };
 
-inline CollisionKind collisionKindFromOverride(TileCollisionOverride const& over) {
+inline CollisionKind collision_kind_from_override(TileCollisionOverride const& over) {
     switch (over) {
         case TileCollisionOverride::Empty:
             return CollisionKind::None;
@@ -46,25 +46,25 @@ public:
     void remove(CollisionKind kind);
     bool contains(CollisionKind kind) const;
 private:
-    static std::uint8_t kindBit(CollisionKind kind);
+    static std::uint8_t kind_bit_(CollisionKind kind);
 
-    std::uint8_t m_kinds;
+    std::uint8_t kinds_;
 };
 
 // The default CollisionSet consists of Null, Slippery, Dynamic and Block
-extern CollisionSet const DefaultCollisionSet;
+extern CollisionSet const DEFAULT_COLLISION_SET;
 
 // Defines what can be "blocks" e.g. for tile rendering: Block and Slippery
-extern CollisionSet const BlockCollisionSet;
+extern CollisionSet const BLOCK_COLLISION_SET;
 
-inline constexpr auto TileCollisionOverrideNames =
+inline constexpr auto TILE_COLLISION_OVERRIDE_NAMES =
     sorted_enum_names(std::to_array<std::pair<TileCollisionOverride, std::string_view>>(
         {{TileCollisionOverride::None, "None"},
          {TileCollisionOverride::Empty, "Empty"},
          {TileCollisionOverride::Platform, "Platform"},
          {TileCollisionOverride::Block, "Block"}}));
 
-inline constexpr auto CollisionKindNames =
+inline constexpr auto COLLISION_KIND_NAMES =
     sorted_enum_names(std::to_array<std::pair<CollisionKind, std::string_view>>(
         {{CollisionKind::Null, "Null"},
          {CollisionKind::None, "None"},
@@ -73,12 +73,12 @@ inline constexpr auto CollisionKindNames =
          {CollisionKind::Slippery, "Slippery"},
          {CollisionKind::Block, "Block"}}));
 
-bool isColliding(CollisionKind kind, CollisionSet const& collisionSet);
+bool is_colliding(CollisionKind kind, CollisionSet const& collisionSet);
 bool is_solid_colliding(CollisionKind kind);
 
 // Returns the highest priority collision kind, where Block > Slippery >
 // Dynamic > Platform > None > Null
-CollisionKind maxCollision(CollisionKind first, CollisionKind second);
+CollisionKind max_collision(CollisionKind first, CollisionKind second);
 
 struct CollisionBlock {
     // Make a null collision block for the given space.
@@ -87,10 +87,10 @@ struct CollisionBlock {
     CollisionKind kind;
     Vec2I space;
     PolyF poly;
-    RectF poly_bounds;
+    RectF polyBounds;
 };
 
-inline CollisionSet::CollisionSet() : m_kinds(0) {}
+inline CollisionSet::CollisionSet() : kinds_(0) {}
 
 inline CollisionSet::CollisionSet(std::initializer_list<CollisionKind> kinds) : CollisionSet() {
     for (auto kind : kinds) {
@@ -99,30 +99,30 @@ inline CollisionSet::CollisionSet(std::initializer_list<CollisionKind> kinds) : 
 }
 
 inline void CollisionSet::insert(CollisionKind kind) {
-    m_kinds = m_kinds | kindBit(kind);
+    kinds_ = kinds_ | kind_bit_(kind);
 }
 
 inline void CollisionSet::remove(CollisionKind kind) {
-    m_kinds = m_kinds & ~kindBit(kind);
+    kinds_ = kinds_ & ~kind_bit_(kind);
 }
 
 inline bool CollisionSet::contains(CollisionKind kind) const {
-    return m_kinds & kindBit(kind);
+    return kinds_ & kind_bit_(kind);
 }
 
-inline std::uint8_t CollisionSet::kindBit(CollisionKind kind) {
+inline std::uint8_t CollisionSet::kind_bit_(CollisionKind kind) {
     return 1 << (static_cast<std::uint8_t>(kind) + 1);
 }
 
-inline bool isColliding(CollisionKind kind, CollisionSet const& collisionSet) {
+inline bool is_colliding(CollisionKind kind, CollisionSet const& collisionSet) {
     return collisionSet.contains(kind);
 }
 
 inline bool is_solid_colliding(CollisionKind kind) {
-    return isColliding(kind, DefaultCollisionSet);
+    return is_colliding(kind, DEFAULT_COLLISION_SET);
 }
 
-inline CollisionKind maxCollision(CollisionKind first, CollisionKind second) {
+inline CollisionKind max_collision(CollisionKind first, CollisionKind second) {
     return std::max(first, second);
 }
 
@@ -142,14 +142,14 @@ export module star.collision_block;
 export namespace Star {
 using ::Star::CollisionKind;
 using ::Star::TileCollisionOverride;
-using ::Star::collisionKindFromOverride;
+using ::Star::collision_kind_from_override;
 using ::Star::CollisionSet;
-using ::Star::DefaultCollisionSet;
-using ::Star::BlockCollisionSet;
-using ::Star::TileCollisionOverrideNames;
-using ::Star::CollisionKindNames;
-using ::Star::isColliding;
+using ::Star::DEFAULT_COLLISION_SET;
+using ::Star::BLOCK_COLLISION_SET;
+using ::Star::TILE_COLLISION_OVERRIDE_NAMES;
+using ::Star::COLLISION_KIND_NAMES;
+using ::Star::is_colliding;
 using ::Star::is_solid_colliding;
-using ::Star::maxCollision;
+using ::Star::max_collision;
 using ::Star::CollisionBlock;
 }  // namespace Star

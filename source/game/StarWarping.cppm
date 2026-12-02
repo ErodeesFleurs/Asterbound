@@ -19,7 +19,7 @@ namespace Star {
 struct ClientCustomWorldId;
 
 enum class WarpMode : std::uint8_t { None, BeamOnly, DeployOnly, BeamOrDeploy };
-extern std::expected<EnumMap<WarpMode>, StarException> const WarpModeNames;
+extern std::expected<EnumMap<WarpMode>, StarException> const WARP_MODE_NAMES;
 
 struct InstanceWorldId {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -107,7 +107,7 @@ using WorldId = std::variant<std::monostate, CelestialWorldId, ClientShipWorldId
                                                             WorldId const& worldId);
 [[nodiscard]] std::expected<void, StarException> write_text(TextBuffer& output,
                                                             InstanceWorldId const& worldId);
-[[nodiscard]] std::expected<WorldId, StarException> parseWorldId(String const& printedId);
+[[nodiscard]] std::expected<WorldId, StarException> parse_world_id(String const& printedId);
 
 void write_text(TextBuffer& output, CelestialWorldId const& worldId);
 void write_text(TextBuffer& output, ClientShipWorldId const& worldId);
@@ -140,10 +140,10 @@ using SpawnTargetX = StrongTypedef<float, SpawnTargetXTag>;
 using SpawnTarget =
     std::variant<std::monostate, SpawnTargetUniqueEntity, SpawnTargetPosition, SpawnTargetX>;
 
-Json spawn_target_to_json(SpawnTarget const& spawn_target);
+Json spawn_target_to_json(SpawnTarget const& spawnTarget);
 [[nodiscard]] std::expected<SpawnTarget, StarException> spawn_target_from_json(Json const& v);
 
-String print_spawn_target(SpawnTarget const& spawn_target);
+String print_spawn_target(SpawnTarget const& spawnTarget);
 
 struct WarpToWorld {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -161,7 +161,7 @@ struct WarpToWorld {
     bool operator==(WarpToWorld const& rhs) const;
     explicit operator bool() const;
 
-    [[nodiscard]] std::expected<Json, StarException> toJson() const;
+    [[nodiscard]] std::expected<Json, StarException> to_json() const;
 };
 
 struct WarpToPlayer : Uuid {
@@ -174,10 +174,10 @@ enum class WarpAlias { Return, OrbitedWorld, OwnShip };
 
 using WarpAction = std::variant<std::monostate, WarpToWorld, WarpToPlayer, WarpAlias>;
 
-[[nodiscard]] std::expected<WarpAction, StarException> parseWarpAction(String const& warpString);
+[[nodiscard]] std::expected<WarpAction, StarException> parse_warp_action(String const& warpString);
 [[nodiscard]] std::expected<String, StarException> print_warp_action(WarpAction const& warpAction);
 [[nodiscard]] std::expected<JsonObject, StarException>
-warpActionToJson(WarpAction const& warpAction);
+warp_action_to_json(WarpAction const& warpAction);
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, WarpToWorld& warpToWorld);
@@ -240,7 +240,7 @@ struct std::formatter<Star::ClientCustomWorldId> : Star::TextFormatter {};
 
 export namespace Star {
 using ::Star::WarpMode;
-using ::Star::WarpModeNames;
+using ::Star::WARP_MODE_NAMES;
 using ::Star::InstanceWorldId;
 using ::Star::ClientCustomWorldId;
 using ::Star::CelestialWorldId;
@@ -249,7 +249,7 @@ using ::Star::CustomWorldId;
 using ::Star::WorldId;
 using ::Star::print_world_id;
 using ::Star::write_text;
-using ::Star::parseWorldId;
+using ::Star::parse_world_id;
 using ::Star::SpawnTargetUniqueEntity;
 using ::Star::SpawnTargetPosition;
 using ::Star::SpawnTargetXTag;
@@ -262,7 +262,7 @@ using ::Star::WarpToWorld;
 using ::Star::WarpToPlayer;
 using ::Star::WarpAlias;
 using ::Star::WarpAction;
-using ::Star::parseWarpAction;
+using ::Star::parse_warp_action;
 using ::Star::print_warp_action;
-using ::Star::warpActionToJson;
+using ::Star::warp_action_to_json;
 }  // namespace Star

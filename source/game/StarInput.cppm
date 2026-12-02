@@ -66,13 +66,13 @@ public:
 
     struct BindEntry {
         StringList tags;
-        List<Bind> default_binds;
+        List<Bind> defaultBinds;
         // Missing uses defaults; an engaged empty list explicitly unbinds the action.
-        std::optional<List<Bind>> custom_binds;
-        std::size_t state_id = 0;
+        std::optional<List<Bind>> customBinds;
+        std::size_t stateId = 0;
 
         List<Bind> const& binds() const {
-            return custom_binds ? *custom_binds : default_binds;
+            return customBinds ? *customBinds : defaultBinds;
         }
     };
 
@@ -84,7 +84,7 @@ public:
 
     struct BindMapping {
         List<BindRef> candidates;
-        SmallVector<std::size_t, 1> held_entries;
+        SmallVector<std::size_t, 1> heldEntries;
         bool held = false;
     };
 
@@ -105,18 +105,18 @@ public:
     void clear_input_state();
 
     // Handles an input event.
-    void handle_input(InputEvent const& input, bool game_processed = false);
+    void handle_input(InputEvent const& input, bool gameProcessed = false);
 
     // Loads input categories and their binds from Assets.
     [[nodiscard]] std::expected<void, StarException> reload();
 
     void set_text_input_active(bool active);
 
-    std::optional<unsigned> bind_down(String const& category_id, String const& bind_id);
-    bool bind_held(String const& category_id, String const& bind_id);
-    std::optional<unsigned> bind_up(String const& category_id, String const& bind_id);
+    std::optional<unsigned> bind_down(String const& categoryId, String const& bindId);
+    bool bind_held(String const& categoryId, String const& bindId);
+    std::optional<unsigned> bind_up(String const& categoryId, String const& bindId);
 
-    std::optional<unsigned> key_down(Key key, std::optional<KeyMod> key_mod) const;
+    std::optional<unsigned> key_down(Key key, std::optional<KeyMod> keyMod) const;
     bool key_held(Key key) const;
     std::optional<unsigned> key_up(Key key) const;
 
@@ -126,16 +126,16 @@ public:
     std::span<Vec2F const> mouse_up(MouseButton button) const;
     Vec2F mouse_position() const;
 
-    [[nodiscard]] std::expected<void, StarException> reset_binds(String const& category_id,
-                                                                 String const& bind_id);
+    [[nodiscard]] std::expected<void, StarException> reset_binds(String const& categoryId,
+                                                                 String const& bindId);
     [[nodiscard]] std::expected<void, StarException>
-    set_binds(String const& category_id, String const& bind_id, Json const& binds);
-    [[nodiscard]] std::expected<Json, StarException> get_default_binds(String const& category_id,
-                                                                       String const& bind_id);
-    [[nodiscard]] std::expected<Json, StarException> get_binds(String const& category_id,
-                                                               String const& bind_id);
+    set_binds(String const& categoryId, String const& bindId, Json const& binds);
+    [[nodiscard]] std::expected<Json, StarException> get_default_binds(String const& categoryId,
+                                                                       String const& bindId);
+    [[nodiscard]] std::expected<Json, StarException> get_binds(String const& categoryId,
+                                                               String const& bindId);
 
-    unsigned get_tag(String const& tag_name) const;
+    unsigned get_tag(String const& tagName) const;
 
     class ClipboardUnlock {
     public:
@@ -144,22 +144,22 @@ public:
         ClipboardUnlock(ClipboardUnlock&&) noexcept;
         ~ClipboardUnlock();
     private:
-        std::optional<std::reference_wrapper<Input>> m_input;
+        std::optional<std::reference_wrapper<Input>> input_;
     };
 
     ClipboardUnlock unlock_clipboard();
     bool clipboard_allowed() const;
 private:
-    void press_source(InputVariant source, KeyMod mods);
-    void release_source(InputVariant source);
+    void press_source_(InputVariant source, KeyMod mods);
+    void release_source_(InputVariant source);
 
-    std::optional<std::reference_wrapper<BindEntry>> maybe_bind_entry(String const& category_id,
-                                                                      String const& bind_id);
+    std::optional<std::reference_wrapper<BindEntry>> maybe_bind_entry_(String const& categoryId,
+                                                                       String const& bindId);
     [[nodiscard]] std::expected<std::reference_wrapper<BindEntry>, StarException>
-    bind_entry(String const& category_id, String const& bind_id);
+    bind_entry_(String const& categoryId, String const& bindId);
     [[nodiscard]] std::expected<void, StarException>
-    write_binds(String const& category_id, String const& bind_id, BindEntry& entry,
-                std::optional<List<Bind>> replacement);
+    write_binds_(String const& categoryId, String const& bindId, BindEntry& entry,
+                 std::optional<List<Bind>> replacement);
 
     struct BindInputState {
         std::reference_wrapper<BindEntry const> entry;
@@ -169,28 +169,28 @@ private:
         explicit BindInputState(BindEntry const& entry) : entry(entry) {}
     };
     std::optional<std::reference_wrapper<BindInputState>>
-    maybe_bind_state(String const& category_id, String const& bind_id);
+    maybe_bind_state_(String const& categoryId, String const& bindId);
 
-    Root& m_root;
+    Root& root_;
 
     using BindCategories = StringMap<BindCategory>;
     using BindMappings = HashMap<InputVariant, BindMapping>;
     struct Replacement {
-        std::size_t state_id;
+        std::size_t stateId;
         List<Bind> const& binds;
     };
-    static BindMappings rebuild_mappings(BindCategories const& categories,
-                                         std::optional<Replacement> replacement);
+    static BindMappings rebuild_mappings_(BindCategories const& categories,
+                                          std::optional<Replacement> replacement);
 
     // Publish these together: mappings borrow the stable entry nodes in the catalog.
-    BindCategories m_bind_categories;
-    BindMappings m_bind_mappings;
+    BindCategories bindCategories_;
+    BindMappings bindMappings_;
 
-    std::shared_ptr<Listener> m_root_reload_listener;
-    ListenerSubscription m_root_reload_subscription;
+    std::shared_ptr<Listener> rootReloadListener_;
+    ListenerSubscription rootReloadSubscription_;
 
     // Per-frame input event storage for Lua.
-    List<std::pair<InputEvent, bool>> m_input_events;
+    List<std::pair<InputEvent, bool>> inputEvents_;
 
     struct ModifierPresses {
         KeyMod mods;
@@ -202,20 +202,20 @@ private:
         bool held = false;
     };
     struct MouseInputState {
-        SmallVector<Vec2F, 1> press_positions;
-        SmallVector<Vec2F, 1> release_positions;
+        SmallVector<Vec2F, 1> pressPositions;
+        SmallVector<Vec2F, 1> releasePositions;
         bool held = false;
     };
-    HashMap<Key, KeyInputState> m_key_states;
-    HashMap<MouseButton, MouseInputState> m_mouse_states;
-    HashMap<std::size_t, BindInputState> m_bind_states;
-    StringMap<unsigned> m_active_tags;
+    HashMap<Key, KeyInputState> keyStates_;
+    HashMap<MouseButton, MouseInputState> mouseStates_;
+    HashMap<std::size_t, BindInputState> bindStates_;
+    StringMap<unsigned> activeTags_;
 
-    KeyMod m_pressed_mods = KeyMod::NoMod;
-    bool m_text_input_active = false;
-    Vec2F m_mouse_position;
+    KeyMod pressedMods_ = KeyMod::NoMod;
+    bool textInputActive_ = false;
+    Vec2F mousePosition_;
 
-    unsigned m_clipboard_allowed = 0;
+    unsigned clipboardAllowed_ = 0;
 };
 
 }  // namespace Star

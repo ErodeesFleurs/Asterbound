@@ -32,7 +32,7 @@ import star.world_tiles;
 
 namespace {
 using namespace Star;
-using namespace Star::Dungeon;
+using namespace Star::dungeon;
 
 TEST(DungeonTmxLayerTest, ChecksFiniteLayerBoundsAndExactPayloadLength) {
     auto layer = [](std::int64_t w, std::int64_t h, std::int64_t x, std::int64_t y, Json data) {
@@ -438,7 +438,7 @@ const GameTestRegistration brush_boundaries(
         }
         for (auto layer : {TileLayer::Foreground, TileLayer::Background}) {
             auto tiled = [&](Json properties) {
-                return Tiled::Tile::create(root, Tiled::Properties(properties), layer);
+                return tiled::Tile::create(root, tiled::Properties(properties), layer);
             };
             for (auto const& value : std::array<String, 7>{"", "0", "1", "2", "3", "4", "5"})
                 EXPECT_TRUE(tiled(JsonObject{{"surface", value}}));
@@ -474,13 +474,13 @@ const GameTestRegistration surface_layers(
         auto world = WorldServer::create(root, Vec2U(128, 128), *storage);
         ASSERT_TRUE(world) << world.error().what();
         auto close_world = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        ASSERT_TRUE((*world)->generateRegion(RectI::with_size({120, 12}, {10, 6})));
+        ASSERT_TRUE((*world)->generate_region(RectI::with_size({120, 12}, {10, 6})));
 
         DungeonGeneratorWorld facade(**world, false);
         DungeonGeneratorWriter writer(root, facade, {}, {});
-        constexpr std::array placeholders{biome_material_id,  biome1_material_id,
-                                          biome2_material_id, biome3_material_id,
-                                          biome4_material_id, biome5_material_id};
+        constexpr std::array placeholders{BIOME_MATERIAL_ID,  BIOME1_MATERIAL_ID,
+                                          BIOME2_MATERIAL_ID, BIOME3_MATERIAL_ID,
+                                          BIOME4_MATERIAL_ID, BIOME5_MATERIAL_ID};
         for (int variant = 0; variant < static_cast<int>(placeholders.size()); ++variant) {
             auto front =
                 variant == 0
@@ -490,7 +490,7 @@ const GameTestRegistration surface_layers(
             JsonObject back_properties{{"clear", "false"}, {"surface", format("{}", 5 - variant)}};
             if (variant % 2 == 0)
                 back_properties["mod"] = "grass";
-            auto back = Tiled::Tile::create(root, Tiled::Properties(back_properties),
+            auto back = tiled::Tile::create(root, tiled::Properties(back_properties),
                                             TileLayer::Background);
             ASSERT_TRUE(back) << back.error().what();
             Vec2I pos(variant - 6, 14);  // Flush through the world seam.
@@ -500,8 +500,8 @@ const GameTestRegistration surface_layers(
             ASSERT_TRUE((*back)->place(pos, Phase::ModsPhase, writer));
         }
 
-        auto tinted = Tiled::Tile::create(root,
-                                          Tiled::Properties(JsonObject{{"front", "dirt"},
+        auto tinted = tiled::Tile::create(root,
+                                          tiled::Properties(JsonObject{{"front", "dirt"},
                                                                        {"hueshift", "-45"},
                                                                        {"mod", "grass"},
                                                                        {"modhueshift", "90"},
@@ -513,12 +513,12 @@ const GameTestRegistration surface_layers(
         ASSERT_TRUE(writer.flush());
 
         Biome with_sub_blocks;
-        with_sub_blocks.main_block = *dirt;
-        with_sub_blocks.material_hue_shift = 191;
-        with_sub_blocks.sub_blocks = {empty_material_id, *sand};
+        with_sub_blocks.mainBlock = *dirt;
+        with_sub_blocks.materialHueShift = 191;
+        with_sub_blocks.subBlocks = {EMPTY_MATERIAL_ID, *sand};
         auto with_sub_blocks_json = with_sub_blocks.to_json();
         ASSERT_TRUE(with_sub_blocks_json) << with_sub_blocks_json.error().what();
-        with_sub_blocks.sub_blocks.clear();
+        with_sub_blocks.subBlocks.clear();
         auto without_sub_blocks_json = with_sub_blocks.to_json();
         ASSERT_TRUE(without_sub_blocks_json) << without_sub_blocks_json.error().what();
         auto layout =
@@ -530,8 +530,9 @@ const GameTestRegistration surface_layers(
                                                  {"regionBlending", 0},
                                                  {"playerStartSearchRegions", JsonArray{}}});
         ASSERT_TRUE(layout) << layout.error().what();
-        (*world)->worldTemplate()->setWorldLayout(*layout);
-        auto clear_layout = make_scope_exit([&] { (*world)->worldTemplate()->setWorldLayout({}); });
+        (*world)->world_template()->set_world_layout(*layout);
+        auto clear_layout =
+            make_scope_exit([&] { (*world)->world_template()->set_world_layout({}); });
         WorldGenerator generator(**world);
         MaterialId missing = 1;
         while (is_real_material(missing) && (*materials)->is_valid_material_id(missing))
@@ -541,10 +542,10 @@ const GameTestRegistration surface_layers(
         ServerTile retry_tile;
         retry_tile.blockBiomeIndex = 1;
         retry_tile.foreground = missing;
-        retry_tile.background = biome_material_id;
+        retry_tile.background = BIOME_MATERIAL_ID;
         retry_tile.backgroundHueShift = 37;
         if (!fixture.check(!generator.replace_biome_blocks(retry_tile) &&
-                               retry_tile.background == biome_material_id &&
+                               retry_tile.background == BIOME_MATERIAL_ID &&
                                retry_tile.backgroundHueShift == 37,
                            "a collision lookup error must not partially resolve the background"))
             return;
@@ -555,7 +556,7 @@ const GameTestRegistration surface_layers(
                            "retry resolves the original placeholder and hue"))
             return;
 
-        auto tinted_tile = (*world)->getServerTile(tinted_pos);
+        auto tinted_tile = (*world)->get_server_tile(tinted_pos);
         ASSERT_TRUE(tinted_tile) << tinted_tile.error().what();
         EXPECT_EQ(tinted_tile->get().foreground, *dirt);
         EXPECT_EQ(tinted_tile->get().foregroundHueShift, 225);
@@ -563,20 +564,20 @@ const GameTestRegistration surface_layers(
         EXPECT_EQ(tinted_tile->get().foregroundMod, *grass);
         EXPECT_EQ(tinted_tile->get().foregroundModHueShift, 63);
 
-        std::array<MaterialId, 6> expected{*dirt, empty_material_id, *sand, empty_material_id,
-                                           *sand, empty_material_id};
+        std::array<MaterialId, 6> expected{*dirt, EMPTY_MATERIAL_ID, *sand, EMPTY_MATERIAL_ID,
+                                           *sand, EMPTY_MATERIAL_ID};
         for (std::size_t index = 0; index < placeholders.size(); ++index) {
             SCOPED_TRACE(index);
-            auto painted = (*world)->getServerTile(Vec2I(122 + static_cast<int>(index), 14));
+            auto painted = (*world)->get_server_tile(Vec2I(122 + static_cast<int>(index), 14));
             ASSERT_TRUE(painted) << painted.error().what();
             auto original = painted->get();
             auto reverse = placeholders.size() - 1 - index;
-            auto const background_mod = index % 2 == 0 ? *grass : biome_mod_id;
+            auto const background_mod = index % 2 == 0 ? *grass : BIOME_MOD_ID;
             EXPECT_EQ(original.foreground, placeholders[index]);
             EXPECT_EQ(original.background, placeholders[reverse]);
             EXPECT_EQ(original.foregroundHueShift, 0);
             EXPECT_EQ(original.backgroundHueShift, 0);
-            EXPECT_EQ(original.foregroundMod, biome_mod_id);
+            EXPECT_EQ(original.foregroundMod, BIOME_MOD_ID);
             EXPECT_EQ(original.backgroundMod, background_mod);
 
             original.foregroundHueShift = 12;
@@ -590,11 +591,11 @@ const GameTestRegistration surface_layers(
             EXPECT_EQ(tile.background, expected[reverse]);
             EXPECT_EQ(tile.foregroundHueShift, index == 0 ? 191 : 0);
             EXPECT_EQ(tile.backgroundHueShift, reverse == 0 ? 191 : 0);
-            EXPECT_EQ(tile.foregroundMod, biome_mod_id);
+            EXPECT_EQ(tile.foregroundMod, BIOME_MOD_ID);
             EXPECT_EQ(tile.backgroundMod, background_mod);
             EXPECT_EQ(tile.foregroundModHueShift, 31);
             EXPECT_EQ(tile.backgroundModHueShift, 42);
-            EXPECT_EQ(tile.collision, expected[index] == empty_material_id ? CollisionKind::None
+            EXPECT_EQ(tile.collision, expected[index] == EMPTY_MATERIAL_ID ? CollisionKind::None
                                                                            : CollisionKind::Block);
 
             tile = original;
@@ -608,15 +609,15 @@ const GameTestRegistration surface_layers(
             EXPECT_EQ(tile.collision, CollisionKind::Platform);
 
             tile = original;
-            tile.blockBiomeIndex = NullBiomeIndex;
+            tile.blockBiomeIndex = NULL_BIOME_INDEX;
             ASSERT_TRUE(generator.replace_biome_blocks(tile));
-            EXPECT_EQ(tile.foreground, empty_material_id);
-            EXPECT_EQ(tile.background, empty_material_id);
+            EXPECT_EQ(tile.foreground, EMPTY_MATERIAL_ID);
+            EXPECT_EQ(tile.background, EMPTY_MATERIAL_ID);
             EXPECT_EQ(tile.foregroundHueShift, 0);
             EXPECT_EQ(tile.backgroundHueShift, 0);
-            EXPECT_EQ(tile.foregroundMod, no_mod_id);
+            EXPECT_EQ(tile.foregroundMod, NO_MOD_ID);
             EXPECT_EQ(tile.foregroundModHueShift, 0);
-            EXPECT_EQ(tile.backgroundMod, index % 2 == 0 ? *grass : no_mod_id);
+            EXPECT_EQ(tile.backgroundMod, index % 2 == 0 ? *grass : NO_MOD_ID);
             EXPECT_EQ(tile.backgroundModHueShift, index % 2 == 0 ? 42 : 0);
             EXPECT_EQ(tile.collision, CollisionKind::None);
         }
@@ -703,7 +704,7 @@ const GameTestRegistration writer_reset(
             return;
         auto close_world =
             make_scope_exit([&] { checked((*world)->close(), "close writer test world"); });
-        if (!checked((*world)->generateRegion(RectI({12, 16}, {24, 32})),
+        if (!checked((*world)->generate_region(RectI({12, 16}, {24, 32})),
                      "generate writer test tiles"))
             return;
 
@@ -772,7 +773,7 @@ const GameTestRegistration writer_reset(
         auto dirt = (*materials)->material_id("dirt");
         if (!checked(dirt, "get dirt material"))
             return;
-        if (!checked(facade.set_foreground_material(next_position, empty_material_id, 0, 0),
+        if (!checked(facade.set_foreground_material(next_position, EMPTY_MATERIAL_ID, 0, 0),
                      "clear the test tile before staging"))
             return;
         writer.set_foreground_material(next_position, *dirt, 0, 0);
@@ -784,7 +785,7 @@ const GameTestRegistration writer_reset(
                                      .contains("missing-dungeon-writer-vehicle"),
                       "report the real vehicle placement failure");
         writer.reset();
-        auto written = (*world)->getServerTile(next_position);
+        auto written = (*world)->get_server_tile(next_position);
         fixture.check(written && written->get().foreground == *dirt &&
                           written->get().dungeonId == baseline_id,
                       "retain the foreground applied before the failed vehicle, but not the mark "
@@ -817,23 +818,23 @@ const GameTestRegistration writer_edges(
                           !view.needs_background_biome_mod(top),
                       "untouched cells request no biome mods");
         for (auto position : {top, bottom}) {
-            writer.set_foreground_material(position, biome_material_id, 0, 0);
-            writer.set_background_material(position, biome_material_id, 0, 0);
+            writer.set_foreground_material(position, BIOME_MATERIAL_ID, 0, 0);
+            writer.set_background_material(position, BIOME_MATERIAL_ID, 0, 0);
         }
         fixture.check(view.needs_foreground_biome_mod(top) && view.needs_background_biome_mod(top),
                       "the top coordinate has no upper neighbor, even if the bottom coordinate is "
                       "occupied");
         Vec2I const above_bottom{3, low + 1};
-        writer.set_foreground_material(above_bottom, biome_material_id, 0, 0);
+        writer.set_foreground_material(above_bottom, BIOME_MATERIAL_ID, 0, 0);
         fixture.check(!view.needs_foreground_biome_mod(bottom) &&
                           !view.needs_background_biome_mod(bottom),
                       "foreground above a low coordinate blocks both surface mods");
-        writer.set_foreground_material(above_bottom, empty_material_id, 0, 0);
-        writer.set_background_material(above_bottom, biome_material_id, 0, 0);
+        writer.set_foreground_material(above_bottom, EMPTY_MATERIAL_ID, 0, 0);
+        writer.set_background_material(above_bottom, BIOME_MATERIAL_ID, 0, 0);
         fixture.check(view.needs_foreground_biome_mod(bottom) &&
                           !view.needs_background_biome_mod(bottom),
                       "background alone blocks only the background surface mod");
-        writer.set_background_material(above_bottom, empty_material_id, 0, 0);
+        writer.set_background_material(above_bottom, EMPTY_MATERIAL_ID, 0, 0);
         fixture.check(view.needs_foreground_biome_mod(bottom) &&
                           view.needs_background_biome_mod(bottom),
                       "explicitly empty layers leave both surfaces exposed");
@@ -904,7 +905,7 @@ const GameTestRegistration micro_dungeon_anchor(
             return;
         auto close_world =
             make_scope_exit([&] { checked((*world)->close(), "close microdungeon test world"); });
-        if (!checked((*world)->generateRegion(RectI::with_size({126, 16}, {6, 12})),
+        if (!checked((*world)->generate_region(RectI::with_size({126, 16}, {6, 12})),
                      "generate tiles across the seam"))
             return;
 
@@ -953,15 +954,15 @@ const GameTestRegistration micro_dungeon_anchor(
                                                           {0, 17}},
                       "visit 0,+1,+2,+3,-1,-2,-3; only the winning shift reaches tile rules");
         auto check_placement = [&](DungeonBuildResult const& result, Vec2I tile_position) {
-            fixture.check(result.modified_tiles.size() == 1 &&
-                              result.modified_tiles.contains(tile_position),
+            fixture.check(result.modifiedTiles.size() == 1 &&
+                              result.modifiedTiles.contains(tile_position),
                           "return the one painted tile");
             fixture.check(result.bounds == List<RectI>{RectI(tile_position, tile_position)} &&
                               facade.marked_regions == result.bounds,
                           "flush the exact region once before returning it");
-            auto tile = (*world)->getServerTile(tile_position);
+            auto tile = (*world)->get_server_tile(tile_position);
             if (checked(tile, "read painted server tile"))
-                fixture.check(tile->get().dungeonId == biome_micro_dungeon_id,
+                fixture.check(tile->get().dungeonId == BIOME_MICRO_DUNGEON_ID,
                               "write the biome dungeon ID");
         };
         check_placement(**shifted, {0, 17});

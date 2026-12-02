@@ -84,17 +84,17 @@ CelestialGraphics::draw_system_central_body(CelestialParameters const& parameter
 }
 
 std::expected<List<std::pair<String, float>>, StarException> CelestialGraphics::draw_world(
-    Root& root, CelestialParameters const& celestial_parameters,
-    std::optional<std::reference_wrapper<CelestialParameters const>> override_shadow_parameters) {
+    Root& root, CelestialParameters const& celestialParameters,
+    std::optional<std::reference_wrapper<CelestialParameters const>> overrideShadowParameters) {
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto liquids_database = root.liquids_database();
-    if (!liquids_database)
-        return std::unexpected(std::move(liquids_database.error()));
-    auto const& shadow_parameters =
-        override_shadow_parameters ? override_shadow_parameters->get() : celestial_parameters;
-    auto type = celestial_parameters.get_parameter("worldType").and_then([](Json const& value) {
+    auto liquidsDatabase = root.liquids_database();
+    if (!liquidsDatabase)
+        return std::unexpected(std::move(liquidsDatabase.error()));
+    auto const& shadowParameters =
+        overrideShadowParameters ? overrideShadowParameters->get() : celestialParameters;
+    auto type = celestialParameters.get_parameter("worldType").and_then([](Json const& value) {
         return value.to_string();
     });
     if (!type)
@@ -102,9 +102,9 @@ std::expected<List<std::pair<String, float>>, StarException> CelestialGraphics::
     List<std::pair<String, float>> layers;
 
     if (*type == "Terrestrial") {
-        auto terrestrial_parameters =
-            as<TerrestrialWorldParameters>(celestial_parameters.visitable_parameters());
-        if (!terrestrial_parameters)
+        auto terrestrialParameters =
+            as<TerrestrialWorldParameters>(celestialParameters.visitable_parameters());
+        if (!terrestrialParameters)
             return layers;
         auto graphics = (*assets)->json("/celestial.config:terrestrialGraphics");
         if (!graphics)
@@ -112,229 +112,228 @@ std::expected<List<std::pair<String, float>>, StarException> CelestialGraphics::
         auto defaults = graphics->get("default");
         if (!defaults)
             return std::unexpected(std::move(defaults.error()));
-        auto overrides = graphics->get(terrestrial_parameters->typeName, JsonObject());
+        auto overrides = graphics->get(terrestrialParameters->typeName, JsonObject());
         if (!overrides)
             return std::unexpected(std::move(overrides.error()));
-        auto gfx_config = json_merge(*defaults, *overrides);
-        auto liquid_images = gfx_config.get_string("liquidImages", "");
-        if (!liquid_images)
-            return std::unexpected(std::move(liquid_images.error()));
-        auto base_images = gfx_config.get_string("baseImages", "");
-        if (!base_images)
-            return std::unexpected(std::move(base_images.error()));
-        auto shadow_images = gfx_config.get_string("shadowImages", "");
-        if (!shadow_images)
-            return std::unexpected(std::move(shadow_images.error()));
-        auto base_count = gfx_config.get_int("baseCount", 0);
-        if (!base_count)
-            return std::unexpected(std::move(base_count.error()));
-        auto dynamics_images = gfx_config.get_string("dynamicsImages", "");
-        if (!dynamics_images)
-            return std::unexpected(std::move(dynamics_images.error()));
-        auto image_scale =
-            celestial_parameters.get_parameter("imageScale", 1.0f).and_then([](Json const& value) {
+        auto gfxConfig = json_merge(*defaults, *overrides);
+        auto liquidImages = gfxConfig.get_string("liquidImages", "");
+        if (!liquidImages)
+            return std::unexpected(std::move(liquidImages.error()));
+        auto baseImages = gfxConfig.get_string("baseImages", "");
+        if (!baseImages)
+            return std::unexpected(std::move(baseImages.error()));
+        auto shadowImages = gfxConfig.get_string("shadowImages", "");
+        if (!shadowImages)
+            return std::unexpected(std::move(shadowImages.error()));
+        auto baseCount = gfxConfig.get_int("baseCount", 0);
+        if (!baseCount)
+            return std::unexpected(std::move(baseCount.error()));
+        auto dynamicsImages = gfxConfig.get_string("dynamicsImages", "");
+        if (!dynamicsImages)
+            return std::unexpected(std::move(dynamicsImages.error()));
+        auto imageScale =
+            celestialParameters.get_parameter("imageScale", 1.0f).and_then([](Json const& value) {
                 return value.to_float();
             });
-        if (!image_scale)
-            return std::unexpected(std::move(image_scale.error()));
+        if (!imageScale)
+            return std::unexpected(std::move(imageScale.error()));
 
-        if (terrestrial_parameters->primarySurfaceLiquid != empty_liquid_id &&
-            !liquid_images->empty()) {
-            auto liquid_name =
-                (*liquids_database)->liquid_name(terrestrial_parameters->primarySurfaceLiquid);
-            if (!liquid_name)
-                return std::unexpected(std::move(liquid_name.error()));
-            auto image = liquid_images->replace("<liquid>", *liquid_name);
+        if (terrestrialParameters->primarySurfaceLiquid != EMPTY_LIQUID_ID &&
+            !liquidImages->empty()) {
+            auto liquidName =
+                (*liquidsDatabase)->liquid_name(terrestrialParameters->primarySurfaceLiquid);
+            if (!liquidName)
+                return std::unexpected(std::move(liquidName.error()));
+            auto image = liquidImages->replace("<liquid>", *liquidName);
             if (!image)
                 return std::unexpected(std::move(image.error()));
-            layers.push_back({std::move(*image), *image_scale});
-        } else if (*base_count > 0) {
-            auto image = base_images->replace("<biome>", terrestrial_parameters->primaryBiome)
+            layers.push_back({std::move(*image), *imageScale});
+        } else if (*baseCount > 0) {
+            auto image = baseImages->replace("<biome>", terrestrialParameters->primaryBiome)
                              .and_then([&](String const& value) {
-                                 return value.replace("<num>", Star::to_string(*base_count));
+                                 return value.replace("<num>", Star::to_string(*baseCount));
                              });
             if (!image)
                 return std::unexpected(std::move(image.error()));
             layers.push_back(
-                {Star::format("{}?hueshift={}", *image, terrestrial_parameters->hueShift),
-                 *image_scale});
+                {Star::format("{}?hueshift={}", *image, terrestrialParameters->hueShift),
+                 *imageScale});
         }
-        for (int i = 0; i < *base_count; ++i) {
-            auto base_image = base_images->replace("<num>", Star::to_string(*base_count - i));
-            if (!base_image)
-                return std::unexpected(std::move(base_image.error()));
-            String hue_shift_string, dynamic_mask_string;
-            if (!dynamics_images->empty()) {
+        for (int i = 0; i < *baseCount; ++i) {
+            auto baseImage = baseImages->replace("<num>", Star::to_string(*baseCount - i));
+            if (!baseImage)
+                return std::unexpected(std::move(baseImage.error()));
+            String hueShiftString, dynamicMaskString;
+            if (!dynamicsImages->empty()) {
                 auto dynamic =
-                    gfx_config.get_array("dynamicsRange")
+                    gfxConfig.get_array("dynamicsRange")
                         .and_then([&](JsonArray const& value) {
-                            return celestial_parameters.randomize_parameter_range(value, i);
+                            return celestialParameters.randomize_parameter_range(value, i);
                         })
                         .and_then([](Json const& value) { return value.to_int(); });
                 if (!dynamic)
                     return std::unexpected(std::move(dynamic.error()));
-                auto mask = dynamics_images->replace("<num>", Star::to_string(*dynamic));
+                auto mask = dynamicsImages->replace("<num>", Star::to_string(*dynamic));
                 if (!mask)
                     return std::unexpected(std::move(mask.error()));
-                dynamic_mask_string = "?addmask=" + *mask;
+                dynamicMaskString = "?addmask=" + *mask;
             }
-            if (terrestrial_parameters->hueShift != 0)
-                hue_shift_string = Star::format("?hueshift={}", terrestrial_parameters->hueShift);
-            layers.push_back({*base_image + hue_shift_string + dynamic_mask_string, *image_scale});
+            if (terrestrialParameters->hueShift != 0)
+                hueShiftString = Star::format("?hueshift={}", terrestrialParameters->hueShift);
+            layers.push_back({*baseImage + hueShiftString + dynamicMaskString, *imageScale});
         }
-        if (!shadow_images->empty()) {
-            auto number = gfx_config.get_array("shadowNumber")
+        if (!shadowImages->empty()) {
+            auto number = gfxConfig.get_array("shadowNumber")
                               .and_then([&](JsonArray const& value) {
-                                  return shadow_parameters.randomize_parameter_range(value);
+                                  return shadowParameters.randomize_parameter_range(value);
                               })
                               .and_then([](Json const& value) { return value.to_int(); });
             if (!number)
                 return std::unexpected(std::move(number.error()));
-            auto shadow = shadow_images->replace("<num>", Star::to_string(*number));
+            auto shadow = shadowImages->replace("<num>", Star::to_string(*number));
             if (!shadow)
                 return std::unexpected(std::move(shadow.error()));
-            layers.push_back({std::move(*shadow), *image_scale});
+            layers.push_back({std::move(*shadow), *imageScale});
         }
     } else if (*type == "Asteroids") {
-        auto mask_images =
-            celestial_parameters.get_parameter("maskImages").and_then([](Json const& value) {
+        auto maskImages =
+            celestialParameters.get_parameter("maskImages").and_then([](Json const& value) {
                 return value.to_string();
             });
-        if (!mask_images)
-            return std::unexpected(std::move(mask_images.error()));
-        auto mask_count = celestial_parameters.get_parameter("masks").and_then(
+        if (!maskImages)
+            return std::unexpected(std::move(maskImages.error()));
+        auto maskCount = celestialParameters.get_parameter("masks").and_then(
             [](Json const& value) { return value.to_int(); });
-        if (!mask_count)
-            return std::unexpected(std::move(mask_count.error()));
-        auto dynamics_images =
-            celestial_parameters.get_parameter("dynamicsImages").and_then([](Json const& value) {
+        if (!maskCount)
+            return std::unexpected(std::move(maskCount.error()));
+        auto dynamicsImages =
+            celestialParameters.get_parameter("dynamicsImages").and_then([](Json const& value) {
                 return value.to_string();
             });
-        if (!dynamics_images)
-            return std::unexpected(std::move(dynamics_images.error()));
-        auto image_scale =
-            celestial_parameters.get_parameter("imageScale", 1.0f).and_then([](Json const& value) {
+        if (!dynamicsImages)
+            return std::unexpected(std::move(dynamicsImages.error()));
+        auto imageScale =
+            celestialParameters.get_parameter("imageScale", 1.0f).and_then([](Json const& value) {
                 return value.to_float();
             });
-        if (!image_scale)
-            return std::unexpected(std::move(image_scale.error()));
-        for (int i = 0; i < *mask_count; ++i) {
-            auto base = mask_images->replace("<num>", Star::to_string(*mask_count - i));
+        if (!imageScale)
+            return std::unexpected(std::move(imageScale.error()));
+        for (int i = 0; i < *maskCount; ++i) {
+            auto base = maskImages->replace("<num>", Star::to_string(*maskCount - i));
             if (!base)
                 return std::unexpected(std::move(base.error()));
-            auto number = celestial_parameters.randomize_parameter_range("dynamicsRange", i)
+            auto number = celestialParameters.randomize_parameter_range("dynamicsRange", i)
                               .and_then([](Json const& value) { return value.to_int(); });
             if (!number)
                 return std::unexpected(std::move(number.error()));
-            auto mask = dynamics_images->replace("<num>", Star::to_string(*number));
+            auto mask = dynamicsImages->replace("<num>", Star::to_string(*number));
             if (!mask)
                 return std::unexpected(std::move(mask.error()));
-            layers.push_back({Star::format("{}?addmask={}", *base, *mask), *image_scale});
+            layers.push_back({Star::format("{}?addmask={}", *base, *mask), *imageScale});
         }
     } else if (*type == "FloatingDungeon") {
-        auto image = celestial_parameters.get_parameter("image").and_then(
+        auto image = celestialParameters.get_parameter("image").and_then(
             [](Json const& value) { return value.to_string(); });
         if (!image)
             return std::unexpected(std::move(image.error()));
-        auto image_scale =
-            celestial_parameters.get_parameter("imageScale", 1.0f).and_then([](Json const& value) {
+        auto imageScale =
+            celestialParameters.get_parameter("imageScale", 1.0f).and_then([](Json const& value) {
                 return value.to_float();
             });
-        if (!image_scale)
-            return std::unexpected(std::move(image_scale.error()));
-        layers.push_back({std::move(*image), *image_scale});
-        auto dynamics_images =
-            celestial_parameters.get_parameter("dynamicsImages").and_then([](Json const& value) {
+        if (!imageScale)
+            return std::unexpected(std::move(imageScale.error()));
+        layers.push_back({std::move(*image), *imageScale});
+        auto dynamicsImages =
+            celestialParameters.get_parameter("dynamicsImages").and_then([](Json const& value) {
                 return value.to_string();
             });
-        if (!dynamics_images)
-            return std::unexpected(std::move(dynamics_images.error()));
-        if (!dynamics_images->empty()) {
-            auto number = celestial_parameters.randomize_parameter_range("dynamicsRange")
+        if (!dynamicsImages)
+            return std::unexpected(std::move(dynamicsImages.error()));
+        if (!dynamicsImages->empty()) {
+            auto number = celestialParameters.randomize_parameter_range("dynamicsRange")
                               .and_then([](Json const& value) { return value.to_int(); });
             if (!number)
                 return std::unexpected(std::move(number.error()));
-            auto dynamic = dynamics_images->replace("<num>", Star::to_string(*number));
+            auto dynamic = dynamicsImages->replace("<num>", Star::to_string(*number));
             if (!dynamic)
                 return std::unexpected(std::move(dynamic.error()));
-            layers.push_back({std::move(*dynamic), *image_scale});
+            layers.push_back({std::move(*dynamic), *imageScale});
         }
     } else if (*type == "GasGiant") {
-        auto gfx_config = (*assets)->json("/celestial.config:gasGiantGraphics");
-        if (!gfx_config)
-            return std::unexpected(std::move(gfx_config.error()));
-        auto base_image = gfx_config->get_string("baseImage", "");
-        if (!base_image)
-            return std::unexpected(std::move(base_image.error()));
-        auto shadow_images = gfx_config->get_string("shadowImages", "");
-        if (!shadow_images)
-            return std::unexpected(std::move(shadow_images.error()));
-        auto dynamics_images = gfx_config->get_string("dynamicsImages", "");
-        if (!dynamics_images)
-            return std::unexpected(std::move(dynamics_images.error()));
-        auto overlay_images = gfx_config->get_string("overlayImages", "");
-        if (!overlay_images)
-            return std::unexpected(std::move(overlay_images.error()));
-        auto overlay_count = gfx_config->get_int("overlayCount", 0);
-        if (!overlay_count)
-            return std::unexpected(std::move(overlay_count.error()));
-        auto image_scale =
-            celestial_parameters.get_parameter("imageScale", 1.0f).and_then([](Json const& value) {
+        auto gfxConfig = (*assets)->json("/celestial.config:gasGiantGraphics");
+        if (!gfxConfig)
+            return std::unexpected(std::move(gfxConfig.error()));
+        auto baseImage = gfxConfig->get_string("baseImage", "");
+        if (!baseImage)
+            return std::unexpected(std::move(baseImage.error()));
+        auto shadowImages = gfxConfig->get_string("shadowImages", "");
+        if (!shadowImages)
+            return std::unexpected(std::move(shadowImages.error()));
+        auto dynamicsImages = gfxConfig->get_string("dynamicsImages", "");
+        if (!dynamicsImages)
+            return std::unexpected(std::move(dynamicsImages.error()));
+        auto overlayImages = gfxConfig->get_string("overlayImages", "");
+        if (!overlayImages)
+            return std::unexpected(std::move(overlayImages.error()));
+        auto overlayCount = gfxConfig->get_int("overlayCount", 0);
+        if (!overlayCount)
+            return std::unexpected(std::move(overlayCount.error()));
+        auto imageScale =
+            celestialParameters.get_parameter("imageScale", 1.0f).and_then([](Json const& value) {
                 return value.to_float();
             });
-        if (!image_scale)
-            return std::unexpected(std::move(image_scale.error()));
-        auto hue_shift = gfx_config->get_array("primaryHueShiftRange")
-                             .and_then([&](JsonArray const& value) {
-                                 return celestial_parameters.randomize_parameter_range(value);
-                             })
-                             .and_then([](Json const& value) { return value.to_float(); });
-        if (!hue_shift)
-            return std::unexpected(std::move(hue_shift.error()));
-        if (!base_image->empty())
-            layers.push_back(
-                {Star::format("{}?hueshift={}", *base_image, *hue_shift), *image_scale});
-        if (!overlay_images->empty()) {
-            for (int i = 0; i < *overlay_count; ++i) {
-                auto offset = gfx_config->get_array("hueShiftOffsetRange")
+        if (!imageScale)
+            return std::unexpected(std::move(imageScale.error()));
+        auto hueShift = gfxConfig->get_array("primaryHueShiftRange")
+                            .and_then([&](JsonArray const& value) {
+                                return celestialParameters.randomize_parameter_range(value);
+                            })
+                            .and_then([](Json const& value) { return value.to_float(); });
+        if (!hueShift)
+            return std::unexpected(std::move(hueShift.error()));
+        if (!baseImage->empty())
+            layers.push_back({Star::format("{}?hueshift={}", *baseImage, *hueShift), *imageScale});
+        if (!overlayImages->empty()) {
+            for (int i = 0; i < *overlayCount; ++i) {
+                auto offset = gfxConfig->get_array("hueShiftOffsetRange")
                                   .and_then([&](JsonArray const& value) {
-                                      return celestial_parameters.randomize_parameter_range(value);
+                                      return celestialParameters.randomize_parameter_range(value);
                                   })
                                   .and_then([](Json const& value) { return value.to_float(); });
                 if (!offset)
                     return std::unexpected(std::move(offset.error()));
-                *hue_shift += *offset;
+                *hueShift += *offset;
                 auto number =
-                    gfx_config->get_array("dynamicsRange")
+                    gfxConfig->get_array("dynamicsRange")
                         .and_then([&](JsonArray const& value) {
-                            return celestial_parameters.randomize_parameter_range(value, i);
+                            return celestialParameters.randomize_parameter_range(value, i);
                         })
                         .and_then([](Json const& value) { return value.to_int(); });
                 if (!number)
                     return std::unexpected(std::move(number.error()));
-                auto mask = dynamics_images->replace("<num>", Star::to_string(*number));
+                auto mask = dynamicsImages->replace("<num>", Star::to_string(*number));
                 if (!mask)
                     return std::unexpected(std::move(mask.error()));
-                auto overlay = overlay_images->replace("<num>", Star::to_string(i));
+                auto overlay = overlayImages->replace("<num>", Star::to_string(i));
                 if (!overlay)
                     return std::unexpected(std::move(overlay.error()));
                 layers.push_back(
-                    {Star::format("{}?hueshift={}?addmask={}", *overlay, *hue_shift, *mask),
-                     *image_scale});
+                    {Star::format("{}?hueshift={}?addmask={}", *overlay, *hueShift, *mask),
+                     *imageScale});
             }
         }
-        if (!shadow_images->empty()) {
-            auto number = gfx_config->get_array("shadowNumber")
+        if (!shadowImages->empty()) {
+            auto number = gfxConfig->get_array("shadowNumber")
                               .and_then([&](JsonArray const& value) {
-                                  return shadow_parameters.randomize_parameter_range(value);
+                                  return shadowParameters.randomize_parameter_range(value);
                               })
                               .and_then([](Json const& value) { return value.to_int(); });
             if (!number)
                 return std::unexpected(std::move(number.error()));
-            auto shadow = shadow_images->replace("<num>", Star::to_string(*number));
+            auto shadow = shadowImages->replace("<num>", Star::to_string(*number));
             if (!shadow)
                 return std::unexpected(std::move(shadow.error()));
-            layers.push_back({std::move(*shadow), *image_scale});
+            layers.push_back({std::move(*shadow), *imageScale});
         }
     }
     return layers;
@@ -342,15 +341,14 @@ std::expected<List<std::pair<String, float>>, StarException> CelestialGraphics::
 
 std::expected<List<std::pair<String, String>>, StarException>
 CelestialGraphics::world_horizon_images(Root& root,
-                                        CelestialParameters const& celestial_parameters) {
+                                        CelestialParameters const& celestialParameters) {
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto liquids_database = root.liquids_database();
-    if (!liquids_database)
-        return std::unexpected(std::move(liquids_database.error()));
-    auto get_lr =
-        [](String const& base) -> std::expected<std::pair<String, String>, StarException> {
+    auto liquidsDatabase = root.liquids_database();
+    if (!liquidsDatabase)
+        return std::unexpected(std::move(liquidsDatabase.error()));
+    auto getLr = [](String const& base) -> std::expected<std::pair<String, String>, StarException> {
         auto left = base.replace("<selector>", "l");
         if (!left)
             return std::unexpected(std::move(left.error()));
@@ -359,16 +357,16 @@ CelestialGraphics::world_horizon_images(Root& root,
             return std::unexpected(std::move(right.error()));
         return std::pair<String, String>(std::move(*left), std::move(*right));
     };
-    auto type = celestial_parameters.get_parameter("worldType").and_then([](Json const& value) {
+    auto type = celestialParameters.get_parameter("worldType").and_then([](Json const& value) {
         return value.to_string();
     });
     if (!type)
         return std::unexpected(std::move(type.error()));
     List<std::pair<String, String>> images;
     if (*type == "Terrestrial") {
-        auto terrestrial_parameters =
-            as<TerrestrialWorldParameters>(celestial_parameters.visitable_parameters());
-        if (!terrestrial_parameters)
+        auto terrestrialParameters =
+            as<TerrestrialWorldParameters>(celestialParameters.visitable_parameters());
+        if (!terrestrialParameters)
             return images;
         auto graphics = (*assets)->json("/celestial.config:terrestrialHorizonGraphics");
         if (!graphics)
@@ -376,102 +374,101 @@ CelestialGraphics::world_horizon_images(Root& root,
         auto defaults = graphics->get("default");
         if (!defaults)
             return std::unexpected(std::move(defaults.error()));
-        auto overrides = graphics->get(terrestrial_parameters->typeName, JsonObject());
+        auto overrides = graphics->get(terrestrialParameters->typeName, JsonObject());
         if (!overrides)
             return std::unexpected(std::move(overrides.error()));
-        auto gfx_config = json_merge(*defaults, *overrides);
-        auto base_images = gfx_config.get_string("baseImages");
-        if (!base_images)
-            return std::unexpected(std::move(base_images.error()));
-        auto atmo_textures = gfx_config.get_string("atmosphereTextures");
-        if (!atmo_textures)
-            return std::unexpected(std::move(atmo_textures.error()));
-        auto shadow_textures = gfx_config.get_string("shadowTextures");
-        if (!shadow_textures)
-            return std::unexpected(std::move(shadow_textures.error()));
-        auto mask_textures = gfx_config.get_string("maskTextures");
-        if (!mask_textures)
-            return std::unexpected(std::move(mask_textures.error()));
-        auto liquid_textures = gfx_config.get_string("liquidTextures");
-        if (!liquid_textures)
-            return std::unexpected(std::move(liquid_textures.error()));
-        auto num_masks = gfx_config.get("maskRange").and_then([](Json const& value) {
+        auto gfxConfig = json_merge(*defaults, *overrides);
+        auto baseImages = gfxConfig.get_string("baseImages");
+        if (!baseImages)
+            return std::unexpected(std::move(baseImages.error()));
+        auto atmoTextures = gfxConfig.get_string("atmosphereTextures");
+        if (!atmoTextures)
+            return std::unexpected(std::move(atmoTextures.error()));
+        auto shadowTextures = gfxConfig.get_string("shadowTextures");
+        if (!shadowTextures)
+            return std::unexpected(std::move(shadowTextures.error()));
+        auto maskTextures = gfxConfig.get_string("maskTextures");
+        if (!maskTextures)
+            return std::unexpected(std::move(maskTextures.error()));
+        auto liquidTextures = gfxConfig.get_string("liquidTextures");
+        if (!liquidTextures)
+            return std::unexpected(std::move(liquidTextures.error()));
+        auto numMasks = gfxConfig.get("maskRange").and_then([](Json const& value) {
             return json_to_vec2i(value);
         });
-        if (!num_masks)
-            return std::unexpected(std::move(num_masks.error()));
-        auto mask_per_planet_range =
-            gfx_config.get("maskPerPlanetRange").and_then([](Json const& value) {
+        if (!numMasks)
+            return std::unexpected(std::move(numMasks.error()));
+        auto maskPerPlanetRange =
+            gfxConfig.get("maskPerPlanetRange").and_then([](Json const& value) {
                 return json_to_vec2i(value);
             });
-        if (!mask_per_planet_range)
-            return std::unexpected(std::move(mask_per_planet_range.error()));
-        auto biome_hue_shift =
+        if (!maskPerPlanetRange)
+            return std::unexpected(std::move(maskPerPlanetRange.error()));
+        auto biomeHueShift =
             "?" + image_operation_to_string(
-                      HueShiftImageOperation::hue_shift_degrees(terrestrial_parameters->hueShift));
-        if (terrestrial_parameters->primarySurfaceLiquid != empty_liquid_id) {
-            RandomSource random(celestial_parameters.seed());
-            auto count =
-                random.uniform_int((*mask_per_planet_range)[0], (*mask_per_planet_range)[1]);
+                      HueShiftImageOperation::hue_shift_degrees(terrestrialParameters->hueShift));
+        if (terrestrialParameters->primarySurfaceLiquid != EMPTY_LIQUID_ID) {
+            RandomSource random(celestialParameters.seed());
+            auto count = random.uniform_int((*maskPerPlanetRange)[0], (*maskPerPlanetRange)[1]);
             if (!count)
                 return std::unexpected(std::move(count.error()));
             List<int> masks;
             for (int i = 0; i < *count; ++i) {
-                auto mask = random.uniform_int((*num_masks)[0], (*num_masks)[1]);
+                auto mask = random.uniform_int((*numMasks)[0], (*numMasks)[1]);
                 if (!mask)
                     return std::unexpected(std::move(mask.error()));
                 masks.push_back(*mask);
             }
-            auto liquid_name =
-                (*liquids_database)->liquid_name(terrestrial_parameters->primarySurfaceLiquid);
-            if (!liquid_name)
-                return std::unexpected(std::move(liquid_name.error()));
-            auto liquid_base = liquid_textures->replace("<liquid>", *liquid_name).and_then(get_lr);
-            if (!liquid_base)
-                return std::unexpected(std::move(liquid_base.error()));
-            images.push_back(std::move(*liquid_base));
-            StringList masks_left, masks_right;
+            auto liquidName =
+                (*liquidsDatabase)->liquid_name(terrestrialParameters->primarySurfaceLiquid);
+            if (!liquidName)
+                return std::unexpected(std::move(liquidName.error()));
+            auto liquidBase = liquidTextures->replace("<liquid>", *liquidName).and_then(getLr);
+            if (!liquidBase)
+                return std::unexpected(std::move(liquidBase.error()));
+            images.push_back(std::move(*liquidBase));
+            StringList masksLeft, masksRight;
             for (auto mask : masks) {
-                auto lr = mask_textures->replace("<mask>", Star::to_string(mask)).and_then(get_lr);
+                auto lr = maskTextures->replace("<mask>", Star::to_string(mask)).and_then(getLr);
                 if (!lr)
                     return std::unexpected(std::move(lr.error()));
-                masks_left.push_back(std::move(lr->first));
-                masks_right.push_back(std::move(lr->second));
+                masksLeft.push_back(std::move(lr->first));
+                masksRight.push_back(std::move(lr->second));
             }
-            String left_mask, right_mask;
-            if (!masks_left.empty())
-                left_mask = "?" + image_operation_to_string(
+            String leftMask, rightMask;
+            if (!masksLeft.empty())
+                leftMask = "?" + image_operation_to_string(
+                                     AlphaMaskImageOperation{AlphaMaskImageOperation::Additive,
+                                                             masksLeft,
+                                                             {0, 0}});
+            if (!masksRight.empty())
+                rightMask = "?" + image_operation_to_string(
                                       AlphaMaskImageOperation{AlphaMaskImageOperation::Additive,
-                                                              masks_left,
+                                                              masksRight,
                                                               {0, 0}});
-            if (!masks_right.empty())
-                right_mask = "?" + image_operation_to_string(
-                                       AlphaMaskImageOperation{AlphaMaskImageOperation::Additive,
-                                                               masks_right,
-                                                               {0, 0}});
-            auto base = get_lr(*base_images + biome_hue_shift);
+            auto base = getLr(*baseImages + biomeHueShift);
             if (!base)
                 return std::unexpected(std::move(base.error()));
-            images.push_back({base->first + left_mask, base->second + right_mask});
+            images.push_back({base->first + leftMask, base->second + rightMask});
         } else {
-            auto base = get_lr(*base_images + biome_hue_shift);
+            auto base = getLr(*baseImages + biomeHueShift);
             if (!base)
                 return std::unexpected(std::move(base.error()));
             images.push_back(std::move(*base));
         }
         auto atmosphere =
-            celestial_parameters.get_parameter("atmosphere", true).and_then([](Json const& value) {
+            celestialParameters.get_parameter("atmosphere", true).and_then([](Json const& value) {
                 return value.to_bool();
             });
         if (!atmosphere)
             return std::unexpected(std::move(atmosphere.error()));
         if (*atmosphere) {
-            auto atmo = get_lr(*atmo_textures);
+            auto atmo = getLr(*atmoTextures);
             if (!atmo)
                 return std::unexpected(std::move(atmo.error()));
             images.push_back(std::move(*atmo));
         }
-        auto shadow = get_lr(*shadow_textures);
+        auto shadow = getLr(*shadowTextures);
         if (!shadow)
             return std::unexpected(std::move(shadow.error()));
         images.push_back(std::move(*shadow));
@@ -479,23 +476,23 @@ CelestialGraphics::world_horizon_images(Root& root,
         auto image = (*assets)
                          ->json("/celestial.config:asteroidsHorizons")
                          .and_then([](Json const& value) { return value.to_string(); })
-                         .and_then(get_lr);
+                         .and_then(getLr);
         if (!image)
             return std::unexpected(std::move(image.error()));
         images.push_back(std::move(*image));
     } else if (*type == "FloatingDungeon") {
         auto dungeon =
-            as<FloatingDungeonWorldParameters>(celestial_parameters.visitable_parameters());
+            as<FloatingDungeonWorldParameters>(celestialParameters.visitable_parameters());
         auto horizons = (*assets)->json("/celestial.config:floatingDungeonHorizons");
         if (!horizons)
             return std::unexpected(std::move(horizons.error()));
-        auto contains = horizons->contains(dungeon->primary_dungeon);
+        auto contains = horizons->contains(dungeon->primaryDungeon);
         if (!contains)
             return std::unexpected(std::move(contains.error()));
         if (*contains) {
-            auto image = horizons->get(dungeon->primary_dungeon)
+            auto image = horizons->get(dungeon->primaryDungeon)
                              .and_then([](Json const& value) { return value.to_string(); })
-                             .and_then(get_lr);
+                             .and_then(getLr);
             if (!image)
                 return std::unexpected(std::move(image.error()));
             images.push_back(std::move(*image));
@@ -534,9 +531,9 @@ std::expected<int, StarException> CelestialGraphics::satellite_radial_positions(
 
 #pragma float_control(precise, on, push)
 std::expected<List<std::pair<String, float>>, StarException>
-CelestialGraphics::draw_system_twinkle(Root& root, CelestialDatabase& celestial_database,
+CelestialGraphics::draw_system_twinkle(Root& root, CelestialDatabase& celestialDatabase,
                                        CelestialCoordinate const& system, double time) {
-    auto parameters = celestial_database.parameters(system);
+    auto parameters = celestialDatabase.parameters(system);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     if (!*parameters)
@@ -590,9 +587,9 @@ CelestialGraphics::draw_system_twinkle(Root& root, CelestialDatabase& celestial_
 #pragma float_control(pop)
 
 std::expected<List<std::pair<String, float>>, StarException>
-CelestialGraphics::draw_system_planetary_object(CelestialDatabase& celestial_database,
+CelestialGraphics::draw_system_planetary_object(CelestialDatabase& celestialDatabase,
                                                 CelestialCoordinate const& coordinate) {
-    auto parameters = celestial_database.parameters(coordinate);
+    auto parameters = celestialDatabase.parameters(coordinate);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     if (*parameters)
@@ -601,9 +598,9 @@ CelestialGraphics::draw_system_planetary_object(CelestialDatabase& celestial_dat
 }
 
 std::expected<List<std::pair<String, float>>, StarException>
-CelestialGraphics::draw_system_central_body(CelestialDatabase& celestial_database,
+CelestialGraphics::draw_system_central_body(CelestialDatabase& celestialDatabase,
                                             CelestialCoordinate const& coordinate) {
-    auto parameters = celestial_database.parameters(coordinate);
+    auto parameters = celestialDatabase.parameters(coordinate);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     if (*parameters)
@@ -612,9 +609,9 @@ CelestialGraphics::draw_system_central_body(CelestialDatabase& celestial_databas
 }
 
 std::expected<List<std::pair<String, float>>, StarException>
-CelestialGraphics::draw_world(Root& root, CelestialDatabase& celestial_database,
+CelestialGraphics::draw_world(Root& root, CelestialDatabase& celestialDatabase,
                               CelestialCoordinate const& coordinate) {
-    auto parameters = celestial_database.parameters(coordinate);
+    auto parameters = celestialDatabase.parameters(coordinate);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     if (!*parameters)
@@ -623,7 +620,7 @@ CelestialGraphics::draw_world(Root& root, CelestialDatabase& celestial_database,
         auto parent = coordinate.parent();
         if (!parent)
             return std::unexpected(std::move(parent.error()));
-        auto shadow = celestial_database.parameters(*parent);
+        auto shadow = celestialDatabase.parameters(*parent);
         if (!shadow)
             return std::unexpected(std::move(shadow.error()));
         if (*shadow)
@@ -633,9 +630,9 @@ CelestialGraphics::draw_world(Root& root, CelestialDatabase& celestial_database,
 }
 
 std::expected<List<std::pair<String, String>>, StarException>
-CelestialGraphics::world_horizon_images(Root& root, CelestialDatabase& celestial_database,
+CelestialGraphics::world_horizon_images(Root& root, CelestialDatabase& celestialDatabase,
                                         CelestialCoordinate const& coordinate) {
-    auto parameters = celestial_database.parameters(coordinate);
+    auto parameters = celestialDatabase.parameters(coordinate);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     if (*parameters)
@@ -644,9 +641,9 @@ CelestialGraphics::world_horizon_images(Root& root, CelestialDatabase& celestial
 }
 
 std::expected<int, StarException>
-CelestialGraphics::world_radial_position(Root& root, CelestialDatabase& celestial_database,
+CelestialGraphics::world_radial_position(Root& root, CelestialDatabase& celestialDatabase,
                                          CelestialCoordinate const& coordinate) {
-    auto parameters = celestial_database.parameters(coordinate);
+    auto parameters = celestialDatabase.parameters(coordinate);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     if (*parameters)

@@ -28,8 +28,8 @@ class StoredFunction {
     };
 public:
     struct SearchResult {
-        double target_value;
-        double search_tolerance;
+        double targetValue;
+        double searchTolerance;
 
         // Whether or not a solution was found within the given tolerance.
         bool found;
@@ -39,7 +39,7 @@ public:
         double value;
     };
 
-    static constexpr double default_search_tolerance = 0.001;
+    static constexpr double DEFAULT_SEARCH_TOLERANCE = 0.001;
 
     [[nodiscard]] static std::expected<std::shared_ptr<StoredFunction>, StarException>
     create(ParametricFunction<double, double> data);
@@ -53,10 +53,10 @@ public:
     // Search the sampled domain of a curve whose samples do not change direction.
     // Targets beyond the endpoint values clamp; cubic roots need not be unique.
     [[nodiscard]] std::expected<SearchResult, StarException>
-    search(double target_value, double value_tolerance = default_search_tolerance) const;
+    search(double targetValue, double valueTolerance = DEFAULT_SEARCH_TOLERANCE) const;
 private:
-    Monotonicity m_monotonicity;
-    ParametricFunction<double, double> m_function;
+    Monotonicity monotonicity_;
+    ParametricFunction<double, double> function_;
 };
 
 // Interpolated function from two inputs to an output read from configuration.
@@ -66,7 +66,7 @@ public:
 
     [[nodiscard]] std::expected<double, StarException> evaluate(double x, double y) const;
 private:
-    MultiTable2D m_table;
+    MultiTable2D table_;
 };
 
 // Function from a single input to some generic configuration.
@@ -76,7 +76,7 @@ public:
 
     [[nodiscard]] std::expected<Json, StarException> get(double input) const;
 private:
-    ParametricTable<int, Json> m_data;
+    ParametricTable<int, Json> data_;
 };
 
 class FunctionDatabase {
@@ -101,22 +101,22 @@ public:
 
     // A JSON string resolves a catalog entry; an inline descriptor owns its parsed table.
     [[nodiscard]] std::expected<std::shared_ptr<StoredFunction>, StarException>
-    function(Json const& config_or_name) const;
+    function(Json const& configOrName) const;
     [[nodiscard]] std::expected<std::shared_ptr<StoredFunction2>, StarException>
-    function_2d(Json const& config_or_name) const;
+    function_2d(Json const& configOrName) const;
     [[nodiscard]] std::expected<std::shared_ptr<StoredConfigFunction>, StarException>
-    config_function(Json const& config_or_name) const;
+    config_function(Json const& configOrName) const;
 private:
     [[nodiscard]] static std::expected<ParametricFunction<double, double>, StarException>
-    parse_curve(Json const& descriptor);
+    parse_curve_(Json const& descriptor);
     [[nodiscard]] static std::expected<ParametricTable<int, Json>, StarException>
-    parse_config_table(Json const& descriptor);
+    parse_config_table_(Json const& descriptor);
     [[nodiscard]] static std::expected<MultiTable2D, StarException>
-    parse_grid(Json const& descriptor);
+    parse_grid_(Json const& descriptor);
 
-    StringMap<std::shared_ptr<StoredFunction>> m_functions;
-    StringMap<std::shared_ptr<StoredFunction2>> m_functions_2d;
-    StringMap<std::shared_ptr<StoredConfigFunction>> m_config_functions;
+    StringMap<std::shared_ptr<StoredFunction>> functions_;
+    StringMap<std::shared_ptr<StoredFunction2>> functions2d_;
+    StringMap<std::shared_ptr<StoredConfigFunction>> configFunctions_;
 };
 
 }  // namespace Star

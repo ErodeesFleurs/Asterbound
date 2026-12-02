@@ -91,9 +91,9 @@ closed_query_bounds(WorldGeometry const& geometry, RectF const& rect) {
     if (width != 0 && pieces->size() == 1) {
         auto const& piece = pieces->front();
         if ((piece.x_min() == 0) != (piece.x_max() == width)) {
-            float other_edge = piece.x_min() == 0 ? width : 0;
+            float otherEdge = piece.x_min() == 0 ? width : 0;
             auto appended =
-                pieces->emplace_back(other_edge, piece.y_min(), other_edge, piece.y_max());
+                pieces->emplace_back(otherEdge, piece.y_min(), otherEdge, piece.y_max());
             if (!appended)
                 return std::unexpected(std::move(appended.error()));
         }
@@ -179,24 +179,24 @@ std::expected<bool, StarException> visit_tile_spaces(WorldGeometry const& geomet
 
 }  // namespace
 
-int const EntityMap::maximum_entity_bound_box = 10000;
+int const EntityMap::MAXIMUM_ENTITY_BOUND_BOX = 10000;
 
-EntityMap::EntityMap(Vec2U const& world_size, EntityId begin_id_space, EntityId end_id_space)
-    : m_geometry(world_size),
-      m_spatial_map(std::integral_constant<int, 16>{}),
-      m_next_id(begin_id_space),
-      m_begin_id_space(begin_id_space),
-      m_end_id_space(end_id_space) {}
+EntityMap::EntityMap(Vec2U const& worldSize, EntityId beginIdSpace, EntityId endIdSpace)
+    : geometry_(worldSize),
+      spatialMap_(std::integral_constant<int, 16>{}),
+      nextId_(beginIdSpace),
+      beginIdSpace_(beginIdSpace),
+      endIdSpace_(endIdSpace) {}
 
 std::expected<EntityId, StarException> EntityMap::reserve_entity_id() {
-    for (auto id = m_next_id; id <= m_end_id_space;) {
-        auto next_id = cycle_increment(id, m_begin_id_space, m_end_id_space);
-        if (id != null_entity_id && !m_spatial_map.contains(id)) {
-            m_next_id = next_id;
+    for (auto id = nextId_; id <= endIdSpace_;) {
+        auto nextId = cycle_increment(id, beginIdSpace_, endIdSpace_);
+        if (id != NULL_ENTITY_ID && !spatialMap_.contains(id)) {
+            nextId_ = nextId;
             return id;
         }
-        id = next_id;
-        if (id == m_next_id)
+        id = nextId;
+        if (id == nextId_)
             break;
     }
     return std::unexpected(
@@ -204,147 +204,145 @@ std::expected<EntityId, StarException> EntityMap::reserve_entity_id() {
 }
 
 std::expected<std::optional<EntityId>, StarException>
-EntityMap::maybe_reserve_entity_id(EntityId entity_id) {
-    if (entity_id == null_entity_id || m_spatial_map.contains(entity_id))
+EntityMap::maybe_reserve_entity_id(EntityId entityId) {
+    if (entityId == NULL_ENTITY_ID || spatialMap_.contains(entityId))
         return std::optional<EntityId>{};
     else
-        return entity_id;
+        return entityId;
 }
 
-std::expected<EntityId, StarException> EntityMap::reserve_entity_id(EntityId entity_id) {
-    if (entity_id == null_entity_id)
+std::expected<EntityId, StarException> EntityMap::reserve_entity_id(EntityId entityId) {
+    if (entityId == NULL_ENTITY_ID)
         return reserve_entity_id();
-    auto reserved = maybe_reserve_entity_id(entity_id);
+    auto reserved = maybe_reserve_entity_id(entityId);
     if (!reserved)
         return std::unexpected(std::move(reserved.error()));
     if (*reserved)
         return **reserved;
 
-    m_next_id = cycle_increment(entity_id, m_begin_id_space, m_end_id_space);
+    nextId_ = cycle_increment(entityId, beginIdSpace_, endIdSpace_);
     return reserve_entity_id();
 }
 
 std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity> entity) {
     auto position = entity->position();
-    auto bound_box = entity->meta_bound_box();
-    auto entity_id = entity->entityId();
-    auto unique_id = entity->uniqueId();
+    auto boundBox = entity->meta_bound_box();
+    auto entityId = entity->entity_id();
+    auto uniqueId = entity->unique_id();
 
-    if (m_spatial_map.contains(entity_id))
+    if (spatialMap_.contains(entityId))
         return std::unexpected(
             EntityMapException::format("Duplicate entity id '{}' in EntityMap::add_entity",
-                                       entity_id));
+                                       entityId));
 
-    if (bound_box.is_negative() || bound_box.width() > maximum_entity_bound_box ||
-        bound_box.height() > maximum_entity_bound_box) {
+    if (boundBox.is_negative() || boundBox.width() > MAXIMUM_ENTITY_BOUND_BOX ||
+        boundBox.height() > MAXIMUM_ENTITY_BOUND_BOX) {
         return std::unexpected(
             EntityMapException::format("Entity id: {} type: {} bound box is negative or beyond the "
                                        "maximum entity bound box size in EntityMap::add_entity",
-                                       entity->entityId(),
+                                       entity->entity_id(),
                                        static_cast<int>(entity->entity_type())));
     }
 
-    if (entity_id == null_entity_id)
+    if (entityId == NULL_ENTITY_ID)
         return std::unexpected(
             EntityMapException::format("Null entity id in EntityMap::add_entity"));
 
-    if (unique_id && m_unique_map.contains_left(*unique_id))
+    if (uniqueId && uniqueMap_.contains_left(*uniqueId))
         return std::unexpected(
             EntityMapException::
                 format("Duplicate entity unique id ({}) on entity id ({}) in EntityMap::add_entity",
-                       *unique_id, entity_id));
+                       *uniqueId, entityId));
 
-    auto rects = split_entity_bounds(m_geometry, bound_box.translated(position));
+    auto rects = split_entity_bounds(geometry_, boundBox.translated(position));
     if (!rects)
         return std::unexpected(std::move(rects.error()));
-    auto indexed = m_spatial_map.set(entity_id, *rects, std::move(entity));
+    auto indexed = spatialMap_.set(entityId, *rects, std::move(entity));
     if (!indexed)
         return std::unexpected(std::move(indexed.error()));
     // Both identities were checked above. No callbacks or fallible operations
     // intervene between the two publications.
-    if (unique_id)
-        m_unique_map.overwrite(std::move(*unique_id), entity_id);
+    if (uniqueId)
+        uniqueMap_.overwrite(std::move(*uniqueId), entityId);
     return {};
 }
 
-std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entity_id) {
-    if (auto entity = m_spatial_map.remove(entity_id)) {
-        m_unique_map.erase_right(entity_id);
+std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
+    if (auto entity = spatialMap_.remove(entityId)) {
+        uniqueMap_.erase_right(entityId);
         return std::move(*entity);
     }
     return {};
 }
 
 std::size_t EntityMap::size() const {
-    return m_spatial_map.size();
+    return spatialMap_.size();
 }
 
 List<EntityId> EntityMap::entity_ids() const {
-    return m_spatial_map.keys();
+    return spatialMap_.keys();
 }
 
 std::expected<void, StarException> EntityMap::update_all_entities(
     EntityCallback const& callback,
-    std::function<bool(std::shared_ptr<Entity> const&, std::shared_ptr<Entity> const&)>
-        sort_order) {
-    auto update_entity_info =
-        [&](IndexedEntry const& indexed) -> std::expected<void, StarException> {
-        auto const& [entity_id, entry] = indexed;
+    std::function<bool(std::shared_ptr<Entity> const&, std::shared_ptr<Entity> const&)> sortOrder) {
+    auto updateEntityInfo = [&](IndexedEntry const& indexed) -> std::expected<void, StarException> {
+        auto const& [entityId, entry] = indexed;
         auto const& entity = entry.value;
 
         auto position = entity->position();
-        auto bound_box = entity->meta_bound_box();
+        auto boundBox = entity->meta_bound_box();
 
-        if (bound_box.is_negative() || bound_box.width() > maximum_entity_bound_box ||
-            bound_box.height() > maximum_entity_bound_box) {
+        if (boundBox.is_negative() || boundBox.width() > MAXIMUM_ENTITY_BOUND_BOX ||
+            boundBox.height() > MAXIMUM_ENTITY_BOUND_BOX) {
             return std::unexpected(
                 EntityMapException::
                     format("Entity id: {} type: {} bound box is negative or beyond the "
                            "maximum entity bound box size during refresh",
-                           entity->entityId(), static_cast<int>(entity->entity_type())));
+                           entity->entity_id(), static_cast<int>(entity->entity_type())));
         }
 
-        if (entity->entityId() != entity_id)
+        if (entity->entity_id() != entityId)
             return std::unexpected(
-                EntityMapException::format("Entity id {} changed to {} while indexed", entity_id,
-                                           entity->entityId()));
+                EntityMapException::format("Entity id {} changed to {} while indexed", entityId,
+                                           entity->entity_id()));
 
-        auto rects = split_entity_bounds(m_geometry, bound_box.translated(position));
+        auto rects = split_entity_bounds(geometry_, boundBox.translated(position));
         if (!rects)
             return std::unexpected(std::move(rects.error()));
-        auto unique_id = entity->uniqueId();
-        auto existing = unique_id ? m_unique_map.maybe_right(*unique_id) : std::nullopt;
-        if (existing && *existing != entity_id)
+        auto uniqueId = entity->unique_id();
+        auto existing = uniqueId ? uniqueMap_.maybe_right(*uniqueId) : std::nullopt;
+        if (existing && *existing != entityId)
             return std::unexpected(
                 EntityMapException::format("Duplicate entity unique id on entity ids ({}) and ({})",
-                                           *existing, entity_id));
+                                           *existing, entityId));
 
         if (!std::ranges::equal(*rects, entry.rects)) {
-            auto refreshed = m_spatial_map.set(entity_id, *rects);
+            auto refreshed = spatialMap_.set(entityId, *rects);
             if (!refreshed)
                 return std::unexpected(std::move(refreshed.error()));
         }
-        if (!unique_id)
-            m_unique_map.erase_right(entity_id);
+        if (!uniqueId)
+            uniqueMap_.erase_right(entityId);
         else if (!existing)
-            m_unique_map.overwrite(std::move(*unique_id), entity_id);
+            uniqueMap_.overwrite(std::move(*uniqueId), entityId);
         return {};
     };
 
     // Detach the reusable snapshot while callbacks run: even a nested update
     // must not reorder or reallocate the outer traversal's borrowed entries.
-    auto entries = std::move(m_entry_sort_buffer);
+    auto entries = std::move(entrySortBuffer_);
     auto recycle = make_scope_exit([&] {
         entries.clear();
-        m_entry_sort_buffer = std::move(entries);
+        entrySortBuffer_ = std::move(entries);
     });
-    entries.reserve(m_spatial_map.size());
-    for (auto const& entry : m_spatial_map.entries())
+    entries.reserve(spatialMap_.size());
+    for (auto const& entry : spatialMap_.entries())
         entries.push_back(std::cref(entry));
 
-    if (sort_order) {
-        entries.sort([&sort_order](IndexedEntry const& a, IndexedEntry const& b) {
-            return sort_order(a.second.value, b.second.value);
+    if (sortOrder) {
+        entries.sort([&sortOrder](IndexedEntry const& a, IndexedEntry const& b) {
+            return sortOrder(a.second.value, b.second.value);
         });
     }
 
@@ -354,33 +352,33 @@ std::expected<void, StarException> EntityMap::update_all_entities(
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
-        auto result = update_entity_info(entry.get());
+        auto result = updateEntityInfo(entry.get());
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
     return {};
 }
 
-EntityId EntityMap::unique_entity_id(String const& unique_id) const {
-    return m_unique_map.maybe_right(unique_id).value_or(null_entity_id);
+EntityId EntityMap::unique_entity_id(String const& uniqueId) const {
+    return uniqueMap_.maybe_right(uniqueId).value_or(NULL_ENTITY_ID);
 }
 
-std::shared_ptr<Entity> EntityMap::entity(EntityId entity_id) const {
-    auto entity = m_spatial_map.value(entity_id);
+std::shared_ptr<Entity> EntityMap::entity(EntityId entityId) const {
+    auto entity = spatialMap_.value(entityId);
     if constexpr (Star::DEBUG_ENABLED) {
-        Star::star_assert_failed((!entity || entity->entityId() == entity_id));
+        Star::star_assert_failed((!entity || entity->entity_id() == entityId));
     }
     return entity;
 }
 
-std::shared_ptr<Entity> EntityMap::unique_entity(String const& unique_id) const {
-    return entity(unique_entity_id(unique_id));
+std::shared_ptr<Entity> EntityMap::unique_entity(String const& uniqueId) const {
+    return entity(unique_entity_id(uniqueId));
 }
 
 std::expected<List<std::shared_ptr<Entity>>, StarException>
-EntityMap::entity_query(RectF const& bound_box, EntityFilter const& filter) const {
+EntityMap::entity_query(RectF const& boundBox, EntityFilter const& filter) const {
     List<std::shared_ptr<Entity>> values;
-    auto result = for_each_entity(bound_box,
+    auto result = for_each_entity(boundBox,
                                   [&](std::shared_ptr<Entity> const& entity)
                                       -> std::expected<void, StarException> {
                                       if (filter) {
@@ -400,13 +398,13 @@ EntityMap::entity_query(RectF const& bound_box, EntityFilter const& filter) cons
 
 std::expected<List<std::shared_ptr<Entity>>, StarException>
 EntityMap::entities_at(Vec2F const& pos, EntityFilter const& filter) const {
-    auto entity_list = entity_query(RectF::with_center(pos, {0, 0}), filter);
-    if (!entity_list)
-        return std::unexpected(std::move(entity_list.error()));
-    sort_by_key(*entity_list, [&](std::shared_ptr<Entity> const& entity) -> float {
-        return m_geometry.diff(entity->position(), pos).magnitude_squared();
+    auto entityList = entity_query(RectF::with_center(pos, {0, 0}), filter);
+    if (!entityList)
+        return std::unexpected(std::move(entityList.error()));
+    sort_by_key(*entityList, [&](std::shared_ptr<Entity> const& entity) -> float {
+        return geometry_.diff(entity->position(), pos).magnitude_squared();
     });
-    return std::move(*entity_list);
+    return std::move(*entityList);
 }
 
 std::expected<List<std::shared_ptr<TileEntity>>, StarException>
@@ -432,13 +430,13 @@ EntityMap::entities_at_tile(Vec2I const& pos, EntityFilterOf<TileEntity> const& 
 }
 
 std::expected<void, StarException>
-EntityMap::for_each_entity(RectF const& bound_box, EntityCallback const& callback) const {
+EntityMap::for_each_entity(RectF const& boundBox, EntityCallback const& callback) const {
     if (!callback)
         return std::unexpected(EntityMapException("Missing EntityMap::for_each_entity callback"));
-    auto rects = closed_query_bounds(m_geometry, bound_box);
+    auto rects = closed_query_bounds(geometry_, boundBox);
     if (!rects)
         return std::unexpected(std::move(rects.error()));
-    return m_spatial_map.for_each(*rects, callback);
+    return spatialMap_.for_each(*rects, callback);
 }
 
 std::expected<void, StarException>
@@ -447,13 +445,13 @@ EntityMap::for_each_entity_line(Vec2F const& begin, Vec2F const& end,
     if (!callback)
         return std::unexpected(
             EntityMapException("Missing EntityMap::for_each_entity_line callback"));
-    auto lines = split_query_line(m_geometry, begin, end);
+    auto lines = split_query_line(geometry_, begin, end);
     if (!lines)
         return std::unexpected(std::move(lines.error()));
     return for_each_entity(RectF::bound_box_of(begin, end),
                            [&](std::shared_ptr<Entity> const& entity)
                                -> std::expected<void, StarException> {
-                               auto intersects = line_hits_entity(m_geometry, *lines, *entity);
+                               auto intersects = line_hits_entity(geometry_, *lines, *entity);
                                if (!intersects)
                                    return std::unexpected(std::move(intersects.error()));
                                if (*intersects)
@@ -468,13 +466,13 @@ EntityMap::for_each_entity_at_tile(Vec2I const& pos,
     if (!callback)
         return std::unexpected(
             EntityMapException("Missing EntityMap::for_each_entity_at_tile callback"));
-    return for_each_entity(tile_query_bounds(m_geometry, pos),
+    return for_each_entity(tile_query_bounds(geometry_, pos),
                            [&](std::shared_ptr<Entity> const& entity)
                                -> std::expected<void, StarException> {
                                if (auto tile = as_ref<TileEntity>(*entity)) {
                                    std::shared_ptr<TileEntity> owner;
                                    auto visited =
-                                       visit_tile_spaces(m_geometry, pos, tile->get(),
+                                       visit_tile_spaces(geometry_, pos, tile->get(),
                                                          [&]()
                                                              -> std::expected<bool, StarException> {
                                                              if (!owner)
@@ -497,30 +495,30 @@ EntityMap::for_each_entity_at_tile(Vec2I const& pos,
 
 std::expected<void, StarException> EntityMap::for_all_entities(
     EntityCallback const& callback,
-    std::function<bool(std::shared_ptr<Entity> const&, std::shared_ptr<Entity> const&)> sort_order)
+    std::function<bool(std::shared_ptr<Entity> const&, std::shared_ptr<Entity> const&)> sortOrder)
     const {
     if (!callback)
         return std::unexpected(EntityMapException("Missing EntityMap::for_all_entities callback"));
     // Snapshot owner references so adding entities from a callback is safe.
     // Removing entities during callbacks remains unsupported.
-    List<std::reference_wrapper<std::shared_ptr<Entity> const>> all_entities;
-    all_entities.reserve(m_spatial_map.size());
-    for (auto const& entry : m_spatial_map.entries())
-        all_entities.push_back(std::cref(entry.second.value));
+    List<std::reference_wrapper<std::shared_ptr<Entity> const>> allEntities;
+    allEntities.reserve(spatialMap_.size());
+    for (auto const& entry : spatialMap_.entries())
+        allEntities.push_back(std::cref(entry.second.value));
 
-    if (sort_order) {
-        all_entities.sort([&sort_order](auto a, auto b) { return sort_order(a.get(), b.get()); });
+    if (sortOrder) {
+        allEntities.sort([&sortOrder](auto a, auto b) { return sortOrder(a.get(), b.get()); });
     }
 
-    for (auto borrowed : all_entities) {
+    for (auto borrowed : allEntities) {
         auto const& entity = borrowed.get();
         auto result = callback(entity);
         if (!result) {
-            if (!EntityTypeNames)
+            if (!ENTITY_TYPE_NAMES)
                 return std::unexpected(
-                    result.error().with_related(EntityTypeNames.error(),
+                    result.error().with_related(ENTITY_TYPE_NAMES.error(),
                                                 "Naming the failing entity type"));
-            auto type = EntityTypeNames->get_right(entity->entity_type());
+            auto type = ENTITY_TYPE_NAMES->get_right(entity->entity_type());
             if (!type)
                 return std::unexpected(
                     result.error().with_related(type.error(), "Naming the failing entity type"));
@@ -532,7 +530,7 @@ std::expected<void, StarException> EntityMap::for_all_entities(
                               .logger()
                               .error("[EntityMap] Exception caught running for_all_entities "
                                      "callback for {} entity {} (named \"{}\")",
-                                     type->get(), entity->entityId(), *name);
+                                     type->get(), entity->entity_id(), *name);
             if (!logged)
                 return std::unexpected(
                     result.error().with_related(logged.error(),
@@ -544,21 +542,21 @@ std::expected<void, StarException> EntityMap::for_all_entities(
 }
 
 std::expected<std::shared_ptr<Entity>, StarException>
-EntityMap::find_entity(RectF const& bound_box, EntityFilter const& filter) const {
+EntityMap::find_entity(RectF const& boundBox, EntityFilter const& filter) const {
     if (!filter)
         return std::unexpected(EntityMapException("Missing EntityMap::find_entity filter"));
-    auto bounds = closed_query_bounds(m_geometry, bound_box);
+    auto bounds = closed_query_bounds(geometry_, boundBox);
     if (!bounds)
         return std::unexpected(std::move(bounds.error()));
     std::shared_ptr<Entity> found;
-    auto result = m_spatial_map.any_of(*bounds,
-                                       [&](std::shared_ptr<Entity> const& entity)
-                                           -> std::expected<bool, StarException> {
-                                           auto accepted = filter(entity);
-                                           if (accepted && *accepted)
-                                               found = entity;
-                                           return accepted;
-                                       });
+    auto result = spatialMap_.any_of(*bounds,
+                                     [&](std::shared_ptr<Entity> const& entity)
+                                         -> std::expected<bool, StarException> {
+                                         auto accepted = filter(entity);
+                                         if (accepted && *accepted)
+                                             found = entity;
+                                         return accepted;
+                                     });
     if (!result)
         return std::unexpected(std::move(result.error()));
     return found;
@@ -569,13 +567,13 @@ EntityMap::find_entity_line(Vec2F const& begin, Vec2F const& end,
                             EntityFilter const& filter) const {
     if (!filter)
         return std::unexpected(EntityMapException("Missing EntityMap::find_entity_line filter"));
-    auto lines = split_query_line(m_geometry, begin, end);
+    auto lines = split_query_line(geometry_, begin, end);
     if (!lines)
         return std::unexpected(std::move(lines.error()));
     return find_entity(RectF::bound_box_of(begin, end),
                        [&](std::shared_ptr<Entity> const& entity)
                            -> std::expected<bool, StarException> {
-                           auto intersects = line_hits_entity(m_geometry, *lines, *entity);
+                           auto intersects = line_hits_entity(geometry_, *lines, *entity);
                            if (!intersects)
                                return std::unexpected(std::move(intersects.error()));
                            if (*intersects)
@@ -588,12 +586,12 @@ std::expected<std::shared_ptr<Entity>, StarException>
 EntityMap::find_entity_at_tile(Vec2I const& pos, EntityFilterOf<TileEntity> const& filter) const {
     if (!filter)
         return std::unexpected(EntityMapException("Missing EntityMap::find_entity_at_tile filter"));
-    return find_entity(tile_query_bounds(m_geometry, pos),
+    return find_entity(tile_query_bounds(geometry_, pos),
                        [&](std::shared_ptr<Entity> const& entity)
                            -> std::expected<bool, StarException> {
                            if (auto tile = as_ref<TileEntity>(*entity)) {
                                std::shared_ptr<TileEntity> owner;
-                               return visit_tile_spaces(m_geometry, pos, tile->get(), [&] {
+                               return visit_tile_spaces(geometry_, pos, tile->get(), [&] {
                                    if (!owner)
                                        owner =
                                            std::shared_ptr<TileEntity>(entity,
@@ -631,16 +629,15 @@ EntityMap::entity_line_query(Vec2F const& begin, Vec2F const& end,
 std::expected<std::shared_ptr<Entity>, StarException>
 EntityMap::closest_entity(Vec2F const& center, float radius, EntityFilter const& filter) const {
     std::shared_ptr<Entity> closest;
-    float dist_squared = square(radius);
-    RectF bound_box(center[0] - radius, center[1] - radius, center[0] + radius, center[1] + radius);
+    float distSquared = square(radius);
+    RectF boundBox(center[0] - radius, center[1] - radius, center[0] + radius, center[1] + radius);
     auto result =
-        for_each_entity(bound_box,
+        for_each_entity(boundBox,
                         [&](std::shared_ptr<Entity> const& entity)
                             -> std::expected<void, StarException> {
                             Vec2F pos = entity->position();
-                            float this_dist_squared =
-                                m_geometry.diff(center, pos).magnitude_squared();
-                            if (dist_squared > this_dist_squared) {
+                            float thisDistSquared = geometry_.diff(center, pos).magnitude_squared();
+                            if (distSquared > thisDistSquared) {
                                 if (filter) {
                                     auto accepted = filter(entity);
                                     if (!accepted)
@@ -648,7 +645,7 @@ EntityMap::closest_entity(Vec2F const& center, float radius, EntityFilter const&
                                     if (!*accepted)
                                         return {};
                                 }
-                                dist_squared = this_dist_squared;
+                                distSquared = thisDistSquared;
                                 closest = entity;
                             }
                             return {};
@@ -658,12 +655,12 @@ EntityMap::closest_entity(Vec2F const& center, float radius, EntityFilter const&
     return closest;
 }
 std::expected<std::shared_ptr<InteractiveEntity>, StarException>
-EntityMap::interactive_entity_near(Vec2F const& pos, float max_radius) const {
-    auto radius = Vec2F::filled(max_radius);
+EntityMap::interactive_entity_near(Vec2F const& pos, float maxRadius) const {
+    auto radius = Vec2F::filled(maxRadius);
     RectF rect(pos - radius, pos + radius);
-    std::shared_ptr<InteractiveEntity> interactive_entity;
-    double best_distance = max_radius + 100;
-    double best_center_distance = max_radius + 100;
+    std::shared_ptr<InteractiveEntity> interactiveEntity;
+    double bestDistance = maxRadius + 100;
+    double bestCenterDistance = maxRadius + 100;
     auto result =
         for_each_entity(rect,
                         [&](std::shared_ptr<Entity> const& entity)
@@ -672,49 +669,47 @@ EntityMap::interactive_entity_near(Vec2F const& pos, float max_radius) const {
                                 auto& ie = interactive->get();
                                 if (ie.is_interactive()) {
                                     if (auto tile = as_ref<TileEntity>(*entity)) {
-                                        auto& tile_entity = tile->get();
-                                        auto spaces = tile_entity.interactive_spaces();
+                                        auto& tileEntity = tile->get();
+                                        auto spaces = tileEntity.interactive_spaces();
                                         if (spaces.empty())
                                             return {};
-                                        auto tile_position = tile_entity.tile_position();
-                                        auto center_distance =
-                                            m_geometry
-                                                .diff(tile_entity.meta_bound_box().center() +
-                                                          tile_entity.position(),
+                                        auto tilePosition = tileEntity.tile_position();
+                                        auto centerDistance =
+                                            geometry_
+                                                .diff(tileEntity.meta_bound_box().center() +
+                                                          tileEntity.position(),
                                                       pos)
                                                 .magnitude();
                                         for (auto const& space : spaces) {
                                             auto dist =
-                                                m_geometry
-                                                    .diff(pos,
-                                                          center_of_tile(space + tile_position))
+                                                geometry_
+                                                    .diff(pos, center_of_tile(space + tilePosition))
                                                     .magnitude();
-                                            if ((dist < best_distance) ||
-                                                ((dist == best_distance) &&
-                                                 (center_distance < best_center_distance))) {
-                                                interactive_entity = std::shared_ptr<
+                                            if ((dist < bestDistance) ||
+                                                ((dist == bestDistance) &&
+                                                 (centerDistance < bestCenterDistance))) {
+                                                interactiveEntity = std::shared_ptr<
                                                     InteractiveEntity>(entity, std::addressof(ie));
-                                                best_distance = dist;
-                                                best_center_distance = center_distance;
+                                                bestDistance = dist;
+                                                bestCenterDistance = centerDistance;
                                             }
                                         }
                                     } else {
                                         auto box = ie.interactive_bound_box().translated(
                                             entity->position());
-                                        auto dist =
-                                            m_geometry.diff_to_nearest_coord_in_box(box, pos)
-                                                .magnitude();
-                                        auto center_dist =
-                                            m_geometry.diff(box.center(), pos).magnitude();
-                                        if ((dist < best_distance) ||
-                                            ((dist == best_distance) &&
-                                             (center_dist < best_center_distance))) {
-                                            interactive_entity =
+                                        auto dist = geometry_.diff_to_nearest_coord_in_box(box, pos)
+                                                        .magnitude();
+                                        auto centerDist =
+                                            geometry_.diff(box.center(), pos).magnitude();
+                                        if ((dist < bestDistance) ||
+                                            ((dist == bestDistance) &&
+                                             (centerDist < bestCenterDistance))) {
+                                            interactiveEntity =
                                                 std::shared_ptr<InteractiveEntity>(entity,
                                                                                    std::addressof(
                                                                                        ie));
-                                            best_distance = dist;
-                                            best_center_distance = center_dist;
+                                            bestDistance = dist;
+                                            bestCenterDistance = centerDist;
                                         }
                                     }
                                 }
@@ -723,20 +718,20 @@ EntityMap::interactive_entity_near(Vec2F const& pos, float max_radius) const {
                         });
     if (!result)
         return std::unexpected(std::move(result.error()));
-    if (best_distance <= max_radius)
-        return interactive_entity;
+    if (bestDistance <= maxRadius)
+        return interactiveEntity;
     return {};
 }
 
 std::expected<bool, StarException> EntityMap::tile_is_occupied(Vec2I const& pos,
-                                                               bool include_ephemeral) const {
+                                                               bool includeEphemeral) const {
     auto result =
-        find_entity(tile_query_bounds(m_geometry, pos),
+        find_entity(tile_query_bounds(geometry_, pos),
                     [&](std::shared_ptr<Entity> const& entity)
                         -> std::expected<bool, StarException> {
                         if (auto tile = as_ref<TileEntity>(*entity);
-                            tile && (include_ephemeral || !tile->get().ephemeral()))
-                            return visit_tile_spaces(m_geometry, pos, tile->get(),
+                            tile && (includeEphemeral || !tile->get().ephemeral()))
+                            return visit_tile_spaces(geometry_, pos, tile->get(),
                                                      []() -> std::expected<bool, StarException> {
                                                          return true;
                                                      });
@@ -748,18 +743,17 @@ std::expected<bool, StarException> EntityMap::tile_is_occupied(Vec2I const& pos,
 }
 
 std::expected<bool, StarException> EntityMap::space_is_occupied(RectF const& rect,
-                                                                bool include_ephemeral) const {
-    auto bounds = closed_query_bounds(m_geometry, rect);
+                                                                bool includeEphemeral) const {
+    auto bounds = closed_query_bounds(geometry_, rect);
     if (!bounds)
         return std::unexpected(std::move(bounds.error()));
-    return m_spatial_map
+    return spatialMap_
         .any_of(*bounds,
                 [&](std::shared_ptr<Entity> const& entity) -> std::expected<bool, StarException> {
-                    if (!include_ephemeral && entity->ephemeral())
+                    if (!includeEphemeral && entity->ephemeral())
                         return false;
-                    auto boxes =
-                        split_entity_bounds(m_geometry, entity->collision_area().translated(
-                                                            entity->position()));
+                    auto boxes = split_entity_bounds(geometry_, entity->collision_area().translated(
+                                                                    entity->position()));
                     if (!boxes)
                         return std::unexpected(std::move(boxes.error()));
                     for (auto const& box : *boxes)

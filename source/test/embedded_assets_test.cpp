@@ -158,12 +158,12 @@ std::expected<std::shared_ptr<LuaRoot>, StarException> embeddedRootLua(Root& roo
     auto lua = LuaRoot::create(root);
     if (!lua)
         return std::unexpected(std::move(lua.error()));
-    auto callbacks = lua_bindings::makeRootCallbacks(root);
+    auto callbacks = lua_bindings::make_root_callbacks(root);
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     (*lua)->add_callbacks("root", *callbacks);
     auto utilities =
-        lua_bindings::make_utility_callbacks(root.random(), root.logger(), root.logMap());
+        lua_bindings::make_utility_callbacks(root.random(), root.logger(), root.log_map());
     if (!utilities)
         return std::unexpected(std::move(utilities.error()));
     (*lua)->add_callbacks("sb", *utilities);

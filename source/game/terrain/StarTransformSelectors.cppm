@@ -18,7 +18,7 @@ import star.terrain_database;
 export namespace Star {
 
 struct RotateSelector : TerrainSelector {
-    static std::string_view const Name;
+    static std::string_view const NAME;
 
     [[nodiscard]] static std::expected<std::shared_ptr<RotateSelector>, StarException>
     create(Json const& config, TerrainSelectorParameters const& parameters,
@@ -29,18 +29,18 @@ private:
     };
 public:
     RotateSelector(ConstructionKey, Json const& config, TerrainSelectorParameters const& parameters)
-        : TerrainSelector(Name, config, parameters) {}
+        : TerrainSelector(NAME, config, parameters) {}
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
 
     float rotation;
     Vec2F rotationCenter;
 
-    std::shared_ptr<TerrainSelector const> m_source;
+    std::shared_ptr<TerrainSelector const> source;
 };
 
 struct DisplacementSelector : TerrainSelector {
-    static std::string_view const Name;
+    static std::string_view const NAME;
 
     [[nodiscard]] static std::expected<std::shared_ptr<DisplacementSelector>, StarException>
     create(Json const& config, TerrainSelectorParameters const& parameters,
@@ -52,7 +52,7 @@ private:
 public:
     DisplacementSelector(ConstructionKey, Json const& config,
                          TerrainSelectorParameters const& parameters)
-        : TerrainSelector(Name, config, parameters) {}
+        : TerrainSelector(NAME, config, parameters) {}
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
 
@@ -68,16 +68,16 @@ public:
     Vec2F yClampRange;
     float yClampSmoothing;
 
-    float clampY(float v) const;
+    float clamp_y(float v) const;
 
-    std::shared_ptr<TerrainSelector const> m_source;
+    std::shared_ptr<TerrainSelector const> source;
 };
 
 }  // namespace Star
 
 namespace Star {
 
-std::string_view const RotateSelector::Name = "rotate";
+std::string_view const RotateSelector::NAME = "rotate";
 
 std::expected<std::shared_ptr<RotateSelector>, StarException>
 RotateSelector::create(Json const& config, TerrainSelectorParameters const& parameters,
@@ -94,26 +94,26 @@ RotateSelector::create(Json const& config, TerrainSelectorParameters const& para
     auto sourceType = sourceConfig->get_string("type");
     if (!sourceType)
         return std::unexpected(std::move(sourceType.error()));
-    auto source = database.createSelectorType(*sourceType, *sourceConfig, parameters);
+    auto source = database.create_selector_type(*sourceType, *sourceConfig, parameters);
     if (!source)
         return std::unexpected(std::move(source.error()));
-    result->m_source = std::move(*source);
+    result->source = std::move(*source);
     return result;
 }
 
 std::expected<float, StarException> RotateSelector::get(int x, int y) const {
     auto pos = (Vec2F(x, y) - rotationCenter).rotate(rotation) + rotationCenter;
-    return m_source->get(pos[0], pos[1]);
+    return source->get(pos[0], pos[1]);
 }
 
-std::string_view const DisplacementSelector::Name = "displacement";
+std::string_view const DisplacementSelector::NAME = "displacement";
 
 std::expected<std::shared_ptr<DisplacementSelector>, StarException>
 DisplacementSelector::create(Json const& config, TerrainSelectorParameters const& parameters,
                              TerrainDatabase const& database) {
     auto result = std::make_shared<DisplacementSelector>(ConstructionKey{}, config, parameters);
     RandomSource random(parameters.seed);
-    auto read_function = [&](char axis) -> std::expected<PerlinF, StarException> {
+    auto readFunction = [&](char axis) -> std::expected<PerlinF, StarException> {
         auto key = [axis](std::string_view suffix) { return Star::format("{}{}", axis, suffix); };
         auto name = config.get_string(key("Type"));
         if (!name)
@@ -142,14 +142,14 @@ DisplacementSelector::create(Json const& config, TerrainSelectorParameters const
         return PerlinF::create(*type, *octaves, *freq, *amp, *bias, *alpha, *beta,
                                random.next_u64());
     };
-    auto x_function = read_function('x');
-    if (!x_function)
-        return std::unexpected(std::move(x_function.error()));
-    result->xDisplacementFunction = std::move(*x_function);
-    auto y_function = read_function('y');
-    if (!y_function)
-        return std::unexpected(std::move(y_function.error()));
-    result->yDisplacementFunction = std::move(*y_function);
+    auto xFunction = readFunction('x');
+    if (!xFunction)
+        return std::unexpected(std::move(xFunction.error()));
+    result->xDisplacementFunction = std::move(*xFunction);
+    auto yFunction = readFunction('y');
+    if (!yFunction)
+        return std::unexpected(std::move(yFunction.error()));
+    result->yDisplacementFunction = std::move(*yFunction);
     auto xXInfluence = config.get_float("xXInfluence", 1.0f);
     if (!xXInfluence)
         return std::unexpected(std::move(xXInfluence.error()));
@@ -189,10 +189,10 @@ DisplacementSelector::create(Json const& config, TerrainSelectorParameters const
     auto sourceType = sourceConfig->get_string("type");
     if (!sourceType)
         return std::unexpected(std::move(sourceType.error()));
-    auto source = database.createSelectorType(*sourceType, *sourceConfig, parameters);
+    auto source = database.create_selector_type(*sourceType, *sourceConfig, parameters);
     if (!source)
         return std::unexpected(std::move(source.error()));
-    result->m_source = std::move(*source);
+    result->source = std::move(*source);
     return result;
 }
 
@@ -203,12 +203,12 @@ std::expected<float, StarException> DisplacementSelector::get(int x, int y) cons
     auto yDisplacement = yDisplacementFunction.get(x * yXInfluence, y * yYInfluence);
     if (!yDisplacement)
         return std::unexpected(std::move(yDisplacement.error()));
-    auto x_ = x + *xDisplacement;
-    auto y_ = y + clampY(*yDisplacement);
-    return m_source->get(x_, y_);
+    auto displacedX = x + *xDisplacement;
+    auto displacedY = y + clamp_y(*yDisplacement);
+    return source->get(displacedX, displacedY);
 }
 
-float DisplacementSelector::clampY(float v) const {
+float DisplacementSelector::clamp_y(float v) const {
     if (!yClamp)
         return v;
     if (yClampSmoothing == 0)

@@ -97,56 +97,56 @@ class SystemWorldClient : public SystemWorld {
         explicit ConstructionKey() = default;
     };
 public:
-    SystemWorldClient(ConstructionKey, Root& root, std::shared_ptr<Clock const> universe_clock,
-                      std::shared_ptr<CelestialDatabase> celestial_database,
-                      std::shared_ptr<PlayerUniverseMap> universe_map);
+    SystemWorldClient(ConstructionKey, Root& root, std::shared_ptr<Clock const> universeClock,
+                      std::shared_ptr<CelestialDatabase> celestialDatabase,
+                      std::shared_ptr<PlayerUniverseMap> universeMap);
     [[nodiscard]] static std::expected<std::shared_ptr<SystemWorldClient>, StarException>
-    create(Root& root, std::shared_ptr<Clock const> universe_clock,
-           std::shared_ptr<CelestialDatabase> celestial_database,
-           std::shared_ptr<PlayerUniverseMap> universe_map);
+    create(Root& root, std::shared_ptr<Clock const> universeClock,
+           std::shared_ptr<CelestialDatabase> celestialDatabase,
+           std::shared_ptr<PlayerUniverseMap> universeMap);
 
-    CelestialCoordinate currentSystem() const;
+    CelestialCoordinate current_system() const;
 
-    std::optional<Vec2F> shipPosition() const;
-    SystemLocation shipLocation() const;
-    SystemLocation shipDestination() const;
+    std::optional<Vec2F> ship_position() const;
+    SystemLocation ship_location() const;
+    SystemLocation ship_destination() const;
     bool flying() const;
 
     [[nodiscard]] std::expected<void, StarException> update(float dt);
     [[nodiscard]] std::expected<void, StarException> synchronize_map();
     [[nodiscard]] std::expected<void, StarException>
-    set_universe_map(std::shared_ptr<PlayerUniverseMap> universe_map);
+    set_universe_map(std::shared_ptr<PlayerUniverseMap> universeMap);
 
     List<std::shared_ptr<SystemObject>> objects() const override;
-    List<Uuid> objectKeys() const override;
-    std::shared_ptr<SystemObject> getObject(Uuid const& uuid) const override;
+    List<Uuid> object_keys() const override;
+    std::shared_ptr<SystemObject> get_object(Uuid const& uuid) const override;
 
     List<std::shared_ptr<SystemClientShip>> ships() const;
-    std::shared_ptr<SystemClientShip> getShip(Uuid const& uuid) const;
+    std::shared_ptr<SystemClientShip> get_ship(Uuid const& uuid) const;
 
-    Uuid spawnObject(String typeName, std::optional<Vec2F> position = {},
-                     std::optional<Uuid> const& uuid = {}, JsonObject parameters = {});
+    Uuid spawn_object(String typeName, std::optional<Vec2F> position = {},
+                      std::optional<Uuid> const& uuid = {}, JsonObject parameters = {});
 
     // returns whether the packet was handled
     [[nodiscard]] std::expected<bool, StarException>
-    handleIncomingPacket(std::shared_ptr<Packet> packet);
-    List<std::shared_ptr<Packet>> pullOutgoingPackets();
+    handle_incoming_packet(std::shared_ptr<Packet> packet);
+    List<std::shared_ptr<Packet>> pull_outgoing_packets();
 private:
     [[nodiscard]] std::expected<void, StarException>
-    update_ship_mapping(SystemLocation const& location);
+    update_ship_mapping_(SystemLocation const& location);
     [[nodiscard]] std::expected<std::shared_ptr<SystemObject>, StarException>
-    net_load_object(ByteArray net_store);
+    net_load_object_(ByteArray netStore);
     [[nodiscard]] std::expected<std::shared_ptr<SystemClientShip>, StarException>
-    net_load_ship(ByteArray net_store);
+    net_load_ship_(ByteArray netStore);
 
-    // m_ship can be a null pointer, indicating that the system is not initialized
-    std::shared_ptr<SystemClientShip> m_ship;
-    HashMap<Uuid, std::shared_ptr<SystemObject>> m_objects;
-    HashMap<Uuid, std::shared_ptr<SystemClientShip>> m_clientShips;
+    // ship_ can be a null pointer, indicating that the system is not initialized
+    std::shared_ptr<SystemClientShip> ship_;
+    HashMap<Uuid, std::shared_ptr<SystemObject>> objects_;
+    HashMap<Uuid, std::shared_ptr<SystemClientShip>> clientShips_;
 
-    std::shared_ptr<PlayerUniverseMap> m_universe_map;
+    std::shared_ptr<PlayerUniverseMap> universeMap_;
 
-    List<std::shared_ptr<Packet>> m_outgoingPackets;
+    List<std::shared_ptr<Packet>> outgoingPackets_;
 };
 
 }  // namespace Star

@@ -90,7 +90,7 @@ public:
            Json const& parameters = Json());
 
     [[nodiscard]] std::expected<void, StarException>
-    enable_interpolation(float extrapolation_hint = 0.0f) override;
+    enable_interpolation(float extrapolationHint = 0.0f) override;
     [[nodiscard]] std::expected<void, StarException> disable_interpolation() override;
 
     [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId,
@@ -110,7 +110,7 @@ public:
     moving_collision(std::size_t positionIndex) const override;
 private:
     struct PhysicsForceConfig {
-        PhysicsForceRegion force_region;
+        PhysicsForceRegion forceRegion;
         NetElementBool enabled;
     };
 
@@ -121,10 +121,10 @@ private:
         NetElementBool enabled;
     };
 
-    OrderedHashMap<String, PhysicsForceConfig> m_physics_forces;
-    OrderedHashMap<String, PhysicsCollisionConfig> m_physicsCollisions;
+    OrderedHashMap<String, PhysicsForceConfig> physicsForces_;
+    OrderedHashMap<String, PhysicsCollisionConfig> physicsCollisions_;
 
-    RectF m_meta_bound_box;
+    RectF metaBoundBox_;
 };
 
 }  // namespace Star

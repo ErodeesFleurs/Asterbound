@@ -72,7 +72,7 @@ import star.swingable_item;
 namespace Star {
 
 enum class ArmorType : std::uint8_t { Head, Chest, Legs, Back };
-extern std::expected<EnumMap<ArmorType>, StarException> const ArmorTypeNames;
+extern std::expected<EnumMap<ArmorType>, StarException> const ARMOR_TYPE_NAMES;
 
 class ArmorItem : public Item, public EffectSourceItem, public SwingableItem {
 public:
@@ -86,19 +86,19 @@ public:
     ~ArmorItem() override = default;
 
     [[nodiscard]]
-    std::expected<List<PersistentStatusEffect>, StarException> statusEffects() const override;
+    std::expected<List<PersistentStatusEffect>, StarException> status_effects() const override;
     [[nodiscard]] bool status_effects_in_cosmetic_slot() const noexcept;
     [[nodiscard]] List<PersistentStatusEffect> const& cosmetic_status_effects() const& noexcept;
     List<PersistentStatusEffect> const& cosmetic_status_effects() const&& = delete;
 
     [[nodiscard]]
-    std::expected<StringSet, StarException> effectSources() const override;
+    std::expected<StringSet, StarException> effect_sources() const override;
 
     [[nodiscard]]
     std::expected<List<Drawable>, StarException> drawables() const override;
 
     [[nodiscard]]
-    std::expected<float, StarException> getAngle(float aimAngle) override;
+    std::expected<float, StarException> get_angle(float aimAngle) override;
 
     [[nodiscard]]
     std::expected<void, StarException> fire(FireMode mode, bool shifting,
@@ -106,43 +106,43 @@ public:
     [[nodiscard]]
     std::expected<void, StarException> fire_triggered() override;
 
-    virtual ArmorType armorType() const = 0;
+    virtual ArmorType armor_type() const = 0;
 
-    List<String> const& colorOptions();
+    List<String> const& color_options();
 
     Directives const& directives(bool flip = false) const;
     bool fullbright() const;
     bool flipping() const;
     bool visible(bool extraCosmetics = false) const;
-    HashSet<ArmorType> const& armorTypesToHide();
-    bool hideBody() const;
-    bool bypassNude() const;
+    HashSet<ArmorType> const& armor_types_to_hide();
+    bool hide_body() const;
+    bool bypass_nude() const;
 
-    std::optional<String> const& techModule() const;
+    std::optional<String> const& tech_module() const;
 protected:
     explicit ArmorItem(Root& root) : Item(root) {}
     [[nodiscard]]
-    std::expected<void, StarException> initializeArmor(Json const& config, String const& directory,
-                                                       Json const& data);
+    std::expected<void, StarException> initialize_armor(Json const& config, String const& directory,
+                                                        Json const& data);
 private:
     [[nodiscard]]
-    std::expected<void, StarException> refreshIconDrawables();
+    std::expected<void, StarException> refresh_icon_drawables_();
     [[nodiscard]]
-    std::expected<void, StarException> refresh_status_effects();
+    std::expected<void, StarException> refresh_status_effects_();
 
-    List<String> m_colorOptions;
-    List<PersistentStatusEffect> m_statusEffects;
-    StringSet m_effectSources;
-    Directives m_directives;
-    std::optional<Directives> m_flipDirectives;
-    bool m_hideBody;
-    bool m_bypassNude;
-    bool m_hideInVanillaSlots;
-    bool m_statusEffectsInCosmeticSlot;
-    bool m_fullbright;
-    List<PersistentStatusEffect> m_cosmeticStatusEffects;
-    std::optional<HashSet<ArmorType>> m_armorTypesToHide;
-    std::optional<String> m_techModule;
+    List<String> colorOptions_;
+    List<PersistentStatusEffect> statusEffects_;
+    StringSet effectSources_;
+    Directives directives_;
+    std::optional<Directives> flipDirectives_;
+    bool hideBody_;
+    bool bypassNude_;
+    bool hideInVanillaSlots_;
+    bool statusEffectsInCosmeticSlot_;
+    bool fullbright_;
+    List<PersistentStatusEffect> cosmeticStatusEffects_;
+    std::optional<HashSet<ArmorType>> armorTypesToHide_;
+    std::optional<String> techModule_;
 };
 
 class HeadArmor : public ArmorItem, public PreviewableItem {
@@ -162,10 +162,10 @@ public:
     [[nodiscard]]
     std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-    ArmorType armorType() const override;
+    ArmorType armor_type() const override;
 
     String const& frameset(Gender gender) const;
-    Directives const& maskDirectives() const;
+    Directives const& mask_directives() const;
 
     [[nodiscard]]
     std::expected<List<Drawable>, StarException>
@@ -173,9 +173,9 @@ public:
             std::shared_ptr<Player> const& viewer = {}) const override;
 private:
     explicit HeadArmor(Root& root) : ArmorItem(root) {}
-    String m_maleImage;
-    String m_femaleImage;
-    Directives m_maskDirectives;
+    String maleImage_;
+    String femaleImage_;
+    Directives maskDirectives_;
 };
 
 class ChestArmor : public ArmorItem, public PreviewableItem {
@@ -195,15 +195,15 @@ public:
     [[nodiscard]]
     std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-    ArmorType armorType() const override;
+    ArmorType armor_type() const override;
 
     // Will have :run, :normal, :duck, and :portrait
-    String const& bodyFrameset(Gender gender) const;
+    String const& body_frameset(Gender gender) const;
     // Will have :idle[1-5], :duck, :rotation, :walk[1-5], :run[1-5], :jump[1-4],
     // :fall[1-4]
-    String const& frontSleeveFrameset(Gender gender) const;
+    String const& front_sleeve_frameset(Gender gender) const;
     // Same as FSleeve
-    String const& backSleeveFrameset(Gender gender) const;
+    String const& back_sleeve_frameset(Gender gender) const;
 
     [[nodiscard]]
     std::expected<List<Drawable>, StarException>
@@ -211,13 +211,13 @@ public:
             std::shared_ptr<Player> const& viewer = {}) const override;
 private:
     explicit ChestArmor(Root& root) : ArmorItem(root) {}
-    String m_maleBodyImage;
-    String m_maleFrontSleeveImage;
-    String m_maleBackSleeveImage;
+    String maleBodyImage_;
+    String maleFrontSleeveImage_;
+    String maleBackSleeveImage_;
 
-    String m_femaleBodyImage;
-    String m_femaleFrontSleeveImage;
-    String m_femaleBackSleeveImage;
+    String femaleBodyImage_;
+    String femaleFrontSleeveImage_;
+    String femaleBackSleeveImage_;
 };
 
 class LegsArmor : public ArmorItem, public PreviewableItem {
@@ -237,7 +237,7 @@ public:
     [[nodiscard]]
     std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-    ArmorType armorType() const override;
+    ArmorType armor_type() const override;
 
     // Will have :idle, :duck, :walk[1-8], :run[1-8], :jump[1-4], :fall[1-4]
     String const& frameset(Gender gender) const;
@@ -248,8 +248,8 @@ public:
             std::shared_ptr<Player> const& viewer = {}) const override;
 private:
     explicit LegsArmor(Root& root) : ArmorItem(root) {}
-    String m_maleImage;
-    String m_femaleImage;
+    String maleImage_;
+    String femaleImage_;
 };
 
 class BackArmor : public ArmorItem, public PreviewableItem {
@@ -269,7 +269,7 @@ public:
     [[nodiscard]]
     std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-    ArmorType armorType() const override;
+    ArmorType armor_type() const override;
 
     // Will have :idle, :duck, :walk[1-8], :run[1-8], :jump[1-4], :fall[1-4]
     String const& frameset(Gender gender) const;
@@ -280,8 +280,8 @@ public:
             std::shared_ptr<Player> const& viewer = {}) const override;
 private:
     explicit BackArmor(Root& root) : ArmorItem(root) {}
-    String m_maleImage;
-    String m_femaleImage;
+    String maleImage_;
+    String femaleImage_;
 };
 
 }  // namespace Star
@@ -290,7 +290,7 @@ export module star.armors;
 
 export namespace Star {
 using ::Star::ArmorType;
-using ::Star::ArmorTypeNames;
+using ::Star::ARMOR_TYPE_NAMES;
 using ::Star::ArmorItem;
 using ::Star::HeadArmor;
 using ::Star::ChestArmor;

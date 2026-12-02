@@ -149,7 +149,7 @@ private:
     std::optional<ItemDescriptor> m_currentSwapSlotItem;
 
     List<std::shared_ptr<ImageWidget>> m_disabledTechOverlays;
-    std::array<TechIconBinding, tech_type_names.size()> m_tech_icons;
+    std::array<TechIconBinding, TECH_TYPE_NAMES.size()> m_tech_icons;
     std::weak_ptr<TechDatabase const> m_tech_icon_catalog;
 
     std::weak_ptr<ImageWidget> m_pet_portrait_widget;

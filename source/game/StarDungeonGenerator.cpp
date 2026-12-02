@@ -35,9 +35,9 @@ import star.math_common;
 import star.algorithm;
 namespace Star {
 
-std::size_t const definitions_cache_size = 20;
+std::size_t const DEFINITIONS_CACHE_SIZE = 20;
 
-namespace Dungeon {
+namespace dungeon {
 
 [[nodiscard]] std::expected<Direction, StarException> flip_direction(Direction direction) {
     if (direction == Direction::Left)
@@ -77,7 +77,7 @@ MaxSpawnCountRule::create(Json const& rule) {
     if (!count)
         return std::unexpected(std::move(count.error()));
     auto result = std::shared_ptr<MaxSpawnCountRule>(new MaxSpawnCountRule);
-    result->max_count_ = *count;
+    result->maxCount_ = *count;
     return result;
 }
 
@@ -91,7 +91,7 @@ DoNotConnectToPartRule::create(Json const& rule) {
         auto name = entry.to_string();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        result->part_names_.add(std::move(*name));
+        result->partNames_.add(std::move(*name));
     }
     return result;
 }
@@ -241,7 +241,7 @@ parse_material_brush(Json const& brush) {
         mod = std::move(*name);
     }
     return std::make_shared<const MaterialBrush>(std::move(*material), std::move(mod), 0, 0,
-                                                 default_material_color_variant);
+                                                 DEFAULT_MATERIAL_COLOR_VARIANT);
 }
 
 [[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
@@ -264,7 +264,7 @@ parse_object_brush(Json const& brush) {
         auto name = d->to_string();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto parsed = enum_value<direction_names>(*name);
+        auto parsed = enum_value<DIRECTION_NAMES>(*name);
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         direction = *parsed;
@@ -282,13 +282,13 @@ parse_surface_brush(Json const& brush) {
     auto variant = settings->opt_double("variant");
     if (!variant)
         return std::unexpected(std::move(variant.error()));
-    auto configured_variant = variant->value_or(0);
-    if (!is_finite(configured_variant) || configured_variant < 0 || configured_variant > 5 ||
-        std::trunc(configured_variant) != configured_variant)
+    auto configuredVariant = variant->value_or(0);
+    if (!is_finite(configuredVariant) || configuredVariant < 0 || configuredVariant > 5 ||
+        std::trunc(configuredVariant) != configuredVariant)
         return std::unexpected(
             DungeonException::format("Biome surface variant must be an integer in 0..5, got {}",
-                                     configured_variant));
-    auto material = biome_material_for_variant(static_cast<std::int64_t>(configured_variant));
+                                     configuredVariant));
+    auto material = biome_material_for_variant(static_cast<std::int64_t>(configuredVariant));
     if (!material)
         return std::unexpected(std::move(material.error()));
     auto mod = settings->opt_string("mod");
@@ -413,20 +413,20 @@ std::expected<void, StarException> ClearBrush::paint(Vec2I position, Phase phase
 
     // TODO: delete objects too?
     writer.set_liquid(position, {});
-    writer.set_foreground_material(position, empty_material_id, 0, default_material_color_variant);
-    writer.set_background_material(position, empty_material_id, 0, default_material_color_variant);
-    writer.set_foreground_mod(position, no_mod_id, 0);
-    writer.set_background_mod(position, no_mod_id, 0);
+    writer.set_foreground_material(position, EMPTY_MATERIAL_ID, 0, DEFAULT_MATERIAL_COLOR_VARIANT);
+    writer.set_background_material(position, EMPTY_MATERIAL_ID, 0, DEFAULT_MATERIAL_COLOR_VARIANT);
+    writer.set_foreground_mod(position, NO_MOD_ID, 0);
+    writer.set_background_mod(position, NO_MOD_ID, 0);
     return {};
 }
 
-FrontBrush::FrontBrush(String material, std::optional<String> mod, MaterialHue material_hue,
-                       MaterialHue mod_hue, MaterialColorVariant color_variant)
+FrontBrush::FrontBrush(String material, std::optional<String> mod, MaterialHue materialHue,
+                       MaterialHue modHue, MaterialColorVariant colorVariant)
     : material_(std::move(material)),
-      material_hue_(material_hue),
-      color_variant_(color_variant),
+      materialHue_(materialHue),
+      colorVariant_(colorVariant),
       mod_(std::move(mod)),
-      mod_hue_(mod_hue) {}
+      modHue_(modHue) {}
 
 std::expected<void, StarException> FrontBrush::paint(Vec2I position, Phase phase,
                                                      DungeonGeneratorWriter& writer) const {
@@ -438,7 +438,7 @@ std::expected<void, StarException> FrontBrush::paint(Vec2I position, Phase phase
     auto material = (*database)->material_id(material_);
     if (!material)
         return std::unexpected(std::move(material.error()));
-    ModId mod = no_mod_id;
+    ModId mod = NO_MOD_ID;
     if (mod_) {
         auto id = (*database)->mod_id(*mod_);
         if (!id)
@@ -450,19 +450,19 @@ std::expected<void, StarException> FrontBrush::paint(Vec2I position, Phase phase
         return std::unexpected(std::move(collision.error()));
     if (is_solid_colliding(*collision))
         writer.set_liquid(position, {});
-    writer.set_foreground_material(position, *material, material_hue_, color_variant_);
+    writer.set_foreground_material(position, *material, materialHue_, colorVariant_);
     if (is_real_mod(mod))
-        writer.set_foreground_mod(position, mod, mod_hue_);
+        writer.set_foreground_mod(position, mod, modHue_);
     return {};
 }
 
-BackBrush::BackBrush(String material, std::optional<String> mod, MaterialHue material_hue,
-                     MaterialHue mod_hue, MaterialColorVariant color_variant)
+BackBrush::BackBrush(String material, std::optional<String> mod, MaterialHue materialHue,
+                     MaterialHue modHue, MaterialColorVariant colorVariant)
     : material_(std::move(material)),
-      material_hue_(material_hue),
-      color_variant_(color_variant),
+      materialHue_(materialHue),
+      colorVariant_(colorVariant),
       mod_(std::move(mod)),
-      mod_hue_(mod_hue) {}
+      modHue_(modHue) {}
 
 std::expected<void, StarException> BackBrush::paint(Vec2I position, Phase phase,
                                                     DungeonGeneratorWriter& writer) const {
@@ -474,16 +474,16 @@ std::expected<void, StarException> BackBrush::paint(Vec2I position, Phase phase,
     auto material = (*database)->material_id(material_);
     if (!material)
         return std::unexpected(std::move(material.error()));
-    ModId mod = no_mod_id;
+    ModId mod = NO_MOD_ID;
     if (mod_) {
         auto id = (*database)->mod_id(*mod_);
         if (!id)
             return std::unexpected(std::move(id.error()));
         mod = *id;
     }
-    writer.set_background_material(position, *material, material_hue_, color_variant_);
+    writer.set_background_material(position, *material, materialHue_, colorVariant_);
     if (is_real_mod(mod))
-        writer.set_background_mod(position, mod, mod_hue_);
+        writer.set_background_mod(position, mod, modHue_);
     return {};
 }
 
@@ -556,10 +556,10 @@ std::expected<void, StarException> NpcBrush::paint(Vec2I position, Phase phase,
                                                    DungeonGeneratorWriter& writer) const {
     if (phase != Phase::NpcPhase)
         return {};
-    auto has_species = npc_.contains("species");
-    if (!has_species)
-        return std::unexpected(std::move(has_species.error()));
-    if (*has_species) {
+    auto hasSpecies = npc_.contains("species");
+    if (!hasSpecies)
+        return std::unexpected(std::move(hasSpecies.error()));
+    if (*hasSpecies) {
         // Preserve comma-separated unquoted species and the original draw.
         auto species = npc_.get_string("species");
         if (!species)
@@ -595,15 +595,15 @@ std::expected<void, StarException> StagehandBrush::paint(Vec2I position, Phase p
     return {};
 }
 
-DungeonIdBrush::DungeonIdBrush(DungeonId dungeon_id) {
-    dungeon_id_ = dungeon_id;
+DungeonIdBrush::DungeonIdBrush(DungeonId dungeonId) {
+    dungeonId_ = dungeonId;
 }
 
 std::expected<void, StarException> DungeonIdBrush::paint(Vec2I position, Phase phase,
                                                          DungeonGeneratorWriter& writer) const {
     if (phase != Phase::DungeonIdPhase)
         return {};
-    writer.set_dungeon_id(position, dungeon_id_);
+    writer.set_dungeon_id(position, dungeonId_);
     return {};
 }
 
@@ -614,8 +614,8 @@ SurfaceBrush::SurfaceBrush(MaterialId material, std::optional<String> mod)
 std::expected<void, StarException> SurfaceBrush::paint(Vec2I position, Phase phase,
                                                        DungeonGeneratorWriter& writer) const {
     if (phase == Phase::WallPhase) {
-        writer.set_foreground_material(position, material_, 0, default_material_color_variant);
-        writer.set_background_material(position, material_, 0, default_material_color_variant);
+        writer.set_foreground_material(position, material_, 0, DEFAULT_MATERIAL_COLOR_VARIANT);
+        writer.set_background_material(position, material_, 0, DEFAULT_MATERIAL_COLOR_VARIANT);
     }
     if (phase == Phase::ModsPhase) {
         if (mod_) {
@@ -627,7 +627,7 @@ std::expected<void, StarException> SurfaceBrush::paint(Vec2I position, Phase pha
                 return std::unexpected(std::move(mod.error()));
             writer.set_foreground_mod(position, *mod, 0);
         } else if (writer.needs_foreground_biome_mod(position)) {
-            writer.set_foreground_mod(position, biome_mod_id, 0);
+            writer.set_foreground_mod(position, BIOME_MOD_ID, 0);
         }
     }
     return {};
@@ -640,7 +640,7 @@ SurfaceBackgroundBrush::SurfaceBackgroundBrush(MaterialId material, std::optiona
 std::expected<void, StarException>
 SurfaceBackgroundBrush::paint(Vec2I position, Phase phase, DungeonGeneratorWriter& writer) const {
     if (phase == Phase::WallPhase) {
-        writer.set_background_material(position, material_, 0, default_material_color_variant);
+        writer.set_background_material(position, material_, 0, DEFAULT_MATERIAL_COLOR_VARIANT);
     }
     if (phase == Phase::ModsPhase) {
         if (mod_) {
@@ -652,14 +652,14 @@ SurfaceBackgroundBrush::paint(Vec2I position, Phase phase, DungeonGeneratorWrite
                 return std::unexpected(std::move(mod.error()));
             writer.set_background_mod(position, *mod, 0);
         } else if (writer.needs_background_biome_mod(position)) {
-            writer.set_background_mod(position, biome_mod_id, 0);
+            writer.set_background_mod(position, BIOME_MOD_ID, 0);
         }
     }
     return {};
 }
 
-LiquidBrush::LiquidBrush(String const& liquid_name, float quantity, bool source)
-    : liquid_(liquid_name),
+LiquidBrush::LiquidBrush(String const& liquidName, float quantity, bool source)
+    : liquid_(liquidName),
       quantity_(quantity),
       source_(source) {}
 
@@ -681,7 +681,7 @@ std::expected<void, StarException> WireBrush::paint(Vec2I position, Phase phase,
                                                     DungeonGeneratorWriter& writer) const {
     if (phase != Phase::WirePhase)
         return {};
-    writer.request_wire(position, wire_group_, part_local_);
+    writer.request_wire(position, wireGroup_, partLocal_);
     return {};
 }
 
@@ -692,12 +692,12 @@ std::expected<void, StarException> PlayerStartBrush::paint(Vec2I position, Phase
     return {};
 }
 
-InvalidBrush::InvalidBrush(std::optional<String> name_hint) : name_hint_(std::move(name_hint)) {}
+InvalidBrush::InvalidBrush(std::optional<String> nameHint) : nameHint_(std::move(nameHint)) {}
 
 std::expected<void, StarException> InvalidBrush::paint(Vec2I, Phase,
                                                        DungeonGeneratorWriter& writer) const {
-    if (name_hint_)
-        return writer.root().logger().error("Invalid tile '{}'", *name_hint_);
+    if (nameHint_)
+        return writer.root().logger().error("Invalid tile '{}'", *nameHint_);
     return writer.root().logger().error("Invalid tile");
 }
 
@@ -818,10 +818,10 @@ Part::create(Root& root, DungeonDefinition const& dungeon, Json const& part,
     if (!name)
         return std::unexpected(std::move(name.error()));
     result->name_ = std::move(*name);
-    auto rule_json = part.get("rules");
-    if (!rule_json)
-        return std::unexpected(std::move(rule_json.error()));
-    auto rules = Rule::read_rules(root, *rule_json);
+    auto ruleJson = part.get("rules");
+    if (!ruleJson)
+        return std::unexpected(std::move(ruleJson.error()));
+    auto rules = Rule::read_rules(root, *ruleJson);
     if (!rules)
         return std::unexpected(std::move(rules.error()));
     result->rules_ = std::move(*rules);
@@ -832,38 +832,38 @@ Part::create(Root& root, DungeonDefinition const& dungeon, Json const& part,
     auto mark = part.get_bool("markDungeonId", true);
     if (!mark)
         return std::unexpected(std::move(mark.error()));
-    result->mark_dungeon_id_ = *mark;
+    result->markDungeonId_ = *mark;
     auto always = part.get_bool("overrideAllowAlways", false);
     if (!always)
         return std::unexpected(std::move(always.error()));
-    result->override_allow_always_ = *always;
+    result->overrideAllowAlways_ = *always;
     auto minimum = part.opt_float("minimumThreatLevel");
     if (!minimum)
         return std::unexpected(std::move(minimum.error()));
-    result->minimum_threat_level_ = *minimum;
+    result->minimumThreatLevel_ = *minimum;
     auto maximum = part.opt_float("maximumThreatLevel");
     if (!maximum)
         return std::unexpected(std::move(maximum.error()));
-    result->maximum_threat_level_ = *maximum;
+    result->maximumThreatLevel_ = *maximum;
     auto clear = part.get_bool("clearAnchoredObjects", true);
     if (!clear)
         return std::unexpected(std::move(clear.error()));
-    result->clear_anchored_objects_ = *clear;
+    result->clearAnchoredObjects_ = *clear;
     auto def = part.get("def");
     if (!def)
         return std::unexpected(std::move(def.error()));
-    auto asset_definitions = def->get(1);
-    if (!asset_definitions)
-        return std::unexpected(std::move(asset_definitions.error()));
-    if (asset_definitions->type() == Json::Type::String) {
-        auto asset = asset_definitions->to_string();
+    auto assetDefinitions = def->get(1);
+    if (!assetDefinitions)
+        return std::unexpected(std::move(assetDefinitions.error()));
+    if (assetDefinitions->type() == Json::Type::String) {
+        auto asset = assetDefinitions->to_string();
         if (!asset)
             return std::unexpected(std::move(asset.error()));
         auto loaded = reader->read_asset(AssetPath::relative_to(dungeon.directory(), *asset));
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
     } else {
-        auto assets = asset_definitions->iterate_array();
+        auto assets = assetDefinitions->iterate_array();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
         for (auto const& definition : *assets) {
@@ -880,10 +880,10 @@ Part::create(Root& root, DungeonDefinition const& dungeon, Json const& part,
     if (!std::in_range<int>(result->size_.x()) || !std::in_range<int>(result->size_.y()))
         return std::unexpected(
             DungeonException("Dungeon part dimensions are outside the coordinate range"));
-    auto connectors = result->scan_connectors();
+    auto connectors = result->scan_connectors_();
     if (!connectors)
         return std::unexpected(std::move(connectors.error()));
-    auto anchor = result->scan_anchor();
+    auto anchor = result->scan_anchor_();
     if (!anchor)
         return std::unexpected(std::move(anchor.error()));
     return result;
@@ -898,7 +898,7 @@ Vec2U Part::size() const {
 }
 
 Vec2I Part::anchor_point() const {
-    return anchor_point_;
+    return anchorPoint_;
 }
 
 float Part::chance() const {
@@ -906,30 +906,30 @@ float Part::chance() const {
 }
 
 bool Part::mark_dungeon_id() const {
-    return mark_dungeon_id_;
+    return markDungeonId_;
 }
 
 std::optional<float> Part::minimum_threat_level() const {
-    return minimum_threat_level_;
+    return minimumThreatLevel_;
 }
 
 std::optional<float> Part::maximum_threat_level() const {
-    return maximum_threat_level_;
+    return maximumThreatLevel_;
 }
 
 bool Part::clear_anchored_objects() const {
-    return clear_anchored_objects_;
+    return clearAnchoredObjects_;
 }
 
 std::expected<int, StarException> Part::placement_level_constraint() const {
-    if (placement_air_.y() < placement_ground_.y())
+    if (placementAir_.y() < placementGround_.y())
         return std::unexpected(
             DungeonException::
                 format("Invalid ground vs air contraint! Ground {} can't be above air {}"
                        " (try moving your 'require there be air here' anchors above any "
                        "other 'require there be (something) here' anchors.)",
-                       placement_ground_, placement_air_));
-    return placement_air_.y();
+                       placementGround_, placementAir_));
+    return placementAir_.y();
 }
 
 bool Part::ignores_part_maximum() const {
@@ -939,9 +939,9 @@ bool Part::ignores_part_maximum() const {
     return false;
 }
 
-bool Part::allows_placement(int current_placement_count) const {
+bool Part::allows_placement(int currentPlacementCount) const {
     for (std::size_t i = 0; i < rules_.size(); i++)
-        if (!rules_[i]->allow_spawn_count(current_placement_count))
+        if (!rules_[i]->allow_spawn_count(currentPlacementCount))
             return false;
     return true;
 }
@@ -960,9 +960,9 @@ bool Part::does_not_connect_to(Part const& part) const {
     return false;
 }
 
-bool Part::check_part_combinations_allowed(StringMap<int> const& placement_counter) const {
+bool Part::check_part_combinations_allowed(StringMap<int> const& placementCounter) const {
     for (std::size_t i = 0; i < rules_.size(); i++)
-        if (!rules_[i]->check_part_combinations_allowed(placement_counter))
+        if (!rules_[i]->check_part_combinations_allowed(placementCounter))
             return false;
     return true;
 }
@@ -972,19 +972,19 @@ std::expected<RectI, StarException> Part::placement_bounds(Vec2I origin) const {
     if (!tile_position_fits(max))
         return std::unexpected(
             DungeonException("Dungeon part bounds are outside the coordinate range"));
-    if (!paint_origins_.contains(origin))
+    if (!paintOrigins_.contains(origin))
         return std::unexpected(invalid_tile_position());
     return RectI(origin, Vec2I(max));
 }
 
 std::expected<bool, StarException> Part::collides_with_places(Vec2I pos,
                                                               Set<Vec2I> const& places) const {
-    if (override_allow_always_)
+    if (overrideAllowAlways_)
         return true;
 
     std::optional<Vec2I> collision;
-    if (paint_origins_.contains(pos)) {
-        for (auto offset : occupied_offsets_) {
+    if (paintOrigins_.contains(pos)) {
+        for (auto offset : occupiedOffsets_) {
             auto const position = pos + offset;
             if (places.contains(position)) {
                 collision = position;
@@ -994,11 +994,11 @@ std::expected<bool, StarException> Part::collides_with_places(Vec2I pos,
     } else {
         // Only edge origins need checked additions. Retain the first collision
         // even if a later offset would fall outside representable coordinates.
-        for (auto offset : occupied_offsets_) {
-            auto const wide_position = WideTilePosition(pos) + WideTilePosition(offset);
-            if (!tile_position_fits(wide_position))
+        for (auto offset : occupiedOffsets_) {
+            auto const widePosition = WideTilePosition(pos) + WideTilePosition(offset);
+            if (!tile_position_fits(widePosition))
                 return std::unexpected(invalid_tile_position());
-            auto const position = Vec2I(wide_position);
+            auto const position = Vec2I(widePosition);
             if (places.contains(position)) {
                 collision = position;
                 break;
@@ -1015,11 +1015,11 @@ std::expected<bool, StarException> Part::collides_with_places(Vec2I pos,
 
 std::expected<bool, StarException> Part::can_place(Vec2I pos,
                                                    DungeonGeneratorWriter& writer) const {
-    if (override_allow_always_)
+    if (overrideAllowAlways_)
         return true;
     bool result = true;
-    auto check_tile = [&result, &writer](Vec2I position,
-                                         Tile const& tile) -> std::expected<bool, StarException> {
+    auto checkTile = [&result, &writer](Vec2I position,
+                                        Tile const& tile) -> std::expected<bool, StarException> {
         auto allowed = tile.can_place(position, writer);
         if (!allowed)
             return std::unexpected(std::move(allowed.error()));
@@ -1028,15 +1028,15 @@ std::expected<bool, StarException> Part::can_place(Vec2I pos,
     };
     // Constraints and existing-dungeon checks also apply to brushless tiles.
     auto visited =
-        tile_origins_.contains(pos)
+        tileOrigins_.contains(pos)
             ? reader_->for_each_tile(
-                  [&](Vec2I offset, Tile const& tile) { return check_tile(pos + offset, tile); })
+                  [&](Vec2I offset, Tile const& tile) { return checkTile(pos + offset, tile); })
             : reader_->for_each_tile(
                   [&](Vec2I offset, Tile const& tile) -> std::expected<bool, StarException> {
                       auto const position = WideTilePosition(pos) + WideTilePosition(offset);
                       if (!tile_position_fits(position))
                           return std::unexpected(invalid_tile_position());
-                      return check_tile(Vec2I(position), tile);
+                      return checkTile(Vec2I(position), tile);
                   });
     if (!visited)
         return std::unexpected(std::move(visited.error()));
@@ -1045,14 +1045,14 @@ std::expected<bool, StarException> Part::can_place(Vec2I pos,
 
 std::expected<void, StarException> Part::place(Vec2I pos, Set<Vec2I> const& places,
                                                DungeonGeneratorWriter& writer) const {
-    auto const unchecked = paint_origins_.contains(pos);
+    auto const unchecked = paintOrigins_.contains(pos);
     for (auto phase : {Phase::ClearPhase, Phase::WallPhase, Phase::ModsPhase, Phase::ObjectPhase,
                        Phase::BiomeTreesPhase, Phase::BiomeItemsPhase, Phase::WirePhase,
                        Phase::ItemPhase, Phase::NpcPhase, Phase::DungeonIdPhase}) {
         // On edge origins, a prior brush can fail before an unrepresentable
         // event is reached. Only that path checks each translated position.
-        auto painted = unchecked ? place_phase<false>(pos, phase, places, writer)
-                                 : place_phase<true>(pos, phase, places, writer);
+        auto painted = unchecked ? place_phase_<false>(pos, phase, places, writer)
+                                 : place_phase_<true>(pos, phase, places, writer);
         if (!painted)
             return std::unexpected(std::move(painted.error()));
     }
@@ -1063,23 +1063,23 @@ std::expected<void, StarException> Part::for_each_tile(TileCallback const& callb
     return reader_->for_each_tile(callback);
 }
 
-template <bool check_position>
-std::expected<void, StarException> Part::place_phase(Vec2I pos, Phase phase,
-                                                     Set<Vec2I> const& places,
-                                                     DungeonGeneratorWriter& writer) const {
-    for (std::size_t i = 0; i < paint_events_.size(); ++i) {
-        auto const& event = paint_events_[i];
-        auto const offset = modified_offsets_[i];
+template <bool checkPosition>
+std::expected<void, StarException> Part::place_phase_(Vec2I pos, Phase phase,
+                                                      Set<Vec2I> const& places,
+                                                      DungeonGeneratorWriter& writer) const {
+    for (std::size_t i = 0; i < paintEvents_.size(); ++i) {
+        auto const& event = paintEvents_[i];
+        auto const offset = modifiedOffsets_[i];
         Vec2I position;
-        if constexpr (check_position) {
-            auto const wide_position = WideTilePosition(pos) + WideTilePosition(offset);
-            if (!tile_position_fits(wide_position))
+        if constexpr (checkPosition) {
+            auto const widePosition = WideTilePosition(pos) + WideTilePosition(offset);
+            if (!tile_position_fits(widePosition))
                 return std::unexpected(invalid_tile_position());
-            position = Vec2I(wide_position);
+            position = Vec2I(widePosition);
         } else {
             position = pos + offset;
         }
-        if (event.uses_places || !places.contains(position)) {
+        if (event.usesPlaces || !places.contains(position)) {
             auto painted = event.tile.get().place(position, phase, writer);
             if (!painted) {
                 auto logged = root().logger().error("Error at map position {}:", offset);
@@ -1092,7 +1092,7 @@ std::expected<void, StarException> Part::place_phase(Vec2I pos, Phase phase,
     return {};
 }
 
-std::expected<bool, StarException> Part::tile_uses_places(Vec2I pos) const {
+std::expected<bool, StarException> Part::tile_uses_places_(Vec2I pos) const {
     bool result = false;
     auto visited = reader_->for_each_tile_at(pos,
                                              [&result](Vec2I, Tile const& tile)
@@ -1108,7 +1108,7 @@ std::expected<bool, StarException> Part::tile_uses_places(Vec2I pos) const {
     return result;
 }
 
-Direction Part::pick_by_edge(Vec2I position) const {
+Direction Part::pick_by_edge_(Vec2I position) const {
     std::int64_t const left = position.x();
     std::int64_t const right = size_.x() - left;
     std::int64_t const down = position.y();
@@ -1123,7 +1123,7 @@ Direction Part::pick_by_edge(Vec2I position) const {
     return Direction::Up;
 }
 
-std::expected<Direction, StarException> Part::pick_by_neighbours(Vec2I pos) const {
+std::expected<Direction, StarException> Part::pick_by_neighbours_(Vec2I pos) const {
     int const x = pos.x(), y = pos.y();
     if (x == 0)
         return Direction::Left;
@@ -1141,14 +1141,14 @@ std::expected<Direction, StarException> Part::pick_by_neighbours(Vec2I pos) cons
         auto const neighbour = WideTilePosition(pos) + delta;
         if (!tile_position_fits(neighbour))
             continue;
-        auto near = tile_uses_places(Vec2I(neighbour));
+        auto near = tile_uses_places_(Vec2I(neighbour));
         if (!near)
             return std::unexpected(std::move(near.error()));
         if (*near) {
             auto const other = WideTilePosition(pos) - delta;
             if (!tile_position_fits(other))
                 return direction;
-            auto opposite = tile_uses_places(Vec2I(other));
+            auto opposite = tile_uses_places_(Vec2I(other));
             if (!opposite)
                 return std::unexpected(std::move(opposite.error()));
             if (!*opposite)
@@ -1158,19 +1158,19 @@ std::expected<Direction, StarException> Part::pick_by_neighbours(Vec2I pos) cons
     return Direction::Unknown;
 }
 
-std::expected<void, StarException> Part::scan_connectors() {
+std::expected<void, StarException> Part::scan_connectors_() {
     auto visited = reader_->for_each_tile(
         [this](Vec2I position, Tile const& tile) -> std::expected<bool, StarException> {
             if (tile.connector) {
                 auto direction = tile.connector->direction;
                 if (direction == Direction::Unknown) {
-                    auto picked = pick_by_neighbours(position);
+                    auto picked = pick_by_neighbours_(position);
                     if (!picked)
                         return std::unexpected(std::move(picked.error()));
                     direction = *picked;
                 }
                 if (direction == Direction::Unknown)
-                    direction = pick_by_edge(position);
+                    direction = pick_by_edge_(position);
                 auto logged =
                     this->root().logger().debug("Found connector on {} at {} group {} direction {}",
                                                 name_, position, tile.connector->value,
@@ -1178,7 +1178,7 @@ std::expected<void, StarException> Part::scan_connectors() {
                 if (!logged)
                     return std::unexpected(std::move(logged.error()));
                 connections_.push_back(std::make_shared<Connector>(*this, tile.connector->value,
-                                                                   tile.connector->forward_only,
+                                                                   tile.connector->forwardOnly,
                                                                    direction, position));
             }
             return false;
@@ -1189,52 +1189,52 @@ std::expected<void, StarException> Part::scan_connectors() {
     return {};
 }
 
-std::expected<void, StarException> Part::scan_anchor() {
+std::expected<void, StarException> Part::scan_anchor_() {
     // Sum signed local coordinates exactly, including repeated or off-map
     // events, then divide once with the original truncation toward zero.
-    __int128 occupied_x = 0;
-    __int128 occupied_y = 0;
+    __int128 occupiedX = 0;
+    __int128 occupiedY = 0;
     auto const height = static_cast<int>(size_.y());
-    int lowest_air = height;
-    std::int64_t highest_ground = -1;
-    placement_air_ = {0, height};
-    placement_ground_ = {0, 0};
-    int placement_liquid = 0;
-    RectI tile_bounds{Vec2I{}, Vec2I{}};
-    RectI paint_bounds{Vec2I{}, Vec2I{}};
+    int lowestAir = height;
+    std::int64_t highestGround = -1;
+    placementAir_ = {0, height};
+    placementGround_ = {0, 0};
+    int placementLiquid = 0;
+    RectI tileBounds{Vec2I{}, Vec2I{}};
+    RectI paintBounds{Vec2I{}, Vec2I{}};
 
     auto visited = reader_->for_each_tile(
         [&](Vec2I pos, Tile const& tile) -> std::expected<bool, StarException> {
-            tile_bounds.combine(pos);
+            tileBounds.combine(pos);
             if (tile.modifies_places()) {
-                auto const uses_places = tile.uses_places();
-                modified_offsets_.push_back(pos);
-                paint_events_.push_back({std::cref(tile), uses_places});
-                paint_bounds.combine(pos);
-                if (uses_places) {
-                    occupied_offsets_.push_back(pos);
-                    occupied_x += pos.x();
-                    occupied_y += pos.y();
+                auto const usesPlaces = tile.uses_places();
+                modifiedOffsets_.push_back(pos);
+                paintEvents_.push_back({std::cref(tile), usesPlaces});
+                paintBounds.combine(pos);
+                if (usesPlaces) {
+                    occupiedOffsets_.push_back(pos);
+                    occupiedX += pos.x();
+                    occupiedY += pos.y();
                 }
             }
 
             auto const y = pos.y();
-            if (y < lowest_air && tile.requires_open())
-                lowest_air = y;
-            if (y > highest_ground && (tile.requires_solid() || tile.requires_liquid()))
-                highest_ground = y;
+            if (y < lowestAir && tile.requires_open())
+                lowestAir = y;
+            if (y > highestGround && (tile.requires_solid() || tile.requires_liquid()))
+                highestGround = y;
 
             // Placement level and anchor centroid have distinct rule semantics and
             // initial extrema. Keep the first solid/air point at tied heights.
-            if (y > placement_ground_.y() || y < placement_air_.y() || y > placement_liquid) {
+            if (y > placementGround_.y() || y < placementAir_.y() || y > placementLiquid) {
                 for (auto const& rule : tile.rules) {
-                    if (y > placement_ground_.y() && is<WorldGenMustContainSolidRule>(rule))
-                        placement_ground_ = pos;
-                    if (y < placement_air_.y() && is<WorldGenMustContainAirRule>(rule))
-                        placement_air_ = pos;
-                    if (y > placement_liquid && (is<WorldGenMustContainLiquidRule>(rule) ||
-                                                 is<WorldGenMustNotContainLiquidRule>(rule)))
-                        placement_liquid = y;
+                    if (y > placementGround_.y() && is<WorldGenMustContainSolidRule>(rule))
+                        placementGround_ = pos;
+                    if (y < placementAir_.y() && is<WorldGenMustContainAirRule>(rule))
+                        placementAir_ = pos;
+                    if (y > placementLiquid && (is<WorldGenMustContainLiquidRule>(rule) ||
+                                                is<WorldGenMustNotContainLiquidRule>(rule)))
+                        placementLiquid = y;
                 }
             }
             return false;
@@ -1243,22 +1243,22 @@ std::expected<void, StarException> Part::scan_anchor() {
         return std::unexpected(DungeonException(Star::format("Exception in part {}", name_),
                                                 ExceptionDiagnostic(visited.error())));
 
-    tile_origins_ = valid_part_origins(tile_bounds);
-    paint_origins_ = valid_part_origins(paint_bounds);
-    placement_ground_[1] = std::max(placement_ground_.y(), placement_liquid);
-    if (highest_ground == -1)
-        highest_ground = static_cast<std::int64_t>(lowest_air) - 1;
+    tileOrigins_ = valid_part_origins(tileBounds);
+    paintOrigins_ = valid_part_origins(paintBounds);
+    placementGround_[1] = std::max(placementGround_.y(), placementLiquid);
+    if (highestGround == -1)
+        highestGround = static_cast<std::int64_t>(lowestAir) - 1;
 
-    auto const count = occupied_offsets_.size();
-    auto const x = count ? static_cast<int>(occupied_x / count) : static_cast<int>(size_.x() / 2);
-    std::int64_t y = count ? static_cast<int>(occupied_y / count) : static_cast<int>(size_.y() / 2);
-    if (highest_ground != -1)
-        y = highest_ground + 1;
+    auto const count = occupiedOffsets_.size();
+    auto const x = count ? static_cast<int>(occupiedX / count) : static_cast<int>(size_.x() / 2);
+    std::int64_t y = count ? static_cast<int>(occupiedY / count) : static_cast<int>(size_.y() / 2);
+    if (highestGround != -1)
+        y = highestGround + 1;
     if (!std::in_range<int>(y))
         return std::unexpected(
             DungeonException("Dungeon part anchor is outside the coordinate range"));
 
-    anchor_point_ = {x, static_cast<int>(y)};
+    anchorPoint_ = {x, static_cast<int>(y)};
     return {};
 }
 
@@ -1289,17 +1289,17 @@ WorldGenMustNotContainLiquidRule::check_tile_can_place(Vec2I position,
     return !*liquid;
 }
 
-Connector::Connector(Part const& part, String value, bool forward_only, Direction direction,
+Connector::Connector(Part const& part, String value, bool forwardOnly, Direction direction,
                      Vec2I offset)
     : value_(std::move(value)),
-      forward_only_(forward_only),
+      forwardOnly_(forwardOnly),
       direction_(direction),
       offset_(offset),
       part_(part) {}
 
 std::expected<bool, StarException>
 Connector::accepts_direction_from(Connector const& connector) const {
-    if (forward_only_)
+    if (forwardOnly_)
         return false;
     if (direction_ == Direction::Any || connector.direction_ == Direction::Any)
         return true;
@@ -1337,15 +1337,15 @@ Vec2I Connector::offset() const {
 }
 
 DungeonGeneratorWriter::DungeonGeneratorWriter(Root& root, DungeonGeneratorWorldFacade& facade,
-                                               std::optional<int> terrain_marking_surface_level,
-                                               std::optional<int> terrain_surface_space_extends)
+                                               std::optional<int> terrainMarkingSurfaceLevel,
+                                               std::optional<int> terrainSurfaceSpaceExtends)
     : root_(root),
       facade_(facade),
-      terrain_marking_surface_level_(terrain_marking_surface_level),
-      terrain_surface_space_extends_(terrain_surface_space_extends) {
-    current_bounds_.set_min(
+      terrainMarkingSurfaceLevel_(terrainMarkingSurfaceLevel),
+      terrainSurfaceSpaceExtends_(terrainSurfaceSpaceExtends) {
+    currentBounds_.set_min(
         Vec2I{std::numeric_limits<std::int32_t>::max(), std::numeric_limits<std::int32_t>::max()});
-    current_bounds_.set_max(
+    currentBounds_.set_max(
         Vec2I{std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::min()});
 }
 
@@ -1353,12 +1353,12 @@ Vec2I DungeonGeneratorWriter::wrap_position(Vec2I const& pos) const {
     return facade_.get_world_geometry().xwrap(pos);
 }
 
-void DungeonGeneratorWriter::set_mark_dungeon_id(std::optional<DungeonId> dungeon_id) {
-    mark_dungeon_id_ = dungeon_id;
+void DungeonGeneratorWriter::set_mark_dungeon_id(std::optional<DungeonId> dungeonId) {
+    markDungeonId_ = dungeonId;
 }
 
 void DungeonGeneratorWriter::request_liquid(Vec2I const& pos, LiquidStore const& liquid) {
-    pending_liquids_[pos] = liquid;
+    pendingLiquids_[pos] = liquid;
 }
 
 void DungeonGeneratorWriter::set_liquid(Vec2I const& pos, LiquidStore const& liquid) {
@@ -1368,73 +1368,73 @@ void DungeonGeneratorWriter::set_liquid(Vec2I const& pos, LiquidStore const& liq
 
 void DungeonGeneratorWriter::set_foreground_material(Vec2I const& position, MaterialId material,
                                                      MaterialHue hueshift,
-                                                     MaterialColorVariant color_variant) {
-    foreground_material_[position] = {material, hueshift, color_variant};
+                                                     MaterialColorVariant colorVariant) {
+    foregroundMaterial_[position] = {material, hueshift, colorVariant};
     mark_position(position);
 }
 
 void DungeonGeneratorWriter::set_background_material(Vec2I const& position, MaterialId material,
                                                      MaterialHue hueshift,
-                                                     MaterialColorVariant color_variant) {
-    background_material_[position] = {material, hueshift, color_variant};
+                                                     MaterialColorVariant colorVariant) {
+    backgroundMaterial_[position] = {material, hueshift, colorVariant};
     mark_position(position);
 }
 
 void DungeonGeneratorWriter::set_foreground_mod(Vec2I const& position, ModId mod,
                                                 MaterialHue hueshift) {
-    foreground_mod_[position] = {mod, hueshift};
+    foregroundMod_[position] = {mod, hueshift};
     mark_position(position);
 }
 
 void DungeonGeneratorWriter::set_background_mod(Vec2I const& position, ModId mod,
                                                 MaterialHue hueshift) {
-    background_mod_[position] = {mod, hueshift};
+    backgroundMod_[position] = {mod, hueshift};
     mark_position(position);
 }
 
 bool DungeonGeneratorWriter::needs_foreground_biome_mod(Vec2I const& position) const {
-    auto material = foreground_material_.find_ref(position);
+    auto material = foregroundMaterial_.find_ref(position);
     if (!material || !is_biome_material(material->get().material))
         return false;
     if (position.y() == std::numeric_limits<int>::max())
         return true;
-    auto above = foreground_material_.find_ref(Vec2I(position.x(), position.y() + 1));
-    return !above || above->get().material == empty_material_id;
+    auto above = foregroundMaterial_.find_ref(Vec2I(position.x(), position.y() + 1));
+    return !above || above->get().material == EMPTY_MATERIAL_ID;
 }
 
 bool DungeonGeneratorWriter::needs_background_biome_mod(Vec2I const& position) const {
-    auto material = background_material_.find_ref(position);
+    auto material = backgroundMaterial_.find_ref(position);
     if (!material || !is_biome_material(material->get().material))
         return false;
     if (position.y() == std::numeric_limits<int>::max())
         return true;
-    Vec2I const above_position(position.x(), position.y() + 1);
-    if (auto above = background_material_.find_ref(above_position);
-        above && above->get().material != empty_material_id)
+    Vec2I const abovePosition(position.x(), position.y() + 1);
+    if (auto above = backgroundMaterial_.find_ref(abovePosition);
+        above && above->get().material != EMPTY_MATERIAL_ID)
         return false;
-    auto above = foreground_material_.find_ref(above_position);
-    return !above || above->get().material == empty_material_id;
+    auto above = foregroundMaterial_.find_ref(abovePosition);
+    return !above || above->get().material == EMPTY_MATERIAL_ID;
 }
 
-void DungeonGeneratorWriter::place_object(Vec2I const& pos, String const& object_type,
+void DungeonGeneratorWriter::place_object(Vec2I const& pos, String const& objectType,
                                           Star::Direction direction, Json const& parameters) {
-    objects_[pos] = {object_type, direction, parameters};
+    objects_[pos] = {objectType, direction, parameters};
     mark_position(pos);
 }
 
-void DungeonGeneratorWriter::place_vehicle(Vec2F const& pos, String const& vehicle_name,
+void DungeonGeneratorWriter::place_vehicle(Vec2F const& pos, String const& vehicleName,
                                            Json const& parameters) {
-    vehicles_[pos] = std::make_pair(vehicle_name, parameters);
+    vehicles_[pos] = std::make_pair(vehicleName, parameters);
     mark_position(pos);
 }
 
 void DungeonGeneratorWriter::place_surface_biome_items(Vec2I const& pos) {
-    biome_items_.insert(pos);
+    biomeItems_.insert(pos);
     mark_position(pos);
 }
 
 void DungeonGeneratorWriter::place_biome_tree(Vec2I const& pos) {
-    biome_trees_.insert(pos);
+    biomeTrees_.insert(pos);
     mark_position(pos);
 }
 
@@ -1443,12 +1443,12 @@ void DungeonGeneratorWriter::add_drop(Vec2F const& position, ItemDescriptor cons
     mark_position(position);
 }
 
-void DungeonGeneratorWriter::request_wire(Vec2I const& position, String const& wire_group,
-                                          bool part_local) {
-    if (part_local)
-        open_local_wires_[wire_group].add(position);
+void DungeonGeneratorWriter::request_wire(Vec2I const& position, String const& wireGroup,
+                                          bool partLocal) {
+    if (partLocal)
+        openLocalWires_[wireGroup].add(position);
     else
-        global_wires_[wire_group].add(position);
+        globalWires_[wireGroup].add(position);
 }
 
 void DungeonGeneratorWriter::spawn_npc(Vec2F const& position, Json const& definition) {
@@ -1462,21 +1462,21 @@ void DungeonGeneratorWriter::spawn_stagehand(Vec2F const& position, Json const& 
 }
 
 std::expected<void, StarException>
-DungeonGeneratorWriter::set_player_start(Vec2F const& start_position) {
-    return facade_.set_player_start(start_position);
+DungeonGeneratorWriter::set_player_start(Vec2F const& startPosition) {
+    return facade_.set_player_start(startPosition);
 }
 
 std::expected<bool, StarException> DungeonGeneratorWriter::check_solid(Vec2I position,
                                                                        TileLayer layer) {
-    if (terrain_marking_surface_level_)
-        return position.y() < *terrain_marking_surface_level_;
+    if (terrainMarkingSurfaceLevel_)
+        return position.y() < *terrainMarkingSurfaceLevel_;
     return facade_.check_solid(position, layer);
 }
 
 std::expected<bool, StarException> DungeonGeneratorWriter::check_open(Vec2I position,
                                                                       TileLayer layer) {
-    if (terrain_marking_surface_level_)
-        return position.y() >= *terrain_marking_surface_level_;
+    if (terrainMarkingSurfaceLevel_)
+        return position.y() >= *terrainMarkingSurfaceLevel_;
     return facade_.check_open(position, layer);
 }
 
@@ -1488,11 +1488,11 @@ std::expected<bool, StarException> DungeonGeneratorWriter::other_dungeon_present
     auto id = facade_.get_dungeon_id_at(position);
     if (!id)
         return std::unexpected(std::move(id.error()));
-    return *id != no_dungeon_id;
+    return *id != NO_DUNGEON_ID;
 }
 
-void DungeonGeneratorWriter::set_dungeon_id(Vec2I const& pos, DungeonId dungeon_id) {
-    dungeon_ids_[pos] = dungeon_id;
+void DungeonGeneratorWriter::set_dungeon_id(Vec2I const& pos, DungeonId dungeonId) {
+    dungeonIds_[pos] = dungeonId;
 }
 
 void DungeonGeneratorWriter::mark_position(Vec2F const& pos) {
@@ -1500,49 +1500,49 @@ void DungeonGeneratorWriter::mark_position(Vec2F const& pos) {
 }
 
 void DungeonGeneratorWriter::mark_position(Vec2I const& pos) {
-    current_bounds_.combine(pos);
-    if (mark_dungeon_id_)
-        dungeon_ids_[pos] = *mark_dungeon_id_;
+    currentBounds_.combine(pos);
+    if (markDungeonId_)
+        dungeonIds_[pos] = *markDungeonId_;
 }
 
 std::expected<void, StarException>
 DungeonGeneratorWriter::clear_tile_entities(RectI const& bounds, Set<Vec2I> const& positions,
-                                            bool clear_anchored_objects) {
-    return facade_.clear_tile_entities(bounds, positions, clear_anchored_objects);
+                                            bool clearAnchoredObjects) {
+    return facade_.clear_tile_entities(bounds, positions, clearAnchoredObjects);
 }
 
 void DungeonGeneratorWriter::finish_part() {
-    for (auto&& [group, positions] : open_local_wires_)
-        local_wires_.push_back(std::move(positions));
-    open_local_wires_.clear();
+    for (auto&& [group, positions] : openLocalWires_)
+        localWires_.push_back(std::move(positions));
+    openLocalWires_.clear();
 
-    if (current_bounds_.x_min() > current_bounds_.x_max())
+    if (currentBounds_.x_min() > currentBounds_.x_max())
         return;
-    bounding_boxes_.push_back(current_bounds_);
-    current_bounds_.set_min(
+    boundingBoxes_.push_back(currentBounds_);
+    currentBounds_.set_min(
         Vec2I{std::numeric_limits<std::int32_t>::max(), std::numeric_limits<std::int32_t>::max()});
-    current_bounds_.set_max(
+    currentBounds_.set_max(
         Vec2I{std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::min()});
 }
 
 std::expected<void, StarException> pressurize_liquids(Map<Vec2I, LiquidStore>& liquids) {
-    Map<LiquidId, Set<Vec2I>> unpressurized_liquids;
+    Map<LiquidId, Set<Vec2I>> unpressurizedLiquids;
     for (auto const& [position, liquid] : liquids)
-        unpressurized_liquids[liquid.liquid].add(position);
+        unpressurizedLiquids[liquid.liquid].add(position);
 
     List<Vec2I> region;
-    for (auto& [liquid_id, unpressurized] : unpressurized_liquids) {
+    for (auto& [liquidId, unpressurized] : unpressurizedLiquids) {
         while (!unpressurized.empty()) {
             auto first = unpressurized.take_first();
             if (!first)
                 return std::unexpected(std::move(first.error()));
             region.clear();
             region.push_back(*first);
-            int highest_y = (*first)[1];
+            int highestY = (*first)[1];
             auto visit = [&](Vec2I const& pos) {
                 if (unpressurized.remove(pos)) {
                     region.push_back(pos);
-                    highest_y = std::max(highest_y, pos[1]);
+                    highestY = std::max(highestY, pos[1]);
                 }
             };
             for (std::size_t i = 0; i < region.size(); ++i) {
@@ -1560,196 +1560,194 @@ std::expected<void, StarException> pressurize_liquids(Map<Vec2I, LiquidStore>& l
                 }
             }
             for (auto const& pos : region)
-                liquids[pos].pressure = static_cast<float>(1 + std::int64_t{highest_y} - pos[1]);
+                liquids[pos].pressure = static_cast<float>(1 + std::int64_t{highestY} - pos[1]);
         }
     }
     return {};
 }
 
 std::expected<void, StarException> DungeonGeneratorWriter::flush_liquids() {
-    if (auto result = pressurize_liquids(pending_liquids_); !result)
+    if (auto result = pressurize_liquids(pendingLiquids_); !result)
         return result;
 
-    for (auto& p : pending_liquids_)
+    for (auto& p : pendingLiquids_)
         set_liquid(p.first, p.second);
 
-    pending_liquids_.clear();
+    pendingLiquids_.clear();
     return {};
 }
 
 std::expected<List<RectI>, StarException> DungeonGeneratorWriter::flush() {
     auto geometry = facade_.get_world_geometry();
     auto displace = [&](Vec2I pos) -> Vec2I { return geometry.xwrap(pos); };
-    auto displace_float = [&](Vec2F pos) -> Vec2F { return geometry.xwrap(pos); };
+    auto displaceFloat = [&](Vec2F pos) -> Vec2F { return geometry.xwrap(pos); };
 
-    PolyF::VertexList terrain_blending_vertices;
-    PolyF::VertexList space_blending_vertices;
-    for (auto const& bb : bounding_boxes_) {
+    PolyF::VertexList terrainBlendingVertices;
+    PolyF::VertexList spaceBlendingVertices;
+    for (auto const& bb : boundingBoxes_) {
         if (auto applied = facade_.mark_region(bb); !applied)
             return std::unexpected(std::move(applied.error()));
 
-        if (terrain_marking_surface_level_) {
+        if (terrainMarkingSurfaceLevel_) {
             // Mark the regions of the dungeon above the dungeon surface as needing
             // space, and the regions below the surface as needing terrain
-            if (bb.y_min() < *terrain_marking_surface_level_) {
+            if (bb.y_min() < *terrainMarkingSurfaceLevel_) {
                 RectI lower = bb;
-                lower.set_y_max(std::min(lower.y_max(), *terrain_marking_surface_level_));
-                terrain_blending_vertices.push_back(Vec2F(lower.x_min(), lower.y_min()));
-                terrain_blending_vertices.push_back(Vec2F(lower.x_max(), lower.y_min()));
-                terrain_blending_vertices.push_back(Vec2F(lower.x_min(), lower.y_max()));
-                terrain_blending_vertices.push_back(Vec2F(lower.x_max(), lower.y_max()));
+                lower.set_y_max(std::min(lower.y_max(), *terrainMarkingSurfaceLevel_));
+                terrainBlendingVertices.push_back(Vec2F(lower.x_min(), lower.y_min()));
+                terrainBlendingVertices.push_back(Vec2F(lower.x_max(), lower.y_min()));
+                terrainBlendingVertices.push_back(Vec2F(lower.x_min(), lower.y_max()));
+                terrainBlendingVertices.push_back(Vec2F(lower.x_max(), lower.y_max()));
             }
 
-            if (bb.y_max() > *terrain_marking_surface_level_) {
-                auto lower_y = std::max(bb.y_min(), *terrain_marking_surface_level_);
-                auto upper_y = static_cast<float>(std::int64_t{bb.y_max()} +
-                                                  terrain_surface_space_extends_.value_or(0));
-                space_blending_vertices.push_back(Vec2F(bb.x_min(), lower_y));
-                space_blending_vertices.push_back(Vec2F(bb.x_max(), lower_y));
-                space_blending_vertices.push_back(Vec2F(bb.x_min(), upper_y));
-                space_blending_vertices.push_back(Vec2F(bb.x_max(), upper_y));
+            if (bb.y_max() > *terrainMarkingSurfaceLevel_) {
+                auto lowerY = std::max(bb.y_min(), *terrainMarkingSurfaceLevel_);
+                auto upperY = static_cast<float>(std::int64_t{bb.y_max()} +
+                                                 terrainSurfaceSpaceExtends_.value_or(0));
+                spaceBlendingVertices.push_back(Vec2F(bb.x_min(), lowerY));
+                spaceBlendingVertices.push_back(Vec2F(bb.x_max(), lowerY));
+                spaceBlendingVertices.push_back(Vec2F(bb.x_min(), upperY));
+                spaceBlendingVertices.push_back(Vec2F(bb.x_max(), upperY));
             }
         }
     }
 
-    if (!terrain_blending_vertices.empty())
+    if (!terrainBlendingVertices.empty())
         if (auto applied =
-                facade_.mark_terrain(PolyF::convex_hull(std::move(terrain_blending_vertices)));
+                facade_.mark_terrain(PolyF::convex_hull(std::move(terrainBlendingVertices)));
             !applied)
             return std::unexpected(std::move(applied.error()));
-    if (!space_blending_vertices.empty())
-        if (auto applied =
-                facade_.mark_space(PolyF::convex_hull(std::move(space_blending_vertices)));
+    if (!spaceBlendingVertices.empty())
+        if (auto applied = facade_.mark_space(PolyF::convex_hull(std::move(spaceBlendingVertices)));
             !applied)
             return std::unexpected(std::move(applied.error()));
 
-    for (auto iter = background_material_.begin(); iter != background_material_.end(); iter++)
+    for (auto iter = backgroundMaterial_.begin(); iter != backgroundMaterial_.end(); iter++)
         if (auto applied =
                 facade_.set_background_material(displace(iter->first), iter->second.material,
-                                                iter->second.hueshift, iter->second.color_variant);
+                                                iter->second.hueshift, iter->second.colorVariant);
             !applied)
             return std::unexpected(std::move(applied.error()));
-    for (auto iter = foreground_material_.begin(); iter != foreground_material_.end(); iter++)
+    for (auto iter = foregroundMaterial_.begin(); iter != foregroundMaterial_.end(); iter++)
         if (auto applied =
                 facade_.set_foreground_material(displace(iter->first), iter->second.material,
-                                                iter->second.hueshift, iter->second.color_variant);
+                                                iter->second.hueshift, iter->second.colorVariant);
             !applied)
             return std::unexpected(std::move(applied.error()));
-    for (auto iter = foreground_mod_.begin(); iter != foreground_mod_.end(); iter++)
+    for (auto iter = foregroundMod_.begin(); iter != foregroundMod_.end(); iter++)
         if (auto applied = facade_.set_foreground_mod(displace(iter->first), iter->second.mod,
                                                       iter->second.hueshift);
             !applied)
             return std::unexpected(std::move(applied.error()));
-    for (auto iter = background_mod_.begin(); iter != background_mod_.end(); iter++)
+    for (auto iter = backgroundMod_.begin(); iter != backgroundMod_.end(); iter++)
         if (auto applied = facade_.set_background_mod(displace(iter->first), iter->second.mod,
                                                       iter->second.hueshift);
             !applied)
             return std::unexpected(std::move(applied.error()));
 
-    List<Vec2I> sorted_positions = objects_.keys();
-    sort_by_key(sorted_positions, [](Vec2I pos) { return pos[1] + pos[0] / 1000.0f; });
-    for (auto pos : sorted_positions) {
+    List<Vec2I> sortedPositions = objects_.keys();
+    sort_by_key(sortedPositions, [](Vec2I pos) { return pos[1] + pos[0] / 1000.0f; });
+    for (auto pos : sortedPositions) {
         auto& object = objects_[pos];
-        if (auto applied = facade_.place_object(displace(pos), object.object_name, object.direction,
+        if (auto applied = facade_.place_object(displace(pos), object.objectName, object.direction,
                                                 object.parameters);
             !applied)
             return std::unexpected(std::move(applied.error()));
     }
 
     for (auto const& [position, placement] : vehicles_) {
-        auto const& [vehicle_name, parameters] = placement;
-        if (auto applied =
-                facade_.place_vehicle(displace_float(position), vehicle_name, parameters);
+        auto const& [vehicleName, parameters] = placement;
+        if (auto applied = facade_.place_vehicle(displaceFloat(position), vehicleName, parameters);
             !applied)
             return std::unexpected(std::move(applied.error()));
     }
 
-    sorted_positions = List<Vec2I>::from(biome_trees_);
-    sort_by_key(sorted_positions, [](Vec2I pos) { return pos[1] + pos[0] / 1000.0f; });
-    for (auto pos : sorted_positions) {
+    sortedPositions = List<Vec2I>::from(biomeTrees_);
+    sort_by_key(sortedPositions, [](Vec2I pos) { return pos[1] + pos[0] / 1000.0f; });
+    for (auto pos : sortedPositions) {
         if (auto applied = facade_.place_biome_tree(pos); !applied)
             return std::unexpected(std::move(applied.error()));
     }
 
-    sorted_positions = List<Vec2I>::from(biome_items_);
-    sort_by_key(sorted_positions, [](Vec2I pos) { return pos[1] + pos[0] / 1000.0f; });
-    for (auto pos : sorted_positions) {
+    sortedPositions = List<Vec2I>::from(biomeItems_);
+    sort_by_key(sortedPositions, [](Vec2I pos) { return pos[1] + pos[0] / 1000.0f; });
+    for (auto pos : sortedPositions) {
         if (auto applied = facade_.place_surface_biome_items(pos); !applied)
             return std::unexpected(std::move(applied.error()));
     }
 
     for (auto& npc : npcs_) {
-        if (auto applied = facade_.spawn_npc(displace_float(npc.first), npc.second); !applied)
+        if (auto applied = facade_.spawn_npc(displaceFloat(npc.first), npc.second); !applied)
             return std::unexpected(std::move(applied.error()));
     }
 
     for (auto& stagehand : stagehands_) {
         if (auto applied =
-                facade_.spawn_stagehand(displace_float(stagehand.first), stagehand.second);
+                facade_.spawn_stagehand(displaceFloat(stagehand.first), stagehand.second);
             !applied)
             return std::unexpected(std::move(applied.error()));
     }
 
-    for (auto&& wires : global_wires_) {
-        List<Vec2I> wire_group;
+    for (auto&& wires : globalWires_) {
+        List<Vec2I> wireGroup;
         for (auto& pos : wires.second)
-            wire_group.push_back(displace(pos));
-        if (auto applied = facade_.connect_wire_group(wire_group); !applied)
+            wireGroup.push_back(displace(pos));
+        if (auto applied = facade_.connect_wire_group(wireGroup); !applied)
             return std::unexpected(std::move(applied.error()));
     }
-    for (auto& wires : local_wires_) {
-        List<Vec2I> wire_group;
+    for (auto& wires : localWires_) {
+        List<Vec2I> wireGroup;
         for (auto& pos : wires)
-            wire_group.push_back(displace(pos));
-        if (auto applied = facade_.connect_wire_group(wire_group); !applied)
+            wireGroup.push_back(displace(pos));
+        if (auto applied = facade_.connect_wire_group(wireGroup); !applied)
             return std::unexpected(std::move(applied.error()));
     }
 
     for (auto iter = drops_.begin(); iter != drops_.end(); iter++)
-        if (auto applied = facade_.add_drop(displace_float(iter->first), iter->second); !applied)
+        if (auto applied = facade_.add_drop(displaceFloat(iter->first), iter->second); !applied)
             return std::unexpected(std::move(applied.error()));
 
     for (auto iter = liquids_.begin(); iter != liquids_.end(); iter++)
         if (auto applied = facade_.set_liquid(displace(iter->first), iter->second); !applied)
             return std::unexpected(std::move(applied.error()));
 
-    for (auto const& [position, dungeon_id] : dungeon_ids_)
-        if (auto applied = facade_.set_dungeon_id_at(position, dungeon_id); !applied)
+    for (auto const& [position, dungeonId] : dungeonIds_)
+        if (auto applied = facade_.set_dungeon_id_at(position, dungeonId); !applied)
             return std::unexpected(std::move(applied.error()));
-    return std::move(bounding_boxes_);
+    return std::move(boundingBoxes_);
 }
 
 void DungeonGeneratorWriter::reset() {
-    current_bounds_.set_min(
+    currentBounds_.set_min(
         Vec2I{std::numeric_limits<std::int32_t>::max(), std::numeric_limits<std::int32_t>::max()});
-    current_bounds_.set_max(
+    currentBounds_.set_max(
         Vec2I{std::numeric_limits<std::int32_t>::min(), std::numeric_limits<std::int32_t>::min()});
 
-    pending_liquids_.clear();
-    foreground_material_.clear();
-    background_material_.clear();
-    foreground_mod_.clear();
-    background_mod_.clear();
+    pendingLiquids_.clear();
+    foregroundMaterial_.clear();
+    backgroundMaterial_.clear();
+    foregroundMod_.clear();
+    backgroundMod_.clear();
     objects_.clear();
     vehicles_.clear();
-    biome_trees_.clear();
-    biome_items_.clear();
+    biomeTrees_.clear();
+    biomeItems_.clear();
     drops_.clear();
     npcs_.clear();
     stagehands_.clear();
-    dungeon_ids_.clear();
+    dungeonIds_.clear();
     liquids_.clear();
-    global_wires_.clear();
-    local_wires_.clear();
-    open_local_wires_.clear();
-    mark_dungeon_id_.reset();
-    bounding_boxes_.clear();
+    globalWires_.clear();
+    localWires_.clear();
+    openLocalWires_.clear();
+    markDungeonId_.reset();
+    boundingBoxes_.clear();
 }
-}  // namespace Dungeon
+}  // namespace dungeon
 
 DungeonDefinitions::DungeonDefinitions(Root& root)
     : root_(root),
-      definition_cache_(definitions_cache_size) {}
+      definitionCache_(DEFINITIONS_CACHE_SIZE) {}
 
 std::expected<std::shared_ptr<DungeonDefinitions>, StarException>
 DungeonDefinitions::create(Root& root) {
@@ -1777,14 +1775,14 @@ DungeonDefinitions::create(Root& root) {
 
 std::expected<std::shared_ptr<DungeonDefinition const>, StarException>
 DungeonDefinitions::get(String const& name) const {
-    std::lock_guard locker(cache_mutex_);
+    std::lock_guard locker(cacheMutex_);
     auto definition =
-        definition_cache_
+        definitionCache_
             .get(name,
                  [this](String const& name)
                      -> std::expected<std::shared_ptr<DungeonDefinition>, StarException> {
                      if (auto path = paths_.maybe(name))
-                         return read_definition(*path);
+                         return read_definition_(*path);
                      return std::unexpected(
                          DungeonException::format("Unknown dungeon: '{}'", name));
                  });
@@ -1802,7 +1800,7 @@ DungeonDefinitions::get_metadata(String const& name) const {
 }
 
 std::expected<std::shared_ptr<DungeonDefinition>, StarException>
-DungeonDefinitions::read_definition(String const& path) const {
+DungeonDefinitions::read_definition_(String const& path) const {
     auto load = [&]() -> std::expected<std::shared_ptr<DungeonDefinition>, StarException> {
         auto assets = this->root().assets();
         if (!assets)
@@ -1826,32 +1824,32 @@ std::expected<std::shared_ptr<DungeonDefinition>, StarException>
 DungeonDefinition::create(Root& root, JsonObject const& definition, String const& directory) {
     auto result = std::shared_ptr<DungeonDefinition>(new DungeonDefinition(root));
     result->directory_ = directory;
-    auto metadata_value = definition.get("metadata");
-    if (!metadata_value)
-        return std::unexpected(std::move(metadata_value.error()));
-    Json const& metadata_json = metadata_value->get();
-    auto metadata = metadata_json.to_object();
+    auto metadataValue = definition.get("metadata");
+    if (!metadataValue)
+        return std::unexpected(std::move(metadataValue.error()));
+    Json const& metadataJson = metadataValue->get();
+    auto metadata = metadataJson.to_object();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     result->metadata_ = std::move(*metadata);
-    auto name = metadata_json.get_string("name");
+    auto name = metadataJson.get_string("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
     result->name_ = std::move(*name);
-    auto display_name = result->metadata_.value("displayName", "").to_string();
-    if (!display_name)
-        return std::unexpected(std::move(display_name.error()));
-    result->display_name_ = std::move(*display_name);
-    auto species = metadata_json.get_string("species");
+    auto displayName = result->metadata_.value("displayName", "").to_string();
+    if (!displayName)
+        return std::unexpected(std::move(displayName.error()));
+    result->displayName_ = std::move(*displayName);
+    auto species = metadataJson.get_string("species");
     if (!species)
         return std::unexpected(std::move(species.error()));
     result->species_ = std::move(*species);
-    auto protected_value = result->metadata_.value("protected", false).to_bool();
-    if (!protected_value)
-        return std::unexpected(std::move(protected_value.error()));
-    result->is_protected_ = *protected_value;
-    if (auto rule_json = result->metadata_.maybe("rules")) {
-        auto rules = Dungeon::Rule::read_rules(root, *rule_json);
+    auto protectedValue = result->metadata_.value("protected", false).to_bool();
+    if (!protectedValue)
+        return std::unexpected(std::move(protectedValue.error()));
+    result->isProtected_ = *protectedValue;
+    if (auto ruleJson = result->metadata_.maybe("rules")) {
+        auto rules = dungeon::Rule::read_rules(root, *ruleJson);
         if (!rules)
             return std::unexpected(std::move(rules.error()));
         result->rules_ = std::move(*rules);
@@ -1861,62 +1859,62 @@ DungeonDefinition::create(Root& root, JsonObject const& definition, String const
         return std::unexpected(std::move(radius.error()));
     if (!std::in_range<int>(*radius))
         return std::unexpected(DungeonException("Dungeon maxRadius is outside the integer range"));
-    result->max_radius_ = static_cast<int>(*radius);
-    auto max_parts = result->metadata_.value("maxParts", 100).to_int();
-    if (!max_parts)
-        return std::unexpected(std::move(max_parts.error()));
-    if (!std::in_range<int>(*max_parts))
+    result->maxRadius_ = static_cast<int>(*radius);
+    auto maxParts = result->metadata_.value("maxParts", 100).to_int();
+    if (!maxParts)
+        return std::unexpected(std::move(maxParts.error()));
+    if (!std::in_range<int>(*maxParts))
         return std::unexpected(DungeonException("Dungeon maxParts is outside the integer range"));
-    result->max_parts_ = static_cast<int>(*max_parts);
-    auto free_space = result->metadata_.value("extendSurfaceFreeSpace", 0).to_int();
-    if (!free_space)
-        return std::unexpected(std::move(free_space.error()));
-    if (!std::in_range<int>(*free_space))
+    result->maxParts_ = static_cast<int>(*maxParts);
+    auto freeSpace = result->metadata_.value("extendSurfaceFreeSpace", 0).to_int();
+    if (!freeSpace)
+        return std::unexpected(std::move(freeSpace.error()));
+    if (!std::in_range<int>(*freeSpace))
         return std::unexpected(
             DungeonException("Dungeon extendSurfaceFreeSpace is outside the integer range"));
-    result->extend_surface_free_space_ = static_cast<int>(*free_space);
-    auto anchor_json = metadata_json.get("anchor");
-    if (!anchor_json)
-        return std::unexpected(std::move(anchor_json.error()));
-    auto anchors = json_to_string_list(*anchor_json);
+    result->extendSurfaceFreeSpace_ = static_cast<int>(*freeSpace);
+    auto anchorJson = metadataJson.get("anchor");
+    if (!anchorJson)
+        return std::unexpected(std::move(anchorJson.error()));
+    auto anchors = json_to_string_list(*anchorJson);
     if (!anchors)
         return std::unexpected(std::move(anchors.error()));
     result->anchors_ = std::move(*anchors);
-    std::optional<std::shared_ptr<Dungeon::ImageTileset const>> tileset;
+    std::optional<std::shared_ptr<dungeon::ImageTileset const>> tileset;
     if (auto tiles = definition.maybe("tiles")) {
-        auto loaded = Dungeon::ImageTileset::create(root, *tiles);
+        auto loaded = dungeon::ImageTileset::create(root, *tiles);
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
         tileset = std::move(*loaded);
     }
-    auto parts_value = definition.get("parts");
-    if (!parts_value)
-        return std::unexpected(std::move(parts_value.error()));
-    auto parts = parts_value->get().iterate_array();
+    auto partsValue = definition.get("parts");
+    if (!partsValue)
+        return std::unexpected(std::move(partsValue.error()));
+    auto parts = partsValue->get().iterate_array();
     if (!parts)
         return std::unexpected(std::move(parts.error()));
-    for (auto const& part_json : *parts) {
-        auto part = parse_part(root, *result, part_json, tileset);
+    for (auto const& partJson : *parts) {
+        auto part = parse_part(root, *result, partJson, tileset);
         if (!part)
             return std::unexpected(std::move(part.error()));
         if (result->parts_.contains((*part)->name()))
             return std::unexpected(
                 DungeonException::format("Duplicate dungeon part name: {}", (*part)->name()));
-        auto const& part_name = (*part)->name();
-        result->parts_.insert(part_name, std::move(*part));
+        auto const& partName = (*part)->name();
+        result->parts_.insert(partName, std::move(*part));
     }
     // Iterate the completed part map, not the JSON list: bucket order is draw order.
     for (auto const& entry : result->parts_)
         for (auto const& connection : entry.second->connections())
-            result->connectors_by_value_[connection->value()].push_back(std::cref(*connection));
-    if (auto gravity_json = result->metadata_.maybe("gravity")) {
-        auto gravity = gravity_json->to_float();
+            result->connectorsByValue_[connection->value()].push_back(std::cref(*connection));
+    if (auto gravityJson = result->metadata_.maybe("gravity")) {
+        auto gravity = gravityJson->to_float();
         if (!gravity)
             return std::unexpected(std::move(gravity.error()));
         result->gravity_ = *gravity;
     }
-    if (auto breathable_json = result->metadata_.maybe("breathable")) {
-        auto breathable = breathable_json->to_bool();
+    if (auto breathableJson = result->metadata_.maybe("breathable")) {
+        auto breathable = breathableJson->to_bool();
         if (!breathable)
             return std::unexpected(std::move(breathable.error()));
         result->breathable_ = *breathable;
@@ -1937,11 +1935,11 @@ String DungeonDefinition::name() const {
 }
 
 String DungeonDefinition::display_name() const {
-    return display_name_;
+    return displayName_;
 }
 
 bool DungeonDefinition::is_protected() const {
-    return is_protected_;
+    return isProtected_;
 }
 
 std::optional<float> DungeonDefinition::gravity() const {
@@ -1952,7 +1950,7 @@ std::optional<bool> DungeonDefinition::breathable() const {
     return breathable_;
 }
 
-StringMap<std::shared_ptr<Dungeon::Part const>> const& DungeonDefinition::parts() const {
+StringMap<std::shared_ptr<dungeon::Part const>> const& DungeonDefinition::parts() const {
     return parts_;
 }
 
@@ -1965,48 +1963,48 @@ std::optional<Json> const& DungeonDefinition::opt_tileset() const {
 }
 
 int DungeonDefinition::max_parts() const {
-    return max_parts_;
+    return maxParts_;
 }
 
 int DungeonDefinition::max_radius() const {
-    return max_radius_;
+    return maxRadius_;
 }
 
 int DungeonDefinition::extend_surface_free_space() const {
-    return extend_surface_free_space_;
+    return extendSurfaceFreeSpace_;
 }
 
 DungeonGenerator::DungeonGenerator(Root& root, std::shared_ptr<DungeonDefinition const> definition,
-                                   std::uint64_t seed, float threat_level,
-                                   std::optional<DungeonId> dungeon_id)
+                                   std::uint64_t seed, float threatLevel,
+                                   std::optional<DungeonId> dungeonId)
     : root_(root),
       def_(std::move(definition)),
       rand_(seed),
-      threat_level_(threat_level),
-      dungeon_id_(dungeon_id) {}
+      threatLevel_(threatLevel),
+      dungeonId_(dungeonId) {}
 
 std::expected<DungeonGenerator, StarException>
-DungeonGenerator::create(Root& root, String const& dungeon_name, std::uint64_t seed,
-                         float threat_level, std::optional<DungeonId> dungeon_id) {
+DungeonGenerator::create(Root& root, String const& dungeonName, std::uint64_t seed,
+                         float threatLevel, std::optional<DungeonId> dungeonId) {
     auto definitions = root.dungeon_definitions();
     if (!definitions)
         return std::unexpected(std::move(definitions.error()));
-    auto definition = (*definitions)->get(dungeon_name);
+    auto definition = (*definitions)->get(dungeonName);
     if (!definition)
         return std::unexpected(std::move(definition.error()));
-    return DungeonGenerator(root, std::move(*definition), seed, threat_level, dungeon_id);
+    return DungeonGenerator(root, std::move(*definition), seed, threatLevel, dungeonId);
 }
 
 std::expected<std::optional<DungeonBuildResult>, StarException>
 DungeonGenerator::generate(DungeonGeneratorWorldFacade& facade, Vec2I position,
-                           bool mark_surface_and_terrain, bool force_placement) {
+                           bool markSurfaceAndTerrain, bool forcePlacement) {
     String name = def_->name();
     auto generate = [&]() -> std::expected<std::optional<DungeonBuildResult>, StarException> {
-        Dungeon::DungeonGeneratorWriter writer(root(), facade,
-                                               mark_surface_and_terrain ? position[1]
-                                                                        : std::optional<int>(),
+        dungeon::DungeonGeneratorWriter writer(root(), facade,
+                                               markSurfaceAndTerrain ? position[1]
+                                                                     : std::optional<int>(),
                                                def_->extend_surface_free_space());
-        auto logged = force_placement
+        auto logged = forcePlacement
                           ? root().logger().debug("Forcing generation of dungeon {}", name)
                           : root().logger().debug("Generating dungeon {}", name);
         if (!logged)
@@ -2030,11 +2028,11 @@ DungeonGenerator::generate(DungeonGeneratorWorldFacade& facade, Vec2I position,
             return std::unexpected(
                 DungeonException("Dungeon anchor position is outside the coordinate range"));
         Vec2I const pos{position[0], static_cast<int>(y)};
-        if (!force_placement) {
-            auto can_place = anchor.can_place(pos, writer);
-            if (!can_place)
-                return std::unexpected(std::move(can_place.error()));
-            if (!*can_place) {
+        if (!forcePlacement) {
+            auto canPlace = anchor.can_place(pos, writer);
+            if (!canPlace)
+                return std::unexpected(std::move(canPlace.error()));
+            if (!*canPlace) {
                 auto failed =
                     root().logger().debug("Failed to place dungeon {} at {}", name, position);
                 if (!failed)
@@ -2045,7 +2043,7 @@ DungeonGenerator::generate(DungeonGeneratorWorldFacade& facade, Vec2I position,
         auto placing = root().logger().info("Placing dungeon {} at {}", name, position);
         if (!placing)
             return std::unexpected(std::move(placing.error()));
-        auto built = build_dungeon(anchor, pos, writer, force_placement);
+        auto built = build_dungeon(anchor, pos, writer, forcePlacement);
         if (!built)
             return std::unexpected(std::move(built.error()));
         return std::optional<DungeonBuildResult>(std::move(*built));
@@ -2080,125 +2078,125 @@ bool within_dungeon_radius(WidePosition const& delta, int radius) {
 }  // namespace
 
 std::expected<DungeonBuildResult, StarException>
-DungeonGenerator::build_dungeon(Dungeon::Part const& anchor, Vec2I base_pos,
-                                Dungeon::DungeonGeneratorWriter& writer, bool force_placement) {
+DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
+                                dungeon::DungeonGeneratorWriter& writer, bool forcePlacement) {
     writer.reset();
 
-    Deque<std::pair<std::reference_wrapper<Dungeon::Part const>, Vec2I>> open_set;
-    StringMap<int> placement_counts;
-    Set<Vec2I> modified_tiles;
-    Set<Vec2I> preserve_tiles;
-    int pieces_placed = 0;
+    Deque<std::pair<std::reference_wrapper<dungeon::Part const>, Vec2I>> openSet;
+    StringMap<int> placementCounts;
+    Set<Vec2I> modifiedTiles;
+    Set<Vec2I> preserveTiles;
+    int piecesPlaced = 0;
 
-    if (auto logged = root().logger().debug("Placing dungeon entrance at {}", base_pos); !logged)
+    if (auto logged = root().logger().debug("Placing dungeon entrance at {}", basePos); !logged)
         return std::unexpected(std::move(logged.error()));
 
-    auto place_part = [&](Dungeon::Part const& part,
-                          Vec2I const& place_pos) -> std::expected<void, StarException> {
-        auto part_bounds = part.placement_bounds(place_pos);
-        if (!part_bounds)
-            return std::unexpected(std::move(part_bounds.error()));
-        Set<Vec2I> clear_positions;
+    auto placePart = [&](dungeon::Part const& part,
+                         Vec2I const& placePos) -> std::expected<void, StarException> {
+        auto partBounds = part.placement_bounds(placePos);
+        if (!partBounds)
+            return std::unexpected(std::move(partBounds.error()));
+        Set<Vec2I> clearPositions;
         for (auto offset : part.modified_offsets())
-            clear_positions.insert(writer.wrap_position(place_pos + offset));
-        if (auto result = writer.clear_tile_entities(*part_bounds, clear_positions,
+            clearPositions.insert(writer.wrap_position(placePos + offset));
+        if (auto result = writer.clear_tile_entities(*partBounds, clearPositions,
                                                      part.clear_anchored_objects());
             !result)
             return std::unexpected(std::move(result.error()));
 
         if (part.mark_dungeon_id())
-            writer.set_mark_dungeon_id(dungeon_id_);
+            writer.set_mark_dungeon_id(dungeonId_);
         else
             writer.set_mark_dungeon_id({});
 
-        if (auto result = part.place(place_pos, preserve_tiles, writer); !result)
+        if (auto result = part.place(placePos, preserveTiles, writer); !result)
             return std::unexpected(std::move(result.error()));
         writer.finish_part();
 
         for (auto offset : part.occupied_offsets())
-            preserve_tiles.insert(place_pos + offset);
+            preserveTiles.insert(placePos + offset);
         for (auto offset : part.modified_offsets())
-            modified_tiles.insert(place_pos + offset);
-        open_set.emplace_back(std::cref(part), place_pos);
+            modifiedTiles.insert(placePos + offset);
+        openSet.emplace_back(std::cref(part), placePos);
 
-        ++placement_counts[part.name()];
-        ++pieces_placed;
+        ++placementCounts[part.name()];
+        ++piecesPlaced;
 
         if (auto logged = root().logger().debug("placed {}", part.name()); !logged)
             return std::unexpected(std::move(logged.error()));
         return {};
     };
 
-    auto placed_anchor = place_part(anchor, base_pos);
-    if (!placed_anchor)
-        return std::unexpected(std::move(placed_anchor.error()));
+    auto placedAnchor = placePart(anchor, basePos);
+    if (!placedAnchor)
+        return std::unexpected(std::move(placedAnchor.error()));
 
-    auto const origin = WidePosition(base_pos) + WidePosition(anchor.size()) / 2;
-    Set<Vec2I> closed_connectors;
-    Dungeon::ConnectorCandidates options;
-    while (!open_set.empty()) {
-        auto next = open_set.take_front();
+    auto const origin = WidePosition(basePos) + WidePosition(anchor.size()) / 2;
+    Set<Vec2I> closedConnectors;
+    dungeon::ConnectorCandidates options;
+    while (!openSet.empty()) {
+        auto next = openSet.take_front();
         if (!next)
             return std::unexpected(std::move(next.error()));
-        auto const& parent_part = next->first.get();
-        auto const parent_pos = WidePosition(next->second);
+        auto const& parentPart = next->first.get();
+        auto const parentPos = WidePosition(next->second);
         if (auto logged = root().logger().debug("Trying to add part {} at {} connectors: {}",
-                                                parent_part.name(), parent_pos,
-                                                parent_part.connections().size());
+                                                parentPart.name(), parentPos,
+                                                parentPart.connections().size());
             !logged)
             return std::unexpected(std::move(logged.error()));
-        for (auto const& connector : parent_part.connections()) {
-            auto const wide_connector_pos = parent_pos + WidePosition(connector->offset());
-            if (!is_dungeon_position(wide_connector_pos))
+        for (auto const& connector : parentPart.connections()) {
+            auto const wideConnectorPos = parentPos + WidePosition(connector->offset());
+            if (!is_dungeon_position(wideConnectorPos))
                 continue;
-            Vec2I const connector_pos(wide_connector_pos);
-            if (closed_connectors.contains(connector_pos))
+            Vec2I const connectorPos(wideConnectorPos);
+            if (closedConnectors.contains(connectorPos))
                 continue;
             if (auto found = def_->find_connectable_parts(*connector, options); !found)
                 return std::unexpected(std::move(found.error()));
             while (!options.empty()) {
-                auto chosen_option = Dungeon::choose_option(options, rand_);
-                if (!chosen_option)
-                    return std::unexpected(std::move(chosen_option.error()));
-                auto const& option = chosen_option->get();
-                auto const& option_part = option.part();
-                if (auto logged = root().logger().debug("Trying part {}", option_part.name());
+                auto chosenOption = dungeon::choose_option(options, rand_);
+                if (!chosenOption)
+                    return std::unexpected(std::move(chosenOption.error()));
+                auto const& option = chosenOption->get();
+                auto const& optionPart = option.part();
+                if (auto logged = root().logger().debug("Trying part {}", optionPart.name());
                     !logged)
                     return std::unexpected(std::move(logged.error()));
-                auto const option_pos =
-                    wide_connector_pos + WidePosition(option.position_adjustment());
-                auto const wide_part_pos = option_pos - WidePosition(option.offset());
-                if (!option_part.ignores_part_maximum()) {
-                    if (pieces_placed >= def_->max_parts())
+                auto const optionPos =
+                    wideConnectorPos + WidePosition(option.position_adjustment());
+                auto const widePartPos = optionPos - WidePosition(option.offset());
+                if (!optionPart.ignores_part_maximum()) {
+                    if (piecesPlaced >= def_->max_parts())
                         continue;
 
-                    if (!within_dungeon_radius(wide_part_pos - origin, def_->max_radius())) {
+                    if (!within_dungeon_radius(widePartPos - origin, def_->max_radius())) {
                         if (auto logged = root().logger().debug("out of range. {} ... {}",
-                                                                wide_part_pos, origin);
+                                                                widePartPos, origin);
                             !logged)
                             return std::unexpected(std::move(logged.error()));
                         continue;
                     }
                 }
-                auto const count = placement_counts.find(option_part.name());
-                if (!option_part.allows_placement(
-                        count == placement_counts.end() ? 0 : count->second)) {
+                auto const count = placementCounts.find(optionPart.name());
+                if (!optionPart.allows_placement(count == placementCounts.end() ? 0
+                                                                                : count->second)) {
                     if (auto logged = root().logger().debug("part failed in allowsPlacement");
                         !logged)
                         return std::unexpected(std::move(logged.error()));
                     continue;
                 }
-                if (!option_part.check_part_combinations_allowed(placement_counts)) {
+                if (!optionPart.check_part_combinations_allowed(placementCounts)) {
                     if (auto logged =
                             root().logger().debug("part failed in checkPartCombinationsAllowed");
                         !logged)
                         return std::unexpected(std::move(logged.error()));
                     continue;
                 }
-                if (!is_dungeon_position(wide_part_pos) || !is_dungeon_position(option_pos))
+                if (!is_dungeon_position(widePartPos) || !is_dungeon_position(optionPos))
                     continue;
-                Vec2I const part_pos(wide_part_pos);
-                auto collides = option_part.collides_with_places(part_pos, preserve_tiles);
+                Vec2I const partPos(widePartPos);
+                auto collides = optionPart.collides_with_places(partPos, preserveTiles);
                 if (!collides)
                     return std::unexpected(std::move(collides.error()));
                 if (*collides) {
@@ -2207,33 +2205,33 @@ DungeonGenerator::build_dungeon(Dungeon::Part const& anchor, Vec2I base_pos,
                         return std::unexpected(std::move(logged.error()));
                     continue;
                 }
-                if (option_part.minimum_threat_level() &&
-                    threat_level_ < *option_part.minimum_threat_level()) {
+                if (optionPart.minimum_threat_level() &&
+                    threatLevel_ < *optionPart.minimum_threat_level()) {
                     if (auto logged = root().logger().debug("part failed in minimumThreatLevel");
                         !logged)
                         return std::unexpected(std::move(logged.error()));
                     continue;
                 }
-                if (option_part.maximum_threat_level() &&
-                    threat_level_ > *option_part.maximum_threat_level()) {
+                if (optionPart.maximum_threat_level() &&
+                    threatLevel_ > *optionPart.maximum_threat_level()) {
                     if (auto logged = root().logger().debug("part failed in maximumThreatLevel");
                         !logged)
                         return std::unexpected(std::move(logged.error()));
                     continue;
                 }
-                bool allowed = force_placement;
+                bool allowed = forcePlacement;
                 if (!allowed) {
-                    auto can_place = option_part.can_place(part_pos, writer);
-                    if (!can_place)
-                        return std::unexpected(std::move(can_place.error()));
-                    allowed = *can_place;
+                    auto canPlace = optionPart.can_place(partPos, writer);
+                    if (!canPlace)
+                        return std::unexpected(std::move(canPlace.error()));
+                    allowed = *canPlace;
                 }
                 if (allowed) {
-                    auto placed = place_part(option_part, part_pos);
+                    auto placed = placePart(optionPart, partPos);
                     if (!placed)
                         return std::unexpected(std::move(placed.error()));
-                    closed_connectors.add(connector_pos);
-                    closed_connectors.add(Vec2I(option_pos));
+                    closedConnectors.add(connectorPos);
+                    closedConnectors.add(Vec2I(optionPos));
                     break;
                 } else {
                     if (auto logged = root().logger().debug("part failed in canPlace"); !logged)
@@ -2252,42 +2250,42 @@ DungeonGenerator::build_dungeon(Dungeon::Part const& anchor, Vec2I base_pos,
     if (!bounds)
         return std::unexpected(std::move(bounds.error()));
     return DungeonBuildResult{.bounds = std::move(*bounds),
-                              .modified_tiles = std::move(modified_tiles)};
+                              .modifiedTiles = std::move(modifiedTiles)};
 }
 
-std::expected<std::optional<std::reference_wrapper<Dungeon::Part const>>, StarException>
+std::expected<std::optional<std::reference_wrapper<dungeon::Part const>>, StarException>
 DungeonGenerator::pick_anchor() {
-    SmallList<std::reference_wrapper<Dungeon::Part const>, 1> valid_anchors;
-    valid_anchors.reserve(def_->anchors().size());
+    SmallList<std::reference_wrapper<dungeon::Part const>, 1> validAnchors;
+    validAnchors.reserve(def_->anchors().size());
     for (auto const& name : def_->anchors()) {
         auto part = def_->parts().get(name);
         if (!part)
             return std::unexpected(std::move(part.error()));
         auto const& anchor = *part->get();
-        if ((!anchor.minimum_threat_level() || threat_level_ >= *anchor.minimum_threat_level()) &&
-            (!anchor.maximum_threat_level() || threat_level_ <= *anchor.maximum_threat_level()))
-            valid_anchors.push_back(std::cref(anchor));
+        if ((!anchor.minimum_threat_level() || threatLevel_ >= *anchor.minimum_threat_level()) &&
+            (!anchor.maximum_threat_level() || threatLevel_ <= *anchor.maximum_threat_level()))
+            validAnchors.push_back(std::cref(anchor));
     }
-    if (valid_anchors.empty())
+    if (validAnchors.empty())
         return {};
-    auto selected = rand_.sample_ref(valid_anchors);
+    auto selected = rand_.sample_ref(validAnchors);
     if (!selected)
         return std::unexpected(std::move(selected.error()));
     return selected->get();
 }
 
 std::expected<void, StarException>
-DungeonDefinition::find_connectable_parts(Dungeon::Connector const& connector,
-                                          Dungeon::ConnectorCandidates& result) const {
+DungeonDefinition::find_connectable_parts(dungeon::Connector const& connector,
+                                          dungeon::ConnectorCandidates& result) const {
     result.clear();
-    auto bucket = connectors_by_value_.find(connector.value());
-    if (bucket == connectors_by_value_.end())
+    auto bucket = connectorsByValue_.find(connector.value());
+    if (bucket == connectorsByValue_.end())
         return {};
-    auto same_part = [](std::reference_wrapper<Dungeon::Connector const> a,
-                        std::reference_wrapper<Dungeon::Connector const> b) {
+    auto samePart = [](std::reference_wrapper<dungeon::Connector const> a,
+                       std::reference_wrapper<dungeon::Connector const> b) {
         return &a.get().part() == &b.get().part();
     };
-    for (auto group : bucket->second | std::views::chunk_by(same_part)) {
+    for (auto group : bucket->second | std::views::chunk_by(samePart)) {
         if (group.front().get().part().does_not_connect_to(connector.part()))
             continue;
         for (auto connection : group) {

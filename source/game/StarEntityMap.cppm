@@ -48,23 +48,23 @@ using EntityMapException = StarError<EntityMapExceptionTag, StarException>;
 // entities is never safe to do from any callback function.
 class EntityMap {
 public:
-    static int const maximum_entity_bound_box;
+    static int const MAXIMUM_ENTITY_BOUND_BOX;
 
     // begin_id_space and end_id_space is the *inclusive* range for new entity IDs.
-    EntityMap(Vec2U const& world_size, EntityId begin_id_space, EntityId end_id_space);
+    EntityMap(Vec2U const& worldSize, EntityId beginIdSpace, EntityId endIdSpace);
 
     // Get the next free id in the entity id space.
     [[nodiscard]] std::expected<EntityId, StarException> reserve_entity_id();
     // Or a specific one, can fail.
     [[nodiscard]] std::expected<std::optional<EntityId>, StarException>
-    maybe_reserve_entity_id(EntityId entity_id);
+    maybe_reserve_entity_id(EntityId entityId);
     // If it doesn't matter that we don't get the one want
-    [[nodiscard]] std::expected<EntityId, StarException> reserve_entity_id(EntityId entity_id);
+    [[nodiscard]] std::expected<EntityId, StarException> reserve_entity_id(EntityId entityId);
 
     // Add an entity to this EntityMap.  The entity must already be initialized
     // and have a unique EntityId returned by reserve_entity_id.
     [[nodiscard]] std::expected<void, StarException> add_entity(std::shared_ptr<Entity> entity);
-    std::shared_ptr<Entity> remove_entity(EntityId entity_id);
+    std::shared_ptr<Entity> remove_entity(EntityId entityId);
 
     std::size_t size() const;
     List<EntityId> entity_ids() const;
@@ -74,17 +74,17 @@ public:
     [[nodiscard]] std::expected<void, StarException> update_all_entities(
         EntityCallback const& callback = {},
         std::function<bool(std::shared_ptr<Entity> const&, std::shared_ptr<Entity> const&)>
-            sort_order = {});
+            sortOrder = {});
 
     // If the given unique entity is in this map, then return its entity id
-    EntityId unique_entity_id(String const& unique_id) const;
+    EntityId unique_entity_id(String const& uniqueId) const;
 
-    std::shared_ptr<Entity> entity(EntityId entity_id) const;
-    std::shared_ptr<Entity> unique_entity(String const& unique_id) const;
+    std::shared_ptr<Entity> entity(EntityId entityId) const;
+    std::shared_ptr<Entity> unique_entity(String const& uniqueId) const;
 
     // Queries entities based on meta_bound_box
     [[nodiscard]] std::expected<List<std::shared_ptr<Entity>>, StarException>
-    entity_query(RectF const& bound_box, EntityFilter const& filter = {}) const;
+    entity_query(RectF const& boundBox, EntityFilter const& filter = {}) const;
 
     // A fuzzy query of the entities at this position, sorted by closeness.
     [[nodiscard]] std::expected<List<std::shared_ptr<Entity>>, StarException>
@@ -100,7 +100,7 @@ public:
 
     // Callback versions of query functions.
     [[nodiscard]] std::expected<void, StarException>
-    for_each_entity(RectF const& bound_box, EntityCallback const& callback) const;
+    for_each_entity(RectF const& boundBox, EntityCallback const& callback) const;
     [[nodiscard]] std::expected<void, StarException>
     for_each_entity_line(Vec2F const& begin, Vec2F const& end,
                          EntityCallback const& callback) const;
@@ -112,12 +112,12 @@ public:
     [[nodiscard]] std::expected<void, StarException> for_all_entities(
         EntityCallback const& callback,
         std::function<bool(std::shared_ptr<Entity> const&, std::shared_ptr<Entity> const&)>
-            sort_order = {}) const;
+            sortOrder = {}) const;
 
     // Stops searching when filter returns true, and returns the entity which
     // caused it.
     [[nodiscard]] std::expected<std::shared_ptr<Entity>, StarException>
-    find_entity(RectF const& bound_box, EntityFilter const& filter) const;
+    find_entity(RectF const& boundBox, EntityFilter const& filter) const;
     [[nodiscard]] std::expected<std::shared_ptr<Entity>, StarException>
     find_entity_line(Vec2F const& begin, Vec2F const& end, EntityFilter const& filter) const;
     [[nodiscard]] std::expected<std::shared_ptr<Entity>, StarException>
@@ -129,28 +129,28 @@ public:
 
     // Returns interactive entity that is near the given world position
     [[nodiscard]] std::expected<std::shared_ptr<InteractiveEntity>, StarException>
-    interactive_entity_near(Vec2F const& pos, float max_radius = 1.5f) const;
+    interactive_entity_near(Vec2F const& pos, float maxRadius = 1.5f) const;
 
     // Whether or not any tile entity occupies this tile
     [[nodiscard]] std::expected<bool, StarException>
-    tile_is_occupied(Vec2I const& pos, bool include_ephemeral = false) const;
+    tile_is_occupied(Vec2I const& pos, bool includeEphemeral = false) const;
 
     // Intersects any entity's collision area
     [[nodiscard]] std::expected<bool, StarException>
-    space_is_occupied(RectF const& rect, bool include_ephemeral = false) const;
+    space_is_occupied(RectF const& rect, bool includeEphemeral = false) const;
 
     // Convenience template methods that filter based on dynamic cast and deal
     // with pointers to a derived entity type.
 
     template <entity_query_target EntityT>
-    std::shared_ptr<EntityT> get(EntityId entity_id) const;
+    std::shared_ptr<EntityT> get(EntityId entityId) const;
 
     template <entity_query_target EntityT>
-    std::shared_ptr<EntityT> get_unique(String const& unique_id) const;
+    std::shared_ptr<EntityT> get_unique(String const& uniqueId) const;
 
     template <entity_query_target EntityT>
     [[nodiscard]] std::expected<List<std::shared_ptr<EntityT>>, StarException>
-    query(RectF const& bound_box, EntityFilterOf<EntityT> const& filter = {}) const;
+    query(RectF const& boundBox, EntityFilterOf<EntityT> const& filter = {}) const;
 
     template <entity_query_target EntityT>
     [[nodiscard]] std::expected<List<std::shared_ptr<EntityT>>, StarException>
@@ -173,26 +173,26 @@ private:
     using SpatialMap = SpatialHash2D<EntityId, float, std::shared_ptr<Entity>>;
     using IndexedEntry = SpatialMap::EntryMap::value_type;
 
-    WorldGeometry m_geometry;
+    WorldGeometry geometry_;
 
-    SpatialMap m_spatial_map;
-    BiHashMap<String, EntityId> m_unique_map;
+    SpatialMap spatialMap_;
+    BiHashMap<String, EntityId> uniqueMap_;
 
-    EntityId m_next_id;
-    EntityId m_begin_id_space;
-    EntityId m_end_id_space;
+    EntityId nextId_;
+    EntityId beginIdSpace_;
+    EntityId endIdSpace_;
 
-    List<std::reference_wrapper<IndexedEntry const>> m_entry_sort_buffer;
+    List<std::reference_wrapper<IndexedEntry const>> entrySortBuffer_;
 };
 
 template <entity_query_target EntityT>
-std::shared_ptr<EntityT> EntityMap::get(EntityId entity_id) const {
-    return as<EntityT>(entity(entity_id));
+std::shared_ptr<EntityT> EntityMap::get(EntityId entityId) const {
+    return as<EntityT>(entity(entityId));
 }
 
 template <entity_query_target EntityT>
-std::shared_ptr<EntityT> EntityMap::get_unique(String const& unique_id) const {
-    return as<EntityT>(unique_entity(unique_id));
+std::shared_ptr<EntityT> EntityMap::get_unique(String const& uniqueId) const {
+    return as<EntityT>(unique_entity(uniqueId));
 }
 
 template <entity_query_target EntityT>
@@ -217,9 +217,9 @@ struct TypedEntityCollector {
 
 template <entity_query_target EntityT>
 std::expected<List<std::shared_ptr<EntityT>>, StarException>
-EntityMap::query(RectF const& bound_box, EntityFilterOf<EntityT> const& filter) const {
+EntityMap::query(RectF const& boundBox, EntityFilterOf<EntityT> const& filter) const {
     List<std::shared_ptr<EntityT>> entities;
-    auto result = for_each_entity(bound_box, TypedEntityCollector<EntityT>{entities, filter});
+    auto result = for_each_entity(boundBox, TypedEntityCollector<EntityT>{entities, filter});
     if (!result)
         return std::unexpected(std::move(result.error()));
     return entities;
@@ -249,7 +249,7 @@ EntityMap::line_query(Vec2F const& begin, Vec2F const& end,
 template <entity_query_target EntityT>
 [[nodiscard]] std::expected<std::shared_ptr<EntityT>, StarException>
 EntityMap::closest(Vec2F const& center, float radius, EntityFilterOf<EntityT> const& filter) const {
-    auto result = closest_entity(center, radius, entityTypeFilter(filter));
+    auto result = closest_entity(center, radius, entity_type_filter(filter));
     if (!result)
         return std::unexpected(std::move(result.error()));
     return as<EntityT>(*result);

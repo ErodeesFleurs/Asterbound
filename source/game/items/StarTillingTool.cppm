@@ -105,7 +105,7 @@ public:
     [[nodiscard]]
     std::expected<List<Drawable>, StarException> drawables() const override;
     // In pixels, offset from image center
-    Vec2F handPosition() const override;
+    Vec2F hand_position() const override;
     [[nodiscard]]
     std::expected<void, StarException> fire(FireMode mode, bool shifting,
                                             bool edgeTriggered) override;
@@ -113,21 +113,21 @@ public:
     std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting,
                                               HashSet<MoveControlType> const& moves) override;
     [[nodiscard]]
-    std::expected<float, StarException> getAngle(float aimAngle) override;
+    std::expected<float, StarException> get_angle(float aimAngle) override;
 private:
     explicit TillingTool(Root& root) : Item(root) {}
-    String m_image;
-    int m_frames;
-    float m_frameCycle;
-    float m_frameTiming;
-    List<String> m_animationFrame;
-    String m_idleFrame;
+    String image_;
+    int frames_;
+    float frameCycle_;
+    float frameTiming_;
+    List<String> animationFrame_;
+    String idleFrame_;
 
-    Vec2F m_handPosition;
+    Vec2F handPosition_;
 
-    String m_idleSound;
-    StringList m_strikeSounds;
-    float m_toolVolume;
+    String idleSound_;
+    StringList strikeSounds_;
+    float toolVolume_;
 };
 
 }  // namespace Star
@@ -141,7 +141,7 @@ TillingTool::create(Root& root, Json const& config, String const& directory,
     auto initialized = item->initialize(config, directory, parameters);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto swingable = item->initializeSwingable(config);
+    auto swingable = item->initialize_swingable(config);
     if (!swingable)
         return std::unexpected(std::move(swingable.error()));
     auto assets = root.assets();
@@ -151,44 +151,44 @@ TillingTool::create(Root& root, Json const& config, String const& directory,
         item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
     if (!image)
         return std::unexpected(std::move(image.error()));
-    item->m_image = AssetPath::relative_to(directory, *image);
+    item->image_ = AssetPath::relative_to(directory, *image);
     auto frames = item->instance_value("frames", 1).and_then([](Json const& value) {
         return value.to_int();
     });
     if (!frames)
         return std::unexpected(std::move(frames.error()));
-    item->m_frames = *frames;
+    item->frames_ = *frames;
     auto cycle = item->instance_value("animationCycle", 1.0f).and_then([](Json const& value) {
         return value.to_float();
     });
     if (!cycle)
         return std::unexpected(std::move(cycle.error()));
-    item->m_frameCycle = *cycle;
-    for (std::size_t i = 0; i < static_cast<std::size_t>(item->m_frames); i++) {
-        auto frame = item->m_image.replace("{frame}", Star::to_string(i));
+    item->frameCycle_ = *cycle;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(item->frames_); i++) {
+        auto frame = item->image_.replace("{frame}", Star::to_string(i));
         if (!frame)
             return std::unexpected(std::move(frame.error()));
-        item->m_animationFrame.push_back(std::move(*frame));
+        item->animationFrame_.push_back(std::move(*frame));
     }
-    auto idle = item->m_image.replace("{frame}", "idle");
+    auto idle = item->image_.replace("{frame}", "idle");
     if (!idle)
         return std::unexpected(std::move(idle.error()));
-    item->m_idleFrame = std::move(*idle);
+    item->idleFrame_ = std::move(*idle);
     auto position = item->instance_value("handPosition").and_then(json_to_vec2f);
     if (!position)
         return std::unexpected(std::move(position.error()));
-    item->m_handPosition = *position;
+    item->handPosition_ = *position;
     auto sounds = item->instance_value("strikeSounds").and_then(json_to_string_list);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
-    item->m_strikeSounds = std::move(*sounds);
+    item->strikeSounds_ = std::move(*sounds);
     auto volume = (*assets)->json("/sfx.config:harvestToolVolume").and_then([](Json const& value) {
         return value.to_float();
     });
     if (!volume)
         return std::unexpected(std::move(volume.error()));
-    item->m_toolVolume = *volume;
-    item->m_frameTiming = 0;
+    item->toolVolume_ = *volume;
+    item->frameTiming_ = 0;
     return item;
 }
 
@@ -201,28 +201,27 @@ std::expected<List<Drawable>, StarException> TillingTool::drawables() const {
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto const& image =
-        m_frameTiming == 0
-            ? m_idleFrame
-            : m_animationFrame[std::max(0,
-                                        std::min(m_frames - 1,
-                                                 static_cast<int>(std::floor(
-                                                     (m_frameTiming / m_frameCycle) * m_frames))))];
-    auto drawable = Drawable::make_image(**metadata, image, 1.0f / tile_pixels, true,
-                                         -handPosition() / tile_pixels);
+        frameTiming_ == 0
+            ? idleFrame_
+            : animationFrame_[std::max(0, std::min(frames_ - 1,
+                                                   static_cast<int>(std::floor(
+                                                       (frameTiming_ / frameCycle_) * frames_))))];
+    auto drawable = Drawable::make_image(**metadata, image, 1.0f / TILE_PIXELS, true,
+                                         -hand_position() / TILE_PIXELS);
     if (!drawable)
         return std::unexpected(std::move(drawable.error()));
     return List<Drawable>{std::move(*drawable)};
 }
 
-Vec2F TillingTool::handPosition() const {
-    return m_handPosition;
+Vec2F TillingTool::hand_position() const {
+    return handPosition_;
 }
 
 std::expected<void, StarException> TillingTool::fire(FireMode mode, bool shifting,
                                                      bool edgeTriggered) {
     if (!ready())
         return {};
-    auto strikeSoundResult = root().random().sample_value(m_strikeSounds);
+    auto strikeSoundResult = root().random().sample_value(strikeSounds_);
     if (!strikeSoundResult)
         return std::unexpected(std::move(strikeSoundResult.error()));
     auto strikeSound = std::move(*strikeSoundResult);
@@ -239,15 +238,15 @@ std::expected<void, StarException> TillingTool::fire(FireMode mode, bool shiftin
     if (!aimPosition)
         return std::unexpected(std::move(aimPosition.error()));
     Vec2I pos(aimPosition->floor());
-    if (itemWorld->get().material(pos + Vec2I(0, 1), TileLayer::Foreground) != empty_material_id)
+    if (itemWorld->get().material(pos + Vec2I(0, 1), TileLayer::Foreground) != EMPTY_MATERIAL_ID)
         return {};
     bool used = false;
     for (auto layer : {TileLayer::Foreground, TileLayer::Background}) {
-        if (itemWorld->get().material(pos, layer) == empty_material_id)
+        if (itemWorld->get().material(pos, layer) == EMPTY_MATERIAL_ID)
             pos = pos - Vec2I(0, 1);
         if (layer == TileLayer::Background &&
             itemWorld->get().material(pos + Vec2I(0, 1), TileLayer::Background) !=
-                empty_material_id)
+                EMPTY_MATERIAL_ID)
             continue;
         bool inRange = itemOwner->get().is_admin();
         if (!inRange) {
@@ -257,25 +256,25 @@ std::expected<void, StarException> TillingTool::fire(FireMode mode, bool shiftin
             inRange = *range;
         }
         if (inRange) {
-            auto current_mod = itemWorld->get().mod(pos, layer);
+            auto currentMod = itemWorld->get().mod(pos, layer);
             auto material = itemWorld->get().material(pos, layer);
-            auto tilled_mod = (*database)->tilled_mod_for(material);
-            if (!tilled_mod)
-                return std::unexpected(std::move(tilled_mod.error()));
-            if (*tilled_mod != no_mod_id && current_mod == no_mod_id) {
-                auto modified = itemWorld->get().modifyTile(pos,
-                                                            PlaceMod{.layer = layer,
-                                                                     .mod = *tilled_mod,
-                                                                     .modHueShift = MaterialHue()},
-                                                            true);
+            auto tilledMod = (*database)->tilled_mod_for(material);
+            if (!tilledMod)
+                return std::unexpected(std::move(tilledMod.error()));
+            if (*tilledMod != NO_MOD_ID && currentMod == NO_MOD_ID) {
+                auto modified = itemWorld->get().modify_tile(pos,
+                                                             PlaceMod{.layer = layer,
+                                                                      .mod = *tilledMod,
+                                                                      .modHueShift = MaterialHue()},
+                                                             true);
                 if (!modified)
                     return std::unexpected(std::move(modified.error()));
                 if (*modified)
                     used = true;
-            } else if (current_mod != *tilled_mod) {
+            } else if (currentMod != *tilledMod) {
                 auto damageResult =
-                    itemWorld->get().damageTile(pos, layer, itemOwner->get().position(),
-                                                {TileDamageType::Tilling, 1.0f});
+                    itemWorld->get().damage_tile(pos, layer, itemOwner->get().position(),
+                                                 {TileDamageType::Tilling, 1.0f});
                 if (!damageResult)
                     return std::unexpected(std::move(damageResult.error()));
                 used = *damageResult != TileDamageResult::None;
@@ -294,7 +293,7 @@ std::expected<void, StarException> TillingTool::fire(FireMode mode, bool shiftin
         }
     }
     if (used) {
-        auto sound = itemOwner->get().add_sound(strikeSound, m_toolVolume);
+        auto sound = itemOwner->get().add_sound(strikeSound, toolVolume_);
         if (!sound)
             return std::unexpected(std::move(sound.error()));
         return SwingableItem::fire(mode, shifting, edgeTriggered);
@@ -308,16 +307,16 @@ std::expected<void, StarException> TillingTool::update(float dt, FireMode fireMo
     if (!updated)
         return std::unexpected(std::move(updated.error()));
 
-    if (!ready() && !coolingDown())
-        m_frameTiming = std::fmod((m_frameTiming + dt), m_frameCycle);
+    if (!ready() && !cooling_down())
+        frameTiming_ = std::fmod((frameTiming_ + dt), frameCycle_);
     else
-        m_frameTiming = 0;
+        frameTiming_ = 0;
     return {};
 }
 
-std::expected<float, StarException> TillingTool::getAngle(float aimAngle) {
-    if (!ready() && !coolingDown())
-        return SwingableItem::getAngle(aimAngle);
+std::expected<float, StarException> TillingTool::get_angle(float aimAngle) {
+    if (!ready() && !cooling_down())
+        return SwingableItem::get_angle(aimAngle);
     return aimAngle;
 }
 

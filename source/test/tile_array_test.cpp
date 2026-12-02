@@ -60,23 +60,23 @@ const GameTestRegistration tile_match_rules(
 
         WorldRenderData render_data;
         render_data.geometry = WorldGeometry(Vec2U{8, 8});
-        render_data.tile_min_position = {6, 3};
+        render_data.tileMinPosition = {6, 3};
         auto sized = render_data.tiles.set_size({4, 1});
         if (!fixture.check(bool(sized), sized ? "allocate match tiles" : sized.error().what()))
             return;
-        render_data.tiles.fill(TileDrawer::default_render_tile);
+        render_data.tiles.fill(TileDrawer::DEFAULT_RENDER_TILE);
         auto& base = render_data.tiles(1, 0);
         base.foreground = base.background = *dirt;
         base.foregroundMod = *grass;
         base.foregroundHueShift = 11;
         base.foregroundModHueShift = 37;
         render_data.tiles(0, 0) = base;
-        render_data.tiles(0, 0).foregroundMod = no_mod_id;
+        render_data.tiles(0, 0).foregroundMod = NO_MOD_ID;
         render_data.tiles(2, 0) = base;  // world X = 0, one step across the seam
         render_data.tiles(2, 0).foregroundHueShift = 12;
         render_data.tiles(2, 0).foregroundModHueShift = 38;
         render_data.tiles(3, 0) = base;
-        render_data.tiles(3, 0).foreground = empty_material_id;
+        render_data.tiles(3, 0).foreground = EMPTY_MATERIAL_ID;
 
         auto spec = Json::parse_json(R"json({
     "representativePiece": "",
@@ -443,7 +443,7 @@ TEST(CollisionGenerator, AllPlatformNeighborhoodsPreserveDirectedSegmentsAndCapa
                                                   "-R--rR------ff---r---r----------"
                                                   "-R--Fx-x----ff---r---r----------";
     static_assert(sequences.size() == 256);
-    static_assert(CollisionGenerator::maximum_collisions_per_space == 3);
+    static_assert(CollisionGenerator::MAXIMUM_COLLISIONS_PER_SPACE == 3);
     // The negative x also checks that segment origins are not normalized.
     Vec2I const space(-7, 11);
     unsigned mask = 0;
@@ -464,7 +464,7 @@ TEST(CollisionGenerator, AllPlatformNeighborhoodsPreserveDirectedSegmentsAndCapa
         auto blocks = generator.get_blocks(RectI::with_size(space, {1, 1}));
         ASSERT_TRUE(blocks);
         largest = std::max(largest, blocks->size());
-        ASSERT_LE(blocks->size(), CollisionGenerator::maximum_collisions_per_space);
+        ASSERT_LE(blocks->size(), CollisionGenerator::MAXIMUM_COLLISIONS_PER_SPACE);
         // A non-platform at the upper-left, upper-right or lower-right marching
         // corner contributes exactly one solid polygon, before any segments.
         constexpr unsigned surrounding_corners = (1u << 6) | (1u << 7) | (1u << 4);
@@ -476,7 +476,7 @@ TEST(CollisionGenerator, AllPlatformNeighborhoodsPreserveDirectedSegmentsAndCapa
             EXPECT_EQ((*blocks)[0].kind, CollisionKind::Block);
         for (auto const& block : *blocks) {
             EXPECT_EQ(block.space, space);
-            EXPECT_EQ(block.poly_bounds, block.poly.bounding_box());
+            EXPECT_EQ(block.polyBounds, block.poly.bounding_box());
         }
         auto check_segment = [&](std::size_t index, Vec2F start, Vec2F end) {
             auto const& block = (*blocks)[index];
@@ -498,7 +498,7 @@ TEST(CollisionGenerator, AllPlatformNeighborhoodsPreserveDirectedSegmentsAndCapa
         else if (sequence == 'F')
             check_segment(has_solid + 1, {0, 1}, {-1, 2});
     }
-    EXPECT_EQ(largest, CollisionGenerator::maximum_collisions_per_space);
+    EXPECT_EQ(largest, CollisionGenerator::MAXIMUM_COLLISIONS_PER_SPACE);
 }
 
 TEST(CollisionGenerator, MarchingMasksAndSpecialCornersPreserveOrderedShapes) {
@@ -542,7 +542,7 @@ TEST(CollisionGenerator, MarchingMasksAndSpecialCornersPreserveOrderedShapes) {
         for (auto const& block : *blocks) {
             EXPECT_EQ(block.space, space);
             EXPECT_EQ(block.kind, expected_kind);
-            EXPECT_EQ(block.poly_bounds, block.poly.bounding_box());
+            EXPECT_EQ(block.polyBounds, block.poly.bounding_box());
             auto end = sequence.find(' ');
             auto vertices = sequence.substr(0, end);
             ASSERT_EQ(block.poly.sides(), vertices.size());
@@ -586,9 +586,9 @@ struct ReadColumns {
     }
 };
 
-static_assert(WorldImpl::collision_tile_source<ClientTileSectorArray>);
-static_assert(WorldImpl::collision_tile_source<ServerTileSectorArray>);
-static_assert(!WorldImpl::collision_tile_source<TileSectorArray<int, 2>>);
+static_assert(world_impl::collision_tile_source<ClientTileSectorArray>);
+static_assert(world_impl::collision_tile_source<ServerTileSectorArray>);
+static_assert(!world_impl::collision_tile_source<TileSectorArray<int, 2>>);
 
 const GameTestRegistration
     wrapped_line_collisions("TileSectorArrayTest", "WrappedLineCollisions", [](GameTest&) {
@@ -606,25 +606,25 @@ const GameTestRegistration
         // Tile lookup wraps at the seam; the returned grid coordinates stay in traversal space.
         Vec2F begin(14.5f, 4.5f), end(2.5f, 4.5f);
         auto hits =
-            WorldImpl::colliding_tiles_along_line(geometry, tiles, begin, end, solids, 8, true);
+            world_impl::colliding_tiles_along_line(geometry, tiles, begin, end, solids, 8, true);
         ASSERT_TRUE(hits);
         EXPECT_EQ(*hits, (List<Vec2I>{{16, 4}, {17, 4}}));
-        auto forward = WorldImpl::line_tile_collision_point(geometry, tiles, begin, end, solids);
+        auto forward = world_impl::line_tile_collision_point(geometry, tiles, begin, end, solids);
         ASSERT_TRUE(forward && *forward);
         EXPECT_EQ((*forward)->second, Vec2I(1, 0));
         EXPECT_FLOAT_EQ((*forward)->first[0], 16.0f - 0.0001f);
         EXPECT_FLOAT_EQ((*forward)->first[1], 4.5f);
-        auto reverse = WorldImpl::line_tile_collision_point(geometry, tiles, end, begin, solids);
+        auto reverse = world_impl::line_tile_collision_point(geometry, tiles, end, begin, solids);
         ASSERT_TRUE(reverse && *reverse);
         EXPECT_EQ((*reverse)->second, Vec2I(-1, 0));
         EXPECT_FLOAT_EQ((*reverse)->first[0], 2.0f + 0.0001f);
         EXPECT_FLOAT_EQ((*reverse)->first[1], 4.5f);
 
         // Only the floored endpoint collides, even though the segment approaches its corner from above.
-        EXPECT_EQ(WorldImpl::line_tile_collision(geometry, tiles, {4.5f, 7.5f}, {5, 7}, solids),
+        EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, {4.5f, 7.5f}, {5, 7}, solids),
                   true);
-        EXPECT_EQ(WorldImpl::line_tile_collision(geometry, tiles, {4.5f, 7.5f}, {4.75f, 7.25f},
-                                                 solids),
+        EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, {4.5f, 7.5f}, {4.75f, 7.25f},
+                                                  solids),
                   false);
 
         // Travelling left from x=6 only touches tile 6 at the starting boundary.
@@ -632,19 +632,19 @@ const GameTestRegistration
         begin = {6, 6.5f};
         end = {2.5f, 6.5f};
         auto candidates =
-            WorldImpl::colliding_tiles_along_line(geometry, tiles, begin, end, solids, 3, true);
+            world_impl::colliding_tiles_along_line(geometry, tiles, begin, end, solids, 3, true);
         ASSERT_TRUE(candidates);
         EXPECT_EQ(*candidates, (List<Vec2I>{{6, 6}, {5, 6}, {4, 6}}));
         auto retained =
-            WorldImpl::colliding_tiles_along_line(geometry, tiles, begin, end, solids, 3, false);
+            world_impl::colliding_tiles_along_line(geometry, tiles, begin, end, solids, 3, false);
         ASSERT_TRUE(retained);
         EXPECT_EQ(*retained, (List<Vec2I>{{5, 6}, {4, 6}}));
         auto glancing_only =
-            WorldImpl::colliding_tiles_along_line(geometry, tiles, begin, end, solids, 1, false);
+            world_impl::colliding_tiles_along_line(geometry, tiles, begin, end, solids, 1, false);
         ASSERT_TRUE(glancing_only);
         EXPECT_TRUE(glancing_only->empty());
         auto no_candidates =
-            WorldImpl::colliding_tiles_along_line(geometry, tiles, begin, end, solids, 0, false);
+            world_impl::colliding_tiles_along_line(geometry, tiles, begin, end, solids, 0, false);
         ASSERT_TRUE(no_candidates);
         EXPECT_TRUE(no_candidates->empty());
     });
@@ -1243,11 +1243,11 @@ const GameTestRegistration
             ++samples;
             if (fail)
                 return std::unexpected(StarException("collision sample failed"));
-            return tiles.tile({x, y}).getCollision();
+            return tiles.tile({x, y}).get_collision();
         });
 
         auto expect_flat = [&](int x) {
-            auto const& cache = tiles.tile({x, 1}).collision_cache;
+            auto const& cache = tiles.tile({x, 1}).collisionCache;
             ASSERT_EQ(cache.size(), 1u);
             auto const& block = cache.front();
             EXPECT_EQ(block.kind, CollisionKind::Platform);
@@ -1255,35 +1255,35 @@ const GameTestRegistration
             ASSERT_EQ(block.poly.sides(), 2u);
             EXPECT_EQ(block.poly.vertices()[0], Vec2F(x, 2));
             EXPECT_EQ(block.poly.vertices()[1], Vec2F(x + 1, 2));
-            EXPECT_EQ(block.poly_bounds, block.poly.bounding_box());
+            EXPECT_EQ(block.polyBounds, block.poly.bounding_box());
         };
-        ASSERT_TRUE(WorldImpl::refresh_collision_cache(tiles, {-1, 1, 1, 2}, generator));
+        ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, {-1, 1, 1, 2}, generator));
         expect_flat(-1);
         expect_flat(0);
 
-        WorldImpl::invalidate_collision_cache(tiles, {-1, 1, 1, 2});
+        world_impl::invalidate_collision_cache(tiles, {-1, 1, 1, 2});
         fail = true;
-        EXPECT_FALSE(WorldImpl::refresh_collision_cache(tiles, {-1, 1, 1, 2}, generator));
-        EXPECT_TRUE(tiles.tile({-1, 1}).collision_cache_dirty);
+        EXPECT_FALSE(world_impl::refresh_collision_cache(tiles, {-1, 1, 1, 2}, generator));
+        EXPECT_TRUE(tiles.tile({-1, 1}).collisionCacheDirty);
         expect_flat(-1);  // Failure cannot publish empty or partially generated geometry.
         fail = false;
         RectI const multi_wrap(-20, 1, 28, 2);
-        ASSERT_TRUE(WorldImpl::refresh_collision_cache(tiles, multi_wrap, generator));
+        ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, multi_wrap, generator));
         for (int x : {0, 1, 2, 3, 8, 9, 10, 11})
             expect_flat(x);
 
         samples = 0;
-        ASSERT_TRUE(WorldImpl::refresh_collision_cache(tiles, multi_wrap, generator));
+        ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, multi_wrap, generator));
         EXPECT_EQ(samples, 0);
-        tiles.modify_tile({0, 1})->get().collision_cache_dirty = true;
-        tiles.modify_tile({11, 1})->get().collision_cache_dirty = true;
-        ASSERT_TRUE(WorldImpl::refresh_collision_cache(tiles, multi_wrap, generator));
+        tiles.modify_tile({0, 1})->get().collisionCacheDirty = true;
+        tiles.modify_tile({11, 1})->get().collisionCacheDirty = true;
+        ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, multi_wrap, generator));
         EXPECT_EQ(samples, 2 * 5 * 5);  // Two one-tile rebuilds with their full halos.
 
         int visits = 0;
-        auto any = WorldImpl::collision_blocks_satisfy(
+        auto any = world_impl::collision_blocks_satisfy(
             tiles, {4, 1, 8, 2}, generator,
-            [](Vec2I const&, ServerTile const& tile) { return tile.getCollision(); },
+            [](Vec2I const&, ServerTile const& tile) { return tile.get_collision(); },
             [&](CollisionBlock const& block) -> std::expected<bool, StarException> {
                 ++visits;
                 EXPECT_EQ(block.kind, CollisionKind::Null);
@@ -1295,22 +1295,22 @@ const GameTestRegistration
         EXPECT_EQ(visits, 1);
 
         tiles.unload_sector({0, 0});
-        WorldImpl::invalidate_collision_cache(tiles, tiles.sector_region({0, 0}));
-        EXPECT_TRUE(tiles.tile({11, 1}).collision_cache_dirty);
-        EXPECT_TRUE(tiles.tile({10, 1}).collision_cache_dirty);
-        EXPECT_FALSE(tiles.tile({9, 1}).collision_cache_dirty);
+        world_impl::invalidate_collision_cache(tiles, tiles.sector_region({0, 0}));
+        EXPECT_TRUE(tiles.tile({11, 1}).collisionCacheDirty);
+        EXPECT_TRUE(tiles.tile({10, 1}).collisionCacheDirty);
+        EXPECT_FALSE(tiles.tile({9, 1}).collisionCacheDirty);
 
-        WorldImpl::invalidate_collision_cache(tiles, {std::numeric_limits<int>::min(),
-                                                      std::numeric_limits<int>::min(),
-                                                      std::numeric_limits<int>::max(),
-                                                      std::numeric_limits<int>::max()});
-        EXPECT_TRUE(tiles.tile({9, 1}).collision_cache_dirty);
+        world_impl::invalidate_collision_cache(tiles, {std::numeric_limits<int>::min(),
+                                                       std::numeric_limits<int>::min(),
+                                                       std::numeric_limits<int>::max(),
+                                                       std::numeric_limits<int>::max()});
+        EXPECT_TRUE(tiles.tile({9, 1}).collisionCacheDirty);
     });
 
 // Use real fixed-capacity storage with a smaller limit to force publication
 // failure. Production tiles can hold every legal single-coordinate result.
 struct SingleBlockTile : ServerTile {
-    StaticList<CollisionBlock, 1> collision_cache;
+    StaticList<CollisionBlock, 1> collisionCache;
 };
 
 const GameTestRegistration cache_refill_retry(
@@ -1319,43 +1319,43 @@ const GameTestRegistration cache_refill_retry(
         tiles.load_default_sector({0, 0});
         CollisionGenerator generator;
         generator.init([&](int x, int y) -> std::expected<CollisionKind, StarException> {
-            return tiles.tile({x, y}).getCollision();
+            return tiles.tile({x, y}).get_collision();
         });
         tiles.modify_tile({1, 1})->get().update_collision(CollisionKind::Platform);
         RectI const row(0, 1, 3, 2);
-        ASSERT_TRUE(WorldImpl::refresh_collision_cache(tiles, row, generator));
-        ASSERT_FALSE(tiles.tile({1, 1}).collision_cache_dirty);
+        ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, row, generator));
+        ASSERT_FALSE(tiles.tile({1, 1}).collisionCacheDirty);
         for (Vec2I pos : {Vec2I(0, 0), Vec2I(0, 2), Vec2I(2, 0), Vec2I(2, 2)})
             tiles.modify_tile(pos)->get().update_collision(CollisionKind::Platform);
-        tiles.modify_tile({0, 1})->get().collision_cache_dirty = true;
-        tiles.modify_tile({2, 1})->get().collision_cache_dirty = true;
-        ASSERT_FALSE(WorldImpl::refresh_collision_cache(tiles, row, generator));
+        tiles.modify_tile({0, 1})->get().collisionCacheDirty = true;
+        tiles.modify_tile({2, 1})->get().collisionCacheDirty = true;
+        ASSERT_FALSE(world_impl::refresh_collision_cache(tiles, row, generator));
         for (int x = 0; x < 3; ++x)
-            EXPECT_TRUE(tiles.tile({x, 1}).collision_cache_dirty);
+            EXPECT_TRUE(tiles.tile({x, 1}).collisionCacheDirty);
         tiles.modify_tile({0, 2})->get().update_collision(CollisionKind::None);
-        ASSERT_TRUE(WorldImpl::refresh_collision_cache(tiles, row, generator));
+        ASSERT_TRUE(world_impl::refresh_collision_cache(tiles, row, generator));
         for (int x = 0; x < 3; ++x)
-            EXPECT_FALSE(tiles.tile({x, 1}).collision_cache_dirty);
-        ASSERT_EQ(tiles.tile({1, 1}).collision_cache.size(), 1u);
-        EXPECT_EQ(tiles.tile({1, 1}).collision_cache.front().poly.vertices()[0], Vec2F(1, 1));
+            EXPECT_FALSE(tiles.tile({x, 1}).collisionCacheDirty);
+        ASSERT_EQ(tiles.tile({1, 1}).collisionCache.size(), 1u);
+        EXPECT_EQ(tiles.tile({1, 1}).collisionCache.front().poly.vertices()[0], Vec2F(1, 1));
     });
 
 const GameTestRegistration
     effective_tile_collision("TileSectorArrayTest", "ObjectCollisionInvalidation", [](GameTest&) {
         ServerTile tile;
         ASSERT_TRUE(tile.update_collision(CollisionKind::Block));
-        tile.collision_cache_dirty = false;
+        tile.collisionCacheDirty = false;
         EXPECT_FALSE(tile.update_object_collision(CollisionKind::Platform));
-        EXPECT_FALSE(tile.collision_cache_dirty);
+        EXPECT_FALSE(tile.collisionCacheDirty);
         EXPECT_TRUE(tile.update_collision(CollisionKind::None));
-        EXPECT_EQ(tile.getCollision(), CollisionKind::Platform);
-        EXPECT_TRUE(tile.collision_cache_dirty);
+        EXPECT_EQ(tile.get_collision(), CollisionKind::Platform);
+        EXPECT_TRUE(tile.collisionCacheDirty);
         ASSERT_TRUE(tile.update_object_collision(CollisionKind::Dynamic));
-        tile.collision_cache_dirty = false;
+        tile.collisionCacheDirty = false;
         EXPECT_FALSE(tile.update_collision(CollisionKind::Block));
-        EXPECT_FALSE(tile.collision_cache_dirty);
+        EXPECT_FALSE(tile.collisionCacheDirty);
         EXPECT_TRUE(tile.update_object_collision(CollisionKind::None));
-        EXPECT_EQ(tile.getCollision(), CollisionKind::Block);
+        EXPECT_EQ(tile.get_collision(), CollisionKind::Block);
     });
 
 using FallingMove = std::pair<Vec2I, Vec2I>;

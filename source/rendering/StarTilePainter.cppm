@@ -95,7 +95,7 @@ public:
     // and will be recomputed too often.
     static unsigned const RenderChunkSize = 16;
     static unsigned const BorderTileSize =
-        RenderChunkSize + material_render_profile_max_neighbor_distance - 1;
+        RenderChunkSize + MATERIAL_RENDER_PROFILE_MAX_NEIGHBOR_DISTANCE - 1;
 
     [[nodiscard]] static std::expected<std::shared_ptr<TilePainter>, StarException>
     create(Root& root, std::shared_ptr<Renderer> renderer);

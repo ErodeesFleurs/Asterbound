@@ -76,7 +76,7 @@ public:
 
     EntityType entity_type() const override;
 
-    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entity_id,
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId,
                                                           EntityMode mode) override;
     [[nodiscard]] std::expected<void, StarException> uninit() override;
 
@@ -93,39 +93,39 @@ public:
     bool master_only() const override;
 
     [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
-    write_net_state(std::uint64_t from_version = 0, NetCompatibilityRules rules = {}) override;
+    write_net_state(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {}) override;
     [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
     snapshot_net_state(NetCompatibilityRules rules = {}) const;
     [[nodiscard]] std::expected<void, StarException>
-    read_net_state(ByteArray const& data, float interpolation_time = 0.0f,
+    read_net_state(ByteArray const& data, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {}) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    enable_interpolation(float extrapolation_hint = 0.0f) override;
+    enable_interpolation(float extrapolationHint = 0.0f) override;
     [[nodiscard]] std::expected<void, StarException> disable_interpolation() override;
 
     // If the bullet time to live has run out, or if it has collided, etc this
     // will return true.
     [[nodiscard]] std::expected<bool, StarException> should_destroy() const override;
     [[nodiscard]] std::expected<void, StarException>
-    destroy(std::optional<std::reference_wrapper<RenderCallback>> render_callback) override;
+    destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCallback) override;
 
     [[nodiscard]] std::expected<List<DamageSource>, StarException> damage_sources() const override;
-    [[nodiscard]] std::expected<void, StarException> hit_other(EntityId target_entity_id,
+    [[nodiscard]] std::expected<void, StarException> hit_other(EntityId targetEntityId,
                                                                DamageRequest const& dr) override;
 
     [[nodiscard]] std::expected<void, StarException> update(float dt,
-                                                            std::uint64_t current_step) override;
+                                                            std::uint64_t currentStep) override;
     std::uint64_t presentation_epoch() const override;
     [[nodiscard]] std::expected<void, StarException>
-    collect_render_events(RenderCallback& render_callback) override;
+    collect_render_events(RenderCallback& renderCallback) override;
     void set_startup_hidden(bool hidden);
     [[nodiscard]] std::expected<void, StarException>
-    render(RenderCallback& render_callback) override;
+    render(RenderCallback& renderCallback) override;
     [[nodiscard]] std::expected<void, StarException>
-    render_light_sources(RenderCallback& render_callback) override;
+    render_light_sources(RenderCallback& renderCallback) override;
 
-    [[nodiscard]] MessageResponseResult receive_message(ConnectionId sending_connection,
+    [[nodiscard]] MessageResponseResult receive_message(ConnectionId sendingConnection,
                                                         String const& message,
                                                         JsonArray const& args) override;
 
@@ -158,7 +158,7 @@ public:
     // If trackSource is true, then the projectile will (while the entity exists)
     // attempt to track the change in position of the parent entity and move
     // relative to it.
-    void set_source_entity(EntityId source, bool track_source);
+    void set_source_entity(EntityId source, bool trackSource);
     EntityId source_entity() const;
 
     [[nodiscard]] std::expected<List<PersistentStatusEffect>, StarException>
@@ -169,117 +169,116 @@ public:
     force_regions() const override;
     std::size_t moving_collision_count() const override;
     [[nodiscard]] std::expected<std::optional<PhysicsMovingCollision>, StarException>
-    moving_collision(std::size_t position_index) const override;
+    moving_collision(std::size_t positionIndex) const override;
 
     MovementController& movement_controller() override;
 private:
     struct DamageParameters {
         // Empty when the instance uses the type's list without additions.
-        List<EphemeralStatusEffect> combined_status_effects;
+        List<EphemeralStatusEffect> combinedStatusEffects;
         float knockback = 0.0f;
-        bool knockback_directional = false;
+        bool knockbackDirectional = false;
     };
 
     [[nodiscard]] static std::expected<List<Particle>, StarException>
-    spark_block(Root& root_context, World& world, Vec2I const& position,
-                Vec2F const& damage_source);
+    spark_block_(Root& rootContext, World& world, Vec2I const& position, Vec2F const& damageSource);
 
-    int frame_at(float animation_time, float time_to_live) const;
-    AssetPath const& drawable_frame_path(int frame);
+    int frame_at_(float animationTime, float timeToLive) const;
+    AssetPath const& drawable_frame_path_(int frame);
 
-    [[nodiscard]] std::expected<void, StarException> tick_shared(float dt);
+    [[nodiscard]] std::expected<void, StarException> tick_shared_(float dt);
 
-    [[nodiscard]] std::expected<void, StarException> setup();
+    [[nodiscard]] std::expected<void, StarException> setup_();
 
-    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_projectile_callbacks();
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_projectile_callbacks_();
 
     [[nodiscard]] std::expected<void, StarException>
-    collect_pending_render_events(RenderCallback& render_callback);
+    collect_pending_render_events_(RenderCallback& renderCallback);
 
-    std::shared_ptr<ProjectileConfig const> m_config;
-    Json m_parameters;
+    std::shared_ptr<ProjectileConfig const> config_;
+    Json parameters_;
 
     // used when projectiles are fired from a moving entity and should include its velocity
-    std::optional<Vec2F> m_reference_velocity;
+    std::optional<Vec2F> referenceVelocity_;
 
-    // Individual projectile parameters.  Defaults come from m_config, but can be
+    // Individual projectile parameters.  Defaults come from config_, but can be
     // overridden by parameters.
-    float m_acceleration;
-    float m_initial_speed;
-    float m_power;
-    float m_power_multiplier;
-    Json m_damage_team;
-    String m_damage_kind;
-    DamageType m_damage_type;
-    std::optional<String> m_damage_repeat_group;
-    std::optional<float> m_damage_repeat_timeout;
+    float acceleration_;
+    float initialSpeed_;
+    float power_;
+    float powerMultiplier_;
+    Json damageTeam_;
+    String damageKind_;
+    DamageType damageType_;
+    std::optional<String> damageRepeatGroup_;
+    std::optional<float> damageRepeatTimeout_;
     // Invalid instance overrides are reported only by their original consumers.
-    std::expected<DamageParameters, StarException> m_damage_parameters;
-    std::expected<bool, StarException> m_piercing = false;
+    std::expected<DamageParameters, StarException> damageParameters_;
+    std::expected<bool, StarException> piercing_ = false;
 
-    bool m_ray_check_to_source;
-    bool m_falldown;
-    bool m_hydrophobic;
-    bool m_only_hit_terrain;
+    bool rayCheckToSource_;
+    bool falldown_;
+    bool hydrophobic_;
+    bool onlyHitTerrain_;
 
-    String m_persistent_audio_file;
-    std::shared_ptr<AudioInstance> m_persistent_audio;
+    String persistentAudioFile_;
+    std::shared_ptr<AudioInstance> persistentAudio_;
 
-    List<std::tuple<GameTimer, bool, Json>> m_periodic_actions;
+    List<std::tuple<GameTimer, bool, Json>> periodicActions_;
 
-    NetElementTopGroup m_net_group;
-    std::shared_ptr<MovementController> m_movement_controller;
-    std::shared_ptr<EffectEmitter> m_effect_emitter;
-    float m_time_to_live = 0.0f;
+    NetElementTopGroup netGroup_;
+    std::shared_ptr<MovementController> movementController_;
+    std::shared_ptr<EffectEmitter> effectEmitter_;
+    float timeToLive_ = 0.0f;
 
-    Line2F m_travel_line;
-    EntityId m_source_entity;
-    bool m_track_source_entity;
-    std::weak_ptr<Entity> m_tracked_source;
-    Vec2F m_last_entity_position;
+    Line2F travelLine_;
+    EntityId sourceEntity_;
+    bool trackSourceEntity_;
+    std::weak_ptr<Entity> trackedSource_;
+    Vec2F lastEntityPosition_;
 
-    int m_bounces;
+    int bounces_;
 
-    int m_frame = 0;
-    float m_animation_time = 0.0f;
-    float m_animation_cycle;
-    float m_time_per_frame;
-    float m_windup_duration;
-    float m_winddown_duration;
-    float m_previous_animation_time = 0.0f;
-    float m_previous_time_to_live = 0.0f;
+    int frame_ = 0;
+    float animationTime_ = 0.0f;
+    float animationCycle_;
+    float timePerFrame_;
+    float windupDuration_;
+    float winddownDuration_;
+    float previousAnimationTime_ = 0.0f;
+    float previousTimeToLive_ = 0.0f;
 
-    Directives m_image_directives;
-    String m_image_suffix;
+    Directives imageDirectives_;
+    String imageSuffix_;
     // Asset spelling is immutable after setup; its geometry is Root-local.
-    int m_drawable_frame = -1;
-    AssetPath m_drawable_frame_path;
+    int drawableFrame_ = -1;
+    AssetPath drawableFramePath_;
 
-    // not quite the same thing as m_collision, used for triggering actionOnCollide
-    bool m_was_colliding = false;
-    NetElementEvent m_collision_event;
+    // not quite the same thing as collision_, used for triggering actionOnCollide
+    bool wasColliding_ = false;
+    NetElementEvent collisionEvent_;
 
-    bool m_collision;
-    Vec2I m_collision_tile;
-    Vec2I m_last_non_colliding_tile;
+    bool collision_;
+    Vec2I collisionTile_;
+    Vec2I lastNonCollidingTile_;
 
-    mutable LuaEntityScript m_script_component;
+    mutable LuaEntityScript scriptComponent_;
 
     // Native elements stay at fixed addresses after registration: sorted forces, then sorted collisions.
-    std::vector<NetElementBool> m_physics_enabled;
+    std::vector<NetElementBool> physicsEnabled_;
 
     using Renderables = List<std::variant<std::shared_ptr<AudioInstance>, Particle, LightSource>>;
-    Renderables m_pending_renderables;
-    std::optional<Renderables> m_hidden_one_shots;
-    List<LightSource> m_render_lights;
+    Renderables pendingRenderables_;
+    std::optional<Renderables> hiddenOneShots_;
+    List<LightSource> renderLights_;
 
     struct ActionProgress {
         std::size_t index = 0;
         std::size_t iteration = 0;
         std::optional<Json> selected;
         std::unique_ptr<ActionProgress> child;
-        WorldAction world_action;
-        std::shared_ptr<Entity> pending_spawn;
+        WorldAction worldAction;
+        std::shared_ptr<Entity> pendingSpawn;
     };
 
     struct ActionReference {
@@ -295,28 +294,28 @@ private:
 
     enum class DestroyPhase { Live, Collisions, Reap, Impact, Render, Script, Complete };
 
-    [[nodiscard]] std::expected<void, StarException> process_action(Json const& action);
+    [[nodiscard]] std::expected<void, StarException> process_action_(Json const& action);
     [[nodiscard]] std::expected<void, StarException>
-    process_action(Json const& action, ActionProgress& progress,
-                   std::vector<ActionReference>& active);
+    process_action_(Json const& action, ActionProgress& progress,
+                    std::vector<ActionReference>& active);
     [[nodiscard]] std::expected<void, StarException>
-    process_child_action(Json const& action, ActionProgress& progress,
+    process_child_action_(Json const& action, ActionProgress& progress,
+                          std::vector<ActionReference>& active);
+    [[nodiscard]] std::expected<void, StarException>
+    process_action_list_(JsonArray const& actions, ActionProgress& progress,
                          std::vector<ActionReference>& active);
     [[nodiscard]] std::expected<void, StarException>
-    process_action_list(JsonArray const& actions, ActionProgress& progress,
-                        std::vector<ActionReference>& active);
-    [[nodiscard]] std::expected<void, StarException>
-    process_action_parameter(String const& name, JsonArray const& defaults,
-                             std::unique_ptr<ActionProgress>& pending);
-    [[nodiscard]] std::expected<void, StarException> process_pending_collisions();
+    process_action_parameter_(String const& name, JsonArray const& defaults,
+                              std::unique_ptr<ActionProgress>& pending);
+    [[nodiscard]] std::expected<void, StarException> process_pending_collisions_();
 
-    std::uint64_t m_pending_collisions = 0;
-    std::unique_ptr<ActionProgress> m_collision_progress;
-    std::unique_ptr<ActionProgress> m_destroy_progress;
-    std::unique_ptr<PeriodicActionRetry> m_periodic_retry;
-    DestroyPhase m_destroy_phase = DestroyPhase::Live;
-    bool m_destroy_on_hit = false;
-    bool m_render_retry = false;
+    std::uint64_t pendingCollisions_ = 0;
+    std::unique_ptr<ActionProgress> collisionProgress_;
+    std::unique_ptr<ActionProgress> destroyProgress_;
+    std::unique_ptr<PeriodicActionRetry> periodicRetry_;
+    DestroyPhase destroyPhase_ = DestroyPhase::Live;
+    bool destroyOnHit_ = false;
+    bool renderRetry_ = false;
 };
 
 }  // namespace Star

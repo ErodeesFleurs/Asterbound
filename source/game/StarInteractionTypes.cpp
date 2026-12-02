@@ -12,7 +12,7 @@ import star.interaction_types;
 namespace Star {
 
 namespace {
-constexpr auto action_names = std::to_array<std::pair<InteractActionType, std::string_view>>(
+constexpr auto ACTION_NAMES = std::to_array<std::pair<InteractActionType, std::string_view>>(
     {{InteractActionType::None, "None"},
      {InteractActionType::OpenContainer, "OpenContainer"},
      {InteractActionType::SitDown, "SitDown"},
@@ -30,8 +30,8 @@ constexpr auto action_names = std::to_array<std::pair<InteractActionType, std::s
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, InteractRequest& request) {
     InteractRequest decoded;
-    auto status = ds >> decoded.source_id >> decoded.source_position >> decoded.target_id >>
-                  decoded.interact_position;
+    auto status = ds >> decoded.sourceId >> decoded.sourcePosition >> decoded.targetId >>
+                  decoded.interactPosition;
     if (status)
         request = decoded;
     return status;
@@ -39,12 +39,12 @@ operator>>(DataStream& ds, InteractRequest& request) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, InteractRequest const& request) {
-    return ds << request.source_id << request.source_position << request.target_id
-              << request.interact_position;
+    return ds << request.sourceId << request.sourcePosition << request.targetId
+              << request.interactPosition;
 }
 
 std::expected<InteractActionType, StarException> parse_interact_action_type(StringView name) {
-    return enum_value<action_names>(name);
+    return enum_value<ACTION_NAMES>(name);
 }
 
 bool can_open_from_inventory(InteractActionType type) noexcept {
@@ -63,21 +63,21 @@ bool can_open_from_inventory(InteractActionType type) noexcept {
     }
 }
 
-std::expected<InteractAction, StarException> InteractAction::create(StringView type_name,
-                                                                    EntityId entity_id, Json data) {
-    auto type = parse_interact_action_type(type_name);
+std::expected<InteractAction, StarException> InteractAction::create(StringView typeName,
+                                                                    EntityId entityId, Json data) {
+    auto type = parse_interact_action_type(typeName);
     if (!type)
         return std::unexpected(std::move(type.error()));
-    return InteractAction{*type, entity_id, std::move(data)};
+    return InteractAction{*type, entityId, std::move(data)};
 }
 
 std::expected<InteractAction, StarException> interact_action_from_script(Json const& result,
-                                                                         EntityId entity_id) {
+                                                                         EntityId entityId) {
     if (result.is_type(Json::Type::String)) {
         auto name = result.string_ptr();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        return InteractAction::create(**name, entity_id, {});
+        return InteractAction::create(**name, entityId, {});
     }
     auto first = result.get(0);
     if (!first)
@@ -89,13 +89,13 @@ std::expected<InteractAction, StarException> interact_action_from_script(Json co
     auto data = result.get(1);
     if (!data)
         return std::unexpected(std::move(data.error()));
-    return InteractAction::create(**name, entity_id, std::move(*data));
+    return InteractAction::create(**name, entityId, std::move(*data));
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, InteractAction& action) {
     InteractAction decoded;
-    auto status = ds >> decoded.type >> decoded.entity_id >> decoded.data;
+    auto status = ds >> decoded.type >> decoded.entityId >> decoded.data;
     if (status)
         action = std::move(decoded);
     return status;
@@ -103,7 +103,7 @@ operator>>(DataStream& ds, InteractAction& action) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, InteractAction const& action) {
-    return ds << action.type << action.entity_id << action.data;
+    return ds << action.type << action.entityId << action.data;
 }
 
 }  // namespace Star

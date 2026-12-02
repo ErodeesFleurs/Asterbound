@@ -12,5 +12,5 @@ export module star.status_controller_lua_bindings;
 
 export namespace Star::lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
-make_status_controller_callbacks(StatusController& stat_controller);
+make_status_controller_callbacks(StatusController& statController);
 }

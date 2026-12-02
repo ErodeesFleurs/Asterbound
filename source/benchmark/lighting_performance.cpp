@@ -78,10 +78,10 @@ std::expected<std::shared_ptr<LightingFixture>, StarException> prepareLighting(R
             return std::unexpected(std::move(background.error()));
         MaterialSample sample{*id, *foreground, *background};
         samples.push_back(sample);
-        if (fixture->materials->radiant_light(*id, no_mod_id).max() > 0.0f)
+        if (fixture->materials->radiant_light(*id, NO_MOD_ID).max() > 0.0f)
             radiantSamples.push_back(sample);
     }
-    std::vector<ModId> mods{no_mod_id};
+    std::vector<ModId> mods{NO_MOD_ID};
     auto mod_names = fixture->materials->mod_names();
     std::ranges::sort(mod_names);
     for (auto const& name : mod_names) {
@@ -97,7 +97,7 @@ std::expected<std::shared_ptr<LightingFixture>, StarException> prepareLighting(R
         auto id = fixture->liquids->liquid_id(name);
         if (!id)
             return std::unexpected(std::move(id.error()));
-        if (*id != empty_liquid_id)
+        if (*id != EMPTY_LIQUID_ID)
             liquid_ids.push_back(*id);
     }
     if (samples.empty() || radiantSamples.empty() || liquid_ids.empty())
@@ -122,15 +122,15 @@ std::expected<std::shared_ptr<LightingFixture>, StarException> prepareLighting(R
                                key % 17 == 0 ? radiantSamples[(key / 17) % radiantSamples.size()]
                                              : samples[key % samples.size()];
                            auto const& background = samples[(key / 7) % samples.size()];
-                           tile.foreground = key % 5 < 2 ? foreground.id : empty_material_id;
+                           tile.foreground = key % 5 < 2 ? foreground.id : EMPTY_MATERIAL_ID;
                            tile.foregroundMod =
-                               key % 7 == 0 ? mods[(key / 7) % mods.size()] : no_mod_id;
-                           tile.background = key % 3 == 0 ? background.id : empty_material_id;
+                               key % 7 == 0 ? mods[(key / 7) % mods.size()] : NO_MOD_ID;
+                           tile.background = key % 3 == 0 ? background.id : EMPTY_MATERIAL_ID;
                            tile.backgroundMod =
-                               key % 13 == 0 ? mods[(key / 13) % mods.size()] : no_mod_id;
-                           tile.foregroundLightTransparent = tile.foreground == empty_material_id ||
+                               key % 13 == 0 ? mods[(key / 13) % mods.size()] : NO_MOD_ID;
+                           tile.foregroundLightTransparent = tile.foreground == EMPTY_MATERIAL_ID ||
                                                              foreground.foregroundTransparent;
-                           tile.backgroundLightTransparent = tile.background == empty_material_id ||
+                           tile.backgroundLightTransparent = tile.background == EMPTY_MATERIAL_ID ||
                                                              background.backgroundTransparent;
                            // Dynamic object collision can make otherwise transparent foreground opaque.
                            if (pos[0] % 31 == 0 && pos[1] % 13 != 0)
@@ -161,12 +161,12 @@ std::expected<void, StarException> gatherReference(LightingFixture const& fixtur
                 continue;
             auto const& tile = fixture.tiles.tile(position);
             Vec3F light;
-            if (tile.foreground != empty_material_id || tile.foregroundMod != no_mod_id)
+            if (tile.foreground != EMPTY_MATERIAL_ID || tile.foregroundMod != NO_MOD_ID)
                 light += fixture.materials->radiant_light(tile.foreground, tile.foregroundMod);
-            if (tile.liquid.liquid != empty_liquid_id && tile.liquid.level != 0.0f)
+            if (tile.liquid.liquid != EMPTY_LIQUID_ID && tile.liquid.level != 0.0f)
                 light += fixture.liquids->radiant_light(tile.liquid);
             if (tile.foregroundLightTransparent) {
-                if (tile.background != empty_material_id || tile.backgroundMod != no_mod_id)
+                if (tile.background != EMPTY_MATERIAL_ID || tile.backgroundMod != NO_MOD_ID)
                     light += fixture.materials->radiant_light(tile.background, tile.backgroundMod);
                 if (tile.backgroundLightTransparent && y > fixture.underground)
                     light += fixture.environment;
@@ -252,9 +252,9 @@ void lightingBenchmark(benchmark::State& state, PerformanceBenchmarkSession& ses
     state.SetLabel(std::format("snapshot={:016x}; loaded={}; workers={}", lightDigest(reference),
                                fixture.tiles.loaded_sector_count(), workers.worker_count()));
     auto gather = [&]() {
-        return gatherClientLightingTiles(calculator, fixture.tiles, workers, *fixture.materials,
-                                         *fixture.liquids, fixture.environment,
-                                         fixture.underground);
+        return gather_client_lighting_tiles(calculator, fixture.tiles, workers, *fixture.materials,
+                                            *fixture.liquids, fixture.environment,
+                                            fixture.underground);
     };
     auto calculationRegion = calculator.calculation_region();
     state.counters["gather_cells"] = calculationRegion.width() * calculationRegion.height();

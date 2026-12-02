@@ -46,16 +46,16 @@ std::expected<T, StarException> bookmark_target_from_json(Json const& json) {
             return std::unexpected(std::move(coordinate.error()));
         return OrbitTarget(std::move(*coordinate));
     } else {
-        auto world_text = json.get(0).and_then(&Json::string_ptr);
-        if (!world_text)
-            return std::unexpected(std::move(world_text.error()));
-        auto world = parseWorldId(**world_text);
+        auto worldText = json.get(0).and_then(&Json::string_ptr);
+        if (!worldText)
+            return std::unexpected(std::move(worldText.error()));
+        auto world = parse_world_id(**worldText);
         if (!world)
             return std::unexpected(std::move(world.error()));
-        auto spawn_json = json.get(1);
-        if (!spawn_json)
-            return std::unexpected(std::move(spawn_json.error()));
-        auto spawn = spawn_target_from_json(*spawn_json);
+        auto spawnJson = json.get(1);
+        if (!spawnJson)
+            return std::unexpected(std::move(spawnJson.error()));
+        auto spawn = spawn_target_from_json(*spawnJson);
         if (!spawn)
             return std::unexpected(std::move(spawn.error()));
         return TeleportTarget(std::move(*world), std::move(*spawn));
@@ -79,33 +79,33 @@ std::expected<JsonArray, StarException> bookmark_array(Set<Bookmark<T>> const& b
 
 template <universe_bookmark_target T>
 std::expected<Bookmark<T>, StarException> Bookmark<T>::from_json(Json const& json) {
-    auto target_json = json.get("target");
-    if (!target_json)
-        return std::unexpected(std::move(target_json.error()));
-    auto target = bookmark_target_from_json<T>(*target_json);
+    auto targetJson = json.get("target");
+    if (!targetJson)
+        return std::unexpected(std::move(targetJson.error()));
+    auto target = bookmark_target_from_json<T>(*targetJson);
     if (!target)
         return std::unexpected(std::move(target.error()));
-    auto target_name = json.get_string("targetName");
-    if (!target_name)
-        return std::unexpected(std::move(target_name.error()));
-    auto bookmark_name = json.get_string("bookmarkName");
-    if (!bookmark_name)
-        return std::unexpected(std::move(bookmark_name.error()));
+    auto targetName = json.get_string("targetName");
+    if (!targetName)
+        return std::unexpected(std::move(targetName.error()));
+    auto bookmarkName = json.get_string("bookmarkName");
+    if (!bookmarkName)
+        return std::unexpected(std::move(bookmarkName.error()));
     auto icon = json.get_string("icon");
     if (!icon)
         return std::unexpected(std::move(icon.error()));
-    return Bookmark{std::move(*target), std::move(*target_name), std::move(*bookmark_name),
+    return Bookmark{std::move(*target), std::move(*targetName), std::move(*bookmarkName),
                     std::move(*icon)};
 }
 
 template <universe_bookmark_target T>
 std::expected<Json, StarException> Bookmark<T>::to_json() const {
-    auto stored_target = bookmark_target_to_json(target);
-    if (!stored_target)
-        return std::unexpected(std::move(stored_target.error()));
-    return JsonObject{{"target", std::move(*stored_target)},
-                      {"targetName", target_name},
-                      {"bookmarkName", bookmark_name},
+    auto storedTarget = bookmark_target_to_json(target);
+    if (!storedTarget)
+        return std::unexpected(std::move(storedTarget.error()));
+    return JsonObject{{"target", std::move(*storedTarget)},
+                      {"targetName", targetName},
+                      {"bookmarkName", bookmarkName},
                       {"icon", icon}};
 }
 
@@ -126,14 +126,14 @@ std::expected<PlayerUniverseMap, StarException> PlayerUniverseMap::create(Json c
         auto map = UniverseMap::from_json(value);
         if (!map)
             return std::unexpected(std::move(map.error()));
-        result.m_universe_maps.set(std::move(*uuid), std::move(*map));
+        result.universeMaps_.set(std::move(*uuid), std::move(*map));
     }
     return result;
 }
 
 std::expected<Json, StarException> PlayerUniverseMap::to_json() const {
     JsonObject json;
-    for (auto const& [uuid, universe] : m_universe_maps) {
+    for (auto const& [uuid, universe] : universeMaps_) {
         auto map = universe.to_json();
         if (!map)
             return std::unexpected(std::move(map.error()));
@@ -145,9 +145,9 @@ std::expected<Json, StarException> PlayerUniverseMap::to_json() const {
 std::expected<List<std::pair<Vec3I, Json>>, StarException>
 PlayerUniverseMap::orbit_bookmarks_json() const {
     List<std::pair<Vec3I, Json>> result;
-    if (!m_server_uuid)
+    if (!serverUuid_)
         return result;
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
     auto const& systems = map->get().systems;
@@ -170,7 +170,7 @@ std::expected<bool, StarException>
 PlayerUniverseMap::add_orbit_bookmark(CelestialCoordinate const& system, OrbitBookmark bookmark) {
     if (system.is_null())
         return std::unexpected(StarException("Cannot add orbit bookmark to null system"));
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
     return map->get().systems[system.location()].bookmarks.add(std::move(bookmark));
@@ -181,7 +181,7 @@ PlayerUniverseMap::remove_orbit_bookmark(CelestialCoordinate const& system,
                                          OrbitBookmark const& bookmark) {
     if (system.is_null())
         return std::unexpected(StarException("Cannot remove orbit bookmark from null system"));
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
     if (auto entry = map->get().systems.find_ref(system.location()))
@@ -190,47 +190,47 @@ PlayerUniverseMap::remove_orbit_bookmark(CelestialCoordinate const& system,
 }
 
 std::expected<List<TeleportBookmark>, StarException> PlayerUniverseMap::teleport_bookmarks() const {
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
-    return map->get().teleport_bookmarks.values();
+    return map->get().teleportBookmarks.values();
 }
 
 std::expected<List<Json>, StarException> PlayerUniverseMap::teleport_bookmarks_json() const {
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
-    return bookmark_array(map->get().teleport_bookmarks);
+    return bookmark_array(map->get().teleportBookmarks);
 }
 
 std::expected<bool, StarException>
 PlayerUniverseMap::has_teleport_bookmark(TeleportBookmark const& bookmark) const {
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
-    return map->get().teleport_bookmarks.contains(bookmark);
+    return map->get().teleportBookmarks.contains(bookmark);
 }
 
 std::expected<bool, StarException>
 PlayerUniverseMap::add_teleport_bookmark(TeleportBookmark bookmark) {
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
-    return map->get().teleport_bookmarks.add(std::move(bookmark));
+    return map->get().teleportBookmarks.add(std::move(bookmark));
 }
 
 std::expected<bool, StarException>
 PlayerUniverseMap::remove_teleport_bookmark(TeleportBookmark const& bookmark) {
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
-    return map->get().teleport_bookmarks.remove(bookmark);
+    return map->get().teleportBookmarks.remove(bookmark);
 }
 
 std::expected<void, StarException>
-PlayerUniverseMap::invalidate_warp_action(WarpAction const& warp_action) {
-    if (std::holds_alternative<WarpToWorld>(warp_action)) {
-        auto const& warp = std::get<WarpToWorld>(warp_action);
+PlayerUniverseMap::invalidate_warp_action(WarpAction const& warpAction) {
+    if (std::holds_alternative<WarpToWorld>(warpAction)) {
+        auto const& warp = std::get<WarpToWorld>(warpAction);
         auto removed = remove_teleport_bookmark({{warp.world, warp.target}, {}, {}, {}});
         if (!removed)
             return std::unexpected(std::move(removed.error()));
@@ -240,7 +240,7 @@ PlayerUniverseMap::invalidate_warp_action(WarpAction const& warp_action) {
 
 std::expected<bool, StarException>
 PlayerUniverseMap::has_world_bookmark(CelestialCoordinate const& world) const {
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
     if (auto system = map->get().systems.find_ref(world.location()))
@@ -250,7 +250,7 @@ PlayerUniverseMap::has_world_bookmark(CelestialCoordinate const& world) const {
 
 std::expected<List<Json>, StarException>
 PlayerUniverseMap::system_bookmarks_json(CelestialCoordinate const& system) const {
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
     if (auto entry = map->get().systems.find_ref(system.location()))
@@ -262,7 +262,7 @@ std::expected<bool, StarException>
 PlayerUniverseMap::is_mapped(CelestialCoordinate const& coordinate) const {
     if (coordinate.is_null())
         return false;
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
     if (auto system = map->get().systems.find_ref(coordinate.location())) {
@@ -271,14 +271,14 @@ PlayerUniverseMap::is_mapped(CelestialCoordinate const& coordinate) const {
         auto planet = coordinate.planet();
         if (!planet)
             return std::unexpected(std::move(planet.error()));
-        return system->get().mapped_planets.contains(*planet);
+        return system->get().mappedPlanets.contains(*planet);
     }
     return false;
 }
 
 std::expected<Json, StarException>
 PlayerUniverseMap::mapped_objects_json(CelestialCoordinate const& system) const {
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
     if (auto entry = map->get().systems.find_ref(system.location()))
@@ -290,7 +290,7 @@ std::expected<void, StarException>
 PlayerUniverseMap::add_mapped_coordinate(CelestialCoordinate const& coordinate) {
     if (coordinate.is_null())
         return {};
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
     auto& system = map->get().systems[coordinate.location()];
@@ -298,25 +298,25 @@ PlayerUniverseMap::add_mapped_coordinate(CelestialCoordinate const& coordinate) 
         auto planet = coordinate.planet();
         if (!planet)
             return std::unexpected(std::move(planet.error()));
-        system.mapped_planets.add(std::move(*planet));
+        system.mappedPlanets.add(std::move(*planet));
     }
     return {};
 }
 
 std::expected<void, StarException>
 PlayerUniverseMap::add_mapped_object(CelestialCoordinate const& system, Uuid const& uuid,
-                                     String const& type_name,
+                                     String const& typeName,
                                      std::optional<CelestialOrbit> const& orbit,
                                      std::shared_ptr<JsonObject const> const& parameters) {
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
-    auto& objects = map->get().systems[system.location()].mapped_objects;
-    auto [entry, inserted] = objects.try_emplace(uuid, type_name, orbit, parameters);
+    auto& objects = map->get().systems[system.location()].mappedObjects;
+    auto [entry, inserted] = objects.try_emplace(uuid, typeName, orbit, parameters);
     if (!inserted) {
         auto& object = entry->second;
-        if (object.type_name != type_name)
-            object.type_name = type_name;
+        if (object.typeName != typeName)
+            object.typeName = typeName;
         if (object.orbit != orbit)
             object.orbit = orbit;
         if (object.parameters != parameters)
@@ -327,18 +327,18 @@ PlayerUniverseMap::add_mapped_object(CelestialCoordinate const& system, Uuid con
 
 std::expected<void, StarException>
 PlayerUniverseMap::remove_mapped_object(CelestialCoordinate const& system, Uuid const& uuid) {
-    auto map = universe_map();
+    auto map = universe_map_();
     if (!map)
         return std::unexpected(std::move(map.error()));
     if (auto entry = map->get().systems.find_ref(system.location()))
-        entry->get().mapped_objects.remove(uuid);
+        entry->get().mappedObjects.remove(uuid);
     return {};
 }
 
-void PlayerUniverseMap::set_server_uuid(std::optional<Uuid> server_uuid) {
-    m_server_uuid = std::move(server_uuid);
-    if (m_server_uuid)
-        m_universe_maps.try_emplace(*m_server_uuid);
+void PlayerUniverseMap::set_server_uuid(std::optional<Uuid> serverUuid) {
+    serverUuid_ = std::move(serverUuid);
+    if (serverUuid_)
+        universeMaps_.try_emplace(*serverUuid_);
 }
 
 std::expected<PlayerUniverseMap::SystemMap, StarException>
@@ -351,27 +351,27 @@ PlayerUniverseMap::SystemMap::from_json(Json const& json) {
         auto coordinate = CelestialCoordinate::create(value);
         if (!coordinate)
             return std::unexpected(std::move(coordinate.error()));
-        map.mapped_planets.add(std::move(*coordinate));
+        map.mappedPlanets.add(std::move(*coordinate));
     }
     auto objects = json.get("mappedObjects").and_then(&Json::object_ptr);
     if (!objects)
         return std::unexpected(std::move(objects.error()));
     for (auto const& [key, value] : **objects) {
-        auto type_name = value.get_string("typeName");
-        if (!type_name)
-            return std::unexpected(std::move(type_name.error()));
-        auto orbit_json = value.get("orbit");
-        if (!orbit_json)
-            return std::unexpected(std::move(orbit_json.error()));
-        auto orbit = json_to_optional<CelestialOrbit>(*orbit_json, CelestialOrbit::fromJson);
+        auto typeName = value.get_string("typeName");
+        if (!typeName)
+            return std::unexpected(std::move(typeName.error()));
+        auto orbitJson = value.get("orbit");
+        if (!orbitJson)
+            return std::unexpected(std::move(orbitJson.error()));
+        auto orbit = json_to_optional<CelestialOrbit>(*orbitJson, CelestialOrbit::from_json);
         if (!orbit)
             return std::unexpected(std::move(orbit.error()));
         std::shared_ptr<JsonObject const> parameters;
-        auto parameter_json = value.find("parameters");
-        if (!parameter_json)
-            return std::unexpected(std::move(parameter_json.error()));
-        if (*parameter_json && !(*parameter_json)->get().is_null()) {
-            auto shared = (*parameter_json)->get().object_ptr();
+        auto parameterJson = value.find("parameters");
+        if (!parameterJson)
+            return std::unexpected(std::move(parameterJson.error()));
+        if (*parameterJson && !(*parameterJson)->get().is_null()) {
+            auto shared = (*parameterJson)->get().object_ptr();
             if (!shared)
                 return std::unexpected(std::move(shared.error()));
             parameters = std::move(*shared);
@@ -379,9 +379,9 @@ PlayerUniverseMap::SystemMap::from_json(Json const& json) {
         auto uuid = Uuid::from_hex(key.utf8());
         if (!uuid)
             return std::unexpected(std::move(uuid.error()));
-        map.mapped_objects.set(std::move(*uuid),
-                               MappedObject{std::move(*type_name), std::move(*orbit),
-                                            std::move(parameters)});
+        map.mappedObjects.set(std::move(*uuid),
+                              MappedObject{std::move(*typeName), std::move(*orbit),
+                                           std::move(parameters)});
     }
     auto bookmarks = json.get("bookmarks").and_then(&Json::array_ptr);
     if (!bookmarks)
@@ -397,30 +397,30 @@ PlayerUniverseMap::SystemMap::from_json(Json const& json) {
 
 Json PlayerUniverseMap::SystemMap::mapped_objects_json() const {
     JsonObject objects;
-    static Json const empty_parameters = JsonObject{};
-    for (auto const& [uuid, object] : mapped_objects) {
-        Json orbit = object.orbit ? object.orbit->toJson() : Json();
+    static Json const emptyParameters = JsonObject{};
+    for (auto const& [uuid, object] : mappedObjects) {
+        Json orbit = object.orbit ? object.orbit->to_json() : Json();
         objects.set(uuid.hex(),
-                    JsonObject{{"typeName", object.type_name},
+                    JsonObject{{"typeName", object.typeName},
                                {"orbit", std::move(orbit)},
                                {"parameters",
-                                object.parameters ? Json(*object.parameters) : empty_parameters}});
+                                object.parameters ? Json(*object.parameters) : emptyParameters}});
     }
     return objects;
 }
 
 std::expected<Json, StarException> PlayerUniverseMap::SystemMap::to_json() const {
     JsonArray planets;
-    planets.reserve(mapped_planets.size());
-    for (auto const& planet : mapped_planets)
+    planets.reserve(mappedPlanets.size());
+    for (auto const& planet : mappedPlanets)
         planets.push_back(planet.to_json());
     auto objects = mapped_objects_json();
-    auto stored_bookmarks = bookmark_array(bookmarks);
-    if (!stored_bookmarks)
-        return std::unexpected(std::move(stored_bookmarks.error()));
+    auto storedBookmarks = bookmark_array(bookmarks);
+    if (!storedBookmarks)
+        return std::unexpected(std::move(storedBookmarks.error()));
     return JsonObject{{"mappedPlanets", std::move(planets)},
                       {"mappedObjects", std::move(objects)},
-                      {"bookmarks", std::move(*stored_bookmarks)}};
+                      {"bookmarks", std::move(*storedBookmarks)}};
 }
 
 std::expected<PlayerUniverseMap::UniverseMap, StarException>
@@ -430,16 +430,16 @@ PlayerUniverseMap::UniverseMap::from_json(Json const& json) {
     if (!systems)
         return std::unexpected(std::move(systems.error()));
     for (auto const& value : **systems) {
-        auto location_json = value.get(0);
-        if (!location_json)
-            return std::unexpected(std::move(location_json.error()));
-        auto location = json_to_vec3i(*location_json);
+        auto locationJson = value.get(0);
+        if (!locationJson)
+            return std::unexpected(std::move(locationJson.error()));
+        auto location = json_to_vec3i(*locationJson);
         if (!location)
             return std::unexpected(std::move(location.error()));
-        auto system_json = value.get(1);
-        if (!system_json)
-            return std::unexpected(std::move(system_json.error()));
-        auto system = SystemMap::from_json(*system_json);
+        auto systemJson = value.get(1);
+        if (!systemJson)
+            return std::unexpected(std::move(systemJson.error()));
+        auto system = SystemMap::from_json(*systemJson);
         if (!system)
             return std::unexpected(std::move(system.error()));
         map.systems.set(*location, std::move(*system));
@@ -451,39 +451,39 @@ PlayerUniverseMap::UniverseMap::from_json(Json const& json) {
         auto bookmark = TeleportBookmark::from_json(value);
         if (!bookmark)
             return std::unexpected(std::move(bookmark.error()));
-        map.teleport_bookmarks.add(std::move(*bookmark));
+        map.teleportBookmarks.add(std::move(*bookmark));
     }
     return map;
 }
 
 std::expected<Json, StarException> PlayerUniverseMap::UniverseMap::to_json() const {
-    JsonArray stored_systems;
-    stored_systems.reserve(systems.size());
+    JsonArray storedSystems;
+    storedSystems.reserve(systems.size());
     for (auto const& [location, value] : systems) {
         auto system = value.to_json();
         if (!system)
             return std::unexpected(std::move(system.error()));
-        stored_systems.push_back(JsonArray{json_from_vec3i(location), std::move(*system)});
+        storedSystems.push_back(JsonArray{json_from_vec3i(location), std::move(*system)});
     }
-    auto bookmarks = bookmark_array(teleport_bookmarks);
+    auto bookmarks = bookmark_array(teleportBookmarks);
     if (!bookmarks)
         return std::unexpected(std::move(bookmarks.error()));
-    return JsonObject{{"systems", std::move(stored_systems)},
+    return JsonObject{{"systems", std::move(storedSystems)},
                       {"teleportBookmarks", std::move(*bookmarks)}};
 }
 
 std::expected<std::reference_wrapper<PlayerUniverseMap::UniverseMap const>, StarException>
-PlayerUniverseMap::universe_map() const {
-    if (!m_server_uuid)
+PlayerUniverseMap::universe_map_() const {
+    if (!serverUuid_)
         return std::unexpected(StarException("Cannot get universe map of null server uuid"));
-    return m_universe_maps.get(*m_server_uuid);
+    return universeMaps_.get(*serverUuid_);
 }
 
 std::expected<std::reference_wrapper<PlayerUniverseMap::UniverseMap>, StarException>
-PlayerUniverseMap::universe_map() {
-    if (!m_server_uuid)
+PlayerUniverseMap::universe_map_() {
+    if (!serverUuid_)
         return std::unexpected(StarException("Cannot get universe map of null server uuid"));
-    return m_universe_maps.get(*m_server_uuid);
+    return universeMaps_.get(*serverUuid_);
 }
 
 }  // namespace Star

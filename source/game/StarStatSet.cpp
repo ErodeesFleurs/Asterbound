@@ -13,221 +13,221 @@ import star.stat_set;
 
 namespace Star {
 
-std::expected<void, StarException> StatSet::add_stat(String stat_name, float base_value) {
-    auto [entry, inserted] = m_base_stats.try_emplace(std::move(stat_name), base_value);
+std::expected<void, StarException> StatSet::add_stat(String statName, float baseValue) {
+    auto [entry, inserted] = baseStats_.try_emplace(std::move(statName), baseValue);
     if (!inserted)
         return std::unexpected(
             StatusException::format("Added duplicate stat named '{}' in StatSet", entry->first));
-    if (m_stat_modifier_groups.empty() && m_resources.empty())
-        m_effective_stats.try_emplace(entry->first, base_value, base_value);
+    if (statModifierGroups_.empty() && resources_.empty())
+        effectiveStats_.try_emplace(entry->first, baseValue, baseValue);
     else
-        recompute();
+        recompute_();
     return {};
 }
 
-std::expected<void, StarException> StatSet::remove_stat(String const& stat_name) {
-    if (!m_base_stats.remove(stat_name))
+std::expected<void, StarException> StatSet::remove_stat(String const& statName) {
+    if (!baseStats_.remove(statName))
         return std::unexpected(
-            StatusException::format("No such base stat '{}' in StatSet", stat_name));
-    recompute();
+            StatusException::format("No such base stat '{}' in StatSet", statName));
+    recompute_();
     return {};
 }
 
 StringList StatSet::base_stat_names() const {
-    return m_base_stats.keys();
+    return baseStats_.keys();
 }
 
-bool StatSet::is_base_stat(String const& stat_name) const {
-    return m_base_stats.contains(stat_name);
+bool StatSet::is_base_stat(String const& statName) const {
+    return baseStats_.contains(statName);
 }
 
-std::expected<float, StarException> StatSet::stat_base_value(String const& stat_name) const {
-    if (auto stat = m_base_stats.find_ref(stat_name))
+std::expected<float, StarException> StatSet::stat_base_value(String const& statName) const {
+    if (auto stat = baseStats_.find_ref(statName))
         return stat->get();
-    return std::unexpected(StatusException::format("No such base stat '{}' in StatSet", stat_name));
+    return std::unexpected(StatusException::format("No such base stat '{}' in StatSet", statName));
 }
 
-std::expected<void, StarException> StatSet::set_stat_base_value(String const& stat_name,
+std::expected<void, StarException> StatSet::set_stat_base_value(String const& statName,
                                                                 float value) {
-    if (auto stat = m_base_stats.find_ref(stat_name)) {
+    if (auto stat = baseStats_.find_ref(statName)) {
         if (stat->get() != value) {
             stat->get() = value;
-            recompute();
+            recompute_();
         }
         return {};
     }
-    return std::unexpected(StatusException::format("No such base stat '{}' in StatSet", stat_name));
+    return std::unexpected(StatusException::format("No such base stat '{}' in StatSet", statName));
 }
 
 std::expected<StatModifierGroupId, StarException>
 StatSet::add_stat_modifier_group(List<StatModifier> modifiers) {
     bool empty = modifiers.empty();
-    auto id = m_stat_modifier_groups.emplace(std::move(modifiers));
+    auto id = statModifierGroups_.emplace(std::move(modifiers));
     if (!id)
         return std::unexpected(std::move(id.error()));
     if (!empty)
-        recompute();
+        recompute_();
     return *id;
 }
 
 List<StatModifierGroupId> StatSet::stat_modifier_group_ids() const {
-    return m_stat_modifier_groups.keys();
+    return statModifierGroups_.keys();
 }
 
 std::expected<List<StatModifier>, StarException>
-StatSet::stat_modifier_group(StatModifierGroupId group_id) const {
-    auto group = m_stat_modifier_groups.get(group_id);
+StatSet::stat_modifier_group(StatModifierGroupId groupId) const {
+    auto group = statModifierGroups_.get(groupId);
     if (!group)
         return std::unexpected(std::move(group.error()));
     return group->get();
 }
 
-std::expected<void, StarException> StatSet::add_stat_modifier_group(StatModifierGroupId group_id,
+std::expected<void, StarException> StatSet::add_stat_modifier_group(StatModifierGroupId groupId,
                                                                     List<StatModifier> modifiers) {
     bool empty = modifiers.empty();
-    auto added = m_stat_modifier_groups.try_emplace(group_id, std::move(modifiers));
+    auto added = statModifierGroups_.try_emplace(groupId, std::move(modifiers));
     if (!added)
         return std::unexpected(std::move(added.error()));
     if (!empty)
-        recompute();
+        recompute_();
     return {};
 }
 
-bool StatSet::remove_stat_modifier_group(StatModifierGroupId group_id) {
-    auto removed = m_stat_modifier_groups.try_extract_value(group_id);
+bool StatSet::remove_stat_modifier_group(StatModifierGroupId groupId) {
+    auto removed = statModifierGroups_.try_extract_value(groupId);
     if (!removed)
         return false;
     if (!removed->empty())
-        recompute();
+        recompute_();
     return true;
 }
 
 void StatSet::clear_stat_modifiers() {
-    if (!m_stat_modifier_groups.empty()) {
-        m_stat_modifier_groups.clear();
-        recompute();
+    if (!statModifierGroups_.empty()) {
+        statModifierGroups_.clear();
+        recompute_();
     }
 }
 
 StatModifierGroupMap const& StatSet::all_stat_modifier_groups() const {
-    return m_stat_modifier_groups;
+    return statModifierGroups_;
 }
 
 void StatSet::set_all_stat_modifier_groups(StatModifierGroupMap map) {
-    if (m_stat_modifier_groups != map) {
-        m_stat_modifier_groups = std::move(map);
-        recompute();
+    if (statModifierGroups_ != map) {
+        statModifierGroups_ = std::move(map);
+        recompute_();
     }
 }
 
 StringList StatSet::effective_stat_names() const {
-    return m_effective_stats.keys();
+    return effectiveStats_.keys();
 }
 
-bool StatSet::is_effective_stat(String const& stat_name) const {
-    return m_effective_stats.contains(stat_name);
+bool StatSet::is_effective_stat(String const& statName) const {
+    return effectiveStats_.contains(statName);
 }
 
-float StatSet::stat_effective_value(String const& stat_name) const {
-    if (auto stat = m_effective_stats.find_ref(stat_name))
+float StatSet::stat_effective_value(String const& statName) const {
+    if (auto stat = effectiveStats_.find_ref(statName))
         return stat->get().value;
     return 0.0f;
 }
 
-std::expected<void, StarException> StatSet::add_resource(String resource_name, ResourceStat max,
+std::expected<void, StarException> StatSet::add_resource(String resourceName, ResourceStat max,
                                                          ResourceStat delta) {
     auto [entry, inserted] =
-        m_resources.try_emplace(std::move(resource_name), std::move(max), std::move(delta));
+        resources_.try_emplace(std::move(resourceName), std::move(max), std::move(delta));
     if (!inserted)
         return std::unexpected(
             StatusException::format("Added duplicate resource named '{}' in StatSet",
                                     entry->first));
-    refresh_resource(entry->second);
+    refresh_resource_(entry->second);
     return {};
 }
 
-std::expected<void, StarException> StatSet::remove_resource(String const& resource_name) {
-    if (!m_resources.remove(resource_name))
+std::expected<void, StarException> StatSet::remove_resource(String const& resourceName) {
+    if (!resources_.remove(resourceName))
         return std::unexpected(
-            StatusException::format("No such resource named '{}' in StatSet", resource_name));
+            StatusException::format("No such resource named '{}' in StatSet", resourceName));
     return {};
 }
 
 StringList StatSet::resource_names() const {
-    return m_resources.keys();
+    return resources_.keys();
 }
 
 std::expected<StatSet::ResourceStat, StarException>
-StatSet::resource_max(String const& resource_name) const {
-    auto resource = get_resource(resource_name);
+StatSet::resource_max(String const& resourceName) const {
+    auto resource = get_resource_(resourceName);
     if (!resource)
         return std::unexpected(std::move(resource.error()));
     return resource->get().max;
 }
 
 std::expected<StatSet::ResourceStat, StarException>
-StatSet::resource_delta(String const& resource_name) const {
-    auto resource = get_resource(resource_name);
+StatSet::resource_delta(String const& resourceName) const {
+    auto resource = get_resource_(resourceName);
     if (!resource)
         return std::unexpected(std::move(resource.error()));
     return resource->get().delta;
 }
 
-bool StatSet::is_resource(String const& resource_name) const {
-    return m_resources.contains(resource_name);
+bool StatSet::is_resource(String const& resourceName) const {
+    return resources_.contains(resourceName);
 }
 
-float StatSet::resource_value(String const& resource_name) const {
-    if (auto r = m_resources.find_ref(resource_name))
+float StatSet::resource_value(String const& resourceName) const {
+    if (auto r = resources_.find_ref(resourceName))
         return r->get().value;
     return 0.0f;
 }
 
-std::expected<float, StarException> StatSet::set_resource_value(String const& resource_name,
+std::expected<float, StarException> StatSet::set_resource_value(String const& resourceName,
                                                                 float value) {
-    auto resource = get_resource(resource_name);
+    auto resource = get_resource_(resourceName);
     if (!resource)
         return std::unexpected(std::move(resource.error()));
     return resource->get().set_value(value);
 }
 
-std::expected<float, StarException> StatSet::modify_resource_value(String const& resource_name,
+std::expected<float, StarException> StatSet::modify_resource_value(String const& resourceName,
                                                                    float amount) {
-    auto resource = get_resource(resource_name);
+    auto resource = get_resource_(resourceName);
     if (!resource)
         return std::unexpected(std::move(resource.error()));
     return resource->get().set_value(resource->get().value + amount);
 }
 
-float StatSet::give_resource_value(String const& resource_name, float amount) {
-    if (auto r = m_resources.find_ref(resource_name)) {
-        float previous_value = r->get().value;
-        r->get().set_value(previous_value + amount);
-        return r->get().value - previous_value;
+float StatSet::give_resource_value(String const& resourceName, float amount) {
+    if (auto r = resources_.find_ref(resourceName)) {
+        float previousValue = r->get().value;
+        r->get().set_value(previousValue + amount);
+        return r->get().value - previousValue;
     }
     return 0;
 }
 
-std::expected<bool, StarException> StatSet::consume_resource_value(String const& resource_name,
+std::expected<bool, StarException> StatSet::consume_resource_value(String const& resourceName,
                                                                    float amount) {
-    return consume_resource_value(resource_name, amount, false);
+    return consume_resource_value_(resourceName, amount, false);
 }
 
-std::expected<bool, StarException> StatSet::over_consume_resource_value(String const& resource_name,
+std::expected<bool, StarException> StatSet::over_consume_resource_value(String const& resourceName,
                                                                         float amount) {
-    return consume_resource_value(resource_name, amount, true);
+    return consume_resource_value_(resourceName, amount, true);
 }
 
-std::expected<bool, StarException> StatSet::resource_locked(String const& resource_name) const {
-    auto resource = get_resource(resource_name);
+std::expected<bool, StarException> StatSet::resource_locked(String const& resourceName) const {
+    auto resource = get_resource_(resourceName);
     if (!resource)
         return std::unexpected(std::move(resource.error()));
     return resource->get().locked;
 }
 
-std::expected<void, StarException> StatSet::set_resource_locked(String const& resource_name,
+std::expected<void, StarException> StatSet::set_resource_locked(String const& resourceName,
                                                                 bool locked) {
-    auto resource = get_resource(resource_name);
+    auto resource = get_resource_(resourceName);
     if (!resource)
         return std::unexpected(std::move(resource.error()));
     resource->get().locked = locked;
@@ -235,99 +235,98 @@ std::expected<void, StarException> StatSet::set_resource_locked(String const& re
 }
 
 std::expected<std::optional<float>, StarException>
-StatSet::resource_max_value(String const& resource_name) const {
-    auto resource = get_resource(resource_name);
+StatSet::resource_max_value(String const& resourceName) const {
+    auto resource = get_resource_(resourceName);
     if (!resource)
         return std::unexpected(std::move(resource.error()));
-    return resource->get().max_value;
+    return resource->get().maxValue;
 }
 
 std::expected<std::optional<float>, StarException>
-StatSet::resource_percentage(String const& resource_name) const {
-    auto resource = get_resource(resource_name);
+StatSet::resource_percentage(String const& resourceName) const {
+    auto resource = get_resource_(resourceName);
     if (!resource)
         return std::unexpected(std::move(resource.error()));
-    auto const& max_value = resource->get().max_value;
-    if (!max_value)
+    auto const& maxValue = resource->get().maxValue;
+    if (!maxValue)
         return std::nullopt;
-    return *max_value == 0.0f ? 0.0f : resource->get().value / *max_value;
+    return *maxValue == 0.0f ? 0.0f : resource->get().value / *maxValue;
 }
 
-std::expected<float, StarException> StatSet::set_resource_percentage(String const& resource_name,
+std::expected<float, StarException> StatSet::set_resource_percentage(String const& resourceName,
                                                                      float percentage) {
-    auto resource = get_resource(resource_name);
+    auto resource = get_resource_(resourceName);
     if (!resource)
         return std::unexpected(std::move(resource.error()));
-    if (!resource->get().max_value)
+    if (!resource->get().maxValue)
         return std::unexpected(
             StatusException::
                 format("setResourcePercentage called on resource '{}' which has no maximum",
-                       resource_name));
-    return resource->get().set_value(percentage * *resource->get().max_value);
+                       resourceName));
+    return resource->get().set_value(percentage * *resource->get().maxValue);
 }
 
-std::expected<float, StarException> StatSet::modify_resource_percentage(String const& resource_name,
+std::expected<float, StarException> StatSet::modify_resource_percentage(String const& resourceName,
                                                                         float percentage) {
-    auto resource = get_resource(resource_name);
+    auto resource = get_resource_(resourceName);
     if (!resource)
         return std::unexpected(std::move(resource.error()));
-    if (!resource->get().max_value)
+    if (!resource->get().maxValue)
         return std::unexpected(
             StatusException::
                 format("modifyResourcePercentage called on resource '{}' which has no maximum",
-                       resource_name));
+                       resourceName));
     return resource->get().set_value(resource->get().value +
-                                     percentage * *resource->get().max_value);
+                                     percentage * *resource->get().maxValue);
 }
 
 void StatSet::advance_resources(float dt) {
     if (dt == 0.0f)
         return;
-    for (auto&& [name, resource] : m_resources)
-        resource.set_value(resource.value + resource.regen_rate * dt);
+    for (auto&& [name, resource] : resources_)
+        resource.set_value(resource.value + resource.regenRate * dt);
 }
 
-void StatSet::recompute() {
+void StatSet::recompute_() {
     // Drop stats supplied only by modifiers that may no longer be present.
-    m_effective_stats.clear();
-    for (auto const& [name, value] : m_base_stats)
-        m_effective_stats.try_emplace(name, value, value);
+    effectiveStats_.clear();
+    for (auto const& [name, value] : baseStats_)
+        effectiveStats_.try_emplace(name, value, value);
 
     // Preserve group and list order. Base multipliers are relative to the
     // original base value; effective multipliers stack on the combined result.
-    bool has_effective_multiplier = false;
-    for (auto const& [id, modifiers] : m_stat_modifier_groups) {
+    bool hasEffectiveMultiplier = false;
+    for (auto const& [id, modifiers] : statModifierGroups_) {
         for (auto const& modifier : modifiers) {
             if (std::holds_alternative<StatBaseMultiplier>(modifier)) {
                 auto const& multiplier = std::get<StatBaseMultiplier>(modifier);
-                auto& stat = m_effective_stats[multiplier.stat_name];
-                stat.value += (multiplier.base_multiplier - 1.0f) * stat.base_value;
+                auto& stat = effectiveStats_[multiplier.statName];
+                stat.value += (multiplier.baseMultiplier - 1.0f) * stat.baseValue;
             } else if (std::holds_alternative<StatValueModifier>(modifier)) {
                 auto const& addition = std::get<StatValueModifier>(modifier);
-                m_effective_stats[addition.stat_name].value += addition.value;
+                effectiveStats_[addition.statName].value += addition.value;
             } else if (std::holds_alternative<StatEffectiveMultiplier>(modifier)) {
-                has_effective_multiplier = true;
+                hasEffectiveMultiplier = true;
             }
         }
     }
 
-    if (has_effective_multiplier) {
-        for (auto const& [id, modifiers] : m_stat_modifier_groups) {
+    if (hasEffectiveMultiplier) {
+        for (auto const& [id, modifiers] : statModifierGroups_) {
             for (auto const& modifier : modifiers) {
                 if (std::holds_alternative<StatEffectiveMultiplier>(modifier)) {
                     auto const& multiplier = std::get<StatEffectiveMultiplier>(modifier);
-                    m_effective_stats[multiplier.stat_name].value *=
-                        multiplier.effective_multiplier;
+                    effectiveStats_[multiplier.statName].value *= multiplier.effectiveMultiplier;
                 }
             }
         }
     }
 
-    for (auto&& [name, resource] : m_resources)
-        refresh_resource(resource);
+    for (auto&& [name, resource] : resources_)
+        refresh_resource_(resource);
 }
 
-std::optional<float> StatSet::resolve_resource_stat(ResourceStat const& stat) const {
+std::optional<float> StatSet::resolve_resource_stat_(ResourceStat const& stat) const {
     if (std::holds_alternative<String>(stat))
         return stat_effective_value(std::get<String>(stat));
     if (std::holds_alternative<float>(stat))
@@ -335,69 +334,68 @@ std::optional<float> StatSet::resolve_resource_stat(ResourceStat const& stat) co
     return std::nullopt;
 }
 
-void StatSet::refresh_resource(Resource& resource) const {
-    auto new_max = resolve_resource_stat(resource.max);
-    if (new_max && *new_max < 0.0f)
-        new_max = 0.0f;
-    if (new_max != resource.max_value) {
-        if (new_max && *new_max > 0.0f && resource.max_value && *resource.max_value > 0.0f) {
+void StatSet::refresh_resource_(Resource& resource) const {
+    auto newMax = resolve_resource_stat_(resource.max);
+    if (newMax && *newMax < 0.0f)
+        newMax = 0.0f;
+    if (newMax != resource.maxValue) {
+        if (newMax && *newMax > 0.0f && resource.maxValue && *resource.maxValue > 0.0f) {
             // Round ordinary ratios to float as before. Extreme ratios must not
             // overflow or lose their significant bits before multiplying the value.
-            double ratio = static_cast<double>(*new_max) / *resource.max_value;
+            double ratio = static_cast<double>(*newMax) / *resource.maxValue;
             if (ratio >= std::numeric_limits<float>::min() &&
                 ratio <= std::numeric_limits<float>::max() &&
-                *new_max != std::numeric_limits<float>::max())
+                *newMax != std::numeric_limits<float>::max())
                 resource.value *= static_cast<float>(ratio);
             else
                 resource.value = static_cast<float>(resource.value * ratio);
         }
-        resource.max_value = new_max;
-        if (new_max)
+        resource.maxValue = newMax;
+        if (newMax)
             resource.set_value(resource.value);
     }
-    resource.regen_rate = resolve_resource_stat(resource.delta).value_or(0.0f);
+    resource.regenRate = resolve_resource_stat_(resource.delta).value_or(0.0f);
 }
 
 float StatSet::Resource::set_value(float v) {
-    if (max_value)
-        value = clamp(v, 0.0f, *max_value);
+    if (maxValue)
+        value = clamp(v, 0.0f, *maxValue);
     else
         value = std::max(v, 0.0f);
     return value;
 }
 
 std::expected<std::reference_wrapper<StatSet::Resource const>, StarException>
-StatSet::get_resource(String const& resource_name) const {
-    if (auto r = m_resources.find_ref(resource_name))
+StatSet::get_resource_(String const& resourceName) const {
+    if (auto r = resources_.find_ref(resourceName))
         return *r;
     return std::unexpected(
-        StatusException::format("No such resource '{}' in StatSet", resource_name));
+        StatusException::format("No such resource '{}' in StatSet", resourceName));
 }
 
 std::expected<std::reference_wrapper<StatSet::Resource>, StarException>
-StatSet::get_resource(String const& resource_name) {
-    if (auto r = m_resources.find_ref(resource_name))
+StatSet::get_resource_(String const& resourceName) {
+    if (auto r = resources_.find_ref(resourceName))
         return *r;
     return std::unexpected(
-        StatusException::format("No such resource '{}' in StatSet", resource_name));
+        StatusException::format("No such resource '{}' in StatSet", resourceName));
 }
 
-std::expected<bool, StarException> StatSet::consume_resource_value(String const& resource_name,
-                                                                   float amount,
-                                                                   bool allow_over_consume) {
+std::expected<bool, StarException>
+StatSet::consume_resource_value_(String const& resourceName, float amount, bool allowOverConsume) {
     if (amount < 0.0f)
         return std::unexpected(
             StatusException::format("StatSet, consumeResource called with negative amount '{}' {}",
-                                    resource_name, amount));
+                                    resourceName, amount));
 
-    if (auto r = m_resources.find_ref(resource_name)) {
+    if (auto r = resources_.find_ref(resourceName)) {
         if (r->get().locked)
             return false;
 
         if (r->get().value >= amount) {
             r->get().set_value(r->get().value - amount);
             return true;
-        } else if (r->get().value > 0.0f && allow_over_consume) {
+        } else if (r->get().value > 0.0f && allowOverConsume) {
             r->get().set_value(0.0f);
             return true;
         }

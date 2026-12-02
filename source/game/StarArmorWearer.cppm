@@ -45,10 +45,10 @@ public:
 
     // returns true if movement parameters changed
     [[nodiscard]] std::expected<bool, StarException> setup_humanoid(Humanoid& humanoid,
-                                                                    bool force_nude);
-    [[nodiscard]] std::expected<void, StarException> effects(EffectEmitter& effect_emitter) const;
+                                                                    bool forceNude);
+    [[nodiscard]] std::expected<void, StarException> effects(EffectEmitter& effectEmitter) const;
     [[nodiscard]] std::expected<List<PersistentStatusEffect>, StarException>
-    status_effects(bool cosmetic_only = false) const;
+    status_effects(bool cosmeticOnly = false) const;
 
     void reset();
 
@@ -61,54 +61,53 @@ public:
     // Relative slots 0–11 correspond to physical slots 8–19.
     bool set_cosmetic_item(std::size_t slot, std::shared_ptr<ArmorItem> item);
 private:
-    Root& m_root;
+    Root& root_;
     [[nodiscard]] std::expected<void, StarException> net_elements_need_load(bool full) override;
     [[nodiscard]] std::expected<void, StarException> net_elements_need_store() override;
 
     struct Armor {
         std::shared_ptr<ArmorItem> item;
         bool visible = true;
-        bool needs_store = true;
-        NetElementData<ItemDescriptor> net_state;
+        bool needsStore = true;
+        NetElementData<ItemDescriptor> netState;
     };
 
-    static constexpr std::uint8_t cosmetic_begin = 4;
-    static constexpr std::uint8_t extra_cosmetic_begin = 8;
-    static constexpr std::uint8_t slot_count = 20;
-    static constexpr std::uint32_t all_slots = (std::uint32_t{1} << slot_count) - 1;
+    static constexpr std::uint8_t COSMETIC_BEGIN = 4;
+    static constexpr std::uint8_t EXTRA_COSMETIC_BEGIN = 8;
+    static constexpr std::uint8_t SLOT_COUNT = 20;
+    static constexpr std::uint32_t ALL_SLOTS = (std::uint32_t{1} << SLOT_COUNT) - 1;
 public:
     class Appearance {
         friend class ArmorWearer;
 
-        Array<std::uint8_t, 4> worn_cosmetic_types{};
-        std::uint32_t visible_slots = 0;
-        std::uint32_t flipping_slots = 0;
-        std::uint32_t pending_wearables = all_slots;
-        std::uint32_t changed_items = all_slots;
-        bool dirty = true;
-        bool config_dirty = true;
-        Gender last_gender{};
-        Direction last_direction{};
-        bool last_nude = false;
+        Array<std::uint8_t, 4> wornCosmeticTypes_{};
+        std::uint32_t visibleSlots_ = 0;
+        std::uint32_t flippingSlots_ = 0;
+        std::uint32_t pendingWearables_ = ALL_SLOTS;
+        std::uint32_t changedItems_ = ALL_SLOTS;
+        bool dirty_ = true;
+        bool configDirty_ = true;
+        Gender lastGender_{};
+        Direction lastDirection_{};
+        bool lastNude_ = false;
     };
 
     // Prepare a fresh body without changing what the live wearer has applied.
     [[nodiscard]] std::expected<Appearance, StarException>
-    prepare_humanoid_replacement(Humanoid& humanoid, bool force_nude) const;
+    prepare_humanoid_replacement(Humanoid& humanoid, bool forceNude) const;
     void commit_humanoid_replacement(Appearance appearance);
 private:
     [[nodiscard]] std::expected<bool, StarException>
-    apply_humanoid_appearance(Humanoid& humanoid, bool force_nude, Appearance& appearance) const;
+    apply_humanoid_appearance_(Humanoid& humanoid, bool forceNude, Appearance& appearance) const;
 
-    Array<Armor, slot_count> m_armors;
-    Appearance m_appearance;
+    Array<Armor, SLOT_COUNT> armors_;
+    Appearance appearance_;
 };
 
 // Commit armor before querying tools; failures preserve earlier category updates.
 [[nodiscard]] std::expected<void, StarException>
 synchronize_equipment_status_effects(ArmorWearer const& armor, ToolUser const& tools,
-                                     StatusController& status_controller,
-                                     bool cosmetic_only = false);
+                                     StatusController& statusController, bool cosmeticOnly = false);
 
 }  // namespace Star
 

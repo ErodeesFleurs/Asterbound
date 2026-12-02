@@ -133,7 +133,7 @@ public:
         std::optional<String> runtimeConfigFile;
 
         // Disable only for isolated consumers that explicitly seed the simulation RNG.
-        bool mix_random_entropy = true;
+        bool mixRandomEntropy = true;
     };
 
     // Initializes the starbound root object and does the initial load.  All of
@@ -153,7 +153,7 @@ public:
     // Stage mod directories for the next asset build. With reload enabled, replace
     // the directories and invalidate all catalog slots at the same publication point.
     [[nodiscard]] std::expected<void, StarException> load_mods(StringList directories,
-                                                               bool reload_now = true);
+                                                               bool reloadNow = true);
 
     // Ensures all Root members are loaded without waiting for them to be auto
     // loaded.
@@ -162,13 +162,13 @@ public:
     // Callbacks run synchronously on the reload/hotReload caller, not on the
     // maintenance thread. Retain the subscription; owners of raw-this callbacks
     // must disconnect before tearing down any state used by the callback.
-    [[nodiscard]] ListenerSubscription subscribe_reload(std::weak_ptr<Listener> reload_listener);
+    [[nodiscard]] ListenerSubscription subscribe_reload(std::weak_ptr<Listener> reloadListener);
 
-    [[nodiscard]] std::expected<void, StarException> hotReload();
+    [[nodiscard]] std::expected<void, StarException> hot_reload();
 
     // Translates the given path to be relative to the configured storage
     // location.
-    String toStoragePath(String const& path) const;
+    String to_storage_path(String const& path) const;
 
     // All of the Root member accessors are safe to call at any time after Root
     // initialization, if they are not loaded they will load before returning.
@@ -183,7 +183,7 @@ public:
     // Assigned IDs are immutable and remain valid until this Root is destroyed,
     // even after resource reloads or further source registrations.
     [[nodiscard]] std::expected<std::reference_wrapper<String const>, StarException>
-    mod_storage_id(Assets const& assets, String const& source_path) &;
+    mod_storage_id(Assets const& assets, String const& sourcePath) &;
 
     [[nodiscard]] std::expected<std::shared_ptr<ObjectDatabase const>, StarException>
     object_database();
@@ -197,18 +197,18 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<StagehandDatabase const>, StarException>
     stagehand_database();
     [[nodiscard]] std::expected<std::shared_ptr<VehicleDatabase const>, StarException>
-    vehicleDatabase();
+    vehicle_database();
     [[nodiscard]] std::expected<std::shared_ptr<PlayerFactory const>, StarException>
     player_factory();
     [[nodiscard]] std::expected<std::shared_ptr<EntityFactory const>, StarException>
     entity_factory();
     [[nodiscard]] std::expected<std::shared_ptr<PatternedNameGenerator const>, StarException>
     name_generator();
-    [[nodiscard]] std::expected<std::shared_ptr<ItemDatabase const>, StarException> itemDatabase();
+    [[nodiscard]] std::expected<std::shared_ptr<ItemDatabase const>, StarException> item_database();
     [[nodiscard]] std::expected<std::shared_ptr<MaterialDatabase const>, StarException>
     material_database();
     [[nodiscard]] std::expected<std::shared_ptr<TerrainDatabase const>, StarException>
-    terrainDatabase();
+    terrain_database();
     [[nodiscard]] std::expected<std::shared_ptr<BiomeDatabase const>, StarException>
     biome_database();
     [[nodiscard]] std::expected<std::shared_ptr<LiquidsDatabase const>, StarException>
@@ -224,7 +224,7 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<FunctionDatabase const>, StarException>
     function_database();
     [[nodiscard]] std::expected<std::shared_ptr<TreasureDatabase const>, StarException>
-    treasureDatabase();
+    treasure_database();
     [[nodiscard]] std::expected<std::shared_ptr<DungeonDefinitions const>, StarException>
     dungeon_definitions();
     [[nodiscard]] std::expected<std::shared_ptr<TilesetDatabase const>, StarException>
@@ -238,7 +238,7 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<ImageMetadataDatabase const>, StarException>
     image_metadata_database();
     [[nodiscard]] std::expected<std::shared_ptr<VersioningDatabase const>, StarException>
-    versioningDatabase();
+    versioning_database();
     [[nodiscard]] std::expected<std::shared_ptr<QuestTemplateDatabase const>, StarException>
     quest_template_database();
     [[nodiscard]] std::expected<std::shared_ptr<AiDatabase const>, StarException> ai_database();
@@ -248,11 +248,11 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<BehaviorDatabase const>, StarException>
     behavior_database();
     [[nodiscard]] std::expected<std::shared_ptr<TenantDatabase const>, StarException>
-    tenantDatabase();
+    tenant_database();
     [[nodiscard]] std::expected<std::shared_ptr<DanceDatabase const>, StarException>
     dance_database();
     [[nodiscard]] std::uint64_t dance_database_generation() const noexcept {
-        return m_dance_database_generation.load(std::memory_order_relaxed);
+        return danceDatabaseGeneration_.load(std::memory_order_relaxed);
     }
     [[nodiscard]] std::expected<std::shared_ptr<SpawnTypeDatabase const>, StarException>
     spawn_type_database();
@@ -264,38 +264,38 @@ public:
     Settings& settings();
 
     Logger& logger() {
-        return m_logger;
+        return logger_;
     }
-    LogMap& logMap() {
-        return m_logMap;
+    LogMap& log_map() {
+        return logMap_;
     }
-    SpatialLogger& spatialLogger() {
-        return m_spatialLogger;
+    SpatialLogger& spatial_logger() {
+        return spatialLogger_;
     }
     RandomService& random() {
-        return m_random;
+        return random_;
     }
     // Resource-cache jitter and presentation never consume gameplay randomness.
-    RandomService& presentationRandom() {
-        return m_presentationRandom;
+    RandomService& presentation_random() {
+        return presentationRandom_;
     }
     GameTiming& timing() {
-        return m_timing;
+        return timing_;
     }
     curve25519::KeySet const& identity() const& {
-        return *m_identity;
+        return *identity_;
     }
     curve25519::KeySet const& identity() const&& = delete;
     SongbookSynchronization& songbook_synchronization() {
-        return m_songbook_synchronization;
+        return songbookSynchronization_;
     }
     [[nodiscard]] std::expected<std::reference_wrapper<WorkerPool>, StarException> workers();
     [[nodiscard]] std::expected<bool, StarException> humanoid_head_rotation_enabled();
 private:
     explicit Root(Settings settings);
-    [[nodiscard]] std::expected<void, StarException> initialize();
+    [[nodiscard]] std::expected<void, StarException> initialize_();
     [[nodiscard]] std::expected<void, StarException>
-    reload_resources(std::optional<StringList> directories);
+    reload_resources_(std::optional<StringList> directories);
 
     template <root_resource_type T>
     struct ResourceSlot {
@@ -313,103 +313,103 @@ private:
         { T::create(root) } -> std::same_as<std::expected<std::shared_ptr<T>, StarException>>;
     }
     [[nodiscard]] std::expected<std::shared_ptr<T>, StarException>
-    load_resource(ResourceSlot<T>& slot, std::string_view name);
+    load_resource_(ResourceSlot<T>& slot, std::string_view name);
 
     template <root_resource_type T, root_resource_factory_for<T> Factory>
     [[nodiscard]] std::expected<std::shared_ptr<T>, StarException>
-    load_resource(ResourceSlot<T>& slot, std::string_view name, Factory&& factory);
+    load_resource_(ResourceSlot<T>& slot, std::string_view name, Factory&& factory);
 
     // Requires slot.mutex.
     template <root_resource_type T, root_resource_factory_for<T> Factory>
     [[nodiscard]] std::expected<std::shared_ptr<T>, StarException>
-    load_resource_locked(ResourceSlot<T>& slot, std::string_view name, Factory&& factory);
+    load_resource_locked_(ResourceSlot<T>& slot, std::string_view name, Factory&& factory);
 
     template <root_resource_cleanup T>
-    static void cleanup_resource(ResourceSlot<T>& slot);
+    static void cleanup_resource_(ResourceSlot<T>& slot);
 
-    // Requires m_configuration.mutex.
-    [[nodiscard]] std::expected<void, StarException> write_config();
+    // Requires configuration_.mutex.
+    [[nodiscard]] std::expected<void, StarException> write_config_();
 
     // Services outlive the resource catalogs and all work borrowing them.
-    Logger m_logger;
-    LogMap m_logMap;
-    SpatialLogger m_spatialLogger;
-    RandomService m_random;
-    RandomService m_presentationRandom{0};
-    GameTiming m_timing;
+    Logger logger_;
+    LogMap logMap_;
+    SpatialLogger spatialLogger_;
+    RandomService random_;
+    RandomService presentationRandom_{0};
+    GameTiming timing_;
     // Engaged before initialization starts any dependent work.
-    std::optional<curve25519::KeySet> m_identity;
-    SongbookSynchronization m_songbook_synchronization;
-    WorkerPool m_workers;
-    std::mutex m_workersStartMutex;
-    bool m_workersStarted = false;
+    std::optional<curve25519::KeySet> identity_;
+    SongbookSynchronization songbookSynchronization_;
+    WorkerPool workers_;
+    std::mutex workersStartMutex_;
+    bool workersStarted_ = false;
 
-    Settings m_settings;
+    Settings settings_;
 
-    // Both protected by m_assets.mutex; a cold builder must not publish a policy
+    // Both protected by assets_.mutex; a cold builder must not publish a policy
     // read from a Configuration retired while it was acquiring the asset slot.
-    StringList m_mod_directories;
-    std::uint64_t m_assets_generation = 0;
+    StringList modDirectories_;
+    std::uint64_t assetsGeneration_ = 0;
 
-    std::mutex m_mod_storage_mutex;
-    std::unique_ptr<ModStorage> m_mod_storage;
-    std::unordered_map<std::string, String> m_mod_storage_ids;
+    std::mutex modStorageMutex_;
+    std::unique_ptr<ModStorage> modStorage_;
+    std::unordered_map<std::string, String> modStorageIds_;
     // Views borrow immutable values in the node-based map above.
-    std::unordered_set<std::string_view> m_mod_storage_used_ids;
+    std::unordered_set<std::string_view> modStorageUsedIds_;
 
-    ListenerGroup m_reload_listeners;
+    ListenerGroup reloadListeners_;
 
-    Json m_last_runtime_config;
-    std::optional<std::uint64_t> m_saved_config_revision;
-    std::optional<String> m_runtimeConfigFile;
+    Json lastRuntimeConfig_;
+    std::optional<std::uint64_t> savedConfigRevision_;
+    std::optional<String> runtimeConfigFile_;
 
-    ThreadFunction<void> m_maintenanceThread;
-    std::mutex m_maintenanceStopMutex;
-    std::condition_variable m_maintenanceStopCondition;
-    std::stop_source m_maintenanceStopSource{std::nostopstate};
+    ThreadFunction<void> maintenanceThread_;
+    std::mutex maintenanceStopMutex_;
+    std::condition_variable maintenanceStopCondition_;
+    std::stop_source maintenanceStopSource_{std::nostopstate};
 
-    ResourceSlot<Assets> m_assets;
-    ResourceSlot<Configuration> m_configuration;
-    ResourceSlot<ObjectDatabase> m_object_database;
-    ResourceSlot<PlantDatabase> m_plant_database;
-    ResourceSlot<ProjectileDatabase> m_projectile_database;
-    ResourceSlot<MonsterDatabase> m_monster_database;
-    ResourceSlot<NpcDatabase> m_npc_database;
-    ResourceSlot<StagehandDatabase> m_stagehand_database;
-    ResourceSlot<VehicleDatabase> m_vehicle_database;
-    ResourceSlot<PlayerFactory> m_player_factory;
-    ResourceSlot<EntityFactory> m_entity_factory;
-    ResourceSlot<PatternedNameGenerator> m_name_generator;
-    ResourceSlot<ItemDatabase> m_item_database;
-    ResourceSlot<MaterialDatabase> m_material_database;
-    ResourceSlot<TerrainDatabase> m_terrain_database;
-    ResourceSlot<BiomeDatabase> m_biome_database;
-    ResourceSlot<LiquidsDatabase> m_liquids_database;
-    ResourceSlot<StatusEffectDatabase> m_status_effect_database;
-    ResourceSlot<DamageDatabase> m_damage_database;
-    ResourceSlot<ParticleDatabase> m_particle_database;
-    ResourceSlot<EffectSourceDatabase> m_effect_source_database;
-    ResourceSlot<FunctionDatabase> m_function_database;
-    ResourceSlot<TreasureDatabase> m_treasure_database;
-    ResourceSlot<DungeonDefinitions> dungeon_definitions_;
-    ResourceSlot<TilesetDatabase> tileset_database_;
-    ResourceSlot<StatisticsDatabase> m_statistics_database;
-    ResourceSlot<EmoteProcessor> emote_processor_;
-    ResourceSlot<SpeciesDatabase> m_species_database;
-    ResourceSlot<ImageMetadataDatabase> m_image_metadata_database;
-    ResourceSlot<VersioningDatabase> m_versioning_database;
-    ResourceSlot<QuestTemplateDatabase> m_quest_template_database;
-    ResourceSlot<AiDatabase> m_ai_database;
-    ResourceSlot<TechDatabase> m_tech_database;
-    ResourceSlot<CodexDatabase> m_codex_database;
-    ResourceSlot<BehaviorDatabase> m_behavior_database;
-    ResourceSlot<TenantDatabase> m_tenant_database;
-    ResourceSlot<DanceDatabase> m_dance_database;
-    std::atomic<std::uint64_t> m_dance_database_generation{0};
+    ResourceSlot<Assets> assets_;
+    ResourceSlot<Configuration> configuration_;
+    ResourceSlot<ObjectDatabase> objectDatabase_;
+    ResourceSlot<PlantDatabase> plantDatabase_;
+    ResourceSlot<ProjectileDatabase> projectileDatabase_;
+    ResourceSlot<MonsterDatabase> monsterDatabase_;
+    ResourceSlot<NpcDatabase> npcDatabase_;
+    ResourceSlot<StagehandDatabase> stagehandDatabase_;
+    ResourceSlot<VehicleDatabase> vehicleDatabase_;
+    ResourceSlot<PlayerFactory> playerFactory_;
+    ResourceSlot<EntityFactory> entityFactory_;
+    ResourceSlot<PatternedNameGenerator> nameGenerator_;
+    ResourceSlot<ItemDatabase> itemDatabase_;
+    ResourceSlot<MaterialDatabase> materialDatabase_;
+    ResourceSlot<TerrainDatabase> terrainDatabase_;
+    ResourceSlot<BiomeDatabase> biomeDatabase_;
+    ResourceSlot<LiquidsDatabase> liquidsDatabase_;
+    ResourceSlot<StatusEffectDatabase> statusEffectDatabase_;
+    ResourceSlot<DamageDatabase> damageDatabase_;
+    ResourceSlot<ParticleDatabase> particleDatabase_;
+    ResourceSlot<EffectSourceDatabase> effectSourceDatabase_;
+    ResourceSlot<FunctionDatabase> functionDatabase_;
+    ResourceSlot<TreasureDatabase> treasureDatabase_;
+    ResourceSlot<DungeonDefinitions> dungeonDefinitions_;
+    ResourceSlot<TilesetDatabase> tilesetDatabase_;
+    ResourceSlot<StatisticsDatabase> statisticsDatabase_;
+    ResourceSlot<EmoteProcessor> emoteProcessor_;
+    ResourceSlot<SpeciesDatabase> speciesDatabase_;
+    ResourceSlot<ImageMetadataDatabase> imageMetadataDatabase_;
+    ResourceSlot<VersioningDatabase> versioningDatabase_;
+    ResourceSlot<QuestTemplateDatabase> questTemplateDatabase_;
+    ResourceSlot<AiDatabase> aiDatabase_;
+    ResourceSlot<TechDatabase> techDatabase_;
+    ResourceSlot<CodexDatabase> codexDatabase_;
+    ResourceSlot<BehaviorDatabase> behaviorDatabase_;
+    ResourceSlot<TenantDatabase> tenantDatabase_;
+    ResourceSlot<DanceDatabase> danceDatabase_;
+    std::atomic<std::uint64_t> danceDatabaseGeneration_{0};
 
-    ResourceSlot<SpawnTypeDatabase> m_spawn_type_database;
-    ResourceSlot<RadioMessageDatabase> m_radio_message_database;
-    ResourceSlot<CollectionDatabase> m_collection_database;
+    ResourceSlot<SpawnTypeDatabase> spawnTypeDatabase_;
+    ResourceSlot<RadioMessageDatabase> radioMessageDatabase_;
+    ResourceSlot<CollectionDatabase> collectionDatabase_;
 };
 
 }  // namespace Star

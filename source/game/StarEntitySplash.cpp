@@ -60,7 +60,7 @@ namespace Star {
 
 std::expected<EntitySplashConfig, StarException> EntitySplashConfig::create(Root& root,
                                                                             Json const& config) {
-    auto read_particle = [&](String const& key) -> std::expected<Particle, StarException> {
+    auto readParticle = [&](String const& key) -> std::expected<Particle, StarException> {
         auto value = config.find(key);
         if (!value)
             return std::unexpected(std::move(value.error()));
@@ -78,18 +78,18 @@ std::expected<EntitySplashConfig, StarException> EntitySplashConfig::create(Root
         return std::unexpected(std::move(level.error()));
     if (!is_finite(*level))
         return std::unexpected(JsonException("splashMinWaterLevel must be finite"));
-    auto bottom_json = config.get("splashBottomSensor");
-    if (!bottom_json)
-        return std::unexpected(std::move(bottom_json.error()));
-    auto bottom = json_to_vec2f(*bottom_json);
+    auto bottomJson = config.get("splashBottomSensor");
+    if (!bottomJson)
+        return std::unexpected(std::move(bottomJson.error()));
+    auto bottom = json_to_vec2f(*bottomJson);
     if (!bottom)
         return std::unexpected(std::move(bottom.error()));
     if (!is_finite((*bottom)[0]) || !is_finite((*bottom)[1]))
         return std::unexpected(JsonException("splashBottomSensor must be finite"));
-    auto top_json = config.get("splashTopSensor");
-    if (!top_json)
-        return std::unexpected(std::move(top_json.error()));
-    auto top = json_to_vec2f(*top_json);
+    auto topJson = config.get("splashTopSensor");
+    if (!topJson)
+        return std::unexpected(std::move(topJson.error()));
+    auto top = json_to_vec2f(*topJson);
     if (!top)
         return std::unexpected(std::move(top.error()));
     if (!is_finite((*top)[0]) || !is_finite((*top)[1]))
@@ -104,42 +104,42 @@ std::expected<EntitySplashConfig, StarException> EntitySplashConfig::create(Root
         return std::unexpected(std::move(factor.error()));
     if (!is_finite(*factor))
         return std::unexpected(JsonException("splashYVelocityFactor must be finite"));
-    auto particle = read_particle("splashParticle");
+    auto particle = readParticle("splashParticle");
     if (!particle)
         return std::unexpected(std::move(particle.error()));
-    auto variance = read_particle("splashParticleVariance");
+    auto variance = readParticle("splashParticleVariance");
     if (!variance)
         return std::unexpected(std::move(variance.error()));
-    return EntitySplashConfig{.splash_speed_min = *speed,
-                              .splash_bottom_sensor = *bottom,
-                              .splash_top_sensor = *top,
-                              .splash_min_water_level = *level,
-                              .num_splash_particles = static_cast<int>(*count),
-                              .splash_particle = std::move(*particle),
-                              .splash_particle_variance = std::move(*variance),
-                              .splash_y_velocity_factor = *factor};
+    return EntitySplashConfig{.splashSpeedMin = *speed,
+                              .splashBottomSensor = *bottom,
+                              .splashTopSensor = *top,
+                              .splashMinWaterLevel = *level,
+                              .numSplashParticles = static_cast<int>(*count),
+                              .splashParticle = std::move(*particle),
+                              .splashParticleVariance = std::move(*variance),
+                              .splashYVelocityFactor = *factor};
 }
 
 std::expected<List<Particle>, StarException>
 EntitySplashConfig::generate_particles(Vec2F position, Vec2F velocity, World& world) const {
     List<Particle> particles;
-    if (num_splash_particles <= 0)
+    if (numSplashParticles <= 0)
         return particles;
     auto const speed = std::fabs(velocity[1]);
-    if (!(speed >= splash_speed_min))
+    if (!(speed >= splashSpeedMin))
         return particles;
 
-    auto const bottom = Vec2I::floor(position + splash_bottom_sensor);
-    auto const top = Vec2I::floor(position + splash_top_sensor);
-    auto const bottom_liquid = world.liquidLevel(bottom);
-    auto const top_liquid = bottom == top ? bottom_liquid : world.liquidLevel(top);
-    if (!(bottom_liquid.level - top_liquid.level >= splash_min_water_level))
+    auto const bottom = Vec2I::floor(position + splashBottomSensor);
+    auto const top = Vec2I::floor(position + splashTopSensor);
+    auto const bottomLiquid = world.liquid_level(bottom);
+    auto const topLiquid = bottom == top ? bottomLiquid : world.liquid_level(top);
+    if (!(bottomLiquid.level - topLiquid.level >= splashMinWaterLevel))
         return particles;
 
-    auto const liquid = bottom_liquid.level > 0 && bottom_liquid.liquid != empty_liquid_id
-                            ? bottom_liquid.liquid
-                            : top_liquid.liquid;
-    if (liquid == empty_liquid_id)
+    auto const liquid = bottomLiquid.level > 0 && bottomLiquid.liquid != EMPTY_LIQUID_ID
+                            ? bottomLiquid.liquid
+                            : topLiquid.liquid;
+    if (liquid == EMPTY_LIQUID_ID)
         return particles;
     auto& root = world.root();
     auto database = root.liquids_database();
@@ -152,15 +152,15 @@ EntitySplashConfig::generate_particles(Vec2F position, Vec2F velocity, World& wo
                 format("Unknown splash liquid {} at probes bottom ({}, {}), top ({}, {})", liquid,
                        bottom[0], bottom[1], top[0], top[1]));
 
-    auto const color = Color::rgba(settings->get().liquid_color);
-    auto const y_velocity = speed * splash_y_velocity_factor;
-    particles.reserve(static_cast<std::size_t>(num_splash_particles));
-    for (int i = 0; i < num_splash_particles; ++i) {
-        auto& particle = particles.emplace_back(splash_particle);
+    auto const color = Color::rgba(settings->get().liquidColor);
+    auto const yVelocity = speed * splashYVelocityFactor;
+    particles.reserve(static_cast<std::size_t>(numSplashParticles));
+    for (int i = 0; i < numSplashParticles; ++i) {
+        auto& particle = particles.emplace_back(splashParticle);
         particle.position = position;
-        particle.velocity[1] = y_velocity;
+        particle.velocity[1] = yVelocity;
         particle.color = color;
-        particle.apply_variance(root, splash_particle_variance);
+        particle.apply_variance(root, splashParticleVariance);
     }
     return particles;
 }

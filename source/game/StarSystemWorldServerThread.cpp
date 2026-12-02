@@ -102,12 +102,12 @@ SystemWorldServerThread::SystemWorldServerThread(Vec3I const& location,
                                                  std::shared_ptr<SystemWorldServer> systemWorld,
                                                  String storageFile)
     : Thread(Star::format("SystemWorldServer: {}", location)),
-      m_systemLocation(location),
-      m_systemWorld(std::move(systemWorld)),
-      m_storageFile(std::move(storageFile)) {}
+      systemLocation_(location),
+      systemWorld_(std::move(systemWorld)),
+      storageFile_(std::move(storageFile)) {}
 
 SystemWorldServerThread::~SystemWorldServerThread() {
-    m_stopSource.request_stop();
+    stopSource_.request_stop();
     auto joined = join();
     if (!joined)
         EmergencyLog::error("System world thread cleanup failed: {}",
@@ -121,230 +121,232 @@ SystemWorldServerThread::~SystemWorldServerThread() {
 }
 
 Vec3I SystemWorldServerThread::location() const {
-    return m_systemLocation;
+    return systemLocation_;
 }
 
 List<ConnectionId> SystemWorldServerThread::clients() {
-    return m_clients.values();
+    return clients_.values();
 }
 
 std::expected<void, StarException>
-SystemWorldServerThread::addClient(ConnectionId clientId, Uuid const& uuid, float shipSpeed,
-                                   SystemLocation const& location) {
-    std::unique_lock locker(m_mutex);
-    std::unique_lock queue_lock(m_queueMutex);
-    m_clients.add(clientId);
-    m_outgoingPacketQueue.set(clientId, {});
-    auto added = m_systemWorld->addClientShip(clientId, uuid, shipSpeed, location);
+SystemWorldServerThread::add_client(ConnectionId clientId, Uuid const& uuid, float shipSpeed,
+                                    SystemLocation const& location) {
+    std::unique_lock locker(mutex_);
+    std::unique_lock queueLock(queueMutex_);
+    clients_.add(clientId);
+    outgoingPacketQueue_.set(clientId, {});
+    auto added = systemWorld_->add_client_ship(clientId, uuid, shipSpeed, location);
     if (!added)
         return std::unexpected(std::move(added.error()));
-    auto shipLocation = m_systemWorld->clientShipLocation(clientId);
+    auto shipLocation = systemWorld_->client_ship_location(clientId);
     if (!shipLocation)
         return std::unexpected(std::move(shipLocation.error()));
-    auto sky = m_systemWorld->clientSkyParameters(clientId);
+    auto sky = systemWorld_->client_sky_parameters(clientId);
     if (!sky)
         return std::unexpected(std::move(sky.error()));
-    m_clientShipLocations.set(clientId, {std::move(*shipLocation), std::move(*sky)});
-    auto warp = m_systemWorld->clientWarpAction(clientId);
+    clientShipLocations_.set(clientId, {std::move(*shipLocation), std::move(*sky)});
+    auto warp = systemWorld_->client_warp_action(clientId);
     if (!warp)
         return std::unexpected(std::move(warp.error()));
     if (*warp)
-        m_clientWarpActions.set(clientId, std::move(**warp));
+        clientWarpActions_.set(clientId, std::move(**warp));
     return {};
 }
 
-std::expected<void, StarException> SystemWorldServerThread::removeClient(ConnectionId clientId) {
-    std::unique_lock locker(m_mutex);
-    auto removed = m_systemWorld->removeClientShip(clientId);
+std::expected<void, StarException> SystemWorldServerThread::remove_client(ConnectionId clientId) {
+    std::unique_lock locker(mutex_);
+    auto removed = systemWorld_->remove_client_ship(clientId);
     if (!removed)
         return std::unexpected(std::move(removed.error()));
-    m_clients.remove(clientId);
-    std::unique_lock queue_lock(m_queueMutex);
-    m_clientShipDestinations.remove(clientId);
-    m_clientShipLocations.remove(clientId);
-    m_outgoingPacketQueue.remove(clientId);
+    clients_.remove(clientId);
+    std::unique_lock queueLock(queueMutex_);
+    clientShipDestinations_.remove(clientId);
+    clientShipLocations_.remove(clientId);
+    outgoingPacketQueue_.remove(clientId);
     return {};
 }
 
-void SystemWorldServerThread::setPause(std::shared_ptr<const std::atomic<bool>> pause) {
-    m_pause = std::move(pause);
+void SystemWorldServerThread::set_pause(std::shared_ptr<const std::atomic<bool>> pause) {
+    pause_ = std::move(pause);
 }
 
 std::expected<bool, StarException> SystemWorldServerThread::start() {
     if (!is_joined())
         return false;
-    m_stopSource = std::stop_source();
+    stopSource_ = std::stop_source();
     return Thread::start();
 }
 
 std::expected<void, StarException> SystemWorldServerThread::run() {
-    auto stopToken = m_stopSource.get_token();
-    TickRateApproacher tick_approacher(1.0 / system_world_time_step, 0.5);
+    auto stopToken = stopSource_.get_token();
+    TickRateApproacher tickApproacher(1.0 / SYSTEM_WORLD_TIME_STEP, 0.5);
     while (!stopToken.stop_requested()) {
-        m_systemWorld->root().logMap().set(Star::format("system_{}_update_rate", m_systemLocation),
-                                           Star::format("{:4.2f}Hz", tick_approacher.rate()));
+        systemWorld_->root().log_map().set(Star::format("system_{}_update_rate", systemLocation_),
+                                           Star::format("{:4.2f}Hz", tickApproacher.rate()));
         auto updated = update();
         if (!updated)
             return std::unexpected(std::move(updated.error()));
-        m_periodicStorage -= 1.0 / tick_approacher.rate();
-        if (m_triggerStorage || m_periodicStorage <= 0.0) {
-            m_triggerStorage = false;
-            m_periodicStorage = 300.0;
+        periodicStorage_ -= 1.0 / tickApproacher.rate();
+        if (triggerStorage_ || periodicStorage_ <= 0.0) {
+            triggerStorage_ = false;
+            periodicStorage_ = 300.0;
             auto stored = store();
             if (!stored)
                 return std::unexpected(std::move(stored.error()));
         }
-        auto sampled_rate = tick_approacher.tick();
-        double spare_time = tick_approacher.spare_time(sampled_rate);
-        if (spare_time > 0)
-            sleep_precise(static_cast<std::uint64_t>(std::floor(spare_time * 1000)));
+        auto sampledRate = tickApproacher.tick();
+        double spareTime = tickApproacher.spare_time(sampledRate);
+        if (spareTime > 0)
+            sleep_precise(static_cast<std::uint64_t>(std::floor(spareTime * 1000)));
     }
     return store();
 }
 
 void SystemWorldServerThread::stop() {
-    m_stopSource.request_stop();
+    stopSource_.request_stop();
 }
 
 std::expected<void, StarException> SystemWorldServerThread::update() {
     // The update callback can read queues while the world lock is held.
-    std::unique_lock locker(m_mutex);
-    std::unique_lock queue_lock(m_queueMutex);
-    for (auto const& packet : std::exchange(m_incomingPacketQueue, {})) {
-        auto handled = m_systemWorld->handleIncomingPacket(packet.first, packet.second);
+    std::unique_lock locker(mutex_);
+    std::unique_lock queueLock(queueMutex_);
+    for (auto const& packet : std::exchange(incomingPacketQueue_, {})) {
+        auto handled = systemWorld_->handle_incoming_packet(packet.first, packet.second);
         if (!handled)
             return std::unexpected(std::move(handled.error()));
     }
-    for (auto const& entry : std::exchange(m_clientShipActions, {})) {
-        auto ship = m_systemWorld->clientShip(entry.first);
+    for (auto const& entry : std::exchange(clientShipActions_, {})) {
+        auto ship = systemWorld_->client_ship(entry.first);
         auto acted = entry.second(optional_ref(ship));
         if (!acted)
             return std::unexpected(std::move(acted.error()));
     }
-    if (!m_pause || !*m_pause) {
-        auto updated = m_systemWorld->update(system_world_time_step *
-                                             m_systemWorld->root().timing().time_scale);
+    if (!pause_ || !*pause_) {
+        auto updated =
+            systemWorld_->update(SYSTEM_WORLD_TIME_STEP * systemWorld_->root().timing().timeScale);
         if (!updated)
             return std::unexpected(std::move(updated.error()));
     }
-    m_triggerStorage = m_systemWorld->triggeredStorage();
-    for (auto const& destination : std::exchange(m_clientShipDestinations, {})) {
-        auto set = m_systemWorld->setClientDestination(destination.first, destination.second);
+    triggerStorage_ = systemWorld_->triggered_storage();
+    for (auto const& destination : std::exchange(clientShipDestinations_, {})) {
+        auto set = systemWorld_->set_client_destination(destination.first, destination.second);
         if (!set)
             return std::unexpected(std::move(set.error()));
     }
-    auto active = m_systemWorld->activeInstanceWorlds();
+    auto active = systemWorld_->active_instance_worlds();
     if (!active)
         return std::unexpected(std::move(active.error()));
-    m_activeInstanceWorlds = std::move(*active);
-    for (auto clientId : m_clients) {
-        m_outgoingPacketQueue[clientId].append_range(m_systemWorld->pullOutgoingPackets(clientId));
-        auto location = m_systemWorld->clientShipLocation(clientId);
+    activeInstanceWorlds_ = std::move(*active);
+    for (auto clientId : clients_) {
+        outgoingPacketQueue_[clientId].append_range(systemWorld_->pull_outgoing_packets(clientId));
+        auto location = systemWorld_->client_ship_location(clientId);
         if (!location)
             return std::unexpected(std::move(location.error()));
-        auto& stored = m_clientShipLocations[clientId];
+        auto& stored = clientShipLocations_[clientId];
         if (stored.first != *location) {
-            auto sky = m_systemWorld->clientSkyParameters(clientId);
+            auto sky = systemWorld_->client_sky_parameters(clientId);
             if (!sky)
                 return std::unexpected(std::move(sky.error()));
             stored = {std::move(*location), std::move(*sky)};
         }
-        auto warp = m_systemWorld->clientWarpAction(clientId);
+        auto warp = systemWorld_->client_warp_action(clientId);
         if (!warp)
             return std::unexpected(std::move(warp.error()));
         if (*warp)
-            m_clientWarpActions.set(clientId, std::move(**warp));
+            clientWarpActions_.set(clientId, std::move(**warp));
         else
-            m_clientWarpActions.remove(clientId);
+            clientWarpActions_.remove(clientId);
     }
-    queue_lock.unlock();
-    if (m_updateAction)
-        return m_updateAction(*this);
+    queueLock.unlock();
+    if (updateAction_)
+        return updateAction_(*this);
     return {};
 }
 
-void SystemWorldServerThread::setClientDestination(ConnectionId clientId,
-                                                   SystemLocation const& destination) {
-    std::unique_lock locker(m_queueMutex);
-    m_clientShipDestinations.set(clientId, destination);
+void SystemWorldServerThread::set_client_destination(ConnectionId clientId,
+                                                     SystemLocation const& destination) {
+    std::unique_lock locker(queueMutex_);
+    clientShipDestinations_.set(clientId, destination);
 }
 
 std::expected<void, StarException>
-SystemWorldServerThread::executeClientShipAction(ConnectionId clientId, ClientShipAction action) {
+SystemWorldServerThread::execute_client_ship_action(ConnectionId clientId,
+                                                    ClientShipAction action) {
     if (!action)
         return std::unexpected(StarException("System client ship action cannot be empty"));
-    std::unique_lock locker(m_queueMutex);
-    m_clientShipActions.push_back({clientId, std::move(action)});
+    std::unique_lock locker(queueMutex_);
+    clientShipActions_.push_back({clientId, std::move(action)});
     return {};
 }
 
 std::expected<SystemLocation, StarException>
-SystemWorldServerThread::clientShipLocation(ConnectionId clientId) {
-    std::shared_lock locker(m_queueMutex);
-    if (m_clientShipDestinations.contains(clientId))
+SystemWorldServerThread::client_ship_location(ConnectionId clientId) {
+    std::shared_lock locker(queueMutex_);
+    if (clientShipDestinations_.contains(clientId))
         return SystemLocation{};
-    auto location = m_clientShipLocations.get(clientId);
+    auto location = clientShipLocations_.get(clientId);
     if (!location)
         return std::unexpected(std::move(location.error()));
     return location->get().first;
 }
 
 std::optional<std::pair<WarpAction, WarpMode>>
-SystemWorldServerThread::clientWarpAction(ConnectionId clientId) {
-    std::shared_lock locker(m_queueMutex);
-    if (m_clientShipDestinations.contains(clientId))
+SystemWorldServerThread::client_warp_action(ConnectionId clientId) {
+    std::shared_lock locker(queueMutex_);
+    if (clientShipDestinations_.contains(clientId))
         return {};
-    return m_clientWarpActions.maybe(clientId);
+    return clientWarpActions_.maybe(clientId);
 }
 
 std::expected<SkyParameters, StarException>
-SystemWorldServerThread::clientSkyParameters(ConnectionId clientId) {
-    std::shared_lock locker(m_queueMutex);
-    auto location = m_clientShipLocations.get(clientId);
+SystemWorldServerThread::client_sky_parameters(ConnectionId clientId) {
+    std::shared_lock locker(queueMutex_);
+    auto location = clientShipLocations_.get(clientId);
     if (!location)
         return std::unexpected(std::move(location.error()));
     return location->get().second;
 }
 
-List<InstanceWorldId> SystemWorldServerThread::activeInstanceWorlds() const {
-    return m_activeInstanceWorlds;
+List<InstanceWorldId> SystemWorldServerThread::active_instance_worlds() const {
+    return activeInstanceWorlds_;
 }
 
-void SystemWorldServerThread::setUpdateAction(
+void SystemWorldServerThread::set_update_action(
     std::function<std::expected<void, StarException>(SystemWorldServerThread&)> updateAction) {
-    m_updateAction = std::move(updateAction);
+    updateAction_ = std::move(updateAction);
 }
 
-void SystemWorldServerThread::pushIncomingPacket(ConnectionId clientId,
-                                                 std::shared_ptr<Packet> packet) {
-    std::unique_lock locker(m_queueMutex);
-    m_incomingPacketQueue.push_back({std::move(clientId), std::move(packet)});
+void SystemWorldServerThread::push_incoming_packet(ConnectionId clientId,
+                                                   std::shared_ptr<Packet> packet) {
+    std::unique_lock locker(queueMutex_);
+    incomingPacketQueue_.push_back({std::move(clientId), std::move(packet)});
 }
 
-List<std::shared_ptr<Packet>> SystemWorldServerThread::pullOutgoingPackets(ConnectionId clientId) {
-    std::unique_lock locker(m_queueMutex);
-    return std::exchange(m_outgoingPacketQueue[clientId], {});
+List<std::shared_ptr<Packet>>
+SystemWorldServerThread::pull_outgoing_packets(ConnectionId clientId) {
+    std::unique_lock locker(queueMutex_);
+    return std::exchange(outgoingPacketQueue_[clientId], {});
 }
 
 std::expected<void, StarException> SystemWorldServerThread::store() {
-    std::shared_lock locker(m_mutex);
-    auto data = m_systemWorld->diskStore();
+    std::shared_lock locker(mutex_);
+    auto data = systemWorld_->disk_store();
     if (!data)
         return std::unexpected(std::move(data.error()));
     locker.unlock();
     auto logged =
-        m_systemWorld->root().logger().debug("Trigger disk storage for system world {}:{}:{}",
-                                             m_systemLocation.x(), m_systemLocation.y(),
-                                             m_systemLocation.z());
+        systemWorld_->root().logger().debug("Trigger disk storage for system world {}:{}:{}",
+                                            systemLocation_.x(), systemLocation_.y(),
+                                            systemLocation_.z());
     if (!logged)
         return std::unexpected(std::move(logged.error()));
-    auto versioning = m_systemWorld->root().versioningDatabase();
+    auto versioning = systemWorld_->root().versioning_database();
     if (!versioning)
         return std::unexpected(std::move(versioning.error()));
-    auto versioned = (*versioning)->makeCurrentVersionedJson("System", *data);
+    auto versioned = (*versioning)->make_current_versioned_json("System", *data);
     if (!versioned)
         return std::unexpected(std::move(versioned.error()));
-    return VersionedJson::write_file(*versioned, m_storageFile);
+    return VersionedJson::write_file(*versioned, storageFile_);
 }
 
 }  // namespace Star

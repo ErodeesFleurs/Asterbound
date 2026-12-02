@@ -32,26 +32,26 @@ using PlayerException = StarError<PlayerExceptionTag, StarException>;
 
 class DeploymentConfig {
 public:
-    [[nodiscard]] static std::expected<DeploymentConfig, StarException> parse(Json raw_config);
+    [[nodiscard]] static std::expected<DeploymentConfig, StarException> parse(Json rawConfig);
 
     [[nodiscard]] Json const& raw_config() const noexcept {
-        return m_raw_config;
+        return rawConfig_;
     }
     [[nodiscard]] StringList const& scripts() const noexcept {
-        return m_scripts;
+        return scripts_;
     }
     [[nodiscard]] unsigned update_delta() const noexcept {
-        return m_update_delta;
+        return updateDelta_;
     }
 private:
-    DeploymentConfig(Json&& raw_config, StringList&& scripts, unsigned update_delta)
-        : m_raw_config(std::move(raw_config)),
-          m_scripts(std::move(scripts)),
-          m_update_delta(update_delta) {}
+    DeploymentConfig(Json&& rawConfig, StringList&& scripts, unsigned updateDelta)
+        : rawConfig_(std::move(rawConfig)),
+          scripts_(std::move(scripts)),
+          updateDelta_(updateDelta) {}
 
-    Json m_raw_config;
-    StringList m_scripts;
-    unsigned m_update_delta;
+    Json rawConfig_;
+    StringList scripts_;
+    unsigned updateDelta_;
 };
 
 // The player has a large number of shared config states, so this is a shared
@@ -63,57 +63,57 @@ private:
     };
 public:
     PlayerConfig(ConstructionKey, Humanoid::HumanoidTiming&& timing, DeploymentConfig&& deployment)
-        : humanoid_timing(std::move(timing)),
-          deployment_config(std::move(deployment)) {}
+        : humanoidTiming(std::move(timing)),
+          deploymentConfig(std::move(deployment)) {}
 
     [[nodiscard]] static std::expected<std::shared_ptr<PlayerConfig const>, StarException>
     create(Root& root, Json const& json);
 
-    HumanoidIdentity default_identity;
-    Humanoid::HumanoidTiming humanoid_timing;
+    HumanoidIdentity defaultIdentity;
+    Humanoid::HumanoidTiming humanoidTiming;
 
-    List<ItemDescriptor> default_items;
-    List<ItemDescriptor> default_blueprints;
+    List<ItemDescriptor> defaultItems;
+    List<ItemDescriptor> defaultBlueprints;
 
-    RectF meta_bound_box;
+    RectF metaBoundBox;
 
-    Json movement_parameters;
-    ActorMovementParameters zero_g_movement_parameters;
-    Json status_controller_settings;
+    Json movementParameters;
+    ActorMovementParameters zeroGMovementParameters;
+    Json statusControllerSettings;
 
-    float footstep_timing;
-    Vec2F footstep_sensor;
+    float footstepTiming;
+    Vec2F footstepSensor;
 
-    Vec2F underwater_sensor;
-    float underwater_min_water_level;
+    Vec2F underwaterSensor;
+    float underwaterMinWaterLevel;
 
-    String effects_animator;
+    String effectsAnimator;
 
-    float teleport_in_time;
-    float teleport_out_time;
+    float teleportInTime;
+    float teleportOutTime;
 
-    float deploy_in_time;
-    float deploy_out_time;
+    float deployInTime;
+    float deployOutTime;
 
-    String body_material_kind;
+    String bodyMaterialKind;
 
-    EntitySplashConfig splash_config;
+    EntitySplashConfig splashConfig;
 
-    Json companions_config;
+    Json companionsConfig;
 
-    DeploymentConfig const deployment_config;
+    DeploymentConfig const deploymentConfig;
 
-    StringMap<String> generic_script_contexts;
+    StringMap<String> genericScriptContexts;
 
-    float interact_radius;
-    Vec2F walk_into_interact_bias;
-    float emote_cooldown;
-    Vec2F blink_interval;
-    float age_items_every;
-    float food_low_threshold;
-    List<PersistentStatusEffect> food_low_status_effects;
-    List<PersistentStatusEffect> food_empty_status_effects;
-    List<PersistentStatusEffect> in_cinematic_status_effects;
+    float interactRadius;
+    Vec2F walkIntoInteractBias;
+    float emoteCooldown;
+    Vec2F blinkInterval;
+    float ageItemsEvery;
+    float foodLowThreshold;
+    List<PersistentStatusEffect> foodLowStatusEffects;
+    List<PersistentStatusEffect> foodEmptyStatusEffects;
+    List<PersistentStatusEffect> inCinematicStatusEffects;
 };
 
 class PlayerFactory {
@@ -127,16 +127,16 @@ public:
                   std::shared_ptr<Rebuilder> rebuilder);
 
     [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> create(
-        std::optional<std::reference_wrapper<StringMap<String> const>> script_contexts = {}) const;
+        std::optional<std::reference_wrapper<StringMap<String> const>> scriptContexts = {}) const;
     [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
-    disk_load_player(Json const& disk_store) const;
+    disk_load_player(Json const& diskStore) const;
     [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
-    net_load_player(ByteArray const& net_store, NetCompatibilityRules rules = {}) const;
+    net_load_player(ByteArray const& netStore, NetCompatibilityRules rules = {}) const;
 private:
-    Root& m_root;
-    std::shared_ptr<PlayerConfig const> m_config;
+    Root& root_;
+    std::shared_ptr<PlayerConfig const> config_;
 
-    std::shared_ptr<Rebuilder> m_rebuilder;
+    std::shared_ptr<Rebuilder> rebuilder_;
 };
 
 }  // namespace Star

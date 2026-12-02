@@ -43,27 +43,27 @@ import star.algorithm;
 namespace Star {
 
 thread_local std::optional<std::reference_wrapper<LuaBaseComponent>>
-    LuaBaseComponent::s_activeComponent;
+    LuaBaseComponent::gActiveComponent;
 
-LuaBaseComponent::LuaBaseComponent(Root& root) : m_root(root) {
+LuaBaseComponent::LuaBaseComponent(Root& root) : root_(root) {
     set_auto_reinit(true);
 }
 
 LuaBaseComponent::~LuaBaseComponent() {
-    for (auto&& group : m_callbacks)
+    for (auto&& group : callbacks_)
         group.second.scope.request_stop();
-    (void)m_callbackScope.request_stop();
+    (void)callbackScope_.request_stop();
     if (auto stopped = stop_threads(); !stopped)
         EmergencyLog::error("Error stopping Lua component threads: {}",
                             Star::output_exception(stopped.error(), true));
-    m_threads.clear();
+    threads_.clear();
 }
 
 Root& LuaBaseComponent::root() const {
-    return m_root;
+    return root_;
 }
 StringList const& LuaBaseComponent::scripts() const {
-    return m_scripts;
+    return scripts_;
 }
 
 std::expected<void, StarException> LuaBaseComponent::set_script(String script) {
@@ -74,13 +74,13 @@ std::expected<void, StarException> LuaBaseComponent::set_scripts(StringList scri
     if (initialized())
         return std::unexpected(
             LuaComponentException("Cannot call LuaBaseComponent::setScripts when initialized"));
-    m_scripts = std::move(scripts);
+    scripts_ = std::move(scripts);
     return {};
 }
 
 std::expected<void, StarException> LuaBaseComponent::add_callbacks(String groupName,
                                                                    LuaCallbacks callbacks) {
-    if (m_callbacks.contains(groupName))
+    if (callbacks_.contains(groupName))
         return std::unexpected(
             LuaComponentException::format("Duplicate callbacks named '{}' in LuaBaseComponent",
                                           groupName));
@@ -88,63 +88,62 @@ std::expected<void, StarException> LuaBaseComponent::add_callbacks(String groupN
     // Installation can run Lua metamethods; revoke escaped values on rollback or session retirement.
     auto retire = [scope = group.scope]() mutable { scope.request_stop(); };
     auto rollback = make_scope_exit([&] { retire(); });
-    std::stop_callback duringInstallation(m_context ? m_callbackScope.get_token()
-                                                    : std::stop_token{},
+    std::stop_callback duringInstallation(context_ ? callbackScope_.get_token() : std::stop_token{},
                                           retire);
-    if (m_context) {
+    if (context_) {
         // Component-owned groups override inherited root/script tables.
-        if (auto result = m_context->remove(groupName); !result)
+        if (auto result = context_->remove(groupName); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = m_context->set_callbacks(groupName, group.callbacks.with_lifetime(
-                                                                  group.scope.get_token()));
+        if (auto result = context_->set_callbacks(groupName, group.callbacks.with_lifetime(
+                                                                 group.scope.get_token()));
             !result)
             return std::unexpected(std::move(result.error()));
     }
     if (group.scope.stop_requested())
         return std::unexpected(
             LuaComponentException("Lua session retired during callback installation"));
-    if (!m_callbacks.insert(std::move(groupName), std::move(group)).second)
+    if (!callbacks_.insert(std::move(groupName), std::move(group)).second)
         return std::unexpected(LuaComponentException("Callback group changed during installation"));
     rollback.release();
     return {};
 }
 
 std::expected<bool, StarException> LuaBaseComponent::remove_callbacks(String const& groupName) {
-    auto group = m_callbacks.find_ref(groupName);
+    auto group = callbacks_.find_ref(groupName);
     if (!group)
         return false;
-    if (m_pendingUninit) {
+    if (pendingUninit_) {
         // A host may unregister its services immediately after requesting uninit
         // from inside Lua. Keep them alive for the deferred shutdown hook.
-        if (std::ranges::find(m_pendingCallbackRemovals, groupName) ==
-            m_pendingCallbackRemovals.end())
-            m_pendingCallbackRemovals.push_back(groupName);
+        if (std::ranges::find(pendingCallbackRemovals_, groupName) ==
+            pendingCallbackRemovals_.end())
+            pendingCallbackRemovals_.push_back(groupName);
         return true;
     }
     auto scope = group->get().scope;
-    if (m_context) {
-        if (auto result = m_context->remove(groupName); !result)
+    if (context_) {
+        if (auto result = context_->remove(groupName); !result)
             return std::unexpected(std::move(result.error()));
     }
     scope.request_stop();
-    auto current = m_callbacks.find_ref(groupName);
+    auto current = callbacks_.find_ref(groupName);
     if (current && current->get().scope.get_token() == scope.get_token())
-        m_callbacks.remove(groupName);
+        callbacks_.remove(groupName);
     return true;
 }
 
 bool LuaBaseComponent::has_callbacks(String const& groupName) const {
-    return m_callbacks.contains(groupName);
+    return callbacks_.contains(groupName);
 }
 
 std::expected<void, StarException> LuaBaseComponent::add_thread_callbacks(String groupName,
                                                                           LuaCallbacks callbacks) {
-    if (m_threadCallbacks.contains(groupName))
+    if (threadCallbacks_.contains(groupName))
         return std::unexpected(
             LuaComponentException::
                 format("Duplicate thread callbacks named '{}' in LuaBaseComponent", groupName));
     List<std::shared_ptr<ScriptableThread>> changed;
-    for (auto const& p : m_threads) {
+    for (auto const& p : threads_) {
         if (auto result = p.second->add_callbacks(groupName, callbacks); !result) {
             for (auto const& thread : changed) {
                 if (auto rollback = thread->remove_callbacks(groupName); !rollback)
@@ -156,17 +155,17 @@ std::expected<void, StarException> LuaBaseComponent::add_thread_callbacks(String
         }
         changed.push_back(p.second);
     }
-    m_threadCallbacks.insert(std::move(groupName), std::move(callbacks));
+    threadCallbacks_.insert(std::move(groupName), std::move(callbacks));
     return {};
 }
 
 std::expected<bool, StarException>
 LuaBaseComponent::remove_thread_callbacks(String const& groupName) {
-    auto callbacks = m_threadCallbacks.find_ref(groupName);
+    auto callbacks = threadCallbacks_.find_ref(groupName);
     if (!callbacks)
         return false;
     List<std::shared_ptr<ScriptableThread>> changed;
-    for (auto const& p : m_threads) {
+    for (auto const& p : threads_) {
         if (auto removed = p.second->remove_callbacks(groupName); !removed) {
             for (auto const& thread : changed) {
                 if (auto restored = thread->add_callbacks(groupName, callbacks->get()); !restored)
@@ -178,71 +177,71 @@ LuaBaseComponent::remove_thread_callbacks(String const& groupName) {
         }
         changed.push_back(p.second);
     }
-    m_threadCallbacks.remove(groupName);
+    threadCallbacks_.remove(groupName);
     return true;
 }
 
 bool LuaBaseComponent::auto_reinit() const {
-    return static_cast<bool>(m_reload_tracker);
+    return static_cast<bool>(reloadTracker_);
 }
 
 void LuaBaseComponent::set_auto_reinit(bool enabled) {
-    m_reload_subscription.disconnect();
+    reloadSubscription_.disconnect();
     if (enabled) {
-        m_reload_tracker = std::make_shared<TrackerListener>();
-        m_reload_subscription = m_root.subscribe_reload(m_reload_tracker);
+        reloadTracker_ = std::make_shared<TrackerListener>();
+        reloadSubscription_ = root_.subscribe_reload(reloadTracker_);
     } else {
-        m_reload_tracker.reset();
+        reloadTracker_.reset();
     }
 }
 
 std::expected<void, StarException>
 LuaBaseComponent::set_lua_root(std::shared_ptr<LuaRoot> luaRoot) {
-    if (luaRoot && &luaRoot->root() != &m_root)
+    if (luaRoot && &luaRoot->root() != &root_)
         return std::unexpected(
             LuaComponentException("Lua component and LuaRoot must belong to the same Root"));
-    if (m_luaRoot != luaRoot)
-        m_rootGeneration = 0;
-    m_luaRoot = std::move(luaRoot);
+    if (luaRoot_ != luaRoot)
+        rootGeneration_ = 0;
+    luaRoot_ = std::move(luaRoot);
     return {};
 }
 
 std::shared_ptr<LuaRoot> const& LuaBaseComponent::lua_root() {
-    return m_luaRoot;
+    return luaRoot_;
 }
 
 std::expected<bool, StarException> LuaBaseComponent::init() {
-    if (m_activeCalls != 0) {
-        m_initPending = true;
-        m_pendingUninit.reset();
-        m_pendingWorldUninit.reset();
+    if (activeCalls_ != 0) {
+        initPending_ = true;
+        pendingUninit_.reset();
+        pendingWorldUninit_.reset();
         return initialized();
     }
     auto result = execute<bool>(
         "init", "Exception while initializing Lua session", ErrorPolicy::DisableContext,
         [&]() -> std::expected<std::optional<bool>, StarException> {
-            m_initPending = false;
-            if (m_reload_tracker)
-                (void)m_reload_tracker->consume();
-            m_rootGeneration = m_luaRoot ? m_luaRoot->generation() : 0;
+            initPending_ = false;
+            if (reloadTracker_)
+                (void)reloadTracker_->consume();
+            rootGeneration_ = luaRoot_ ? luaRoot_->generation() : 0;
             if (auto stopped = shutdown_context({}); !stopped)
                 return std::unexpected(std::move(stopped.error()));
             // An old uninit hook can detach the world while an automatic reload is
             // retiring its context. Do not start a replacement with that world.
-            if (m_pendingWorldUninit || !m_luaRoot)
+            if (pendingWorldUninit_ || !luaRoot_)
                 return std::optional<bool>(false);
-            if (!m_luaRoot->available())
+            if (!luaRoot_->available())
                 return std::unexpected(
                     LuaException("Cannot create a context from a shut down Lua root"));
-            m_callbackScope = std::stop_source{};
+            callbackScope_ = std::stop_source{};
             auto context =
-                script_result(m_luaRoot->create_context(m_scripts, m_callbackScope.get_token()));
+                script_result(luaRoot_->create_context(scripts_, callbackScope_.get_token()));
             if (!context)
                 return std::unexpected(context.error().with_context(
-                    Star::format("Creating Lua context for scripts '{}'", m_scripts)));
-            m_context = std::move(*context);
-            LuaEnginePtr engine(m_context->engine());
-            auto previousLifetime = engine->set_promise_lifetime(m_callbackScope.get_token());
+                    Star::format("Creating Lua context for scripts '{}'", scripts_)));
+            context_ = std::move(*context);
+            LuaEnginePtr engine(context_->engine());
+            auto previousLifetime = engine->set_promise_lifetime(callbackScope_.get_token());
             auto restoreLifetime =
                 make_scope_exit([&] { engine->set_promise_lifetime(previousLifetime); });
             if (auto setup = context_setup(); !setup)
@@ -258,20 +257,20 @@ std::expected<bool, StarException> LuaBaseComponent::init() {
 }
 
 std::expected<void, StarException> LuaBaseComponent::uninit(String const& beforeUninit) {
-    if (m_activeCalls != 0) {
-        if (!m_shuttingDown) {
-            m_initPending = false;
-            m_pendingUninit = beforeUninit;
+    if (activeCalls_ != 0) {
+        if (!shuttingDown_) {
+            initPending_ = false;
+            pendingUninit_ = beforeUninit;
         }
         return {};
     }
     auto result = execute<bool>(
         "uninit", "Exception while uninitializing Lua session", ErrorPolicy::KeepContext,
         [&]() -> std::expected<std::optional<bool>, StarException> {
-            m_initPending = false;
-            if (m_reload_tracker)
-                (void)m_reload_tracker->consume();
-            m_rootGeneration = m_luaRoot ? m_luaRoot->generation() : 0;
+            initPending_ = false;
+            if (reloadTracker_)
+                (void)reloadTracker_->consume();
+            rootGeneration_ = luaRoot_ ? luaRoot_->generation() : 0;
             if (auto stopped = shutdown_context(beforeUninit); !stopped)
                 return std::unexpected(std::move(stopped.error()));
             return std::optional<bool>(true);
@@ -283,8 +282,8 @@ std::expected<void, StarException> LuaBaseComponent::uninit(String const& before
 }
 
 std::expected<void, StarException> LuaBaseComponent::shutdown_context(String const& beforeUninit) {
-    m_shuttingDown = true;
-    auto finished = make_scope_exit([this] { m_shuttingDown = false; });
+    shuttingDown_ = true;
+    auto finished = make_scope_exit([this] { shuttingDown_ = false; });
     std::optional<StarException> error;
     auto remember = [&](std::expected<void, StarException> result) {
         if (!result) {
@@ -298,19 +297,19 @@ std::expected<void, StarException> LuaBaseComponent::shutdown_context(String con
     auto invokeHook = [&](String const& name) {
         auto result = execute<LuaValue>(
             name, "Exception while calling Lua shutdown hook", ErrorPolicy::KeepContext,
-            [&] { return script_result(m_context->invoke_path_if_present<LuaValue>(name.utf8())); },
+            [&] { return script_result(context_->invoke_path_if_present<LuaValue>(name.utf8())); },
             Entry::Lifecycle);
         if (!result)
             remember(std::unexpected(std::move(result.error())));
     };
-    if (m_context) {
+    if (context_) {
         if (!beforeUninit.empty())
             invokeHook(beforeUninit);
-        if (!m_shutdownPending)
+        if (!shutdownPending_)
             invokeHook("uninit");
     }
     remember(retire_context());
-    m_error.reset();
+    error_.reset();
     if (error)
         return std::unexpected(std::move(*error));
     return {};
@@ -320,7 +319,7 @@ std::expected<bool, StarException> LuaBaseComponent::has_method(String const& na
     auto result =
         execute<bool>(name, "Exception while finding Lua method", ErrorPolicy::KeepContext,
                       [&]() -> std::expected<std::optional<bool>, StarException> {
-                          auto value = script_result(m_context->get_path(name.utf8()));
+                          auto value = script_result(context_->get_path(name.utf8()));
                           if (!value)
                               return std::unexpected(std::move(value.error()));
                           return std::optional<bool>(std::holds_alternative<LuaFunction>(*value));
@@ -331,45 +330,45 @@ std::expected<bool, StarException> LuaBaseComponent::has_method(String const& na
 }
 
 bool LuaBaseComponent::initialized() const {
-    return m_context.has_value();
+    return context_.has_value();
 }
 std::optional<String> const& LuaBaseComponent::error() const {
-    return m_error;
+    return error_;
 }
 std::optional<LuaContext> const& LuaBaseComponent::context() const {
-    return m_context;
+    return context_;
 }
 std::optional<LuaContext>& LuaBaseComponent::context() {
-    return m_context;
+    return context_;
 }
 
 std::expected<void, StarException> LuaBaseComponent::context_setup() {
-    auto self = m_context->create_table();
+    auto self = context_->create_table();
     if (!self)
         return std::unexpected(std::move(self.error()));
-    if (auto result = m_context->set_path("self", std::move(*self)); !result)
+    if (auto result = context_->set_path("self", std::move(*self)); !result)
         return std::unexpected(std::move(result.error()));
     // Install explicit groups before adding missing builtins, so each callback
     // table is constructed once and inherited groups cannot mask fresh targets.
-    for (auto&& p : m_callbacks) {
+    for (auto&& p : callbacks_) {
         p.second.scope = std::stop_source{};
-        if (auto result = m_context->remove(p.first); !result)
+        if (auto result = context_->remove(p.first); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = m_context->set_callbacks(p.first, p.second.callbacks.with_lifetime(
-                                                                p.second.scope.get_token()));
+        if (auto result = context_->set_callbacks(p.first, p.second.callbacks.with_lifetime(
+                                                               p.second.scope.get_token()));
             !result)
             return std::unexpected(std::move(result.error()));
     }
     if (!has_callbacks("sb")) {
         auto callbacks =
-            lua_bindings::make_utility_callbacks(m_root.random(), m_root.logger(), m_root.logMap());
+            lua_bindings::make_utility_callbacks(root_.random(), root_.logger(), root_.log_map());
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         if (auto result = add_callbacks("sb", std::move(*callbacks)); !result)
             return std::unexpected(std::move(result.error()));
     }
     if (!has_callbacks("root")) {
-        auto callbacks = lua_bindings::makeRootCallbacks(m_root);
+        auto callbacks = lua_bindings::make_root_callbacks(root_);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         if (auto result = add_callbacks("root", std::move(*callbacks)); !result)
@@ -391,15 +390,15 @@ std::expected<void, StarException> LuaBaseComponent::context_shutdown() {
 
 std::expected<void, StarException> LuaBaseComponent::retire_context() {
     std::expected<void, StarException> shutdown;
-    if (m_context)
+    if (context_)
         shutdown = context_shutdown();
-    for (auto&& group : m_callbacks)
+    for (auto&& group : callbacks_)
         group.second.scope.request_stop();
-    (void)m_callbackScope.request_stop();
-    m_context.reset();
-    m_shutdownPending = false;
+    (void)callbackScope_.request_stop();
+    context_.reset();
+    shutdownPending_ = false;
     auto stopped = stop_threads();
-    m_threads.clear();
+    threads_.clear();
     if (!shutdown) {
         if (!stopped)
             shutdown.error() =
@@ -411,29 +410,29 @@ std::expected<void, StarException> LuaBaseComponent::retire_context() {
 
 std::expected<void, StarException> LuaBaseComponent::finish_execution() {
     // Teardown callbacks may reenter, but cannot recursively finish the boundary.
-    ++m_activeCalls;
-    auto finished = make_scope_exit([this] { --m_activeCalls; });
+    ++activeCalls_;
+    auto finished = make_scope_exit([this] { --activeCalls_; });
     std::expected<void, StarException> cleanup;
-    if (m_pendingUninit) {
-        auto hook = std::move(*m_pendingUninit);
-        m_pendingUninit.reset();
+    if (pendingUninit_) {
+        auto hook = std::move(*pendingUninit_);
+        pendingUninit_.reset();
         cleanup = shutdown_context(hook);
-    } else if (m_shutdownPending) {
-        m_shuttingDown = true;
+    } else if (shutdownPending_) {
+        shuttingDown_ = true;
         cleanup = retire_context();
-        m_shuttingDown = false;
+        shuttingDown_ = false;
     }
-    if (m_pendingWorldUninit) {
-        auto& world = m_pendingWorldUninit->get();
-        m_pendingWorldUninit.reset();
-        auto detached = world.finish_shutdown();
+    if (pendingWorldUninit_) {
+        auto& world = pendingWorldUninit_->get();
+        pendingWorldUninit_.reset();
+        auto detached = world.finish_shutdown_();
         if (!detached)
             cleanup = cleanup ? std::move(detached)
                               : std::unexpected(combine_errors(std::move(detached.error()),
                                                                std::move(cleanup.error()),
                                                                "Earlier Lua shutdown failure"));
     }
-    for (auto const& group : m_pendingCallbackRemovals) {
+    for (auto const& group : pendingCallbackRemovals_) {
         auto removed = remove_callbacks(group);
         if (!removed) {
             if (cleanup)
@@ -444,14 +443,14 @@ std::expected<void, StarException> LuaBaseComponent::finish_execution() {
                                    "Additional Lua callback cleanup failure"));
         }
     }
-    m_pendingCallbackRemovals.clear();
-    if (!cleanup && !m_boundaryError)
-        m_boundaryError = cleanup.error();
-    auto error = std::move(m_boundaryError);
-    m_boundaryError.reset();
+    pendingCallbackRemovals_.clear();
+    if (!cleanup && !boundaryError_)
+        boundaryError_ = cleanup.error();
+    auto error = std::move(boundaryError_);
+    boundaryError_.reset();
     if (error) {
         if (auto logged =
-                m_root.logger().error_exception("Lua session failure", ExceptionDiagnostic(*error));
+                root_.logger().error_exception("Lua session failure", ExceptionDiagnostic(*error));
             !logged) {
             auto failure = logged.error().with_related(*error, "Original Lua session failure");
             if (!cleanup)
@@ -463,18 +462,18 @@ std::expected<void, StarException> LuaBaseComponent::finish_execution() {
 }
 
 std::expected<bool, StarException> LuaBaseComponent::check_initialization() {
-    if (m_activeCalls != 0)
-        return initialized() && !m_shutdownPending;
-    bool reloaded = m_reload_tracker && m_reload_tracker->consume();
-    bool replaced = m_luaRoot && m_rootGeneration != m_luaRoot->generation();
-    if (m_initPending || ((initialized() || error()) && (reloaded || replaced)))
+    if (activeCalls_ != 0)
+        return initialized() && !shutdownPending_;
+    bool reloaded = reloadTracker_ && reloadTracker_->consume();
+    bool replaced = luaRoot_ && rootGeneration_ != luaRoot_->generation();
+    if (initPending_ || ((initialized() || error()) && (reloaded || replaced)))
         return init();
     return initialized();
 }
 
 std::expected<void, StarException> LuaBaseComponent::clean_threads() {
     StringList expired;
-    for (auto const& p : m_threads) {
+    for (auto const& p : threads_) {
         if (p.second->should_expire())
             expired.push_back(p.first);
     }
@@ -482,7 +481,7 @@ std::expected<void, StarException> LuaBaseComponent::clean_threads() {
     for (auto const& name : expired) {
         // Recyclable is published by the worker only after teardown; still join
         // before releasing the parent's last owning reference.
-        auto thread = m_threads.try_extract_value(name);
+        auto thread = threads_.try_extract_value(name);
         if (auto stopped = (*thread)->stop(); !stopped) {
             if (!error)
                 error = std::move(stopped.error());
@@ -498,7 +497,7 @@ std::expected<void, StarException> LuaBaseComponent::clean_threads() {
 
 std::expected<void, StarException> LuaBaseComponent::stop_threads() {
     std::optional<StarException> error;
-    for (auto const& p : m_threads) {
+    for (auto const& p : threads_) {
         if (auto stopped = p.second->stop(); !stopped) {
             if (!error)
                 error = std::move(stopped.error());
@@ -523,13 +522,13 @@ std::expected<LuaCallbacks, StarException> LuaBaseComponent::make_threads_callba
                                            return std::unexpected(std::move(cleaned.error()));
                                        auto name =
                                            parameters.get_string("name",
-                                                                 Uuid(self.m_root.random()).hex());
+                                                                 Uuid(self.root_.random()).hex());
                                        if (!name)
                                            return std::unexpected(std::move(name.error()));
-                                       if (auto old = self.m_threads.find_ref(*name)) {
+                                       if (auto old = self.threads_.find_ref(*name)) {
                                            if (auto stopped = old->get()->stop(); !stopped)
                                                return std::unexpected(std::move(stopped.error()));
-                                           self.m_threads.remove(*name);
+                                           self.threads_.remove(*name);
                                        }
                                        auto named = parameters.set("name", *name);
                                        if (!named)
@@ -538,7 +537,7 @@ std::expected<LuaCallbacks, StarException> LuaBaseComponent::make_threads_callba
                                            ScriptableThread::create(std::move(*named), self);
                                        if (!thread)
                                            return std::unexpected(std::move(thread.error()));
-                                       for (auto const& p : self.m_threadCallbacks) {
+                                       for (auto const& p : self.threadCallbacks_) {
                                            if (auto added =
                                                    (*thread)->add_callbacks(p.first, p.second);
                                                !added)
@@ -547,7 +546,7 @@ std::expected<LuaCallbacks, StarException> LuaBaseComponent::make_threads_callba
                                        (*thread)->set_pause(false);
                                        if (auto started = (*thread)->start(); !started)
                                            return std::unexpected(std::move(started.error()));
-                                       self.m_threads.set(*name, std::move(*thread));
+                                       self.threads_.set(*name, std::move(*thread));
                                        return std::move(*name);
                                    });
         !result)
@@ -555,7 +554,7 @@ std::expected<LuaCallbacks, StarException> LuaBaseComponent::make_threads_callba
     if (auto result = callbacks.register_callback("setPause",
                                                   [&self = *this](String const& name, bool paused) {
                                                       if (auto thread =
-                                                              self.m_threads.find_ref(name))
+                                                              self.threads_.find_ref(name))
                                                           thread->get()->set_pause(paused);
                                                   });
         !result)
@@ -564,11 +563,11 @@ std::expected<LuaCallbacks, StarException> LuaBaseComponent::make_threads_callba
             callbacks.register_callback("stop",
                                         [&self = *this](String const& name)
                                             -> std::expected<void, StarException> {
-                                            if (auto thread = self.m_threads.find_ref(name)) {
+                                            if (auto thread = self.threads_.find_ref(name)) {
                                                 if (auto stopped = thread->get()->stop(); !stopped)
                                                     return std::unexpected(
                                                         std::move(stopped.error()));
-                                                self.m_threads.remove(name);
+                                                self.threads_.remove(name);
                                             }
                                             if (auto cleaned = self.clean_threads(); !cleaned)
                                                 return std::unexpected(std::move(cleaned.error()));
@@ -581,7 +580,7 @@ std::expected<LuaCallbacks, StarException> LuaBaseComponent::make_threads_callba
                                         [&self = *this](String const& name, String const& message,
                                                         LuaVariadic<Json> args)
                                             -> std::expected<RpcPromise<Json>, StarException> {
-                                            auto thread = self.m_threads.find_ref(name);
+                                            auto thread = self.threads_.find_ref(name);
                                             if (!thread)
                                                 return RpcPromise<Json>::make_failed(
                                                     "Thread does not exist");
@@ -609,32 +608,32 @@ RpcPromise<Json> LuaBaseComponent::thread_pass_message(String const&, String con
 
 [[nodiscard]] std::expected<JsonObject, StarException>
 LuaScriptStorage::get_script_storage() const {
-    if (m_host.initialized())
-        return m_host.context()->template get_path<JsonObject>("storage");
-    return m_storage;
+    if (host_.initialized())
+        return host_.context()->template get_path<JsonObject>("storage");
+    return storage_;
 }
 
 [[nodiscard]] std::expected<void, StarException>
 LuaScriptStorage::set_script_storage(JsonObject storage) {
-    if (m_host.initialized())
-        return m_host.context()->set_path("storage", std::move(storage));
-    m_storage = std::move(storage);
+    if (host_.initialized())
+        return host_.context()->set_path("storage", std::move(storage));
+    storage_ = std::move(storage);
     return {};
 }
 
 [[nodiscard]] std::expected<void, StarException> LuaScriptStorage::context_setup() {
-    return m_host.context()->set_path("storage", m_storage);
+    return host_.context()->set_path("storage", storage_);
 }
 
 std::expected<JsonObject, StarException> LuaScriptStorage::read_storage() const {
-    return m_host.context()->get_path<JsonObject>("storage");
+    return host_.context()->get_path<JsonObject>("storage");
 }
 
 std::expected<void, StarException>
 LuaScriptStorage::finish_shutdown(std::expected<JsonObject, StarException> storage,
                                   std::expected<void, StarException> shutdown) {
     if (storage)
-        m_storage = std::move(*storage);
+        storage_ = std::move(*storage);
     else {
         if (!shutdown)
             return std::unexpected(
@@ -646,19 +645,19 @@ LuaScriptStorage::finish_shutdown(std::expected<JsonObject, StarException> stora
 }
 
 LuaScriptUpdate::LuaScriptUpdate(LuaBaseComponent& host)
-    : m_host(host),
-      m_last_dt(host.root().timing().time_step * host.root().timing().time_scale) {}
+    : host_(host),
+      lastDt_(host.root().timing().timeStep * host.root().timing().timeScale) {}
 
 void LuaScriptUpdate::destroy() {
     // Child threads must stop before the parent-message queue is destroyed.
-    if (auto stopped = m_host.stop_threads(); !stopped)
+    if (auto stopped = host_.stop_threads(); !stopped)
         EmergencyLog::error("Error stopping Lua component threads: {}",
                             Star::output_exception(stopped.error(), true));
     List<ThreadMessage> messages;
     {
-        std::unique_lock locker(m_threadMessageMutex, std::defer_lock);
+        std::unique_lock locker(threadMessageMutex_, std::defer_lock);
         lock_with_diagnostics(locker);
-        messages = std::move(m_threadMessages);
+        messages = std::move(threadMessages_);
     }
     for (auto& message : messages) {
         if (auto failed = message.promise.cancel("Lua component destroyed"); !failed)
@@ -668,7 +667,7 @@ void LuaScriptUpdate::destroy() {
 }
 
 [[nodiscard]] std::expected<void, StarException> LuaScriptUpdate::context_setup() {
-    if (!m_host.has_callbacks("script")) {
+    if (!host_.has_callbacks("script")) {
         LuaCallbacks callbacks;
         if (auto result =
                 callbacks.register_callback("updateDt",
@@ -681,55 +680,55 @@ void LuaScriptUpdate::destroy() {
                                                       });
             !result)
             return std::unexpected(std::move(result.error()));
-        return m_host.add_callbacks("script", std::move(callbacks));
+        return host_.add_callbacks("script", std::move(callbacks));
     }
     return {};
 }
 
 unsigned LuaScriptUpdate::update_delta() const {
-    return m_update_periodic.step_count();
+    return updatePeriodic_.step_count();
 }
 
 float LuaScriptUpdate::update_dt(float dt) const {
-    m_last_dt = dt;
-    return m_update_periodic.step_count() * dt;
+    lastDt_ = dt;
+    return updatePeriodic_.step_count() * dt;
 }
 
 float LuaScriptUpdate::update_dt() const {
-    return m_update_periodic.step_count() * m_last_dt;
+    return updatePeriodic_.step_count() * lastDt_;
 }
 
 void LuaScriptUpdate::set_update_delta(unsigned delta) {
-    m_update_periodic.set_step_count(delta);
+    updatePeriodic_.set_step_count(delta);
 }
 
 bool LuaScriptUpdate::update_ready() const {
-    return m_update_periodic.ready();
+    return updatePeriodic_.ready();
 }
 
 RpcPromise<Json> LuaScriptUpdate::thread_pass_message(String const& thread, String const& message,
                                                       JsonArray const& args) {
     auto pair = RpcPromise<Json>::make_pair();
-    std::unique_lock locker(m_threadMessageMutex, std::defer_lock);
+    std::unique_lock locker(threadMessageMutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    m_threadMessages.push_back(
+    threadMessages_.push_back(
         {.originThread = thread, .message = message, .args = args, .promise = pair.second});
     return pair.first;
 }
 
 [[nodiscard]] MessageResponseResult
-LuaScriptUpdate::handle_thread_message(ThreadMessage const& message) {
-    return m_host.execute<
+LuaScriptUpdate::handle_thread_message_(ThreadMessage const& message) {
+    return host_.execute<
         ChainableJsonMessageResponse>(message.message,
                                       "Exception while invoking Lua thread message handler",
                                       LuaBaseComponent::ErrorPolicy::DisableContext,
                                       [&]() -> MessageResponseResult {
                                           auto handler =
-                                              m_threadMessageHandlers.find_ref(message.message);
+                                              threadMessageHandlers_.find_ref(message.message);
                                           if (!handler || !handler->get().function)
                                               return std::optional<ChainableJsonMessageResponse>{};
                                           auto function = *handler->get().function;
-                                          auto result = m_host.script_result(
+                                          auto result = host_.script_result(
                                               function.invoke<
                                                   ChainableJsonMessageResponse>(message
                                                                                     .originThread,
@@ -753,10 +752,10 @@ LuaScriptUpdate::add_threads_callbacks(LuaCallbacks& callbacks) {
                                                 ThreadMessageHandler info;
                                                 info.name = message;
                                                 info.function = std::move(handler);
-                                                self.m_threadMessageHandlers.set(message,
-                                                                                 std::move(info));
+                                                self.threadMessageHandlers_.set(message,
+                                                                                std::move(info));
                                             } else {
-                                                self.m_threadMessageHandlers.remove(message);
+                                                self.threadMessageHandlers_.remove(message);
                                             }
                                         });
         !result)
@@ -767,12 +766,12 @@ LuaScriptUpdate::add_threads_callbacks(LuaCallbacks& callbacks) {
 [[nodiscard]] std::expected<void, StarException> LuaScriptUpdate::context_shutdown() {
     // Stop producers before draining, so child uninit cannot enqueue a late,
     // permanently pending parent message.
-    auto stopped = m_host.stop_threads();
+    auto stopped = host_.stop_threads();
     List<ThreadMessage> messages;
     {
-        std::unique_lock locker(m_threadMessageMutex, std::defer_lock);
+        std::unique_lock locker(threadMessageMutex_, std::defer_lock);
         lock_with_diagnostics(locker);
-        messages = std::move(m_threadMessages);
+        messages = std::move(threadMessages_);
     }
     std::optional<StarException> error;
     if (!stopped)
@@ -787,7 +786,7 @@ LuaScriptUpdate::add_threads_callbacks(LuaCallbacks& callbacks) {
                                                      "Earlier Lua shutdown failure");
         }
     }
-    m_threadMessageHandlers.clear();
+    threadMessageHandlers_.clear();
     if (error)
         return std::unexpected(std::move(*error));
     return {};
@@ -808,32 +807,32 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
 }
 
 [[nodiscard]] std::expected<void, StarException> LuaScriptWorld::init(World& world) {
-    if (m_host.initialized()) {
+    if (host_.initialized()) {
         if (auto result = uninit(); !result)
             return std::unexpected(std::move(result.error()));
     }
-    if (auto result = m_host.set_lua_root(world.luaRoot()); !result)
+    if (auto result = host_.set_lua_root(world.lua_root()); !result)
         return std::unexpected(std::move(result.error()));
-    auto worldCallbacks = lua_bindings::makeWorldCallbacks(m_host.root(), world);
+    auto worldCallbacks = lua_bindings::make_world_callbacks(host_.root(), world);
     if (!worldCallbacks)
         return std::unexpected(std::move(worldCallbacks.error()));
-    if (auto result = m_host.add_callbacks("world", std::move(*worldCallbacks)); !result)
+    if (auto result = host_.add_callbacks("world", std::move(*worldCallbacks)); !result)
         return std::unexpected(std::move(result.error()));
     auto result = [&]() -> std::expected<void, StarException> {
-        auto callbacks = lua_bindings::makeWorldThreadCallbacks(m_host.root(), world);
+        auto callbacks = lua_bindings::make_world_thread_callbacks(host_.root(), world);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
-        if (auto added = m_host.add_thread_callbacks("world", std::move(*callbacks)); !added)
+        if (auto added = host_.add_thread_callbacks("world", std::move(*callbacks)); !added)
             return std::unexpected(std::move(added.error()));
-        auto threadCallbacks = world.luaThreadCallbacks();
+        auto threadCallbacks = world.lua_thread_callbacks();
         if (!threadCallbacks)
             return std::unexpected(std::move(threadCallbacks.error()));
         for (auto const& p : *threadCallbacks) {
-            if (auto added = m_host.add_thread_callbacks(p.first, p.second); !added)
+            if (auto added = host_.add_thread_callbacks(p.first, p.second); !added)
                 return std::unexpected(std::move(added.error()));
-            m_worldThreadCallbacks.add(p.first);
+            worldThreadCallbacks_.add(p.first);
         }
-        auto initialized = m_host.init();
+        auto initialized = host_.init();
         if (!initialized)
             return std::unexpected(std::move(initialized.error()));
         return {};
@@ -849,11 +848,11 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
 }
 
 [[nodiscard]] std::expected<void, StarException> LuaScriptWorld::uninit() {
-    m_host.m_pendingWorldUninit = std::ref(*this);
-    return m_host.uninit({});
+    host_.pendingWorldUninit_ = std::ref(*this);
+    return host_.uninit({});
 }
 
-[[nodiscard]] std::expected<void, StarException> LuaScriptWorld::finish_shutdown() {
+[[nodiscard]] std::expected<void, StarException> LuaScriptWorld::finish_shutdown_() {
     std::optional<StarException> error;
     auto remember = [&](auto result) {
         if (!result) {
@@ -865,18 +864,18 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
                                                      "Earlier Lua world shutdown failure");
         }
     };
-    remember(m_host.remove_callbacks("world"));
-    remember(m_host.remove_thread_callbacks("world"));
-    for (auto const& name : m_worldThreadCallbacks)
-        remember(m_host.remove_thread_callbacks(name));
-    m_worldThreadCallbacks.clear();
+    remember(host_.remove_callbacks("world"));
+    remember(host_.remove_thread_callbacks("world"));
+    for (auto const& name : worldThreadCallbacks_)
+        remember(host_.remove_thread_callbacks(name));
+    worldThreadCallbacks_.clear();
     if (error)
         return std::unexpected(std::move(*error));
     return {};
 }
 
 [[nodiscard]] std::expected<void, StarException> LuaScriptMessages::context_setup() {
-    if (m_host.has_callbacks("message"))
+    if (host_.has_callbacks("message"))
         return {};
     LuaCallbacks callbacks;
     if (auto result =
@@ -908,30 +907,30 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
                                             if (handler) {
                                                 info.function = std::move(handler);
                                                 auto name = info.name;
-                                                self.m_messageHandlers.set(name, std::move(info));
+                                                self.messageHandlers_.set(name, std::move(info));
                                             } else {
-                                                self.m_messageHandlers.remove(info.name);
+                                                self.messageHandlers_.remove(info.name);
                                             }
                                             return {};
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
-    return m_host.add_callbacks("message", std::move(callbacks));
+    return host_.add_callbacks("message", std::move(callbacks));
 }
 
 [[nodiscard]] MessageResponseResult
 LuaScriptMessages::handle_message(String const& message, bool local, JsonArray const& args) {
-    return m_host.execute<ChainableJsonMessageResponse>(
+    return host_.execute<ChainableJsonMessageResponse>(
         message, "Exception while invoking Lua message handler",
         LuaBaseComponent::ErrorPolicy::DisableContext, [&]() -> MessageResponseResult {
-            auto handler = m_messageHandlers.find_ref(message);
+            auto handler = messageHandlers_.find_ref(message);
             if (!handler || !handler->get().function || (handler->get().localOnly && !local))
                 return std::optional<ChainableJsonMessageResponse>{};
             // Lua can replace/remove this handler or request a reload while it runs.
             auto function = *handler->get().function;
             bool localOnly = handler->get().localOnly;
             bool passName = handler->get().passName;
-            auto result = m_host.script_result(
+            auto result = host_.script_result(
                 [&]() -> std::expected<ChainableJsonMessageResponse, StarException> {
                     if (localOnly) {
                         if (passName)
@@ -951,7 +950,7 @@ LuaScriptMessages::handle_message(String const& message, bool local, JsonArray c
 }
 
 void LuaScriptMessages::context_shutdown() {
-    m_messageHandlers.clear();
+    messageHandlers_.clear();
 }
 
 }  // namespace Star

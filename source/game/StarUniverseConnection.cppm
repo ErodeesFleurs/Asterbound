@@ -37,10 +37,10 @@ import star.ordered_set;
 import star.rpc_promise;
 import star.byte_array;
 
-using ZSTD_CCtx = struct ZSTD_CCtx_s;
-using ZSTD_DCtx = struct ZSTD_DCtx_s;
-using ZSTD_DStream = ZSTD_DCtx;
-using ZSTD_CStream = ZSTD_CCtx;
+using ZstdCCtx = struct ZSTD_CCtx_s;
+using ZstdDCtx = struct ZSTD_DCtx_s;
+using ZstdDStream = ZstdDCtx;
+using ZstdCStream = ZstdCCtx;
 import star.zstd_compression;
 import star.net_compatibility;
 
@@ -76,16 +76,16 @@ public:
 
     UniverseConnection& operator=(UniverseConnection&& rhs);
 
-    bool isOpen() const;
+    bool is_open() const;
     void close();
 
     // Push packets onto the send queue.
     [[nodiscard]] std::expected<void, StarException> push(List<std::shared_ptr<Packet>> packets);
-    [[nodiscard]] std::expected<void, StarException> pushSingle(std::shared_ptr<Packet> packet);
+    [[nodiscard]] std::expected<void, StarException> push_single(std::shared_ptr<Packet> packet);
 
     // Pull packets from the receive queue.
     [[nodiscard]] std::expected<List<std::shared_ptr<Packet>>, StarException> pull();
-    [[nodiscard]] std::expected<std::shared_ptr<Packet>, StarException> pullSingle();
+    [[nodiscard]] std::expected<std::shared_ptr<Packet>, StarException> pull_single();
 
     // Send all data that we can without blocking, returns true if any data was
     // sent.
@@ -94,7 +94,7 @@ public:
     // Block, trying to send the entire send queue before the given timeout.
     // Returns true if the entire send queue was sent before the timeout, false
     // otherwise.
-    [[nodiscard]] std::expected<bool, StarException> sendAll(unsigned timeout);
+    [[nodiscard]] std::expected<bool, StarException> send_all(unsigned timeout);
 
     // Receive all the data that we can without blocking, returns true if any
     // data was received.
@@ -103,25 +103,26 @@ public:
     // Block, trying to read at least one packet into the receive queue before
     // the timeout.  Returns true once any packets are on the receive queue,
     // false if the timeout was reached with no packets receivable.
-    [[nodiscard]] std::expected<bool, StarException> receiveAny(unsigned timeout);
+    [[nodiscard]] std::expected<bool, StarException> receive_any(unsigned timeout);
 
     // Returns a reference to the packet socket.
-    [[nodiscard]] std::expected<std::reference_wrapper<PacketSocket>, StarException> packetSocket();
+    [[nodiscard]] std::expected<std::reference_wrapper<PacketSocket>, StarException>
+    packet_socket();
 
     // Packet stats for the most recent one second window of activity incoming
     // and outgoing.  Will only return valid stats if the underlying PacketSocket
     // implements stat collection.
-    std::optional<PacketStats> incomingStats() const;
-    std::optional<PacketStats> outgoingStats() const;
+    std::optional<PacketStats> incoming_stats() const;
+    std::optional<PacketStats> outgoing_stats() const;
 private:
     friend class UniverseConnectionServer;
 
     UniverseConnection() = default;
 
-    mutable std::mutex m_mutex;
-    std::unique_ptr<PacketSocket> m_packetSocket;
-    List<std::shared_ptr<Packet>> m_sendQueue;
-    Deque<std::shared_ptr<Packet>> m_receiveQueue;
+    mutable std::mutex mutex_;
+    std::unique_ptr<PacketSocket> packetSocket_;
+    List<std::shared_ptr<Packet>> sendQueue_;
+    Deque<std::shared_ptr<Packet>> receiveQueue_;
 };
 
 // Manage a set of UniverseConnections cheaply and in an asynchronous way.
@@ -145,39 +146,40 @@ public:
     // packet callback.  A worker diagnostic can accompany a completed drain.
     // Borrowed callback state must remain alive until isClosed() is true.
     [[nodiscard]] std::expected<void, StarException> close();
-    bool isClosed() const;
+    bool is_closed() const;
 
-    bool hasConnection(ConnectionId clientId) const;
-    List<ConnectionId> allConnections() const;
-    [[nodiscard]] std::expected<bool, StarException> connectionIsOpen(ConnectionId clientId) const;
+    bool has_connection(ConnectionId clientId) const;
+    List<ConnectionId> all_connections() const;
+    [[nodiscard]] std::expected<bool, StarException>
+    connection_is_open(ConnectionId clientId) const;
     [[nodiscard]] std::expected<
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>,
         StarException>
-    lastActivityTime(ConnectionId clientId) const;
+    last_activity_time(ConnectionId clientId) const;
 
-    [[nodiscard]] std::expected<void, StarException> addConnection(ConnectionId clientId,
-                                                                   UniverseConnection connection);
+    [[nodiscard]] std::expected<void, StarException> add_connection(ConnectionId clientId,
+                                                                    UniverseConnection connection);
     [[nodiscard]] std::expected<UniverseConnection, StarException>
-    removeConnection(ConnectionId clientId);
-    List<UniverseConnection> removeAllConnections();
+    remove_connection(ConnectionId clientId);
+    List<UniverseConnection> remove_all_connections();
 
     [[nodiscard]] std::expected<void, StarException>
-    sendPackets(ConnectionId clientId, List<std::shared_ptr<Packet>> packets);
+    send_packets(ConnectionId clientId, List<std::shared_ptr<Packet>> packets);
     // Success transfers the packet to this live connection's ordered local
     // queue. Socket transmission is asynchronous and cannot undo acceptance.
-    [[nodiscard]] std::expected<void, StarException> enqueue_packet(ConnectionId client_id,
+    [[nodiscard]] std::expected<void, StarException> enqueue_packet(ConnectionId clientId,
                                                                     std::shared_ptr<Packet> packet);
 
     // Get total packets processed across all worker threads
-    std::uint64_t totalPacketsProcessed() const;
+    std::uint64_t total_packets_processed() const;
     // Get number of worker threads
-    std::size_t numWorkerThreads() const;
+    std::size_t num_worker_threads() const;
 private:
     UniverseConnectionServer(Logger& logger, PacketReceiveCallback packetReceiver,
                              std::size_t numWorkerThreads);
-    [[nodiscard]] std::expected<void, StarException> initialize();
-    [[nodiscard]] std::expected<void, StarException> processConnections(std::size_t shard,
-                                                                        std::stop_token stopToken);
+    [[nodiscard]] std::expected<void, StarException> initialize_();
+    [[nodiscard]] std::expected<void, StarException>
+    process_connections_(std::size_t shard, std::stop_token stopToken);
     struct Connection {
         std::mutex mutex;
         std::unique_ptr<PacketSocket> packetSocket;
@@ -213,21 +215,21 @@ private:
     };
 
     // The logger outlives this server and its joined processing threads.
-    Logger& m_logger;
+    Logger& logger_;
 
-    PacketReceiveCallback const m_packetReceiver;
+    PacketReceiveCallback const packetReceiver_;
 
-    mutable std::recursive_mutex m_connectionsMutex;
+    mutable std::recursive_mutex connectionsMutex_;
     // The registry itself is partitioned; workers never snapshot other shards.
-    List<HashMap<ConnectionId, std::shared_ptr<Connection>>> m_connections;
+    List<HashMap<ConnectionId, std::shared_ptr<Connection>>> connections_;
 
-    std::stop_source m_stopSource{std::nostopstate};
-    std::atomic<bool> m_closed{false};
-    std::size_t m_numWorkerThreads;
-    std::mutex m_workMutex;
-    std::condition_variable m_workCondition;
-    List<WorkerStats> m_workerStats;
-    List<ThreadFunction<void>> m_processingThreads;
+    std::stop_source stopSource_{std::nostopstate};
+    std::atomic<bool> closed_{false};
+    std::size_t numWorkerThreads_;
+    std::mutex workMutex_;
+    std::condition_variable workCondition_;
+    List<WorkerStats> workerStats_;
+    List<ThreadFunction<void>> processingThreads_;
 };
 
 }  // namespace Star

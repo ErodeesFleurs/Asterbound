@@ -18,24 +18,23 @@ using ::Star::NetworkedAnimator;
 
 export namespace Star::lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
-make_networked_animator_callbacks(NetworkedAnimator& networked_animator);
+make_networked_animator_callbacks(NetworkedAnimator& networkedAnimator);
 
-namespace Detail {
+namespace detail {
 enum class AnimatorStateCallbackOrder { Networked, Scripted };
 [[nodiscard]] std::expected<void, StarException>
-register_animator_state_callbacks(LuaCallbacks& callbacks, NetworkedAnimator& networked_animator,
+register_animator_state_callbacks(LuaCallbacks& callbacks, NetworkedAnimator& networkedAnimator,
                                   AnimatorStateCallbackOrder order);
 [[nodiscard]] std::expected<void, StarException>
 register_animator_local_transformation_callbacks(LuaCallbacks& callbacks,
-                                                 NetworkedAnimator& networked_animator);
+                                                 NetworkedAnimator& networkedAnimator);
 [[nodiscard]] std::expected<void, StarException>
 register_animator_part_query_callbacks(LuaCallbacks& callbacks,
-                                       NetworkedAnimator& networked_animator);
+                                       NetworkedAnimator& networkedAnimator);
 [[nodiscard]] std::expected<void, StarException>
 register_animator_playback_query_callbacks(LuaCallbacks& callbacks,
-                                           NetworkedAnimator& networked_animator);
+                                           NetworkedAnimator& networkedAnimator);
 [[nodiscard]] std::expected<void, StarException>
-register_animator_drawable_callbacks(LuaCallbacks& callbacks,
-                                     NetworkedAnimator& networked_animator);
-}  // namespace Detail
+register_animator_drawable_callbacks(LuaCallbacks& callbacks, NetworkedAnimator& networkedAnimator);
+}  // namespace detail
 }  // namespace Star::lua_bindings

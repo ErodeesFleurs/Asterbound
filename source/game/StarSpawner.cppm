@@ -49,9 +49,9 @@ public:
     [[nodiscard]]
     virtual std::expected<EntityId, StarException>
     spawn_entity(std::shared_ptr<Entity> entity) const = 0;
-    virtual std::shared_ptr<Entity> get_entity(EntityId entity_id) const = 0;
+    virtual std::shared_ptr<Entity> get_entity(EntityId entityId) const = 0;
     [[nodiscard]]
-    virtual std::expected<void, StarException> despawn_entity(EntityId entity_id) = 0;
+    virtual std::expected<void, StarException> despawn_entity(EntityId entityId) = 0;
 };
 
 class Root;
@@ -60,23 +60,23 @@ class Spawner {
         explicit ConstructionKey() = default;
     };
     struct SpawnerSettings {
-        unsigned spawn_cell_size;
-        unsigned spawn_cell_minimum_empty_tiles;
-        unsigned spawn_cell_minimum_liquid_tiles;
-        unsigned spawn_cell_minimum_near_surface_tiles;
-        unsigned spawn_cell_minimum_near_ceiling_tiles;
-        unsigned spawn_cell_minimum_air_tiles;
-        unsigned spawn_cell_minimum_exposed_tiles;
-        unsigned spawn_cell_near_surface_distance;
-        unsigned spawn_cell_near_ceiling_distance;
-        float minimum_day_level;
-        float minimum_liquid_level;
-        float spawn_check_resolution;
-        int spawn_surface_check_distance;
-        int spawn_ceiling_check_distance;
-        float spawn_prohibited_check_padding;
-        float spawn_cell_lifetime;
-        unsigned window_activation_border;
+        unsigned spawnCellSize;
+        unsigned spawnCellMinimumEmptyTiles;
+        unsigned spawnCellMinimumLiquidTiles;
+        unsigned spawnCellMinimumNearSurfaceTiles;
+        unsigned spawnCellMinimumNearCeilingTiles;
+        unsigned spawnCellMinimumAirTiles;
+        unsigned spawnCellMinimumExposedTiles;
+        unsigned spawnCellNearSurfaceDistance;
+        unsigned spawnCellNearCeilingDistance;
+        float minimumDayLevel;
+        float minimumLiquidLevel;
+        float spawnCheckResolution;
+        int spawnSurfaceCheckDistance;
+        int spawnCeilingCheckDistance;
+        float spawnProhibitedCheckPadding;
+        float spawnCellLifetime;
+        unsigned windowActivationBorder;
         bool debug;
     };
 public:
@@ -106,47 +106,47 @@ public:
     std::expected<void, StarException> update(float dt);
 private:
     struct SpawnCellDebugInfo {
-        SpawnParameters spawn_parameters;
+        SpawnParameters spawnParameters;
         int spawns;
-        int spawn_attempts;
+        int spawnAttempts;
     };
 
     struct SpawnCellProgress;
 
-    [[nodiscard]] std::expected<void, StarException> visit_region(RectF const& region, bool empty);
-    RectF cell_region(Vec2I const& cell_index) const;
+    [[nodiscard]] std::expected<void, StarException> visit_region_(RectF const& region, bool empty);
+    RectF cell_region_(Vec2I const& cellIndex) const;
 
     // Is the cell spawnable, and if so, what are the valid spawn parameters for it?
     [[nodiscard]]
     std::expected<std::optional<SpawnParameters>, StarException>
-    spawn_parameters_for_cell(Vec2I const& cell_index) const;
+    spawn_parameters_for_cell_(Vec2I const& cellIndex) const;
 
     // Finds a position for the given bounding box inside the given spawn cell
     // which matches the given spawn parameters.
     [[nodiscard]]
     std::expected<std::optional<Vec2F>, StarException>
-    adjust_spawn_region(RectF const& spawn_region, RectF const& bound_box,
-                        SpawnParameters const& spawn_parameters, List<Vec2F>& try_positions,
-                        std::size_t& try_position_index) const;
+    adjust_spawn_region_(RectF const& spawnRegion, RectF const& boundBox,
+                         SpawnParameters const& spawnParameters, List<Vec2F>& tryPositions,
+                         std::size_t& tryPositionIndex) const;
 
     // Spawns monsters in a newly active cell
     [[nodiscard]]
-    std::expected<void, StarException> spawn_in_cell(Vec2I const& cell);
+    std::expected<void, StarException> spawn_in_cell_(Vec2I const& cell);
     [[nodiscard]] std::expected<void, StarException>
-    resume_spawn_in_cell(Vec2I const& cell, SpawnCellProgress& progress);
+    resume_spawn_in_cell_(Vec2I const& cell, SpawnCellProgress& progress);
 
     [[nodiscard]]
-    std::expected<void, StarException> debug_show_spawn_cells(List<RectF> const& windows);
+    std::expected<void, StarException> debug_show_spawn_cells_(List<RectF> const& windows);
 
-    Root& m_root;
-    SpawnerSettings m_settings;
-    bool m_active;
-    std::shared_ptr<SpawnerFacade> m_facade;
-    HashMap<EntityId, std::weak_ptr<Entity>> m_spawned_entities;
-    HashMap<Vec2I, float> m_active_spawn_cells;
-    HashMap<Vec2I, std::unique_ptr<SpawnCellProgress>> m_pending_spawn_cells;
-    List<Vec2F> m_spawn_candidates;
-    HashMap<Vec2I, SpawnCellDebugInfo> m_debug_spawn_info;
+    Root& root_;
+    SpawnerSettings settings_;
+    bool active_;
+    std::shared_ptr<SpawnerFacade> facade_;
+    HashMap<EntityId, std::weak_ptr<Entity>> spawnedEntities_;
+    HashMap<Vec2I, float> activeSpawnCells_;
+    HashMap<Vec2I, std::unique_ptr<SpawnCellProgress>> pendingSpawnCells_;
+    List<Vec2F> spawnCandidates_;
+    HashMap<Vec2I, SpawnCellDebugInfo> debugSpawnInfo_;
 };
 
 }  // namespace Star

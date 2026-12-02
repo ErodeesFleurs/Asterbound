@@ -132,11 +132,11 @@ protected:
     std::expected<void, StarException> fire_triggered() override;
 private:
     explicit UnlockItem(Root& root) : Item(root) {}
-    std::optional<String> m_sectorUnlock;
-    std::optional<String> m_tierRecipesUnlock;
-    std::optional<unsigned> m_shipUpgrade;
-    String m_unlockMessage;
-    List<Drawable> m_drawables;
+    std::optional<String> sectorUnlock_;
+    std::optional<String> tierRecipesUnlock_;
+    std::optional<unsigned> shipUpgrade_;
+    String unlockMessage_;
+    List<Drawable> drawables_;
 };
 
 }  // namespace Star
@@ -150,7 +150,7 @@ UnlockItem::create(Root& root, Json const& config, String const& directory,
     auto initialized = item->initialize(config, directory, itemParameters);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto swingable = item->initializeSwingable(config);
+    auto swingable = item->initialize_swingable(config);
     if (!swingable)
         return std::unexpected(std::move(swingable.error()));
     auto recipes = item->instance_value("tierRecipesUnlock").and_then([](Json const& value) {
@@ -158,19 +158,19 @@ UnlockItem::create(Root& root, Json const& config, String const& directory,
     });
     if (!recipes)
         return std::unexpected(std::move(recipes.error()));
-    item->m_tierRecipesUnlock = std::move(*recipes);
+    item->tierRecipesUnlock_ = std::move(*recipes);
     auto upgrade = item->instance_value("shipUpgrade").and_then([](Json const& value) {
         return value.opt_uint();
     });
     if (!upgrade)
         return std::unexpected(std::move(upgrade.error()));
-    item->m_shipUpgrade = *upgrade;
+    item->shipUpgrade_ = *upgrade;
     auto message = item->instance_value("unlockMessage").and_then([](Json const& value) {
         return value.opt_string();
     });
     if (!message)
         return std::unexpected(std::move(message.error()));
-    item->m_unlockMessage = message->value_or(String{});
+    item->unlockMessage_ = message->value_or(String{});
     auto image =
         item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
     if (!image)
@@ -179,10 +179,10 @@ UnlockItem::create(Root& root, Json const& config, String const& directory,
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto drawable = Drawable::make_image(**metadata, AssetPath::relative_to(directory, *image),
-                                         1.0f / tile_pixels, true, Vec2F());
+                                         1.0f / TILE_PIXELS, true, Vec2F());
     if (!drawable)
         return std::unexpected(std::move(drawable.error()));
-    item->m_drawables = {std::move(*drawable)};
+    item->drawables_ = {std::move(*drawable)};
     return item;
 }
 
@@ -191,7 +191,7 @@ std::expected<std::shared_ptr<Item>, StarException> UnlockItem::clone() const {
 }
 
 std::expected<List<Drawable>, StarException> UnlockItem::drawables() const {
-    return m_drawables;
+    return drawables_;
 }
 
 std::expected<List<Drawable>, StarException>
@@ -216,24 +216,24 @@ std::expected<void, StarException> UnlockItem::fire_triggered() {
             return std::unexpected(std::move(shouldConsume.error()));
         if (*shouldConsume && !consume(1))
             return {};
-        if (auto client_context = player->get().client_context()) {
-            if (m_shipUpgrade) {
+        if (auto clientContext = player->get().client_context()) {
+            if (shipUpgrade_) {
                 auto applied =
-                    player->get().apply_ship_upgrades(JsonObject{{"shipLevel", *m_shipUpgrade}});
+                    player->get().apply_ship_upgrades(JsonObject{{"shipLevel", *shipUpgrade_}});
                 if (!applied)
                     return std::unexpected(std::move(applied.error()));
             }
         }
-        if (!m_unlockMessage.empty()) {
+        if (!unlockMessage_.empty()) {
             JsonObject message;
-            message["message"] = m_unlockMessage;
+            message["message"] = unlockMessage_;
             auto interacted =
                 itemOwner->get().interact(InteractAction(InteractActionType::ShowPopup,
-                                                         itemOwner->get().entityId(), message));
+                                                         itemOwner->get().entity_id(), message));
             if (!interacted)
                 return std::unexpected(std::move(interacted.error()));
         }
-        if (m_tierRecipesUnlock) {
+        if (tierRecipesUnlock_) {
             auto assets = root().assets();
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
@@ -244,7 +244,7 @@ std::expected<void, StarException> UnlockItem::fire_triggered() {
             auto playerBlueprints =
                 playerConfig->get("defaultBlueprints", JsonObject())
                     .and_then([&](Json const& value) {
-                        return value.get_array(*m_tierRecipesUnlock, JsonArray());
+                        return value.get_array(*tierRecipesUnlock_, JsonArray());
                     });
             if (!playerBlueprints)
                 return std::unexpected(std::move(playerBlueprints.error()));
@@ -261,7 +261,7 @@ std::expected<void, StarException> UnlockItem::fire_triggered() {
             auto speciesBlueprints =
                 speciesConfig->get("defaultBlueprints", JsonObject())
                     .and_then([&](Json const& value) {
-                        return value.get_array(*m_tierRecipesUnlock, JsonArray());
+                        return value.get_array(*tierRecipesUnlock_, JsonArray());
                     });
             if (!speciesBlueprints)
                 return std::unexpected(std::move(speciesBlueprints.error()));

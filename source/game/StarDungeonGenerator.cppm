@@ -47,19 +47,19 @@ public:
 
     [[nodiscard]] virtual std::expected<void, StarException>
     set_foreground_material(Vec2I const& position, MaterialId material, MaterialHue hueshift,
-                            MaterialColorVariant color_variant) = 0;
+                            MaterialColorVariant colorVariant) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
     set_background_material(Vec2I const& position, MaterialId material, MaterialHue hueshift,
-                            MaterialColorVariant color_variant) = 0;
+                            MaterialColorVariant colorVariant) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
     set_foreground_mod(Vec2I const& position, ModId mod, MaterialHue hueshift) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
     set_background_mod(Vec2I const& position, ModId mod, MaterialHue hueshift) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
-    place_object(Vec2I const& pos, String const& object_name, Star::Direction direction,
+    place_object(Vec2I const& pos, String const& objectName, Star::Direction direction,
                  Json const& parameters) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
-    place_vehicle(Vec2F const& pos, String const& vehicle_name, Json const& parameters) = 0;
+    place_vehicle(Vec2F const& pos, String const& vehicleName, Json const& parameters) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
     place_surface_biome_items(Vec2I const& pos) = 0;
     [[nodiscard]] virtual std::expected<void, StarException> place_biome_tree(Vec2I const& pos) = 0;
@@ -72,9 +72,9 @@ public:
     [[nodiscard]] virtual std::expected<void, StarException>
     set_liquid(Vec2I const& pos, LiquidStore const& liquid) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
-    connect_wire_group(List<Vec2I> const& wire_group) = 0;
+    connect_wire_group(List<Vec2I> const& wireGroup) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
-    set_tile_protection(DungeonId dungeon_id, bool is_protected) = 0;
+    set_tile_protection(DungeonId dungeonId, bool isProtected) = 0;
     [[nodiscard]] virtual std::expected<bool, StarException> check_solid(Vec2I const& position,
                                                                          TileLayer layer) = 0;
     [[nodiscard]] virtual std::expected<bool, StarException> check_open(Vec2I const& position,
@@ -84,18 +84,18 @@ public:
     [[nodiscard]] virtual std::expected<DungeonId, StarException>
     get_dungeon_id_at(Vec2I const& position) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
-    set_dungeon_id_at(Vec2I const& position, DungeonId dungeon_id) = 0;
+    set_dungeon_id_at(Vec2I const& position, DungeonId dungeonId) = 0;
     [[nodiscard]] virtual std::expected<void, StarException>
     clear_tile_entities(RectI const& bounds, Set<Vec2I> const& positions,
-                        bool clear_anchored_objects) = 0;
+                        bool clearAnchoredObjects) = 0;
 
     virtual WorldGeometry get_world_geometry() const = 0;
 
     [[nodiscard]] virtual std::expected<void, StarException>
-    set_player_start(Vec2F const& start_position) = 0;
+    set_player_start(Vec2F const& startPosition) = 0;
 };
 
-namespace Dungeon {
+namespace dungeon {
 class Part;
 struct Tile;
 
@@ -110,45 +110,45 @@ public:
     }
     // The facade must outlive the writer.
     DungeonGeneratorWriter(Root& root, DungeonGeneratorWorldFacade& facade,
-                           std::optional<int> terrain_marking_surface_level,
-                           std::optional<int> terrain_surface_space_extends);
+                           std::optional<int> terrainMarkingSurfaceLevel,
+                           std::optional<int> terrainSurfaceSpaceExtends);
 
     Vec2I wrap_position(Vec2I const& pos) const;
 
-    void set_mark_dungeon_id(std::optional<DungeonId> mark_dungeon_id = {});
+    void set_mark_dungeon_id(std::optional<DungeonId> markDungeonId = {});
 
     void request_liquid(Vec2I const& pos, LiquidStore const& liquid);
     void set_liquid(Vec2I const& pos, LiquidStore const& liquid);
     void set_foreground_material(Vec2I const& position, MaterialId material, MaterialHue hueshift,
-                                 MaterialColorVariant color_variant);
+                                 MaterialColorVariant colorVariant);
     void set_background_material(Vec2I const& position, MaterialId material, MaterialHue hueshift,
-                                 MaterialColorVariant color_variant);
+                                 MaterialColorVariant colorVariant);
     void set_foreground_mod(Vec2I const& position, ModId mod, MaterialHue hueshift);
     void set_background_mod(Vec2I const& position, ModId mod, MaterialHue hueshift);
     bool needs_foreground_biome_mod(Vec2I const& position) const;
     bool needs_background_biome_mod(Vec2I const& position) const;
-    void place_object(Vec2I const& position, String const& object_type, Direction direction,
+    void place_object(Vec2I const& position, String const& objectType, Direction direction,
                       Json const& parameters);
-    void place_vehicle(Vec2F const& pos, String const& vehicle_name, Json const& parameters);
+    void place_vehicle(Vec2F const& pos, String const& vehicleName, Json const& parameters);
     void place_surface_biome_items(Vec2I const& pos);
     void place_biome_tree(Vec2I const& pos);
     void add_drop(Vec2F const& position, ItemDescriptor const& item);
-    void request_wire(Vec2I const& position, String const& wire_group, bool part_local);
+    void request_wire(Vec2I const& position, String const& wireGroup, bool partLocal);
     void spawn_npc(Vec2F const& pos, Json const& definition);
     void spawn_stagehand(Vec2F const& pos, Json const& definition);
-    [[nodiscard]] std::expected<void, StarException> set_player_start(Vec2F const& start_position);
+    [[nodiscard]] std::expected<void, StarException> set_player_start(Vec2F const& startPosition);
     [[nodiscard]] std::expected<bool, StarException> check_solid(Vec2I position, TileLayer layer);
     [[nodiscard]] std::expected<bool, StarException> check_open(Vec2I position, TileLayer layer);
     [[nodiscard]] std::expected<bool, StarException> check_liquid(Vec2I const& position);
     [[nodiscard]] std::expected<bool, StarException> other_dungeon_present(Vec2I position);
-    void set_dungeon_id(Vec2I const& pos, DungeonId dungeon_id);
+    void set_dungeon_id(Vec2I const& pos, DungeonId dungeonId);
     void mark_position(Vec2F const& pos);
     void mark_position(Vec2I const& pos);
     void finish_part();
 
     [[nodiscard]] std::expected<void, StarException>
     clear_tile_entities(RectI const& bounds, Set<Vec2I> const& positions,
-                        bool clear_anchored_objects);
+                        bool clearAnchoredObjects);
 
     [[nodiscard]] std::expected<void, StarException> flush_liquids();
     // A facade failure leaves any earlier world changes in place.
@@ -161,7 +161,7 @@ private:
     struct Material {
         MaterialId material;
         MaterialHue hueshift;
-        MaterialColorVariant color_variant;
+        MaterialColorVariant colorVariant;
     };
 
     struct Mod {
@@ -171,45 +171,45 @@ private:
 
     struct ObjectSettings {
         ObjectSettings() : direction() {}
-        ObjectSettings(String const& object_name, Direction direction, Json const& parameters)
-            : object_name(object_name),
+        ObjectSettings(String const& objectName, Direction direction, Json const& parameters)
+            : objectName(objectName),
               direction(direction),
               parameters(parameters) {}
 
-        String object_name;
+        String objectName;
         Direction direction;
         Json parameters;
     };
 
     DungeonGeneratorWorldFacade& facade_;
-    std::optional<int> terrain_marking_surface_level_;
-    std::optional<int> terrain_surface_space_extends_;
+    std::optional<int> terrainMarkingSurfaceLevel_;
+    std::optional<int> terrainSurfaceSpaceExtends_;
 
-    Map<Vec2I, LiquidStore> pending_liquids_;
+    Map<Vec2I, LiquidStore> pendingLiquids_;
 
-    Map<Vec2I, Material> foreground_material_;
-    Map<Vec2I, Material> background_material_;
-    Map<Vec2I, Mod> foreground_mod_;
-    Map<Vec2I, Mod> background_mod_;
+    Map<Vec2I, Material> foregroundMaterial_;
+    Map<Vec2I, Material> backgroundMaterial_;
+    Map<Vec2I, Mod> foregroundMod_;
+    Map<Vec2I, Mod> backgroundMod_;
 
     Map<Vec2I, ObjectSettings> objects_;
     Map<Vec2F, std::pair<String, Json>> vehicles_;
-    Set<Vec2I> biome_trees_;
-    Set<Vec2I> biome_items_;
+    Set<Vec2I> biomeTrees_;
+    Set<Vec2I> biomeItems_;
     Map<Vec2F, ItemDescriptor> drops_;
     Map<Vec2F, Json> npcs_;
     Map<Vec2F, Json> stagehands_;
-    Map<Vec2I, DungeonId> dungeon_ids_;
+    Map<Vec2I, DungeonId> dungeonIds_;
 
     Map<Vec2I, LiquidStore> liquids_;
 
-    StringMap<Set<Vec2I>> global_wires_;
-    List<Set<Vec2I>> local_wires_;
-    StringMap<Set<Vec2I>> open_local_wires_;
+    StringMap<Set<Vec2I>> globalWires_;
+    List<Set<Vec2I>> localWires_;
+    StringMap<Set<Vec2I>> openLocalWires_;
 
-    std::optional<DungeonId> mark_dungeon_id_;
-    RectI current_bounds_;
-    List<RectI> bounding_boxes_;
+    std::optional<DungeonId> markDungeonId_;
+    RectI currentBounds_;
+    List<RectI> boundingBoxes_;
 };
 
 class Rule {
@@ -233,10 +233,10 @@ public:
 
     virtual bool overdrawable() const;
     virtual bool ignore_part_maximum() const;
-    virtual bool allow_spawn_count(int current_count) const;
+    virtual bool allow_spawn_count(int currentCount) const;
 
     virtual bool does_not_connect_to_part(String const& name) const;
-    virtual bool check_part_combinations_allowed(StringMap<int> const& placement_counter) const;
+    virtual bool check_part_combinations_allowed(StringMap<int> const& placementCounter) const;
 
     virtual bool requires_open() const;
     virtual bool requires_solid() const;
@@ -365,12 +365,12 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<MaxSpawnCountRule>, StarException>
     create(Json const& rule);
 
-    bool allow_spawn_count(int current_count) const override {
-        return current_count < max_count_;
+    bool allow_spawn_count(int currentCount) const override {
+        return currentCount < maxCount_;
     }
 private:
     MaxSpawnCountRule() = default;
-    int max_count_;
+    int maxCount_;
 };
 
 class DoNotConnectToPartRule : public Rule {
@@ -386,11 +386,11 @@ public:
     create(Json const& rule);
 
     bool does_not_connect_to_part(String const& name) const override {
-        return part_names_.contains(name);
+        return partNames_.contains(name);
     }
 private:
     DoNotConnectToPartRule() = default;
-    StringSet part_names_;
+    StringSet partNames_;
 };
 
 class DoNotCombineWithRule : public Rule {
@@ -405,10 +405,10 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<DoNotCombineWithRule>, StarException>
     create(Json const& rule);
 
-    bool check_part_combinations_allowed(StringMap<int> const& placement_counter) const override {
+    bool check_part_combinations_allowed(StringMap<int> const& placementCounter) const override {
         for (auto const& part : parts_) {
-            if (auto entry = placement_counter.find(part);
-                entry != placement_counter.end() && entry->second > 0)
+            if (auto entry = placementCounter.find(part);
+                entry != placementCounter.end() && entry->second > 0)
                 return false;
         }
         return true;
@@ -469,32 +469,32 @@ public:
 
 class FrontBrush : public Brush {
 public:
-    FrontBrush(String material, std::optional<String> mod, MaterialHue material_hue,
-               MaterialHue mod_hue, MaterialColorVariant color_variant);
+    FrontBrush(String material, std::optional<String> mod, MaterialHue materialHue,
+               MaterialHue modHue, MaterialColorVariant colorVariant);
 
     [[nodiscard]] std::expected<void, StarException>
     paint(Vec2I position, Phase phase, DungeonGeneratorWriter& writer) const override;
 private:
     String material_;
-    MaterialHue material_hue_;
-    MaterialColorVariant color_variant_;
+    MaterialHue materialHue_;
+    MaterialColorVariant colorVariant_;
     std::optional<String> mod_;
-    MaterialHue mod_hue_;
+    MaterialHue modHue_;
 };
 
 class BackBrush : public Brush {
 public:
-    BackBrush(String material, std::optional<String> mod, MaterialHue material_hue,
-              MaterialHue mod_hue, MaterialColorVariant color_variant);
+    BackBrush(String material, std::optional<String> mod, MaterialHue materialHue,
+              MaterialHue modHue, MaterialColorVariant colorVariant);
 
     [[nodiscard]] std::expected<void, StarException>
     paint(Vec2I position, Phase phase, DungeonGeneratorWriter& writer) const override;
 private:
     String material_;
-    MaterialHue material_hue_;
-    MaterialColorVariant color_variant_;
+    MaterialHue materialHue_;
+    MaterialColorVariant colorVariant_;
     std::optional<String> mod_;
-    MaterialHue mod_hue_;
+    MaterialHue modHue_;
 };
 
 class ObjectBrush : public Brush {
@@ -570,12 +570,12 @@ private:
 
 class DungeonIdBrush : public Brush {
 public:
-    DungeonIdBrush(DungeonId dungeon_id);
+    DungeonIdBrush(DungeonId dungeonId);
 
     [[nodiscard]] std::expected<void, StarException>
     paint(Vec2I position, Phase phase, DungeonGeneratorWriter& writer) const override;
 private:
-    DungeonId dungeon_id_;
+    DungeonId dungeonId_;
 };
 
 class SurfaceBrush : public Brush {
@@ -602,7 +602,7 @@ private:
 
 class LiquidBrush : public Brush {
 public:
-    LiquidBrush(String const& liquid_name, float quantity, bool source);
+    LiquidBrush(String const& liquidName, float quantity, bool source);
 
     [[nodiscard]] std::expected<void, StarException>
     paint(Vec2I position, Phase phase, DungeonGeneratorWriter& writer) const override;
@@ -614,15 +614,15 @@ private:
 
 class WireBrush : public Brush {
 public:
-    WireBrush(String wire_group, bool part_local)
-        : wire_group_(std::move(wire_group)),
-          part_local_(part_local) {}
+    WireBrush(String wireGroup, bool partLocal)
+        : wireGroup_(std::move(wireGroup)),
+          partLocal_(partLocal) {}
 
     [[nodiscard]] std::expected<void, StarException>
     paint(Vec2I position, Phase phase, DungeonGeneratorWriter& writer) const override;
 private:
-    String wire_group_;
-    bool part_local_;
+    String wireGroup_;
+    bool partLocal_;
 };
 
 class PlayerStartBrush : public Brush {
@@ -636,16 +636,16 @@ public:
 // that represent objects that have been removed from the game.
 class InvalidBrush : public Brush {
 public:
-    InvalidBrush(std::optional<String> name_hint);
+    InvalidBrush(std::optional<String> nameHint);
 
     [[nodiscard]] std::expected<void, StarException>
     paint(Vec2I position, Phase phase, DungeonGeneratorWriter& writer) const override;
 private:
-    std::optional<String> name_hint_;
+    std::optional<String> nameHint_;
 };
 
 enum class Direction : std::uint8_t { Left = 0, Right = 1, Up = 2, Down = 3, Unknown = 4, Any = 5 };
-inline constexpr auto dungeon_direction_names = sorted_enum_names(
+inline constexpr auto DUNGEON_DIRECTION_NAMES = sorted_enum_names(
     std::to_array<std::pair<Direction, std::string_view>>({{Direction::Left, "left"},
                                                            {Direction::Right, "right"},
                                                            {Direction::Up, "up"},
@@ -655,7 +655,7 @@ inline constexpr auto dungeon_direction_names = sorted_enum_names(
 
 class Connector {
 public:
-    Connector(Part const& part, String value, bool forward_only, Direction direction, Vec2I offset);
+    Connector(Part const& part, String value, bool forwardOnly, Direction direction, Vec2I offset);
 
     [[nodiscard]] std::expected<bool, StarException>
     accepts_direction_from(Connector const& connector) const;
@@ -666,7 +666,7 @@ public:
     Vec2I offset() const;
 private:
     String value_;
-    bool forward_only_;
+    bool forwardOnly_;
     Direction direction_;
     Vec2I offset_;
     std::reference_wrapper<Part const> part_;
@@ -723,15 +723,15 @@ public:
     bool clear_anchored_objects() const;
     [[nodiscard]] std::expected<int, StarException> placement_level_constraint() const;
     bool ignores_part_maximum() const;
-    bool allows_placement(int current_placement_count) const;
+    bool allows_placement(int currentPlacementCount) const;
     List<std::shared_ptr<Connector const>> const& connections() const;
     bool does_not_connect_to(Part const& part) const;
-    bool check_part_combinations_allowed(StringMap<int> const& placement_counts) const;
+    bool check_part_combinations_allowed(StringMap<int> const& placementCounts) const;
     std::span<Vec2I const> occupied_offsets() const {
-        return occupied_offsets_;
+        return occupiedOffsets_;
     }
     std::span<Vec2I const> modified_offsets() const {
-        return modified_offsets_;
+        return modifiedOffsets_;
     }
     // Also validates actual paint and occupied offsets outside the nominal rectangle.
     [[nodiscard]] std::expected<RectI, StarException> placement_bounds(Vec2I origin) const;
@@ -748,20 +748,20 @@ public:
     for_each_tile(TileCallback const& callback) const;
 private:
     explicit Part(Root& root) : root_(root) {}
-    template <bool check_position>
+    template <bool checkPosition>
     [[nodiscard]] std::expected<void, StarException>
-    place_phase(Vec2I pos, Phase phase, Set<Vec2I> const& places,
-                DungeonGeneratorWriter& writer) const;
+    place_phase_(Vec2I pos, Phase phase, Set<Vec2I> const& places,
+                 DungeonGeneratorWriter& writer) const;
 
-    [[nodiscard]] std::expected<bool, StarException> tile_uses_places(Vec2I pos) const;
-    Direction pick_by_edge(Vec2I position) const;
-    [[nodiscard]] std::expected<Direction, StarException> pick_by_neighbours(Vec2I pos) const;
-    [[nodiscard]] std::expected<void, StarException> scan_connectors();
-    [[nodiscard]] std::expected<void, StarException> scan_anchor();
+    [[nodiscard]] std::expected<bool, StarException> tile_uses_places_(Vec2I pos) const;
+    Direction pick_by_edge_(Vec2I position) const;
+    [[nodiscard]] std::expected<Direction, StarException> pick_by_neighbours_(Vec2I pos) const;
+    [[nodiscard]] std::expected<void, StarException> scan_connectors_();
+    [[nodiscard]] std::expected<void, StarException> scan_anchor_();
 
     struct PaintEvent {
         std::reference_wrapper<Tile const> tile;
-        bool uses_places;
+        bool usesPlaces;
     };
 
     std::unique_ptr<PartReader const> reader_;
@@ -770,27 +770,27 @@ private:
     List<std::shared_ptr<Rule const>> rules_;
 
     List<std::shared_ptr<Connector const>> connections_;
-    List<Vec2I> occupied_offsets_;
-    List<Vec2I> modified_offsets_;
+    List<Vec2I> occupiedOffsets_;
+    List<Vec2I> modifiedOffsets_;
     // Same order and indices as modified_offsets_. reader_ owns the tiles.
-    List<PaintEvent> paint_events_;
-    RectI tile_origins_;
-    RectI paint_origins_;
-    Vec2I placement_air_;
-    Vec2I placement_ground_;
-    Vec2I anchor_point_;
-    bool override_allow_always_;
-    std::optional<float> minimum_threat_level_;
-    std::optional<float> maximum_threat_level_;
-    bool clear_anchored_objects_;
+    List<PaintEvent> paintEvents_;
+    RectI tileOrigins_;
+    RectI paintOrigins_;
+    Vec2I placementAir_;
+    Vec2I placementGround_;
+    Vec2I anchorPoint_;
+    bool overrideAllowAlways_;
+    std::optional<float> minimumThreatLevel_;
+    std::optional<float> maximumThreatLevel_;
+    bool clearAnchoredObjects_;
     Vec2U size_;
     float chance_;
-    bool mark_dungeon_id_;
+    bool markDungeonId_;
 };
 
 struct TileConnector {
     String value;
-    bool forward_only;
+    bool forwardOnly;
     Direction direction = Direction::Unknown;
 };
 
@@ -809,7 +809,7 @@ struct Tile {
     List<std::shared_ptr<Rule const>> rules;
     std::optional<TileConnector> connector;
 };
-}  // namespace Dungeon
+}  // namespace dungeon
 
 class DungeonDefinition {
     Root& root_;
@@ -828,11 +828,11 @@ public:
     bool is_protected() const;
     std::optional<float> gravity() const;
     std::optional<bool> breathable() const;
-    StringMap<std::shared_ptr<Dungeon::Part const>> const& parts() const;
+    StringMap<std::shared_ptr<dungeon::Part const>> const& parts() const;
     // Refill the caller's scratch buffer in draw order; entries borrow from this definition.
     [[nodiscard]] std::expected<void, StarException>
-    find_connectable_parts(Dungeon::Connector const& connector,
-                           Dungeon::ConnectorCandidates& result) const;
+    find_connectable_parts(dungeon::Connector const& connector,
+                           dungeon::ConnectorCandidates& result) const;
 
     List<String> const& anchors() const;
     std::optional<Json> const& opt_tileset() const;
@@ -844,18 +844,18 @@ private:
     JsonObject metadata_;
     String directory_;
     String name_;
-    String display_name_;
+    String displayName_;
     String species_;
-    bool is_protected_;
-    List<std::shared_ptr<Dungeon::Rule const>> rules_;
-    StringMap<std::shared_ptr<Dungeon::Part const>> parts_;
-    StringMap<Dungeon::ConnectorCandidates> connectors_by_value_;
+    bool isProtected_;
+    List<std::shared_ptr<dungeon::Rule const>> rules_;
+    StringMap<std::shared_ptr<dungeon::Part const>> parts_;
+    StringMap<dungeon::ConnectorCandidates> connectorsByValue_;
     List<String> anchors_;
     std::optional<Json> tileset_;
 
-    int max_radius_;
-    int max_parts_;
-    int extend_surface_free_space_;
+    int maxRadius_;
+    int maxParts_;
+    int extendSurfaceFreeSpace_;
 
     std::optional<float> gravity_;
     std::optional<bool> breathable_;
@@ -876,16 +876,16 @@ public:
 private:
     explicit DungeonDefinitions(Root& root);
     [[nodiscard]] std::expected<std::shared_ptr<DungeonDefinition>, StarException>
-    read_definition(String const& path) const;
+    read_definition_(String const& path) const;
 
     StringMap<String> paths_;
-    mutable std::mutex cache_mutex_;
-    mutable HashLruCache<String, std::shared_ptr<DungeonDefinition>> definition_cache_;
+    mutable std::mutex cacheMutex_;
+    mutable HashLruCache<String, std::shared_ptr<DungeonDefinition>> definitionCache_;
 };
 
 struct DungeonBuildResult {
     List<RectI> bounds;
-    Set<Vec2I> modified_tiles;
+    Set<Vec2I> modifiedTiles;
 };
 
 class DungeonGenerator {
@@ -895,30 +895,30 @@ public:
         return root_;
     }
     [[nodiscard]] static std::expected<DungeonGenerator, StarException>
-    create(Root& root, String const& dungeon_name, std::uint64_t seed, float threat_level,
-           std::optional<DungeonId> dungeon_id);
+    create(Root& root, String const& dungeonName, std::uint64_t seed, float threatLevel,
+           std::optional<DungeonId> dungeonId);
 
     [[nodiscard]] std::expected<std::optional<DungeonBuildResult>, StarException>
-    generate(DungeonGeneratorWorldFacade& facade, Vec2I position, bool mark_surface_and_terrain,
-             bool force_placement);
+    generate(DungeonGeneratorWorldFacade& facade, Vec2I position, bool markSurfaceAndTerrain,
+             bool forcePlacement);
 
     [[nodiscard]] std::expected<DungeonBuildResult, StarException>
-    build_dungeon(Dungeon::Part const& anchor, Vec2I base_pos,
-                  Dungeon::DungeonGeneratorWriter& writer, bool force_placement);
+    build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
+                  dungeon::DungeonGeneratorWriter& writer, bool forcePlacement);
     // The anchor borrows from this generator's definition.
-    [[nodiscard]] std::expected<std::optional<std::reference_wrapper<Dungeon::Part const>>,
+    [[nodiscard]] std::expected<std::optional<std::reference_wrapper<dungeon::Part const>>,
                                 StarException>
     pick_anchor();
 
     DungeonDefinition const& definition() const;
 private:
     DungeonGenerator(Root& root, std::shared_ptr<DungeonDefinition const> definition,
-                     std::uint64_t seed, float threat_level, std::optional<DungeonId> dungeon_id);
+                     std::uint64_t seed, float threatLevel, std::optional<DungeonId> dungeonId);
     std::shared_ptr<DungeonDefinition const> def_;
 
     RandomSource rand_;
-    float threat_level_;
-    std::optional<DungeonId> dungeon_id_;
+    float threatLevel_;
+    std::optional<DungeonId> dungeonId_;
 };
 
 }  // namespace Star
@@ -935,46 +935,46 @@ using ::Star::DungeonGenerator;
 using ::Star::DungeonGeneratorWorldFacade;
 }  // namespace Star
 
-export namespace Star::Dungeon {
-using ::Star::Dungeon::AllowOverdrawingRule;
-using ::Star::Dungeon::BackBrush;
-using ::Star::Dungeon::BiomeItemsBrush;
-using ::Star::Dungeon::BiomeTreeBrush;
-using ::Star::Dungeon::Brush;
-using ::Star::Dungeon::ClearBrush;
-using ::Star::Dungeon::Connector;
-using ::Star::Dungeon::ConnectorCandidates;
-using ::Star::Dungeon::Direction;
-using ::Star::Dungeon::DoNotCombineWithRule;
-using ::Star::Dungeon::DoNotConnectToPartRule;
-using ::Star::Dungeon::dungeon_direction_names;
-using ::Star::Dungeon::DungeonGeneratorWriter;
-using ::Star::Dungeon::DungeonIdBrush;
-using ::Star::Dungeon::FrontBrush;
-using ::Star::Dungeon::IgnorePartMaximumRule;
-using ::Star::Dungeon::InvalidBrush;
-using ::Star::Dungeon::ItemBrush;
-using ::Star::Dungeon::LiquidBrush;
-using ::Star::Dungeon::MaxSpawnCountRule;
-using ::Star::Dungeon::NpcBrush;
-using ::Star::Dungeon::ObjectBrush;
-using ::Star::Dungeon::Part;
-using ::Star::Dungeon::PartReader;
-using ::Star::Dungeon::Phase;
-using ::Star::Dungeon::PlayerStartBrush;
-using ::Star::Dungeon::pressurize_liquids;
-using ::Star::Dungeon::RandomBrush;
-using ::Star::Dungeon::Rule;
-using ::Star::Dungeon::StagehandBrush;
-using ::Star::Dungeon::SurfaceBackgroundBrush;
-using ::Star::Dungeon::SurfaceBrush;
-using ::Star::Dungeon::Tile;
-using ::Star::Dungeon::TileCallback;
-using ::Star::Dungeon::TileConnector;
-using ::Star::Dungeon::VehicleBrush;
-using ::Star::Dungeon::WireBrush;
-using ::Star::Dungeon::WorldGenMustContainAirRule;
-using ::Star::Dungeon::WorldGenMustContainLiquidRule;
-using ::Star::Dungeon::WorldGenMustContainSolidRule;
-using ::Star::Dungeon::WorldGenMustNotContainLiquidRule;
-}  // namespace Star::Dungeon
+export namespace Star::dungeon {
+using ::Star::dungeon::AllowOverdrawingRule;
+using ::Star::dungeon::BackBrush;
+using ::Star::dungeon::BiomeItemsBrush;
+using ::Star::dungeon::BiomeTreeBrush;
+using ::Star::dungeon::Brush;
+using ::Star::dungeon::ClearBrush;
+using ::Star::dungeon::Connector;
+using ::Star::dungeon::ConnectorCandidates;
+using ::Star::dungeon::Direction;
+using ::Star::dungeon::DoNotCombineWithRule;
+using ::Star::dungeon::DoNotConnectToPartRule;
+using ::Star::dungeon::DUNGEON_DIRECTION_NAMES;
+using ::Star::dungeon::DungeonGeneratorWriter;
+using ::Star::dungeon::DungeonIdBrush;
+using ::Star::dungeon::FrontBrush;
+using ::Star::dungeon::IgnorePartMaximumRule;
+using ::Star::dungeon::InvalidBrush;
+using ::Star::dungeon::ItemBrush;
+using ::Star::dungeon::LiquidBrush;
+using ::Star::dungeon::MaxSpawnCountRule;
+using ::Star::dungeon::NpcBrush;
+using ::Star::dungeon::ObjectBrush;
+using ::Star::dungeon::Part;
+using ::Star::dungeon::PartReader;
+using ::Star::dungeon::Phase;
+using ::Star::dungeon::PlayerStartBrush;
+using ::Star::dungeon::pressurize_liquids;
+using ::Star::dungeon::RandomBrush;
+using ::Star::dungeon::Rule;
+using ::Star::dungeon::StagehandBrush;
+using ::Star::dungeon::SurfaceBackgroundBrush;
+using ::Star::dungeon::SurfaceBrush;
+using ::Star::dungeon::Tile;
+using ::Star::dungeon::TileCallback;
+using ::Star::dungeon::TileConnector;
+using ::Star::dungeon::VehicleBrush;
+using ::Star::dungeon::WireBrush;
+using ::Star::dungeon::WorldGenMustContainAirRule;
+using ::Star::dungeon::WorldGenMustContainLiquidRule;
+using ::Star::dungeon::WorldGenMustContainSolidRule;
+using ::Star::dungeon::WorldGenMustNotContainLiquidRule;
+}  // namespace Star::dungeon

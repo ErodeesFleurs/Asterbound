@@ -53,7 +53,7 @@ enum class ClientEntityMode {
     // presence.
     ClientPresenceMaster
 };
-extern std::expected<EnumMap<ClientEntityMode>, StarException> const ClientEntityModeNames;
+extern std::expected<EnumMap<ClientEntityMode>, StarException> const CLIENT_ENTITY_MODE_NAMES;
 
 // The top-level entity type.  The enum order is intended to be in the order in
 // which entities should be updated every tick
@@ -69,7 +69,7 @@ enum class EntityType : std::uint8_t {
     Npc,
     Player
 };
-extern std::expected<EnumMap<EntityType>, StarException> const EntityTypeNames;
+extern std::expected<EnumMap<EntityType>, StarException> const ENTITY_TYPE_NAMES;
 
 class Entity {
 public:
@@ -105,11 +105,11 @@ public:
     // Synchronously reads a delta from write_net_state, even if empty. The bytes
     // are borrowed only for this call. An empty delta still drives interpolation.
     [[nodiscard]] virtual std::expected<void, StarException>
-    read_net_state(ByteArray const& data, float interpolation_time = 0.0f,
+    read_net_state(ByteArray const& data, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {});
 
     [[nodiscard]] virtual std::expected<void, StarException>
-    enable_interpolation(float extrapolation_hint);
+    enable_interpolation(float extrapolationHint);
     [[nodiscard]] virtual std::expected<void, StarException> disable_interpolation();
 
     // Base position of this entity, bound boxes, drawables, and other entity
@@ -186,7 +186,7 @@ public:
     // Will be called once before removing the entity from the World on both
     // master and slave entities. The callback is absent on the server.
     [[nodiscard]] virtual std::expected<void, StarException>
-    destroy(std::optional<std::reference_wrapper<RenderCallback>> render_callback);
+    destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCallback);
 
     // Entities can send other entities potentially remote messages and get
     // responses back from them, and should implement this to receive and respond
@@ -194,7 +194,7 @@ public:
     // otherwise should return some Json value.
     // This will only ever be called on master entities.
     [[nodiscard]] virtual MessageResponseResult
-    receive_message(ConnectionId sending_connection, String const& message, JsonArray const& args);
+    receive_message(ConnectionId sendingConnection, String const& message, JsonArray const& args);
 
     [[nodiscard]] virtual std::expected<void, StarException> update(float dt,
                                                                     std::uint64_t currentStep);
@@ -205,25 +205,25 @@ public:
     collect_render_events(RenderCallback& renderer);
 
     virtual std::uint64_t presentation_epoch() const;
-    void resetPresentation();
+    void reset_presentation();
 
     [[nodiscard]] virtual std::expected<void, StarException> render(RenderCallback& renderer);
 
     [[nodiscard]] virtual std::expected<void, StarException>
     render_light_sources(RenderCallback& renderer);
 
-    EntityId entityId() const;
+    EntityId entity_id() const;
 
-    EntityDamageTeam getTeam() const;
+    EntityDamageTeam get_team() const;
 
     // Returns true if an entity is initialized in a world, and thus has a valid
     // world binding, entity id, and entity mode.
-    bool inWorld() const;
+    bool in_world() const;
 
     // Reports an error if not currently in a world.
     [[nodiscard]] std::expected<std::reference_wrapper<World>, StarException> world() const;
     // Returns empty if not currently in a world.
-    std::optional<std::reference_wrapper<World>> maybeWorld() const;
+    std::optional<std::reference_wrapper<World>> maybe_world() const;
 
     // Specifies if the entity is to be saved to disk alongside the sector or
     // despawned.
@@ -231,38 +231,38 @@ public:
 
     // Entity should keep any sector it is in alive.  Default implementation
     // returns false.
-    bool keepAlive() const;
+    bool keep_alive() const;
 
     // If set, then the entity will be discoverable by its unique id and will be
     // indexed in the stored world.  Unique ids must be different across all
     // entities in a single world.
-    std::optional<String> uniqueId() const;
+    std::optional<String> unique_id() const;
 
     // EntityMode will only be set if the entity is initialized, if the entity is
     // uninitialized then isMaster and isSlave will both return false.
-    std::optional<EntityMode> entityMode() const;
-    bool isMaster() const;
-    bool isSlave() const;
+    std::optional<EntityMode> entity_mode() const;
+    bool is_master() const;
+    bool is_slave() const;
 protected:
     explicit Entity(Root& root);
-    void capturePresentationRotation(float rotation);
-    float samplePresentationRotation(float rotation, float interpolation) const;
+    void capture_presentation_rotation(float rotation);
+    float sample_presentation_rotation(float rotation, float interpolation) const;
 
-    void setPersistent(bool persistent);
-    void setKeepAlive(bool keepAlive);
+    void set_persistent(bool persistent);
+    void set_keep_alive(bool keepAlive);
     void set_unique_id(std::optional<String> uniqueId);
-    void setTeam(EntityDamageTeam newTeam);
+    void set_team(EntityDamageTeam newTeam);
 private:
-    Root& m_root;
-    EntityId m_entityId;
-    std::optional<EntityMode> m_entityMode;
-    bool m_persistent;
-    bool m_keepAlive;
-    std::optional<String> m_uniqueId;
-    std::optional<std::reference_wrapper<World>> m_world;
-    EntityDamageTeam m_team;
-    std::uint64_t m_presentation_epoch = 0;
-    std::optional<float> m_previousPresentationRotation;
+    Root& root_;
+    EntityId entityId_;
+    std::optional<EntityMode> entityMode_;
+    bool persistent_;
+    bool keepAlive_;
+    std::optional<String> uniqueId_;
+    std::optional<std::reference_wrapper<World>> world_;
+    EntityDamageTeam team_;
+    std::uint64_t presentationEpoch_ = 0;
+    std::optional<float> previousPresentationRotation_;
 };
 
 template <typename EntityT>
@@ -279,7 +279,7 @@ using EntityFilter = EntityFilterOf<Entity>;
 // Filters based first on dynamic casting to the given type, then optionally on
 // the given derived type filter.
 template <typename EntityT>
-EntityFilter entityTypeFilter(EntityFilterOf<EntityT> filter = {}) {
+EntityFilter entity_type_filter(EntityFilterOf<EntityT> filter = {}) {
     return [filter](std::shared_ptr<Entity> const& e) -> std::expected<bool, StarException> {
         if (auto entity = as<EntityT>(e)) {
             if (!filter)
@@ -302,12 +302,12 @@ using ::Star::Entity;
 using ::Star::EntityExceptionTag;
 using ::Star::EntityException;
 using ::Star::ClientEntityMode;
-using ::Star::ClientEntityModeNames;
+using ::Star::CLIENT_ENTITY_MODE_NAMES;
 using ::Star::EntityType;
-using ::Star::EntityTypeNames;
+using ::Star::ENTITY_TYPE_NAMES;
 using ::Star::EntityCallbackOf;
 using ::Star::EntityFilterOf;
 using ::Star::EntityCallback;
 using ::Star::EntityFilter;
-using ::Star::entityTypeFilter;
+using ::Star::entity_type_filter;
 }  // namespace Star

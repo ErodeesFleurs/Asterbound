@@ -141,11 +141,11 @@ TreasureDatabase::create(Root& root) {
         if (!definitions)
             return std::unexpected(std::move(definitions.error()));
         for (auto const& pair : *definitions) {
-            if (database->m_treasurePools.contains(pair.first))
+            if (database->treasurePools_.contains(pair.first))
                 return std::unexpected(
                     TreasureException::format("Duplicate TreasurePool config '{}' from file '{}'",
                                               pair.first, file));
-            auto& treasurePool = database->m_treasurePools[pair.first];
+            auto& treasurePool = database->treasurePools_[pair.first];
             auto entries = pair.second.iterate_array();
             if (!entries)
                 return std::unexpected(std::move(entries.error()));
@@ -245,12 +245,12 @@ TreasureDatabase::create(Root& root) {
         if (!definitions)
             return std::unexpected(std::move(definitions.error()));
         for (auto const& pair : *definitions) {
-            if (database->m_treasureChestSets.contains(pair.first))
+            if (database->treasureChestSets_.contains(pair.first))
                 return std::unexpected(
                     TreasureException::
                         format("Duplicate TreasureChestSet config '{}' from file '{}'", pair.first,
                                file));
-            auto& chestSet = database->m_treasureChestSets[pair.first];
+            auto& chestSet = database->treasureChestSets_[pair.first];
             auto entries = pair.second.iterate_array();
             if (!entries)
                 return std::unexpected(std::move(entries.error()));
@@ -270,7 +270,7 @@ TreasureDatabase::create(Root& root) {
                 if (!minimumLevel)
                     return std::unexpected(std::move(minimumLevel.error()));
                 chest.minimumLevel = *minimumLevel;
-                if (!database->m_treasurePools.contains(chest.treasurePool))
+                if (!database->treasurePools_.contains(chest.treasurePool))
                     return std::unexpected(
                         TreasureException::format("No such TreasurePool '{}' for TreasureChestSet "
                                                   "named '{}' in file '{}'",
@@ -282,20 +282,20 @@ TreasureDatabase::create(Root& root) {
     return database;
 }
 
-StringList TreasureDatabase::treasurePools() const {
-    return m_treasurePools.keys();
+StringList TreasureDatabase::treasure_pools() const {
+    return treasurePools_.keys();
 }
 
-bool TreasureDatabase::isTreasurePool(String const& treasurePool) const {
-    return m_treasurePools.contains(treasurePool);
+bool TreasureDatabase::is_treasure_pool(String const& treasurePool) const {
+    return treasurePools_.contains(treasurePool);
 }
 
-StringList TreasureDatabase::treasureChestSets() const {
-    return m_treasureChestSets.keys();
+StringList TreasureDatabase::treasure_chest_sets() const {
+    return treasureChestSets_.keys();
 }
 
-bool TreasureDatabase::isTreasureChestSet(String const& treasurePool) const {
-    return m_treasureChestSets.contains(treasurePool);
+bool TreasureDatabase::is_treasure_chest_set(String const& treasurePool) const {
+    return treasureChestSets_.contains(treasurePool);
 }
 
 TreasureDatabase::ItemPool::ItemPool() : allowDuplication() {}
@@ -303,26 +303,26 @@ TreasureDatabase::ItemPool::ItemPool() : allowDuplication() {}
 TreasureDatabase::TreasureChest::TreasureChest() : minimumLevel() {}
 
 std::expected<List<std::shared_ptr<Item>>, StarException>
-TreasureDatabase::createTreasure(String const& treasurePool, float level) const {
-    return createTreasure(treasurePool, level, m_root.random().next_u64());
+TreasureDatabase::create_treasure(String const& treasurePool, float level) const {
+    return create_treasure(treasurePool, level, root_.random().next_u64());
 }
 
 std::expected<List<std::shared_ptr<Item>>, StarException>
-TreasureDatabase::createTreasure(String const& treasurePool, float level,
-                                 std::uint64_t seed) const {
-    return createTreasure(treasurePool, level, seed, std::nullopt);
+TreasureDatabase::create_treasure(String const& treasurePool, float level,
+                                  std::uint64_t seed) const {
+    return create_treasure(treasurePool, level, seed, std::nullopt);
 }
 
-std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::createTreasure(
+std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::create_treasure(
     String const& treasurePool, float level, std::uint64_t seed,
     std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const {
-    return createTreasure(treasurePool, level, seed, StringSet(), itemCatalog);
+    return create_treasure_(treasurePool, level, seed, StringSet(), itemCatalog);
 }
 
-std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::createTreasure(
+std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::create_treasure_(
     String const& treasurePool, float level, std::uint64_t seed, StringSet visitedPools,
     std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const {
-    auto pool = m_treasurePools.find_ref(treasurePool);
+    auto pool = treasurePools_.find_ref(treasurePool);
     if (!pool)
         return std::unexpected(
             TreasureException::format("Unknown treasure pool '{}'", treasurePool));
@@ -333,7 +333,7 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
                        visitedPools, treasurePool));
     std::shared_ptr<ItemDatabase const> catalogOwner;
     if (!itemCatalog) {
-        auto catalog = m_root.itemDatabase();
+        auto catalog = root_.item_database();
         if (!catalog)
             return std::unexpected(std::move(catalog.error()));
         catalogOwner = std::move(*catalog);
@@ -349,8 +349,8 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
     int mix = 0;
     for (auto const& fillEntry : itemPool.fill) {
         if (std::holds_alternative<String>(fillEntry)) {
-            auto poolContents = createTreasure(std::get<String>(fillEntry), level, seed + ++mix,
-                                               visitedPools, itemCatalog);
+            auto poolContents = create_treasure_(std::get<String>(fillEntry), level, seed + ++mix,
+                                                 visitedPools, itemCatalog);
             if (!poolContents)
                 return std::unexpected(std::move(poolContents.error()));
             for (auto const& item : *poolContents) {
@@ -380,9 +380,9 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
 
             if (std::holds_alternative<String>(poolEntry)) {
                 auto poolContents =
-                    createTreasure(std::get<String>(poolEntry), level,
-                                   static_random_u64(seed, i, "TreasureSeedRecursion"),
-                                   visitedPools, itemCatalog);
+                    create_treasure_(std::get<String>(poolEntry), level,
+                                     static_random_u64(seed, i, "TreasureSeedRecursion"),
+                                     visitedPools, itemCatalog);
                 if (!poolContents)
                     return std::unexpected(std::move(poolContents.error()));
                 for (auto const& item : *poolContents) {
@@ -411,16 +411,16 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
 }
 
 std::expected<List<std::shared_ptr<Item>>, StarException>
-TreasureDatabase::fillWithTreasure(std::shared_ptr<ItemBag> const& itemBag,
-                                   String const& treasurePool, float level) const {
-    return fillWithTreasure(itemBag, treasurePool, level, m_root.random().next_u64());
+TreasureDatabase::fill_with_treasure(std::shared_ptr<ItemBag> const& itemBag,
+                                     String const& treasurePool, float level) const {
+    return fill_with_treasure(itemBag, treasurePool, level, root_.random().next_u64());
 }
 
 std::expected<List<std::shared_ptr<Item>>, StarException>
-TreasureDatabase::fillWithTreasure(std::shared_ptr<ItemBag> const& itemBag,
-                                   String const& treasurePool, float level,
-                                   std::uint64_t seed) const {
-    auto treasure = createTreasure(treasurePool, level, seed);
+TreasureDatabase::fill_with_treasure(std::shared_ptr<ItemBag> const& itemBag,
+                                     String const& treasurePool, float level,
+                                     std::uint64_t seed) const {
+    auto treasure = create_treasure(treasurePool, level, seed);
     if (!treasure)
         return std::unexpected(std::move(treasure.error()));
     List<std::shared_ptr<Item>> overflowItems;
@@ -435,24 +435,24 @@ TreasureDatabase::fillWithTreasure(std::shared_ptr<ItemBag> const& itemBag,
 }
 
 std::expected<std::shared_ptr<ContainerObject>, StarException>
-TreasureDatabase::createTreasureChest(World& world, String const& treasureChestSet,
-                                      Vec2I const& position, Direction direction) const {
-    return createTreasureChest(world, treasureChestSet, position, direction,
-                               m_root.random().next_u64());
+TreasureDatabase::create_treasure_chest(World& world, String const& treasureChestSet,
+                                        Vec2I const& position, Direction direction) const {
+    return create_treasure_chest(world, treasureChestSet, position, direction,
+                                 root_.random().next_u64());
 }
 
 std::expected<std::shared_ptr<ContainerObject>, StarException>
-TreasureDatabase::createTreasureChest(World& world, String const& treasureChestSet,
-                                      Vec2I const& position, Direction direction,
-                                      std::uint64_t seed) const {
-    auto objectDatabase = m_root.object_database();
+TreasureDatabase::create_treasure_chest(World& world, String const& treasureChestSet,
+                                        Vec2I const& position, Direction direction,
+                                        std::uint64_t seed) const {
+    auto objectDatabase = root_.object_database();
     if (!objectDatabase)
         return std::unexpected(std::move(objectDatabase.error()));
-    auto set = m_treasureChestSets.find_ref(treasureChestSet);
+    auto set = treasureChestSets_.find_ref(treasureChestSet);
     if (!set)
         return std::unexpected(
             StarException::format("Unknown treasure chest set '{}'", treasureChestSet));
-    auto level = world.threatLevel();
+    auto level = world.threat_level();
     if (!level)
         return std::unexpected(std::move(level.error()));
     auto boxSet = set->get();

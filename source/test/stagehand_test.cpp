@@ -58,7 +58,7 @@ Root::Settings isolated_settings(GameTest const& test, String const& directory) 
     settings.logFile = {};
     settings.logDirectory = {};
     settings.includeUGC = false;
-    settings.mix_random_entropy = false;
+    settings.mixRandomEntropy = false;
     return settings;
 }
 
@@ -166,29 +166,29 @@ const GameTestRegistration stagehand_sessions(
         constexpr EntityId second_id = 21;
         unsigned detach_calls = 0;
         auto remove = make_scope_exit([&] {
-            checked((*first)->removeEntity(first_id, false),
+            checked((*first)->remove_entity(first_id, false),
                     "release the first Stagehand membership");
-            checked((*second)->removeEntity(second_id, false),
+            checked((*second)->remove_entity(second_id, false),
                     "release the second Stagehand membership");
         });
-        if (!checked((*first)->addEntity(*stagehand, first_id), "enter the first world"))
+        if (!checked((*first)->add_entity(*stagehand, first_id), "enter the first world"))
             return;
         auto original = behavior_handle(**stagehand);
         if (!checked(original, "obtain the first Lua behavior") ||
             !GameTest::check(!original->expired(), "initial behavior is live"))
             return;
-        if (!checked((*first)->luaRoot()->restart(), "request a reload in the first world"))
+        if (!checked((*first)->lua_root()->restart(), "request a reload in the first world"))
             return;
         auto reloaded = behavior_handle(**stagehand);
         if (!checked(reloaded, "obtain the fresh behavior after reload") ||
             !GameTest::check(original->expired() && !reloaded->expired(),
                              "reload retires only the departing behavior") ||
             !check_shutdown(**stagehand, 2, 1, first_id, 128) ||
-            !checked((*first)->removeEntity(first_id, false), "leave the first world"))
+            !checked((*first)->remove_entity(first_id, false), "leave the first world"))
             return;
         auto detached = (*stagehand)->call_script("getBehavior", {});
         if (!checked(detached, "query the retired session") ||
-            !GameTest::check(!(*stagehand)->inWorld() && reloaded->expired() && !*detached,
+            !GameTest::check(!(*stagehand)->in_world() && reloaded->expired() && !*detached,
                              "leaving retires the reloaded session") ||
             !check_shutdown(**stagehand, 2, 2, first_id, 128))
             return;
@@ -198,12 +198,12 @@ const GameTestRegistration stagehand_sessions(
         if (!checked(probe.register_callback("detach",
                                              [&]() {
                                                  ++detach_calls;
-                                                 return (*second)->removeEntity(second_id, false);
+                                                 return (*second)->remove_entity(second_id, false);
                                              }),
                      "install the native reentrant removal probe"))
             return;
-        (*second)->luaRoot()->add_callbacks("testStagehand", probe);
-        if (!checked((*second)->addEntity(*stagehand, second_id),
+        (*second)->lua_root()->add_callbacks("testStagehand", probe);
+        if (!checked((*second)->add_entity(*stagehand, second_id),
                      "enter the second world with the same Stagehand"))
             return;
         auto next_world = behavior_handle(**stagehand);
@@ -211,13 +211,13 @@ const GameTestRegistration stagehand_sessions(
             !GameTest::check(!next_world->expired(), "entering a new world creates a behavior") ||
             !checked((*stagehand)->eval_script("self.detachDuringReload = true"),
                      "arm removal from the next shutdown hook") ||
-            !checked((*second)->luaRoot()->restart(),
+            !checked((*second)->lua_root()->restart(),
                      "request a reload that retires the entity reentrantly"))
             return;
         auto retired = (*stagehand)->call_script("getBehavior", {});
         if (!checked(retired, "reach the reentrant shutdown boundary"))
             return;
-        GameTest::check(!*retired && detach_calls == 1 && !(*stagehand)->inWorld() &&
+        GameTest::check(!*retired && detach_calls == 1 && !(*stagehand)->in_world() &&
                             !(*second)->entity(second_id) && next_world->expired(),
                         "reentrant removal finishes once and does not install a new Lua context");
         check_shutdown(**stagehand, 3, 3, second_id, 192);
@@ -249,7 +249,7 @@ const GameTestRegistration stagehand_rollback(
             return;
         constexpr EntityId id = 23;
         auto release = make_scope_exit([&] {
-            if ((*stagehand)->inWorld())
+            if ((*stagehand)->in_world())
                 checked((*stagehand)->uninit(), "detach the direct initialization probe");
         });
         // Call init directly so WorldServer::addEntity cannot perform a second rollback for us.
@@ -257,7 +257,8 @@ const GameTestRegistration stagehand_rollback(
         if (!GameTest::check(!failed && failed.error().is<LuaComponentException>() &&
                                  std::string_view(failed.error().what()).contains("same Root"),
                              "native setup fails after registering the Stagehand groups") ||
-            !GameTest::check(!(*stagehand)->inWorld() && (*stagehand)->entityId() == null_entity_id,
+            !GameTest::check(!(*stagehand)->in_world() &&
+                                 (*stagehand)->entity_id() == NULL_ENTITY_ID,
                              "partial initialization rolls back the world attachment") ||
             !checked((*stagehand)->init(**local, id, EntityMode::Master),
                      "retry with the owning world and same Stagehand"))
@@ -346,7 +347,7 @@ const GameTestRegistration stagehand_delta(
             [&] { checked((*scriptless)->uninit(), "detach the scriptless Stagehand"); });
         auto inactive = (*scriptless)->eval_script("return true");
         auto raw_disk = (*scriptless)->disk_store();
-        auto ignored = (*scriptless)->receive_message(server_connection_id, "probe", {});
+        auto ignored = (*scriptless)->receive_message(SERVER_CONNECTION_ID, "probe", {});
         GameTest::
             check(inactive && !*inactive && ignored && !*ignored && raw_disk &&
                       raw_disk->get("scriptStorage") == Json("raw value"),
@@ -395,7 +396,7 @@ const GameTestRegistration stagehand_delta(
                                              }),
                      "install a deterministic producer for the real thread-message queue"))
             return;
-        (*world)->luaRoot()->add_callbacks("testStagehand", probe);
+        (*world)->lua_root()->add_callbacks("testStagehand", probe);
         for (unsigned delta : {0u, 2u, maximum}) {
             auto active = Stagehand::create(test.root(), JsonObject{{"type", "CadenceProbe"},
                                                                     {"scripts", JsonArray{}},
@@ -419,7 +420,7 @@ const GameTestRegistration stagehand_delta(
     )LUA"),
                          "install message and update handlers in the empty Lua context"))
                 return;
-            auto response = (*active)->receive_message(server_connection_id, "probe", {7});
+            auto response = (*active)->receive_message(SERVER_CONNECTION_ID, "probe", {7});
             GameTest::check(response && *response && std::holds_alternative<Json>(**response) &&
                                 std::get<Json>(**response) == Json(14),
                             "ordinary entity messaging is independent of update cadence");
@@ -485,21 +486,21 @@ const GameTestRegistration stagehand_stores(
         auto universe = UniverseClient::create(root, {}, {}, *directory);
         if (!checked(universe, "start the headless universe client"))
             return;
-        auto client = WorldClient::create(root, main_client_world_id, **universe);
+        auto client = WorldClient::create(root, MAIN_CLIENT_WORLD_ID, **universe);
         if (!checked(client, "open the native client world"))
             return;
         auto close_client =
             make_scope_exit([&] { checked((*client)->close(), "close the client world"); });
-        auto accepted = (*server)->addClient(min_client_connection_id,
-                                             SpawnTargetPosition(Vec2F(31, 42)), true);
+        auto accepted = (*server)->add_client(MIN_CLIENT_CONNECTION_ID,
+                                              SpawnTargetPosition(Vec2F(31, 42)), true);
         if (!checked(accepted, "accept the client") ||
             !GameTest::check(*accepted, "client has a spawn target"))
             return;
-        auto start = (*server)->getOutgoingPackets(min_client_connection_id);
+        auto start = (*server)->get_outgoing_packets(MIN_CLIENT_CONNECTION_ID);
         if (!checked(start, "read the world-start packets") ||
-            !checked((*client)->handleIncomingPackets(*start), "join the native client world") ||
-            !checked((*server)->handleIncomingPackets(min_client_connection_id,
-                                                      (*client)->getOutgoingPackets()),
+            !checked((*client)->handle_incoming_packets(*start), "join the native client world") ||
+            !checked((*server)->handle_incoming_packets(MIN_CLIENT_CONNECTION_ID,
+                                                        (*client)->get_outgoing_packets()),
                      "acknowledge the world start"))
             return;
 
@@ -516,10 +517,10 @@ const GameTestRegistration stagehand_stores(
         constexpr EntityId id = 16319;
         if (!checked(factory, "load the entity factory") ||
             !checked(master, "create Stagehand from construction config") ||
-            !checked((*server)->addEntity(*master, id), "publish the Stagehand master"))
+            !checked((*server)->add_entity(*master, id), "publish the Stagehand master"))
             return;
         auto release = make_scope_exit(
-            [&] { checked((*server)->removeEntity(id, false), "detach the Stagehand master"); });
+            [&] { checked((*server)->remove_entity(id, false), "detach the Stagehand master"); });
         (*master)->set_position({40.5f, 48.25f});
         (*master)->set_unique_id(String("stagehand-live"));
         if (!checked((*master)->eval_script("storage.counter = storage.counter + 4"),
@@ -540,7 +541,7 @@ const GameTestRegistration stagehand_stores(
             return;
         GameTest::
             check((*restored)->position() == (*master)->position() &&
-                      (*restored)->uniqueId() == (*master)->uniqueId() &&
+                      (*restored)->unique_id() == (*master)->unique_id() &&
                       (*factory)->disk_store_entity(*restored) == *disk,
                   "disk load immediately restores the live state and round-trips unknown fields");
 
@@ -571,23 +572,23 @@ const GameTestRegistration stagehand_stores(
             return;
         GameTest::
             check((*before_first_state)->position() == Vec2F(24, 32) &&
-                      !(*before_first_state)->uniqueId(),
+                      !(*before_first_state)->unique_id(),
                   "wire creation does not publish the saved ID before first state is applied");
-        if (!checked((*client)->handleIncomingPackets(
+        if (!checked((*client)->handle_incoming_packets(
                          {std::make_shared<EntityCreatePacket>(EntityType::Stagehand,
                                                                std::move(*store),
                                                                std::move(first_state->first), id)}),
                      "publish the replica through the real client packet path"))
             return;
         auto replica = as<Stagehand>((*client)->entity(id));
-        if (!GameTest::check(replica && replica->isSlave() &&
+        if (!GameTest::check(replica && replica->is_slave() &&
                                  replica->position() == (*master)->position() &&
-                                 replica->uniqueId() == (*master)->uniqueId() &&
+                                 replica->unique_id() == (*master)->unique_id() &&
                                  replica->config_value("futureProperty") == unknown,
                              "client publication installs the live position and identity as a "
                              "slave without discarding unknown config"))
             return;
-        auto indexed = (*client)->findUniqueEntity("stagehand-live");
+        auto indexed = (*client)->find_unique_entity("stagehand-live");
         if (!checked(indexed, "resolve the new ID locally without a server round trip"))
             return;
         auto indexed_position = indexed->result();
@@ -600,7 +601,7 @@ const GameTestRegistration stagehand_stores(
                         "network slave never initializes its Lua scripts");
 
         // Tick the installed replica directly to isolate its geometry from other world entities.
-        auto& logger = root.spatialLogger();
+        auto& logger = root.spatial_logger();
         auto was_observed = logger.observed();
         auto restore_logger = make_scope_exit([&] { logger.set_observed(was_observed); });
         logger.get_lines("world", true);
@@ -653,11 +654,11 @@ const GameTestRegistration stagehand_stores(
             !checked(unknown_mode, "encode config with an unavailable entity mode"))
             return;
         auto replace = [&](ByteArray const& creation, ByteArray const& state) {
-            return (*client)->handleIncomingPackets(
+            return (*client)->handle_incoming_packets(
                 {std::make_shared<EntityCreatePacket>(EntityType::Stagehand, creation, state, id)});
         };
         auto unchanged = [&] {
-            return (*client)->entity(id) == replica && replica->inWorld() &&
+            return (*client)->entity(id) == replica && replica->in_world() &&
                    replica->position() == Vec2F(40.5f, 48.25f);
         };
         if (!GameTest::check(!replace(*unknown_mode, replacement_state->first) && unchanged(),
@@ -674,9 +675,9 @@ const GameTestRegistration stagehand_stores(
                      "apply the complete replacement"))
             return;
         auto successor = (*client)->entity(id);
-        GameTest::check(successor && successor != replica && !replica->inWorld() &&
+        GameTest::check(successor && successor != replica && !replica->in_world() &&
                             successor->position() == (*master)->position() &&
-                            successor->uniqueId() == (*master)->uniqueId(),
+                            successor->unique_id() == (*master)->unique_id(),
                         "a complete replacement takes over the ID and first state");
         GameTest::check(diagnostics->replacements.load() == 1,
                         "only the decoded replacement reaches duplicate-ID removal");

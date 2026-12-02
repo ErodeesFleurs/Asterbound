@@ -116,17 +116,17 @@ protected:
     // position) is occupied by a real material.  (Does not include tile
     // entities).
     [[nodiscard]] std::expected<bool, StarException>
-    anySpacesOccupied(List<Vec2I> const& relativeSpaces) const;
+    any_spaces_occupied(List<Vec2I> const& relativeSpaces) const;
 
     // Checks that *all* spaces are occupied by a real material.
     [[nodiscard]] std::expected<bool, StarException>
-    allSpacesOccupied(List<Vec2I> const& relativeSpaces) const;
+    all_spaces_occupied(List<Vec2I> const& relativeSpaces) const;
 
     [[nodiscard]] std::expected<float, StarException>
-    spacesLiquidFillLevel(List<Vec2I> const& relativeSpaces) const;
+    spaces_liquid_fill_level(List<Vec2I> const& relativeSpaces) const;
 };
 
-inline MaterialSpace::MaterialSpace() : material(null_material_id) {}
+inline MaterialSpace::MaterialSpace() : material(NULL_MATERIAL_ID) {}
 
 inline MaterialSpace::MaterialSpace(Vec2I space, MaterialId material)
     : space(space),

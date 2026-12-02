@@ -6,17 +6,17 @@ import star.math_common;
 namespace Star {
 
 using LiquidId = std::uint8_t;
-inline constexpr LiquidId empty_liquid_id = 0;
+inline constexpr LiquidId EMPTY_LIQUID_ID = 0;
 
 struct LiquidLevel {
     void drain(float amount);
 
-    LiquidId liquid = empty_liquid_id;
+    LiquidId liquid = EMPTY_LIQUID_ID;
     float level = 0.0f;
 };
 
 struct LiquidNetUpdate {
-    LiquidId liquid = empty_liquid_id;
+    LiquidId liquid = EMPTY_LIQUID_ID;
     std::uint8_t level = 0;
 
     [[nodiscard]] constexpr LiquidLevel liquid_level() const {
@@ -54,7 +54,7 @@ export module star.liquid_types;
 
 export namespace Star {
 using ::Star::LiquidId;
-using ::Star::empty_liquid_id;
+using ::Star::EMPTY_LIQUID_ID;
 using ::Star::LiquidLevel;
 using ::Star::LiquidNetUpdate;
 using ::Star::LiquidStore;

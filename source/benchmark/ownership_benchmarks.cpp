@@ -147,7 +147,7 @@ struct ItemFixture {
 };
 
 std::expected<ItemFixture, StarException> prepareItems(Root& root) {
-    auto database = root.itemDatabase();
+    auto database = root.item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     if (!(*database)->has_item("perfectlygenericitem"))
@@ -802,7 +802,7 @@ std::expected<CacheFixture, StarException> prepareCache(BenchmarkSession& sessio
     settings.assetTimeToLive = -1.0f;
     settings.missingImage.reset();
     settings.missingAudio.reset();
-    auto assets = Assets::create(root.logger(), root.random(), root.logMap(), settings,
+    auto assets = Assets::create(root.logger(), root.random(), root.log_map(), settings,
                                  (*rootAssets)->asset_sources());
     if (!assets)
         return std::unexpected(std::move(assets.error()));

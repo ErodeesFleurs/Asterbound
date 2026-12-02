@@ -14,7 +14,7 @@ import star.data_stream_extra;
 import star.vector;
 namespace Star {
 
-extern std::expected<EnumMap<SkyType>, StarException> const sky_type_names =
+extern std::expected<EnumMap<SkyType>, StarException> const SKY_TYPE_NAMES =
     EnumMap<SkyType>::create({{SkyType::Barren, "barren"},
                               {SkyType::Atmospheric, "atmospheric"},
                               {SkyType::Atmosphereless, "atmosphereless"},
@@ -22,40 +22,40 @@ extern std::expected<EnumMap<SkyType>, StarException> const sky_type_names =
                               {SkyType::Warp, "warp"},
                               {SkyType::Space, "space"}});
 
-extern std::expected<EnumMap<FlyingType>, StarException> const flying_type_names =
+extern std::expected<EnumMap<FlyingType>, StarException> const FLYING_TYPE_NAMES =
     EnumMap<FlyingType>::create({{FlyingType::None, "none"},
                                  {FlyingType::Disembarking, "disembarking"},
                                  {FlyingType::Warp, "warp"},
                                  {FlyingType::Arriving, "arriving"}});
 
-extern std::expected<EnumMap<WarpPhase>, StarException> const warp_phase_names =
+extern std::expected<EnumMap<WarpPhase>, StarException> const WARP_PHASE_NAMES =
     EnumMap<WarpPhase>::create({{WarpPhase::SlowingDown, "slowingdown"},
                                 {WarpPhase::Maintain, "maintain"},
                                 {WarpPhase::SpeedingUp, "speedingup"}});
 
 SkyColoring::SkyColoring() {
-    main_color = Color::PALETTE_CLEAR;
+    mainColor = Color::PALETTE_CLEAR;
 
-    morning_colors = {Color::PALETTE_CLEAR, Color::PALETTE_CLEAR};
-    day_colors = {Color::PALETTE_CLEAR, Color::PALETTE_CLEAR};
-    evening_colors = {Color::PALETTE_CLEAR, Color::PALETTE_CLEAR};
-    night_colors = {Color::PALETTE_CLEAR, Color::PALETTE_CLEAR};
+    morningColors = {Color::PALETTE_CLEAR, Color::PALETTE_CLEAR};
+    dayColors = {Color::PALETTE_CLEAR, Color::PALETTE_CLEAR};
+    eveningColors = {Color::PALETTE_CLEAR, Color::PALETTE_CLEAR};
+    nightColors = {Color::PALETTE_CLEAR, Color::PALETTE_CLEAR};
 
-    morning_light_color = Color::PALETTE_CLEAR;
-    day_light_color = Color::PALETTE_CLEAR;
-    evening_light_color = Color::PALETTE_CLEAR;
-    night_light_color = Color::PALETTE_CLEAR;
+    morningLightColor = Color::PALETTE_CLEAR;
+    dayLightColor = Color::PALETTE_CLEAR;
+    eveningLightColor = Color::PALETTE_CLEAR;
+    nightLightColor = Color::PALETTE_CLEAR;
 }
 
 std::expected<SkyColoring, StarException> SkyColoring::create(Json const& variant) {
     SkyColoring coloring;
-    auto get_color = [&](String const& key) -> std::expected<Color, StarException> {
+    auto getColor = [&](String const& key) -> std::expected<Color, StarException> {
         auto value = variant.get(key);
         if (!value)
             return std::unexpected(std::move(value.error()));
         return json_to_color(*value);
     };
-    auto get_color_pair =
+    auto getColorPair =
         [&](String const& key) -> std::expected<std::pair<Color, Color>, StarException> {
         auto pair = variant.get(key);
         if (!pair)
@@ -66,88 +66,87 @@ std::expected<SkyColoring, StarException> SkyColoring::create(Json const& varian
         auto second = pair->get(1);
         if (!second)
             return std::unexpected(std::move(second.error()));
-        auto first_color = json_to_color(*first);
-        if (!first_color)
-            return std::unexpected(std::move(first_color.error()));
-        auto second_color = json_to_color(*second);
-        if (!second_color)
-            return std::unexpected(std::move(second_color.error()));
-        return std::pair{*first_color, *second_color};
+        auto firstColor = json_to_color(*first);
+        if (!firstColor)
+            return std::unexpected(std::move(firstColor.error()));
+        auto secondColor = json_to_color(*second);
+        if (!secondColor)
+            return std::unexpected(std::move(secondColor.error()));
+        return std::pair{*firstColor, *secondColor};
     };
-    auto main_color = get_color("mainColor");
-    if (!main_color)
-        return std::unexpected(std::move(main_color.error()));
-    coloring.main_color = *main_color;
-    auto morning_colors = get_color_pair("morningColors");
-    if (!morning_colors)
-        return std::unexpected(std::move(morning_colors.error()));
-    coloring.morning_colors = *morning_colors;
-    auto day_colors = get_color_pair("dayColors");
-    if (!day_colors)
-        return std::unexpected(std::move(day_colors.error()));
-    coloring.day_colors = *day_colors;
-    auto evening_colors = get_color_pair("eveningColors");
-    if (!evening_colors)
-        return std::unexpected(std::move(evening_colors.error()));
-    coloring.evening_colors = *evening_colors;
-    auto night_colors = get_color_pair("nightColors");
-    if (!night_colors)
-        return std::unexpected(std::move(night_colors.error()));
-    coloring.night_colors = *night_colors;
-    auto morning_light_color = get_color("morningLightColor");
-    if (!morning_light_color)
-        return std::unexpected(std::move(morning_light_color.error()));
-    coloring.morning_light_color = *morning_light_color;
-    auto day_light_color = get_color("dayLightColor");
-    if (!day_light_color)
-        return std::unexpected(std::move(day_light_color.error()));
-    coloring.day_light_color = *day_light_color;
-    auto evening_light_color = get_color("eveningLightColor");
-    if (!evening_light_color)
-        return std::unexpected(std::move(evening_light_color.error()));
-    coloring.evening_light_color = *evening_light_color;
-    auto night_light_color = get_color("nightLightColor");
-    if (!night_light_color)
-        return std::unexpected(std::move(night_light_color.error()));
-    coloring.night_light_color = *night_light_color;
+    auto mainColor = getColor("mainColor");
+    if (!mainColor)
+        return std::unexpected(std::move(mainColor.error()));
+    coloring.mainColor = *mainColor;
+    auto morningColors = getColorPair("morningColors");
+    if (!morningColors)
+        return std::unexpected(std::move(morningColors.error()));
+    coloring.morningColors = *morningColors;
+    auto dayColors = getColorPair("dayColors");
+    if (!dayColors)
+        return std::unexpected(std::move(dayColors.error()));
+    coloring.dayColors = *dayColors;
+    auto eveningColors = getColorPair("eveningColors");
+    if (!eveningColors)
+        return std::unexpected(std::move(eveningColors.error()));
+    coloring.eveningColors = *eveningColors;
+    auto nightColors = getColorPair("nightColors");
+    if (!nightColors)
+        return std::unexpected(std::move(nightColors.error()));
+    coloring.nightColors = *nightColors;
+    auto morningLightColor = getColor("morningLightColor");
+    if (!morningLightColor)
+        return std::unexpected(std::move(morningLightColor.error()));
+    coloring.morningLightColor = *morningLightColor;
+    auto dayLightColor = getColor("dayLightColor");
+    if (!dayLightColor)
+        return std::unexpected(std::move(dayLightColor.error()));
+    coloring.dayLightColor = *dayLightColor;
+    auto eveningLightColor = getColor("eveningLightColor");
+    if (!eveningLightColor)
+        return std::unexpected(std::move(eveningLightColor.error()));
+    coloring.eveningLightColor = *eveningLightColor;
+    auto nightLightColor = getColor("nightLightColor");
+    if (!nightLightColor)
+        return std::unexpected(std::move(nightLightColor.error()));
+    coloring.nightLightColor = *nightLightColor;
     return coloring;
 }
 
 Json SkyColoring::to_json() const {
-    auto make_color_pair = [](std::pair<Color, Color> const& p) {
+    auto makeColorPair = [](std::pair<Color, Color> const& p) {
         return JsonArray{json_from_color(p.first), json_from_color(p.second)};
     };
 
-    return JsonObject{{"mainColor", json_from_color(main_color)},
-                      {"morningColors", make_color_pair(morning_colors)},
-                      {"dayColors", make_color_pair(day_colors)},
-                      {"eveningColors", make_color_pair(evening_colors)},
-                      {"nightColors", make_color_pair(night_colors)},
-                      {"morningLightColor", json_from_color(morning_light_color)},
-                      {"dayLightColor", json_from_color(day_light_color)},
-                      {"eveningLightColor", json_from_color(evening_light_color)},
-                      {"nightLightColor", json_from_color(night_light_color)}};
+    return JsonObject{{"mainColor", json_from_color(mainColor)},
+                      {"morningColors", makeColorPair(morningColors)},
+                      {"dayColors", makeColorPair(dayColors)},
+                      {"eveningColors", makeColorPair(eveningColors)},
+                      {"nightColors", makeColorPair(nightColors)},
+                      {"morningLightColor", json_from_color(morningLightColor)},
+                      {"dayLightColor", json_from_color(dayLightColor)},
+                      {"eveningLightColor", json_from_color(eveningLightColor)},
+                      {"nightLightColor", json_from_color(nightLightColor)}};
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, SkyColoring& sky_coloring) {
+operator>>(DataStream& ds, SkyColoring& skyColoring) {
     SkyColoring value;
-    auto result = ds >> value.main_color >> value.morning_colors >> value.day_colors >>
-                  value.evening_colors >> value.night_colors >> value.morning_light_color >>
-                  value.day_light_color >> value.evening_light_color >> value.night_light_color;
+    auto result = ds >> value.mainColor >> value.morningColors >> value.dayColors >>
+                  value.eveningColors >> value.nightColors >> value.morningLightColor >>
+                  value.dayLightColor >> value.eveningLightColor >> value.nightLightColor;
     if (!result)
         return std::unexpected(std::move(result.error()));
-    sky_coloring = std::move(value);
+    skyColoring = std::move(value);
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, SkyColoring const& sky_coloring) {
-    auto result = ds << sky_coloring.main_color << sky_coloring.morning_colors
-                     << sky_coloring.day_colors << sky_coloring.evening_colors
-                     << sky_coloring.night_colors << sky_coloring.morning_light_color
-                     << sky_coloring.day_light_color << sky_coloring.evening_light_color
-                     << sky_coloring.night_light_color;
+operator<<(DataStream& ds, SkyColoring const& skyColoring) {
+    auto result = ds << skyColoring.mainColor << skyColoring.morningColors << skyColoring.dayColors
+                     << skyColoring.eveningColors << skyColoring.nightColors
+                     << skyColoring.morningLightColor << skyColoring.dayLightColor
+                     << skyColoring.eveningLightColor << skyColoring.nightLightColor;
     if (!result)
         return std::unexpected(std::move(result.error()));
     return std::ref(ds);
@@ -168,9 +167,9 @@ bool SkyWorldHorizon::empty() const {
 }
 
 std::span<std::pair<String, String> const> SkyWorldHorizon::layers() const& {
-    if (!owner)
+    if (!owner_)
         return {};
-    return std::span(owner->parameters.horizon_images);
+    return std::span(owner_->parameters.horizonImages);
 }
 
 }  // namespace Star

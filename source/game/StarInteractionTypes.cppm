@@ -14,10 +14,10 @@ struct InteractRequest {
     operator>>(DataStream&, InteractRequest&);
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream&, InteractRequest const&);
-    EntityId source_id = null_entity_id;
-    Vec2F source_position;
-    EntityId target_id = null_entity_id;
-    Vec2F interact_position;
+    EntityId sourceId = NULL_ENTITY_ID;
+    Vec2F sourcePosition;
+    EntityId targetId = NULL_ENTITY_ID;
+    Vec2F interactPosition;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -50,20 +50,20 @@ struct InteractAction {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream&, InteractAction const&);
     [[nodiscard]] static std::expected<InteractAction, StarException>
-    create(StringView type_name, EntityId entity_id, Json data);
+    create(StringView typeName, EntityId entityId, Json data);
 
     explicit operator bool() const noexcept {
         return type != InteractActionType::None;
     }
 
     InteractActionType type = InteractActionType::None;
-    EntityId entity_id = null_entity_id;
+    EntityId entityId = NULL_ENTITY_ID;
     Json data;
 };
 
 // Null and absent script results have entity-specific fallback semantics.
 [[nodiscard]] std::expected<InteractAction, StarException>
-interact_action_from_script(Json const& result, EntityId entity_id);
+interact_action_from_script(Json const& result, EntityId entityId);
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, InteractAction& action);
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>

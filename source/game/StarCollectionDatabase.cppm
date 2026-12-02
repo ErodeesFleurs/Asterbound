@@ -22,7 +22,7 @@ struct CollectionDatabaseExceptionTag {
 using CollectionDatabaseException = StarError<CollectionDatabaseExceptionTag, StarException>;
 
 enum class CollectionType : std::uint16_t { Generic, Item, Monster };
-inline constexpr auto collection_type_names =
+inline constexpr auto COLLECTION_TYPE_NAMES =
     sorted_enum_names(std::to_array<std::pair<CollectionType, std::string_view>>(
         {{CollectionType::Generic, "generic"},
          {CollectionType::Item, "item"},
@@ -62,7 +62,7 @@ class CollectionDatabase {
         std::variant<StringMap<Collectable>, std::unique_ptr<LazyEntries>> entries;
     };
 public:
-    CollectionDatabase(ConstructionKey, Root& root) : m_root(root) {}
+    CollectionDatabase(ConstructionKey, Root& root) : root_(root) {}
     [[nodiscard]] static std::expected<std::shared_ptr<CollectionDatabase>, StarException>
     create(Root& root);
     List<Collection> collections() const;
@@ -73,15 +73,15 @@ public:
     collectable(String const& name, String const& id, ItemCatalog catalog = {}) const;
     bool contains(String const& name, String const& id) const;
 private:
-    std::expected<Collectable, StarException> resolve(Collection const& collection,
-                                                      LazyEntries const& entries, String const& id,
-                                                      Slot const& slot, ItemCatalog catalog) const;
-    std::expected<Collectable, StarException> parse_monster(String const& name,
-                                                            Json const& config) const;
-    std::expected<Collectable, StarException> parse_item(String const& name, Json const& config,
-                                                         ItemCatalog catalog) const;
-    Root& m_root;
-    StringMap<Group> m_groups;
+    std::expected<Collectable, StarException> resolve_(Collection const& collection,
+                                                       LazyEntries const& entries, String const& id,
+                                                       Slot const& slot, ItemCatalog catalog) const;
+    std::expected<Collectable, StarException> parse_monster_(String const& name,
+                                                             Json const& config) const;
+    std::expected<Collectable, StarException> parse_item_(String const& name, Json const& config,
+                                                          ItemCatalog catalog) const;
+    Root& root_;
+    StringMap<Group> groups_;
 };
 
 }  // namespace Star
@@ -93,7 +93,7 @@ using ::Star::CollectionDatabaseExceptionTag;
 using ::Star::CollectionDatabaseException;
 using ::Star::CollectionDatabase;
 using ::Star::CollectionType;
-using ::Star::collection_type_names;
+using ::Star::COLLECTION_TYPE_NAMES;
 using ::Star::Collectable;
 using ::Star::Collection;
 }  // namespace Star

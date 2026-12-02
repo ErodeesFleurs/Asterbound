@@ -35,7 +35,7 @@ import star.portrait_entity;
 namespace Star {
 
 enum class DamageBarType : std::uint8_t { Default, None, Special };
-extern std::expected<EnumMap<DamageBarType>, StarException> const DamageBarTypeNames;
+extern std::expected<EnumMap<DamageBarType>, StarException> const DAMAGE_BAR_TYPE_NAMES;
 
 class DamageBarEntity : public virtual PortraitEntity {
 public:
@@ -58,5 +58,5 @@ export module star.damage_bar_entity;
 export namespace Star {
 using ::Star::DamageBarEntity;
 using ::Star::DamageBarType;
-using ::Star::DamageBarTypeNames;
+using ::Star::DAMAGE_BAR_TYPE_NAMES;
 }  // namespace Star

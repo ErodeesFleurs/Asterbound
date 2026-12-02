@@ -14,8 +14,8 @@ std::expected<PlayerBlueprints, StarException> PlayerBlueprints::create(Json con
     PlayerBlueprints blueprints;
     // Preserve the stored descriptors verbatim, including non-unit counts and orphan unread entries.
     for (auto const& [key, target] :
-         {std::pair{std::string_view{"knownBlueprints"}, std::ref(blueprints.m_known_blueprints)},
-          std::pair{std::string_view{"newBlueprints"}, std::ref(blueprints.m_new_blueprints)}}) {
+         {std::pair{std::string_view{"knownBlueprints"}, std::ref(blueprints.knownBlueprints_)},
+          std::pair{std::string_view{"newBlueprints"}, std::ref(blueprints.newBlueprints_)}}) {
         auto entries = json.get(key).and_then(&Json::array_ptr);
         if (!entries)
             return std::unexpected(std::move(entries.error()));
@@ -31,36 +31,36 @@ std::expected<PlayerBlueprints, StarException> PlayerBlueprints::create(Json con
 
 Json PlayerBlueprints::to_json() const {
     return JsonObject{{"knownBlueprints",
-                       transform<JsonArray>(m_known_blueprints,
+                       transform<JsonArray>(knownBlueprints_,
                                             std::mem_fn(&ItemDescriptor::to_json))},
                       {"newBlueprints",
-                       transform<JsonArray>(m_new_blueprints,
+                       transform<JsonArray>(newBlueprints_,
                                             std::mem_fn(&ItemDescriptor::to_json))}};
 }
 
 bool PlayerBlueprints::is_known(ItemDescriptor const& descriptor) const {
-    return descriptor.count() == 1 ? m_known_blueprints.contains(descriptor)
-                                   : m_known_blueprints.contains(descriptor.singular());
+    return descriptor.count() == 1 ? knownBlueprints_.contains(descriptor)
+                                   : knownBlueprints_.contains(descriptor.singular());
 }
 
 bool PlayerBlueprints::is_new(ItemDescriptor const& descriptor) const {
-    return descriptor.count() == 1 ? m_new_blueprints.contains(descriptor)
-                                   : m_new_blueprints.contains(descriptor.singular());
+    return descriptor.count() == 1 ? newBlueprints_.contains(descriptor)
+                                   : newBlueprints_.contains(descriptor.singular());
 }
 
 void PlayerBlueprints::add(ItemDescriptor const& descriptor) {
     auto const [known, inserted] = descriptor.count() == 1
-                                       ? m_known_blueprints.insert(descriptor)
-                                       : m_known_blueprints.insert(descriptor.singular());
+                                       ? knownBlueprints_.insert(descriptor)
+                                       : knownBlueprints_.insert(descriptor.singular());
     if (inserted)
-        m_new_blueprints.add(*known);
+        newBlueprints_.add(*known);
 }
 
 void PlayerBlueprints::mark_as_read(ItemDescriptor const& descriptor) {
     if (descriptor.count() == 1)
-        m_new_blueprints.remove(descriptor);
+        newBlueprints_.remove(descriptor);
     else
-        m_new_blueprints.remove(descriptor.singular());
+        newBlueprints_.remove(descriptor.singular());
 }
 
 }  // namespace Star

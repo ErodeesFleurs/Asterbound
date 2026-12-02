@@ -35,16 +35,16 @@ class RootLoader : public VersionOptionParser {
 public:
     struct Defaults {
         // Merged on top of the base assets settings hard-coded in RootLoader.
-        Json additional_assets_settings;
+        Json additionalAssetsSettings;
 
         // Merged on top of the base default configuration hard-coded in RootLoader.
-        Json additional_default_configuration;
+        Json additionalDefaultConfiguration;
 
         // Relative to logDirectory, or storageDirectory if unset.
-        std::optional<String> log_file;
+        std::optional<String> logFile;
 
         // The minimum log level to write to any log sink
-        LogLevel log_level;
+        LogLevel logLevel;
 
         // If true, doesn't write any logging to stdout, only to the log file if
         // given.
@@ -52,7 +52,7 @@ public:
 
         // If given, will write changed configuration to the given file within the
         // storage directory.
-        std::optional<String> runtime_config_file;
+        std::optional<String> runtimeConfigFile;
     };
 
     [[nodiscard]] static std::expected<RootLoader, StarException> create(Defaults defaults);
@@ -69,7 +69,7 @@ public:
 private:
     explicit RootLoader(Defaults defaults);
 
-    Defaults m_defaults;
+    Defaults defaults_;
 };
 
 }  // namespace Star

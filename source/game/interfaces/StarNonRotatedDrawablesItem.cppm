@@ -29,7 +29,7 @@ public:
 
     virtual ~NonRotatedDrawablesItem() = default;
     [[nodiscard]]
-    virtual std::expected<List<Drawable>, StarException> nonRotatedDrawables() const = 0;
+    virtual std::expected<List<Drawable>, StarException> non_rotated_drawables() const = 0;
 };
 
 }  // namespace Star

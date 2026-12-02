@@ -25,7 +25,7 @@ import star.rect;
 namespace Star {
 
 std::expected<PhysicsMovingCollision, StarException>
-PhysicsMovingCollision::fromJson(Json const& json) {
+PhysicsMovingCollision::from_json(Json const& json) {
     PhysicsMovingCollision pmc;
     auto positionJson = json.opt("position");
     if (!positionJson)
@@ -46,7 +46,7 @@ PhysicsMovingCollision::fromJson(Json const& json) {
     auto kindName = json.get_string("collisionKind", "block");
     if (!kindName)
         return std::unexpected(std::move(kindName.error()));
-    auto kind = enum_value<CollisionKindNames>(*kindName);
+    auto kind = enum_value<COLLISION_KIND_NAMES>(*kindName);
     if (!kind)
         return std::unexpected(std::move(kind.error()));
     pmc.collisionKind = *kind;
@@ -57,7 +57,7 @@ PhysicsMovingCollision::fromJson(Json const& json) {
     return pmc;
 }
 
-RectF PhysicsMovingCollision::boundBox() const {
+RectF PhysicsMovingCollision::bound_box() const {
     return collision.bounding_box().translated(position);
 }
 
@@ -86,14 +86,14 @@ operator<<(DataStream& ds, PhysicsMovingCollision const& pmc) {
     return ds << pmc.position << pmc.collision << pmc.collisionKind << pmc.categoryFilter;
 }
 
-MovingCollisionId::MovingCollisionId() : physics_entity_id(null_entity_id), collision_index(0) {}
+MovingCollisionId::MovingCollisionId() : physicsEntityId(NULL_ENTITY_ID), collisionIndex(0) {}
 
-MovingCollisionId::MovingCollisionId(EntityId physics_entity_id, std::size_t collision_index)
-    : physics_entity_id(physics_entity_id),
-      collision_index(collision_index) {}
+MovingCollisionId::MovingCollisionId(EntityId physicsEntityId, std::size_t collisionIndex)
+    : physicsEntityId(physicsEntityId),
+      collisionIndex(collisionIndex) {}
 
 bool MovingCollisionId::valid() const {
-    return physics_entity_id != null_entity_id;
+    return physicsEntityId != NULL_ENTITY_ID;
 }
 
 MovingCollisionId::operator bool() const {
@@ -103,10 +103,10 @@ MovingCollisionId::operator bool() const {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, MovingCollisionId& mci) {
     MovingCollisionId decoded;
-    auto id = ds.read(decoded.physics_entity_id);
+    auto id = ds.read(decoded.physicsEntityId);
     if (!id)
         return std::unexpected(std::move(id.error()));
-    auto index = ds.read_vlq_s(decoded.collision_index);
+    auto index = ds.read_vlq_s(decoded.collisionIndex);
     if (!index)
         return std::unexpected(std::move(index.error()));
     mci = decoded;
@@ -115,10 +115,10 @@ operator>>(DataStream& ds, MovingCollisionId& mci) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, MovingCollisionId const& mci) {
-    auto id = ds.write(mci.physics_entity_id);
+    auto id = ds.write(mci.physicsEntityId);
     if (!id)
         return std::unexpected(std::move(id.error()));
-    auto index = ds.write_vlq_s(mci.collision_index);
+    auto index = ds.write_vlq_s(mci.collisionIndex);
     if (!index)
         return std::unexpected(std::move(index.error()));
     return std::ref(ds);

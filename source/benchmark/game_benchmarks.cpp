@@ -96,7 +96,7 @@ namespace PlatformerBenchmarks {
 struct Fixture {
     std::shared_ptr<WorldServer> world;
     ActorMovementParameters movement;
-    PlatformerAStar::Parameters parameters;
+    platformer_a_star::Parameters parameters;
     Vec2F start;
     unsigned steps;
     unsigned budget;
@@ -120,7 +120,7 @@ void fingerprint_vector(std::uint64_t& value, Vec2F const& vector) {
     fingerprint_float(value, vector[1]);
 }
 
-void fingerprint_node(std::uint64_t& value, PlatformerAStar::Node const& node) {
+void fingerprint_node(std::uint64_t& value, platformer_a_star::Node const& node) {
     fingerprint_vector(value, node.position);
     fingerprint(value, node.velocity.has_value());
     if (node.velocity)
@@ -131,17 +131,17 @@ std::expected<Fixture, StarException> prepare_fixture(Root& root,
                                                       std::shared_ptr<WorldServer> world,
                                                       bool flying, unsigned steps,
                                                       unsigned budget) {
-    world->setSpawningEnabled(false);
+    world->set_spawning_enabled(false);
     world->set_tile_protection_enabled(false);
-    auto generated = world->generateRegion(RectI::with_size(Vec2I(1016, 1016), Vec2I(56, 24)));
+    auto generated = world->generate_region(RectI::with_size(Vec2I(1016, 1016), Vec2I(56, 24)));
     if (!generated)
         return std::unexpected(std::move(generated.error()));
-    for (auto dungeon : {no_dungeon_id, construction_dungeon_id}) {
+    for (auto dungeon : {NO_DUNGEON_ID, CONSTRUCTION_DUNGEON_ID}) {
         auto gravity = world->set_dungeon_gravity(dungeon, flying ? 0.0f : 60.0f);
         if (!gravity)
             return std::unexpected(std::move(gravity.error()));
     }
-    MaterialId floor_material = empty_material_id;
+    MaterialId floor_material = EMPTY_MATERIAL_ID;
     if (!flying) {
         auto materials = root.material_database();
         if (!materials)
@@ -152,18 +152,18 @@ std::expected<Fixture, StarException> prepare_fixture(Root& root,
         floor_material = *dirt;
         for (int x = 1018; x < 1066; ++x) {
             Vec2I position(x, 1024);
-            auto tile = world->modifyServerTile(position, true);
+            auto tile = world->modify_server_tile(position, true);
             if (!tile)
                 return std::unexpected(std::move(tile.error()));
             if (!*tile)
                 return std::unexpected(
                     StarException("Platformer benchmark floor tile is unavailable"));
-            (*tile)->get().background = structure_material_id;
-            auto placed =
-                world->forceModifyTile(position,
-                                       PlaceMaterial{TileLayer::Foreground, floor_material,
-                                                     MaterialHue(0), TileCollisionOverride::Block},
-                                       true);
+            (*tile)->get().background = STRUCTURE_MATERIAL_ID;
+            auto placed = world->force_modify_tile(position,
+                                                   PlaceMaterial{TileLayer::Foreground,
+                                                                 floor_material, MaterialHue(0),
+                                                                 TileCollisionOverride::Block},
+                                                   true);
             if (!placed)
                 return std::unexpected(std::move(placed.error()));
             if (!*placed)
@@ -173,20 +173,20 @@ std::expected<Fixture, StarException> prepare_fixture(Root& root,
     }
     ActorMovementParameters movement;
     movement.mass = 1.0f;
-    movement.gravity_enabled = true;
-    movement.gravity_multiplier = 1.0f;
-    movement.air_buoyancy = 0.0f;
-    movement.minimum_liquid_percentage = 0.5f;
-    movement.walk_speed = 4.0f;
-    movement.run_speed = 8.0f;
-    movement.air_jump_profile.jump_speed.reset();
-    PlatformerAStar::Parameters parameters;
-    parameters.bound_box = RectF(-0.25f, -0.25f, 0.25f, 0.25f);
-    parameters.standing_bound_box = parameters.bound_box;
-    parameters.dropping_bound_box = parameters.bound_box;
-    parameters.must_end_on_ground = !flying;
-    parameters.max_distance = 48.0f;
-    parameters.max_nodes_to_search = 512;
+    movement.gravityEnabled = true;
+    movement.gravityMultiplier = 1.0f;
+    movement.airBuoyancy = 0.0f;
+    movement.minimumLiquidPercentage = 0.5f;
+    movement.walkSpeed = 4.0f;
+    movement.runSpeed = 8.0f;
+    movement.airJumpProfile.jumpSpeed.reset();
+    platformer_a_star::Parameters parameters;
+    parameters.boundBox = RectF(-0.25f, -0.25f, 0.25f, 0.25f);
+    parameters.standingBoundBox = parameters.boundBox;
+    parameters.droppingBoundBox = parameters.boundBox;
+    parameters.mustEndOnGround = !flying;
+    parameters.maxDistance = 48.0f;
+    parameters.maxNodesToSearch = 512;
     return Fixture{std::move(world),
                    std::move(movement),
                    std::move(parameters),
@@ -201,19 +201,19 @@ std::expected<void, StarException> validate_world(Fixture const& fixture) {
     // Independent terrain checks, not PathFinder's own collision predicates.
     CollisionSet collisions{CollisionKind::Null, CollisionKind::Block, CollisionKind::Slippery,
                             CollisionKind::Platform, CollisionKind::Dynamic};
-    auto blocked = fixture.world->rectTileCollision(RectI(1018, 1025, 1066, 1032), collisions);
+    auto blocked = fixture.world->rect_tile_collision(RectI(1018, 1025, 1066, 1032), collisions);
     if (!blocked)
         return std::unexpected(std::move(blocked.error()));
     if (*blocked)
         return std::unexpected(
             StarException("Platformer benchmark requires a completely clear air corridor"));
-    auto liquid = fixture.world->liquidLevel(RectF(1018.0f, 1025.0f, 1066.0f, 1032.0f));
+    auto liquid = fixture.world->liquid_level(RectF(1018.0f, 1025.0f, 1066.0f, 1032.0f));
     if (!liquid)
         return std::unexpected(std::move(liquid.error()));
     if (liquid->level != 0.0f)
         return std::unexpected(StarException("Platformer benchmark requires a dry air corridor"));
     for (int x = 1018; x < 1066; ++x) {
-        auto floor = fixture.world->rectTileCollision(RectI(x, 1024, x + 1, 1025), collisions);
+        auto floor = fixture.world->rect_tile_collision(RectI(x, 1024, x + 1, 1025), collisions);
         if (!floor)
             return std::unexpected(std::move(floor.error()));
         if (*floor == fixture.flying)
@@ -252,8 +252,8 @@ std::uint64_t input_fingerprint(Fixture const& fixture) {
 std::expected<void, StarException> run_search(Fixture const& fixture, bool check_output,
                                               std::uint64_t& output) {
     auto target = fixture.start + Vec2F(static_cast<float>(fixture.steps), 0.0f);
-    auto finder = PlatformerAStar::PathFinder::create(*fixture.world, fixture.start, target,
-                                                      fixture.movement, fixture.parameters);
+    auto finder = platformer_a_star::PathFinder::create(*fixture.world, fixture.start, target,
+                                                        fixture.movement, fixture.parameters);
     if (!finder)
         return std::unexpected(std::move(finder.error()));
     for (unsigned call = 0; call < 514; ++call) {
@@ -276,22 +276,22 @@ std::expected<void, StarException> run_search(Fixture const& fixture, bool check
         fingerprint(output, **status);
         fingerprint(output, path.has_value());
         fingerprint(output, path->size());
-        PlatformerAStar::Node previous{fixture.start, {}};
+        platformer_a_star::Node previous{fixture.start, {}};
         for (unsigned index = 0; index < fixture.steps; ++index) {
             auto const& edge = (*path)[index];
-            PlatformerAStar::Node expected_target{fixture.start +
-                                                      Vec2F(static_cast<float>(index + 1), 0.0f),
-                                                  {}};
+            platformer_a_star::Node expected_target{fixture.start +
+                                                        Vec2F(static_cast<float>(index + 1), 0.0f),
+                                                    {}};
             auto expected_action =
-                fixture.flying ? PlatformerAStar::Action::Fly : PlatformerAStar::Action::Walk;
+                fixture.flying ? platformer_a_star::Action::Fly : platformer_a_star::Action::Walk;
             if (edge.source != previous || edge.target != expected_target ||
                 edge.action != expected_action || edge.cost != 1.0f ||
-                edge.jump_velocity != Vec2F(0.0f, 0.0f))
+                edge.jumpVelocity != Vec2F(0.0f, 0.0f))
                 return std::unexpected(StarException(
                     "Platformer complete edge differs from independent straight-line oracle"));
             fingerprint_float(output, edge.cost);
             fingerprint(output, static_cast<std::uint64_t>(edge.action));
-            fingerprint_vector(output, edge.jump_velocity);
+            fingerprint_vector(output, edge.jumpVelocity);
             fingerprint_node(output, edge.source);
             fingerprint_node(output, edge.target);
             previous = edge.target;
@@ -405,7 +405,7 @@ std::expected<ObjectFixture, StarException> prepareObjects(Root& root) {
             (*config)->orientations.empty())
             return std::unexpected(
                 StarException("Real object config failed identity/orientation validation"));
-        bool scripted = !(*config)->scripts.empty() || !(*config)->animation_scripts.empty();
+        bool scripted = !(*config)->scripts.empty() || !(*config)->animationScripts.empty();
         if (selected[scripted] == 4)
             continue;
         ++selected[scripted];
@@ -596,19 +596,19 @@ void worldLayoutToJson(benchmark::State& state, BenchmarkSession& session) {
         return;
     }
     constexpr std::uint64_t seed = 0x4f534242454e4348ULL;
-    auto parameters = generateTerrestrialWorldParameters(session.root, *type, *size, seed);
+    auto parameters = generate_terrestrial_world_parameters(session.root, *type, *size, seed);
     if (!parameters) {
         session.fail(state, parameters.error());
         return;
     }
     // Generate only an in-memory layout. No WorldServer, save file or universe
     // is opened, and generation/round-trip checks are outside the timed loop.
-    auto layout = WorldLayout::buildTerrestrialLayout(session.root, **parameters, seed);
+    auto layout = WorldLayout::build_terrestrial_layout(session.root, **parameters, seed);
     if (!layout) {
         session.fail(state, layout.error());
         return;
     }
-    auto reference = layout->toJson();
+    auto reference = layout->to_json();
     if (!reference) {
         session.fail(state, reference.error());
         return;
@@ -618,7 +618,7 @@ void worldLayoutToJson(benchmark::State& state, BenchmarkSession& session) {
         session.fail(state, loaded.error());
         return;
     }
-    auto roundTrip = (*loaded)->toJson();
+    auto roundTrip = (*loaded)->to_json();
     if (!roundTrip) {
         session.fail(state, roundTrip.error());
         return;
@@ -639,7 +639,7 @@ void worldLayoutToJson(benchmark::State& state, BenchmarkSession& session) {
         Star::format("{}/{}; seed={}; toJson only, no text encoding", *type, *size, seed));
     for (auto _ : state) {
         (void)_;
-        auto stored = layout->toJson();
+        auto stored = layout->to_json();
         if (!stored) {
             session.fail(state, stored.error());
             break;
@@ -817,7 +817,7 @@ std::expected<void, StarException> consumeProfiles(String const& directory, bool
 }
 
 void luaNestedProfileExport(benchmark::State& state, BenchmarkSession& session) {
-    auto directory = session.root.toStoragePath("lua");
+    auto directory = session.root.to_storage_path("lua");
     if (auto empty = requireEmptyProfileDirectory(directory); !empty) {
         session.fail(state, empty.error());
         return;
@@ -926,7 +926,7 @@ void benchmark_collection(benchmark::State& state, BenchmarkSession& session,
             benchmark::DoNotOptimize(*duplicate);
         }
     } else if (probe == CollectionProbe::Cold) {
-        auto items = (*root)->itemDatabase();
+        auto items = (*root)->item_database();
         if (!items)
             return session.fail(state, items.error());
         for (auto _ : state) {
@@ -1042,7 +1042,7 @@ void benchmark_cold_codex_items(benchmark::State& state, BenchmarkSession& sessi
         auto catalog = (*root)->codex_database();
         if (!catalog)
             return session.fail(state, catalog.error());
-        auto items = (*root)->itemDatabase();
+        auto items = (*root)->item_database();
         if (!items)
             return session.fail(state, items.error());
         benchmark::DoNotOptimize(*items);
@@ -1050,7 +1050,7 @@ void benchmark_cold_codex_items(benchmark::State& state, BenchmarkSession& sessi
     auto catalog = (*root)->codex_database();
     if (!catalog)
         return session.fail(state, catalog.error());
-    auto items = (*root)->itemDatabase();
+    auto items = (*root)->item_database();
     if (!items)
         return session.fail(state, items.error());
     auto const& entries = (*catalog)->entries();
@@ -1221,7 +1221,7 @@ int main(int argc, char** argv) {
                                       if (!client)
                                           return session.fail(state, client.error());
                                       auto received =
-                                          (*client)->read_update(initial->update_data.span());
+                                          (*client)->read_update(initial->updateData.span());
                                       if (!received)
                                           return session.fail(state, received.error());
                                       String const ability("teleport");
@@ -1302,7 +1302,7 @@ int main(int argc, char** argv) {
                                   if (!master)
                                       return session.fail(state, master.error());
                                   auto base = (*master)->base_information();
-                                  int const side = base.chunk_size;
+                                  int const side = base.chunkSize;
                                   RectI region(Vec2I(-side, -side), Vec2I(side, side));
                                   auto systems = (*master)->scan_systems(region);
                                   if (!systems)
@@ -1466,24 +1466,24 @@ int main(int argc, char** argv) {
                                          if (!built)
                                              return session.fail(state, built.error());
                                          BiomePlaceables placeables;
-                                         placeables.item_distributions.push_back(std::move(*built));
+                                         placeables.itemDistributions.push_back(std::move(*built));
                                          auto const& distribution =
-                                             placeables.item_distributions.front();
+                                             placeables.itemDistributions.front();
                                          std::uint64_t hash = 14695981039346656037ull;
                                          auto mix = [&](std::uint32_t value) {
                                              hash = (hash ^ value) * 1099511628211ull;
                                          };
                                          auto mix_tree = [&](TreeVariant const& tree) {
                                              for (auto const& name :
-                                                  {std::cref(tree.stem_name),
-                                                   std::cref(tree.foliage_name)}) {
+                                                  {std::cref(tree.stemName),
+                                                   std::cref(tree.foliageName)}) {
                                                  for (unsigned char c : name.get().utf8())
                                                      mix(c);
                                                  mix(256);
                                              }
-                                             mix(std::bit_cast<std::uint32_t>(tree.stem_hue_shift));
+                                             mix(std::bit_cast<std::uint32_t>(tree.stemHueShift));
                                              mix(std::bit_cast<std::uint32_t>(
-                                                 tree.foliage_hue_shift));
+                                                 tree.foliageHueShift));
                                          };
                                          auto store = distribution.to_json();
                                          if (!store)
@@ -1658,7 +1658,7 @@ int main(int argc, char** argv) {
         AmbientManager manager(session.root);
         auto description = std::make_shared<AmbientNoisesDescription>();
         for (int i = 0; i < 16; ++i)
-            description->day_sounds.tracks.push_back("/sfx/interface/voice_on.ogg");
+            description->daySounds.tracks.push_back("/sfx/interface/voice_on.ogg");
         auto assets = session.root.assets();
         if (!assets)
             return session.fail(state, assets.error());
@@ -1687,8 +1687,8 @@ int main(int argc, char** argv) {
     benchmark::RegisterBenchmark("Game/Ambient/FloatingOverrides", [&](benchmark::State& state) {
         auto parameters = std::make_shared<FloatingDungeonWorldParameters>();
         parameters->worldSize = {256, 256};
-        parameters->day_ambient_noises = "/sfx/interface/voice_on.ogg";
-        parameters->night_music_track = "/music/arctic-constellation1.ogg";
+        parameters->dayAmbientNoises = "/sfx/interface/voice_on.ogg";
+        parameters->nightMusicTrack = "/music/arctic-constellation1.ogg";
         auto world = WorldTemplate::create(session.root, parameters->worldSize);
         if (!world)
             return session.fail(state, world.error());

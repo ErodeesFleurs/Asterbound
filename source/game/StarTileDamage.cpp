@@ -30,21 +30,21 @@ import star.math_common;
 import star.algorithm;
 namespace Star {
 
-List<Vec2I> tile_area_brush(float range, Vec2F const& center_offset, bool square_mode) {
+List<Vec2I> tile_area_brush(float range, Vec2F const& centerOffset, bool squareMode) {
     if (range == 0)
         return {};
 
     List<Vec2I> result;
-    float working_range = range * (square_mode ? 1 : 2) + (square_mode ? 0 : 1);
-    Vec2F offset = Vec2F::filled(-working_range / 2.0f);
-    Vec2I int_offset = Vec2I::round(offset + center_offset);
-    for (int x = 0; x < working_range; ++x) {
-        for (int y = 0; y < working_range; ++y) {
-            Vec2F from_center =
+    float workingRange = range * (squareMode ? 1 : 2) + (squareMode ? 0 : 1);
+    Vec2F offset = Vec2F::filled(-workingRange / 2.0f);
+    Vec2I intOffset = Vec2I::round(offset + centerOffset);
+    for (int x = 0; x < workingRange; ++x) {
+        for (int y = 0; y < workingRange; ++y) {
+            Vec2F fromCenter =
                 Vec2F(x, y) + Vec2F(0.5, 0.5) + offset;  // distance to the center of the tile
-            Vec2I int_pos = Vec2I(x, y);
-            if (square_mode || from_center.magnitude() <= range) {
-                result.push_back(int_pos + int_offset);
+            Vec2I intPos = Vec2I(x, y);
+            if (squareMode || fromCenter.magnitude() <= range) {
+                result.push_back(intPos + intOffset);
             }
         }
     }
@@ -57,7 +57,7 @@ List<Vec2I> tile_area_brush(float range, Vec2F const& center_offset, bool square
     return result;
 }
 
-extern std::expected<EnumMap<TileDamageType>, StarException> const tile_damage_type_names =
+extern std::expected<EnumMap<TileDamageType>, StarException> const TILE_DAMAGE_TYPE_NAMES =
     EnumMap<TileDamageType>::create({{TileDamageType::Protected, "protected"},
                                      {TileDamageType::Plantish, "plantish"},
                                      {TileDamageType::Blockish, "blockish"},
@@ -66,57 +66,57 @@ extern std::expected<EnumMap<TileDamageType>, StarException> const tile_damage_t
                                      {TileDamageType::Fire, "fire"},
                                      {TileDamageType::Tilling, "tilling"}});
 
-bool tile_damage_is_penetrating(TileDamageType damage_type) {
-    return damage_type == TileDamageType::Explosive;
+bool tile_damage_is_penetrating(TileDamageType damageType) {
+    return damageType == TileDamageType::Explosive;
 }
 
-TileDamage::TileDamage() : type(), amount(), harvest_level() {}
+TileDamage::TileDamage() : type(), amount(), harvestLevel() {}
 
-TileDamage::TileDamage(TileDamageType type, float amount, unsigned harvest_level)
+TileDamage::TileDamage(TileDamageType type, float amount, unsigned harvestLevel)
     : type(type),
       amount(amount),
-      harvest_level(harvest_level) {}
+      harvestLevel(harvestLevel) {}
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, TileDamage& tile_damage) {
-    if (auto r = ds.read(tile_damage.type); !r)
+operator>>(DataStream& ds, TileDamage& tileDamage) {
+    if (auto r = ds.read(tileDamage.type); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tile_damage.amount); !r)
+    if (auto r = ds.read(tileDamage.amount); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tile_damage.harvest_level); !r)
+    if (auto r = ds.read(tileDamage.harvestLevel); !r)
         return std::unexpected(std::move(r.error()));
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, TileDamage const& tile_damage) {
-    if (auto r = ds.write(tile_damage.type); !r)
+operator<<(DataStream& ds, TileDamage const& tileDamage) {
+    if (auto r = ds.write(tileDamage.type); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tile_damage.amount); !r)
+    if (auto r = ds.write(tileDamage.amount); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tile_damage.harvest_level); !r)
+    if (auto r = ds.write(tileDamage.harvestLevel); !r)
         return std::unexpected(std::move(r.error()));
     return std::ref(ds);
 }
 
 TileDamageParameters::TileDamageParameters()
-    : m_damage_recovery_per_second(0.0f),
-      m_maximum_effect_time(0.0f),
-      m_total_health(0),
-      m_required_harvest_level(0) {}
+    : damageRecoveryPerSecond_(0.0f),
+      maximumEffectTime_(0.0f),
+      totalHealth_(0),
+      requiredHarvestLevel_(0) {}
 
 std::expected<TileDamageParameters, StarException>
 TileDamageParameters::create(Assets const& assets, Json const& config,
-                             std::optional<float> health_override,
-                             std::optional<unsigned> harvest_level_override) {
+                             std::optional<float> healthOverride,
+                             std::optional<unsigned> harvestLevelOverride) {
     if (config.type() != Json::Type::String)
-        return parse_config(config, health_override, harvest_level_override);
+        return parse_config_(config, healthOverride, harvestLevelOverride);
 
     auto path = config.string_ptr();
     if (!path)
         return std::unexpected(std::move(path.error()));
     auto parsed = assets.json(**path).and_then([&](Json const& loaded) {
-        return parse_config(loaded, health_override, harvest_level_override);
+        return parse_config_(loaded, healthOverride, harvestLevelOverride);
     });
     if (!parsed)
         return std::unexpected(assets.with_asset_context(std::move(parsed.error()), **path,
@@ -125,51 +125,51 @@ TileDamageParameters::create(Assets const& assets, Json const& config,
 }
 
 std::expected<TileDamageParameters, StarException>
-TileDamageParameters::parse_config(Json const& config, std::optional<float> health_override,
-                                   std::optional<unsigned> harvest_level_override) {
+TileDamageParameters::parse_config_(Json const& config, std::optional<float> healthOverride,
+                                    std::optional<unsigned> harvestLevelOverride) {
     TileDamageParameters result;
-    if (!tile_damage_type_names)
-        return std::unexpected(tile_damage_type_names.error());
+    if (!TILE_DAMAGE_TYPE_NAMES)
+        return std::unexpected(TILE_DAMAGE_TYPE_NAMES.error());
     auto factors = config.get("damageFactors").and_then([](Json const& value) {
         return value.iterate_object();
     });
     if (!factors)
         return std::unexpected(std::move(factors.error()));
     for (auto const& pair : *factors) {
-        auto type = tile_damage_type_names->get_left(pair.first);
+        auto type = TILE_DAMAGE_TYPE_NAMES->get_left(pair.first);
         if (!type)
             return std::unexpected(std::move(type.error()));
         auto amount = pair.second.to_float();
         if (!amount)
             return std::unexpected(std::move(amount.error()));
-        result.m_damages[type->get()] = *amount;
+        result.damages_[type->get()] = *amount;
     }
     auto recovery = config.get_float("damageRecovery");
     if (!recovery)
         return std::unexpected(std::move(recovery.error()));
-    result.m_damage_recovery_per_second = *recovery;
+    result.damageRecoveryPerSecond_ = *recovery;
     // Configs use harvestLevel; persisted plant variants use requiredHarvestLevel.
-    auto config_key = config.contains("harvestLevel");
-    if (!config_key)
-        return std::unexpected(std::move(config_key.error()));
-    auto harvest = *config_key ? config.get_uint("harvestLevel", 1)
-                               : config.get_uint("requiredHarvestLevel", 1);
+    auto configKey = config.contains("harvestLevel");
+    if (!configKey)
+        return std::unexpected(std::move(configKey.error()));
+    auto harvest = *configKey ? config.get_uint("harvestLevel", 1)
+                              : config.get_uint("requiredHarvestLevel", 1);
     if (!harvest)
         return std::unexpected(std::move(harvest.error()));
-    result.m_required_harvest_level = *harvest;
+    result.requiredHarvestLevel_ = *harvest;
     auto maximum = config.get_float("maximumEffectTime", 1.5);
     if (!maximum)
         return std::unexpected(std::move(maximum.error()));
-    result.m_maximum_effect_time = *maximum;
+    result.maximumEffectTime_ = *maximum;
     auto health = config.get_float("totalHealth", 1.0f);
     if (!health)
         return std::unexpected(std::move(health.error()));
-    result.m_total_health = health_override.value_or(*health);
-    if (!is_finite(result.m_total_health) || result.m_total_health < 0)
+    result.totalHealth_ = healthOverride.value_or(*health);
+    if (!is_finite(result.totalHealth_) || result.totalHealth_ < 0)
         return std::unexpected(
             TileDamageException("Tile totalHealth must be finite and nonnegative"));
-    if (harvest_level_override)
-        result.m_required_harvest_level = *harvest_level_override;
+    if (harvestLevelOverride)
+        result.requiredHarvestLevel_ = *harvestLevelOverride;
     return result;
 }
 
@@ -181,103 +181,102 @@ float health_fraction(float amount, float health) {
 }  // namespace
 
 float TileDamageParameters::damage_fraction(TileDamage const& damage) const {
-    return health_fraction(m_damages.value(damage.type) * damage.amount, m_total_health);
+    return health_fraction(damages_.value(damage.type) * damage.amount, totalHealth_);
 }
 
 float TileDamageParameters::recovery_fraction(float dt) const {
-    return health_fraction(m_damage_recovery_per_second * dt, m_total_health);
+    return health_fraction(damageRecoveryPerSecond_ * dt, totalHealth_);
 }
 
 unsigned TileDamageParameters::required_harvest_level() const {
-    return m_required_harvest_level;
+    return requiredHarvestLevel_;
 }
 
 float TileDamageParameters::maximum_effect_time() const {
-    return m_maximum_effect_time;
+    return maximumEffectTime_;
 }
 
 float TileDamageParameters::total_health() const {
-    return m_total_health;
+    return totalHealth_;
 }
 
 std::expected<TileDamageParameters, StarException>
 TileDamageParameters::sum(this TileDamageParameters result, TileDamageParameters const& other) {
-    auto left_health = result.m_total_health;
-    double combined_health = double(left_health) + other.m_total_health;
-    if (combined_health > std::numeric_limits<float>::max())
+    auto leftHealth = result.totalHealth_;
+    double combinedHealth = double(leftHealth) + other.totalHealth_;
+    if (combinedHealth > std::numeric_limits<float>::max())
         return std::unexpected(
             TileDamageException("Combined tile totalHealth exceeds the float range"));
 
-    result.m_damage_recovery_per_second += other.m_damage_recovery_per_second;
-    result.m_total_health = static_cast<float>(combined_health);
+    result.damageRecoveryPerSecond_ += other.damageRecoveryPerSecond_;
+    result.totalHealth_ = static_cast<float>(combinedHealth);
 
-    result.m_required_harvest_level =
-        std::max(result.m_required_harvest_level, other.m_required_harvest_level);
-    result.m_maximum_effect_time =
-        std::max(result.m_maximum_effect_time, other.m_maximum_effect_time);
+    result.requiredHarvestLevel_ =
+        std::max(result.requiredHarvestLevel_, other.requiredHarvestLevel_);
+    result.maximumEffectTime_ = std::max(result.maximumEffectTime_, other.maximumEffectTime_);
 
-    for (auto const& [type, right] : other.m_damages) {
-        auto [entry, inserted] = result.m_damages.try_emplace(type, right);
+    for (auto const& [type, right] : other.damages_) {
+        auto [entry, inserted] = result.damages_.try_emplace(type, right);
         if (inserted)
             continue;
         float& left = entry->second;
         if (left == 0 || right == 0)
             left = 0;  // An explicit immunity is not a missing factor.
-        else if (left_health == 0 && other.m_total_health == 0)
+        else if (leftHealth == 0 && other.totalHealth_ == 0)
             left = std::min(left, right);  // No health weights; keep the less susceptible factor.
-        else if (left_health == 0)
+        else if (leftHealth == 0)
             left = right;
-        else if (other.m_total_health != 0)
-            left = combined_health /
-                   (double(left_health) / left + double(other.m_total_health) / right);
+        else if (other.totalHealth_ != 0)
+            left =
+                combinedHealth / (double(leftHealth) / left + double(other.totalHealth_) / right);
     }
 
     return result;
 }
 
 std::expected<Json, StarException> TileDamageParameters::to_json() const {
-    if (!tile_damage_type_names)
-        return std::unexpected(tile_damage_type_names.error());
+    if (!TILE_DAMAGE_TYPE_NAMES)
+        return std::unexpected(TILE_DAMAGE_TYPE_NAMES.error());
     JsonObject factors;
-    for (auto const& pair : m_damages) {
-        auto name = tile_damage_type_names->get_right(pair.first);
+    for (auto const& pair : damages_) {
+        auto name = TILE_DAMAGE_TYPE_NAMES->get_right(pair.first);
         if (!name)
             return std::unexpected(std::move(name.error()));
         factors.emplace(name->get(), pair.second);
     }
     return JsonObject{{"damageFactors", std::move(factors)},
-                      {"damageRecovery", m_damage_recovery_per_second},
-                      {"requiredHarvestLevel", m_required_harvest_level},
-                      {"maximumEffectTime", m_maximum_effect_time},
-                      {"totalHealth", m_total_health}};
+                      {"damageRecovery", damageRecoveryPerSecond_},
+                      {"requiredHarvestLevel", requiredHarvestLevel_},
+                      {"maximumEffectTime", maximumEffectTime_},
+                      {"totalHealth", totalHealth_}};
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, TileDamageParameters& tile_damage) {
-    if (auto r = ds.read_map_container(tile_damage.m_damages); !r)
+operator>>(DataStream& ds, TileDamageParameters& tileDamage) {
+    if (auto r = ds.read_map_container(tileDamage.damages_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tile_damage.m_damage_recovery_per_second); !r)
+    if (auto r = ds.read(tileDamage.damageRecoveryPerSecond_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tile_damage.m_required_harvest_level); !r)
+    if (auto r = ds.read(tileDamage.requiredHarvestLevel_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tile_damage.m_maximum_effect_time); !r)
+    if (auto r = ds.read(tileDamage.maximumEffectTime_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tile_damage.m_total_health); !r)
+    if (auto r = ds.read(tileDamage.totalHealth_); !r)
         return std::unexpected(std::move(r.error()));
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, TileDamageParameters const& tile_damage) {
-    if (auto r = ds.write_map_container(tile_damage.m_damages); !r)
+operator<<(DataStream& ds, TileDamageParameters const& tileDamage) {
+    if (auto r = ds.write_map_container(tileDamage.damages_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tile_damage.m_damage_recovery_per_second); !r)
+    if (auto r = ds.write(tileDamage.damageRecoveryPerSecond_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tile_damage.m_required_harvest_level); !r)
+    if (auto r = ds.write(tileDamage.requiredHarvestLevel_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tile_damage.m_maximum_effect_time); !r)
+    if (auto r = ds.write(tileDamage.maximumEffectTime_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tile_damage.m_total_health); !r)
+    if (auto r = ds.write(tileDamage.totalHealth_); !r)
         return std::unexpected(std::move(r.error()));
     return std::ref(ds);
 }
@@ -287,187 +286,186 @@ TileDamageStatus::TileDamageStatus() {
 }
 
 void TileDamageStatus::reset() {
-    m_damage_percentage = 0.0f;
-    m_damage_effect_time_factor = 0.0f;
-    m_harvested = false;
-    m_damage_source_position = Vec2F();
-    m_damage_type = TileDamageType::Protected;
-    m_damage_effect_percentage = 0.0f;
+    damagePercentage_ = 0.0f;
+    damageEffectTimeFactor_ = 0.0f;
+    harvested_ = false;
+    damageSourcePosition_ = Vec2F();
+    damageType_ = TileDamageType::Protected;
+    damageEffectPercentage_ = 0.0f;
 }
 
-void TileDamageStatus::damage(TileDamageParameters const& damage_parameters,
-                              Vec2F const& source_position, TileDamage const& damage) {
-    auto percentage_delta = damage_parameters.damage_fraction(damage);
-    m_damage_percentage = std::min(1.0f, m_damage_percentage + percentage_delta);
-    m_harvested = damage.harvest_level >= damage_parameters.required_harvest_level();
-    m_damage_source_position = source_position;
-    m_damage_type = damage.type;
+void TileDamageStatus::damage(TileDamageParameters const& damageParameters,
+                              Vec2F const& sourcePosition, TileDamage const& damage) {
+    auto percentageDelta = damageParameters.damage_fraction(damage);
+    damagePercentage_ = std::min(1.0f, damagePercentage_ + percentageDelta);
+    harvested_ = damage.harvestLevel >= damageParameters.required_harvest_level();
+    damageSourcePosition_ = sourcePosition;
+    damageType_ = damage.type;
 
-    if (percentage_delta > 0)
-        m_damage_effect_time_factor = damage_parameters.maximum_effect_time();
+    if (percentageDelta > 0)
+        damageEffectTimeFactor_ = damageParameters.maximum_effect_time();
 
-    update_damage_effect_percentage();
+    update_damage_effect_percentage_();
 }
 
-void TileDamageStatus::recover(TileDamageParameters const& damage_parameters, float dt) {
+void TileDamageStatus::recover(TileDamageParameters const& damageParameters, float dt) {
     // Once the tile becomes dead, it should not recover from it
     if (healthy() || dead())
         return;
 
-    m_damage_percentage -= damage_parameters.recovery_fraction(dt);
-    m_damage_effect_time_factor -= dt;
+    damagePercentage_ -= damageParameters.recovery_fraction(dt);
+    damageEffectTimeFactor_ -= dt;
 
-    if (m_damage_percentage <= 0.0f) {
-        m_damage_percentage = 0.0f;
-        m_damage_effect_time_factor = 0.0f;
-        m_damage_type = TileDamageType::Protected;
+    if (damagePercentage_ <= 0.0f) {
+        damagePercentage_ = 0.0f;
+        damageEffectTimeFactor_ = 0.0f;
+        damageType_ = TileDamageType::Protected;
     }
 
-    update_damage_effect_percentage();
+    update_damage_effect_percentage_();
 }
 
 bool TileDamageStatus::healthy() const {
-    return m_damage_percentage <= 0.0f;
+    return damagePercentage_ <= 0.0f;
 }
 
 bool TileDamageStatus::damaged() const {
-    return m_damage_percentage > 0.0f;
+    return damagePercentage_ > 0.0f;
 }
 
 bool TileDamageStatus::damage_protected() const {
-    return m_damage_type == TileDamageType::Protected;
+    return damageType_ == TileDamageType::Protected;
 }
 
 bool TileDamageStatus::dead() const {
-    return m_damage_percentage >= 1.0f && m_damage_type != TileDamageType::Protected;
+    return damagePercentage_ >= 1.0f && damageType_ != TileDamageType::Protected;
 }
 
 bool TileDamageStatus::harvested() const {
-    return m_harvested;
+    return harvested_;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, TileDamageStatus& tile_damage_status) {
-    if (auto r = ds.read(tile_damage_status.m_damage_percentage); !r)
+operator>>(DataStream& ds, TileDamageStatus& tileDamageStatus) {
+    if (auto r = ds.read(tileDamageStatus.damagePercentage_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tile_damage_status.m_damage_effect_time_factor); !r)
+    if (auto r = ds.read(tileDamageStatus.damageEffectTimeFactor_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tile_damage_status.m_harvested); !r)
+    if (auto r = ds.read(tileDamageStatus.harvested_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tile_damage_status.m_damage_source_position); !r)
+    if (auto r = ds.read(tileDamageStatus.damageSourcePosition_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tile_damage_status.m_damage_type); !r)
+    if (auto r = ds.read(tileDamageStatus.damageType_); !r)
         return std::unexpected(std::move(r.error()));
 
-    tile_damage_status.update_damage_effect_percentage();
+    tileDamageStatus.update_damage_effect_percentage_();
 
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, TileDamageStatus const& tile_damage_status) {
-    if (auto r = ds.write(tile_damage_status.m_damage_percentage); !r)
+operator<<(DataStream& ds, TileDamageStatus const& tileDamageStatus) {
+    if (auto r = ds.write(tileDamageStatus.damagePercentage_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tile_damage_status.m_damage_effect_time_factor); !r)
+    if (auto r = ds.write(tileDamageStatus.damageEffectTimeFactor_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tile_damage_status.m_harvested); !r)
+    if (auto r = ds.write(tileDamageStatus.harvested_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tile_damage_status.m_damage_source_position); !r)
+    if (auto r = ds.write(tileDamageStatus.damageSourcePosition_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tile_damage_status.m_damage_type); !r)
+    if (auto r = ds.write(tileDamageStatus.damageType_); !r)
         return std::unexpected(std::move(r.error()));
 
     return std::ref(ds);
 }
 
-void TileDamageStatus::update_damage_effect_percentage() {
-    m_damage_effect_percentage =
-        std::clamp(m_damage_effect_time_factor, 0.0f, 1.0f) * m_damage_percentage;
+void TileDamageStatus::update_damage_effect_percentage_() {
+    damageEffectPercentage_ = std::clamp(damageEffectTimeFactor_, 0.0f, 1.0f) * damagePercentage_;
 }
 
 EntityTileDamageStatus::EntityTileDamageStatus(ConstructionKey) {
-    m_damage_percentage.set_fixed_point_base(0.001f);
-    m_damage_effect_time_factor.set_fixed_point_base(0.001f);
-    m_damage_percentage.set_interpolator(lerp<float, float>);
-    m_damage_effect_time_factor.set_interpolator(lerp<float, float>);
+    damagePercentage_.set_fixed_point_base(0.001f);
+    damageEffectTimeFactor_.set_fixed_point_base(0.001f);
+    damagePercentage_.set_interpolator(lerp<float, float>);
+    damageEffectTimeFactor_.set_interpolator(lerp<float, float>);
 }
 
 std::expected<std::shared_ptr<EntityTileDamageStatus>, StarException>
 EntityTileDamageStatus::create() {
     auto status = std::make_shared<EntityTileDamageStatus>(ConstructionKey{});
-    if (auto result = status->add_net_element(status->m_damage_percentage); !result)
+    if (auto result = status->add_net_element(status->damagePercentage_); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = status->add_net_element(status->m_damage_effect_time_factor); !result)
+    if (auto result = status->add_net_element(status->damageEffectTimeFactor_); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = status->add_net_element(status->m_damage_harvested); !result)
+    if (auto result = status->add_net_element(status->damageHarvested_); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = status->add_net_element(status->m_damage_type); !result)
+    if (auto result = status->add_net_element(status->damageType_); !result)
         return std::unexpected(std::move(result.error()));
     return status;
 }
 
 float EntityTileDamageStatus::damage_percentage() const {
-    return m_damage_percentage.get();
+    return damagePercentage_.get();
 }
 
 float EntityTileDamageStatus::damage_effect_percentage() const {
-    return std::clamp(m_damage_effect_time_factor.get(), 0.0f, 1.0f) * m_damage_percentage.get();
+    return std::clamp(damageEffectTimeFactor_.get(), 0.0f, 1.0f) * damagePercentage_.get();
 }
 
 TileDamageType EntityTileDamageStatus::damage_type() const {
-    return m_damage_type.get();
+    return damageType_.get();
 }
 
 void EntityTileDamageStatus::reset() {
-    m_damage_percentage.set(0.0f);
-    m_damage_effect_time_factor.set(0.0f);
-    m_damage_harvested.set(false);
+    damagePercentage_.set(0.0f);
+    damageEffectTimeFactor_.set(0.0f);
+    damageHarvested_.set(false);
 }
 
-void EntityTileDamageStatus::damage(TileDamageParameters const& damage_parameters,
+void EntityTileDamageStatus::damage(TileDamageParameters const& damageParameters,
                                     TileDamage const& damage) {
-    auto percentage_delta = damage_parameters.damage_fraction(damage);
-    m_damage_percentage.set(std::min(1.0f, m_damage_percentage.get() + percentage_delta));
-    m_damage_harvested.set(damage.harvest_level >= damage_parameters.required_harvest_level());
-    m_damage_type.set(damage.type);
+    auto percentageDelta = damageParameters.damage_fraction(damage);
+    damagePercentage_.set(std::min(1.0f, damagePercentage_.get() + percentageDelta));
+    damageHarvested_.set(damage.harvestLevel >= damageParameters.required_harvest_level());
+    damageType_.set(damage.type);
 
-    if (percentage_delta > 0)
-        m_damage_effect_time_factor.set(damage_parameters.maximum_effect_time());
+    if (percentageDelta > 0)
+        damageEffectTimeFactor_.set(damageParameters.maximum_effect_time());
 }
 
-void EntityTileDamageStatus::recover(TileDamageParameters const& damage_parameters, float dt) {
+void EntityTileDamageStatus::recover(TileDamageParameters const& damageParameters, float dt) {
     // Once the tile becomes dead, it should not recover from it
     if (healthy() || dead())
         return;
 
-    m_damage_percentage.set(m_damage_percentage.get() - damage_parameters.recovery_fraction(dt));
-    m_damage_effect_time_factor.set(m_damage_effect_time_factor.get() - dt);
+    damagePercentage_.set(damagePercentage_.get() - damageParameters.recovery_fraction(dt));
+    damageEffectTimeFactor_.set(damageEffectTimeFactor_.get() - dt);
 
-    if (m_damage_percentage.get() <= 0.0f) {
-        m_damage_percentage.set(0.0f);
-        m_damage_effect_time_factor.set(0.0f);
-        m_damage_type.set(TileDamageType::Protected);
+    if (damagePercentage_.get() <= 0.0f) {
+        damagePercentage_.set(0.0f);
+        damageEffectTimeFactor_.set(0.0f);
+        damageType_.set(TileDamageType::Protected);
     }
 }
 
 bool EntityTileDamageStatus::healthy() const {
-    return m_damage_percentage.get() <= 0.0f;
+    return damagePercentage_.get() <= 0.0f;
 }
 
 bool EntityTileDamageStatus::damaged() const {
-    return m_damage_percentage.get() > 0.0f;
+    return damagePercentage_.get() > 0.0f;
 }
 
 bool EntityTileDamageStatus::damage_protected() const {
-    return m_damage_type.get() == TileDamageType::Protected;
+    return damageType_.get() == TileDamageType::Protected;
 }
 
 bool EntityTileDamageStatus::dead() const {
-    return m_damage_percentage.get() >= 1.0f && m_damage_type.get() != TileDamageType::Protected;
+    return damagePercentage_.get() >= 1.0f && damageType_.get() != TileDamageType::Protected;
 }
 
 bool EntityTileDamageStatus::harvested() const {
-    return m_damage_harvested.get();
+    return damageHarvested_.get();
 }
 
 }  // namespace Star

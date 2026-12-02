@@ -35,42 +35,42 @@ public:
     [[nodiscard]] std::expected<ByteArray, StarException>
     net_store_entity(std::shared_ptr<Entity> const& entity, NetCompatibilityRules rules = {}) const;
     [[nodiscard]] std::expected<std::shared_ptr<Entity>, StarException>
-    net_load_entity(EntityType type, ByteArray const& net_store,
+    net_load_entity(EntityType type, ByteArray const& netStore,
                     NetCompatibilityRules rules = {}) const;
 
     [[nodiscard]] std::expected<Json, StarException>
     disk_store_entity(std::shared_ptr<Entity> const& entity) const;
     [[nodiscard]] std::expected<std::shared_ptr<Entity>, StarException>
-    disk_load_entity(EntityType type, Json const& disk_store) const;
+    disk_load_entity(EntityType type, Json const& diskStore) const;
 
     [[nodiscard]] std::expected<Json, StarException>
-    load_versioned_json(VersionedJson const& versioned_json, EntityType expected_type) const;
+    load_versioned_json(VersionedJson const& versionedJson, EntityType expectedType) const;
     [[nodiscard]] std::expected<VersionedJson, StarException>
     store_versioned_json(EntityType type, Json const& store) const;
 
     // Versioned loads retain the database's migration and recovery policy.
     [[nodiscard]] std::expected<std::shared_ptr<Entity>, StarException>
-    load_versioned_entity(VersionedJson const& versioned_json) const;
+    load_versioned_entity(VersionedJson const& versionedJson) const;
     [[nodiscard]] std::expected<VersionedJson, StarException>
     store_versioned_entity(std::shared_ptr<Entity> const& entity) const;
 private:
-    explicit EntityFactory(Root& root) : m_root(root) {}
+    explicit EntityFactory(Root& root) : root_(root) {}
     std::expected<Json, StarException>
-    disk_store_entity_locked(std::shared_ptr<Entity> const& entity) const;
+    disk_store_entity_locked_(std::shared_ptr<Entity> const& entity) const;
     std::expected<std::shared_ptr<Entity>, StarException>
-    disk_load_entity_locked(EntityType type, Json const& disk_store) const;
-    Root& m_root;
-    static std::expected<EnumMap<EntityType>, StarException> const entity_storage_identifiers;
+    disk_load_entity_locked_(EntityType type, Json const& diskStore) const;
+    Root& root_;
+    static std::expected<EnumMap<EntityType>, StarException> const ENTITY_STORAGE_IDENTIFIERS;
 
-    mutable std::recursive_mutex m_mutex;
+    mutable std::recursive_mutex mutex_;
 
-    std::shared_ptr<PlayerFactory const> m_player_factory;
-    std::shared_ptr<MonsterDatabase const> m_monster_database;
-    std::shared_ptr<ObjectDatabase const> m_object_database;
-    std::shared_ptr<ProjectileDatabase const> m_projectile_database;
-    std::shared_ptr<NpcDatabase const> m_npc_database;
-    std::shared_ptr<VehicleDatabase const> m_vehicle_database;
-    std::shared_ptr<VersioningDatabase const> m_versioning_database;
+    std::shared_ptr<PlayerFactory const> playerFactory_;
+    std::shared_ptr<MonsterDatabase const> monsterDatabase_;
+    std::shared_ptr<ObjectDatabase const> objectDatabase_;
+    std::shared_ptr<ProjectileDatabase const> projectileDatabase_;
+    std::shared_ptr<NpcDatabase const> npcDatabase_;
+    std::shared_ptr<VehicleDatabase const> vehicleDatabase_;
+    std::shared_ptr<VersioningDatabase const> versioningDatabase_;
 };
 
 }  // namespace Star

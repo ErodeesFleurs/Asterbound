@@ -12,10 +12,9 @@ namespace Star {
 std::expected<void, StarException> ContextNetState::initialize() {
     // Wire slots 1..6, including the legacy full-state order.
     for (auto element :
-         std::initializer_list<std::reference_wrapper<NetElement>>{orbit_warp_action,
-                                                                   player_world_id, is_admin, team,
-                                                                   ship_upgrades,
-                                                                   ship_coordinate}) {
+         std::initializer_list<std::reference_wrapper<NetElement>>{orbitWarpAction, playerWorldId,
+                                                                   isAdmin, team, shipUpgrades,
+                                                                   shipCoordinate}) {
         if (auto added = group.add_net_element(element); !added)
             return std::unexpected(std::move(added.error()));
     }
@@ -24,9 +23,9 @@ std::expected<void, StarException> ContextNetState::initialize() {
 
 std::expected<void, StarException> ContextNetState::stage_update(std::span<char const> bytes,
                                                                  NetCompatibilityRules rules) {
-    if (stage != Stage::Clean)
-        consume_fields(*this, false);
-    stage = Stage::Clean;
+    if (stage_ != Stage::Clean)
+        consume_fields_(*this, false);
+    stage_ = Stage::Clean;
     if (bytes.empty())
         return {};
 
@@ -35,7 +34,7 @@ std::expected<void, StarException> ContextNetState::stage_update(std::span<char 
     auto full = stream.read<bool>();
     if (!full)
         return std::unexpected(std::move(full.error()));
-    stage = Stage::Reading;
+    stage_ = Stage::Reading;
     NetElement& fields = group;
     auto decoded =
         *full ? fields.net_load(stream, rules) : fields.read_net_delta(stream, 0.0f, rules);
@@ -46,18 +45,18 @@ std::expected<void, StarException> ContextNetState::stage_update(std::span<char 
         return std::unexpected(std::move(end.error()));
     if (!*end)
         return std::unexpected(DataStreamException("Trailing bytes in context net state"));
-    stage = Stage::Ready;
+    stage_ = Stage::Ready;
     return {};
 }
 
 void ContextNetState::publish_to(ContextNetState& target) {
-    if (stage == Stage::Ready) {
-        consume_fields(target, true);
-        stage = Stage::Clean;
+    if (stage_ == Stage::Ready) {
+        consume_fields_(target, true);
+        stage_ = Stage::Clean;
     }
 }
 
-void ContextNetState::consume_fields(ContextNetState& target, bool publish) {
+void ContextNetState::consume_fields_(ContextNetState& target, bool publish) {
     auto consume = [publish]<std::movable T>(NetElementBasicField<T>& field,
                                              NetElementBasicField<T>& destination) {
         if (field.pull_updated() && publish) {
@@ -67,12 +66,12 @@ void ContextNetState::consume_fields(ContextNetState& target, bool publish) {
             });
         }
     };
-    consume(orbit_warp_action, target.orbit_warp_action);
-    consume(player_world_id, target.player_world_id);
-    consume(is_admin, target.is_admin);
+    consume(orbitWarpAction, target.orbitWarpAction);
+    consume(playerWorldId, target.playerWorldId);
+    consume(isAdmin, target.isAdmin);
     consume(team, target.team);
-    consume(ship_upgrades, target.ship_upgrades);
-    consume(ship_coordinate, target.ship_coordinate);
+    consume(shipUpgrades, target.shipUpgrades);
+    consume(shipCoordinate, target.shipCoordinate);
 }
 
 }  // namespace Star

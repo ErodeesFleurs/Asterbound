@@ -25,7 +25,7 @@ private:
     EmoteProcessor() = default;
     enum class BindingEncoding { Ascii, Utf8, Invalid };
     struct EmoteBinding {
-        float length_bonus;
+        float lengthBonus;
         BindingEncoding encoding;
         String text;
         HumanoidEmote emote{};

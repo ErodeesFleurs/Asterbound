@@ -36,31 +36,31 @@ CodexItem::create(Root& root, Json const& config, String const& directory, Json 
     auto initialized = item->initialize(config, directory, data);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto swingable = item->initializeSwingable(config);
+    auto swingable = item->initialize_swingable(config);
     if (!swingable)
         return std::unexpected(std::move(swingable.error()));
-    item->setWindupTime(0.2f);
-    item->setCooldownTime(0.5f);
-    item->m_requireEdgeTrigger = true;
-    auto codex_id = item->instance_value("codexId").and_then(
+    item->set_windup_time(0.2f);
+    item->set_cooldown_time(0.5f);
+    item->requireEdgeTrigger = true;
+    auto codexId = item->instance_value("codexId").and_then(
         [](Json const& value) { return value.to_string(); });
-    if (!codex_id)
-        return std::unexpected(std::move(codex_id.error()));
-    item->m_codex_id = std::move(*codex_id);
-    auto icon_path = item->instance_value("codexIcon").and_then([](Json const& value) {
+    if (!codexId)
+        return std::unexpected(std::move(codexId.error()));
+    item->codexId_ = std::move(*codexId);
+    auto iconPath = item->instance_value("codexIcon").and_then([](Json const& value) {
         return value.to_string();
     });
-    if (!icon_path)
-        return std::unexpected(std::move(icon_path.error()));
+    if (!iconPath)
+        return std::unexpected(std::move(iconPath.error()));
     auto metadata = root.image_metadata_database();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
-    auto icon = Drawable::make_image(**metadata, *icon_path, 1.0f, true, Vec2F());
+    auto icon = Drawable::make_image(**metadata, *iconPath, 1.0f, true, Vec2F());
     if (!icon)
         return std::unexpected(std::move(icon.error()));
-    item->m_icon = std::move(*icon);
-    item->m_world_drawable = item->m_icon;
-    item->m_world_drawable.scale(1.0f / tile_pixels);
+    item->icon_ = std::move(*icon);
+    item->worldDrawable_ = item->icon_;
+    item->worldDrawable_.scale(1.0f / TILE_PIXELS);
     return item;
 }
 
@@ -69,15 +69,15 @@ std::expected<std::shared_ptr<Item>, StarException> CodexItem::clone() const {
 }
 
 std::expected<void, StarException> CodexItem::fire_triggered() {
-    auto item_owner = owner();
-    if (!item_owner)
-        return std::unexpected(std::move(item_owner.error()));
-    auto player = as_ref<Player>(item_owner->get());
+    auto itemOwner = owner();
+    if (!itemOwner)
+        return std::unexpected(std::move(itemOwner.error()));
+    auto player = as_ref<Player>(itemOwner->get());
     if (!player)
         return {};
 
     auto codexes = player->get().codexes();
-    bool const known = codexes->contains(m_codex_id);
+    bool const known = codexes->contains(codexId_);
     auto assets = root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -88,9 +88,9 @@ std::expected<void, StarException> CodexItem::fire_triggered() {
         return std::unexpected(std::move(message.error()));
 
     if (known) {
-        codexes->set_read(m_codex_id, false);
+        codexes->set_read(codexId_, false);
     } else {
-        auto learned = codexes->learn(m_codex_id);
+        auto learned = codexes->learn(codexId_);
         if (!learned)
             return std::unexpected(std::move(learned.error()));
         if (*learned == CodexLearnResult::NotFound)
@@ -100,11 +100,11 @@ std::expected<void, StarException> CodexItem::fire_triggered() {
 }
 
 std::expected<List<Drawable>, StarException> CodexItem::drawables() const {
-    return List<Drawable>(1, m_world_drawable);
+    return List<Drawable>(1, worldDrawable_);
 }
 
 std::expected<List<Drawable>, StarException> CodexItem::icon_drawables() const {
-    return List<Drawable>(1, m_icon);
+    return List<Drawable>(1, icon_);
 }
 
 std::expected<List<Drawable>, StarException>

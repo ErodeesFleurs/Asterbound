@@ -105,10 +105,10 @@ std::expected<void, StarException> MainMixer::update(float dt, bool mute_sfx, bo
 
     std::shared_ptr<WorldClient> current_world;
     if (m_universe_client)
-        current_world = m_universe_client->worldClient();
+        current_world = m_universe_client->world_client();
 
     if (current_world) {
-        for (auto const& audio_instance : current_world->pullPendingAudio()) {
+        for (auto const& audio_instance : current_world->pull_pending_audio()) {
             auto played = m_mixer->play(audio_instance);
             if (!played)
                 return std::unexpected(std::move(played.error()));
@@ -121,7 +121,7 @@ std::expected<void, StarException> MainMixer::update(float dt, bool mute_sfx, bo
                 return std::unexpected(std::move(played.error()));
         }
 
-        if (m_universe_client && m_universe_client->mainPlayer()->underwater()) {
+        if (m_universe_client && m_universe_client->main_player()->underwater()) {
             if (!m_mixer->has_effect("lowpass")) {
                 auto effect = m_mixer->add_effect("lowpass", m_mixer->low_pass(32), 0.50f);
                 if (!effect)
@@ -157,8 +157,8 @@ std::expected<void, StarException> MainMixer::update(float dt, bool mute_sfx, bo
         if (!gamma)
             return std::unexpected(std::move(gamma.error()));
         float inverse_attenuation_gamma = 1.0f / *gamma;
-        auto player_position = m_universe_client->mainPlayer()->position();
-        auto camera_position = m_world_painter->get().camera().centerWorldPosition();
+        auto player_position = m_universe_client->main_player()->position();
+        auto camera_position = m_world_painter->get().camera().center_world_position();
         auto world_geometry = current_world->geometry();
 
         Mixer::PositionalAttenuationFunction attenuation_function =

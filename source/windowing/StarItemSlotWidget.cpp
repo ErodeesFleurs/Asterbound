@@ -358,7 +358,7 @@ std::expected<void, StarException> ItemSlotWidget::renderImpl() {
                     if (!custom->empty())
                         return custom;
                 }
-                auto rarity = enum_name<rarity_names>(m_item->rarity());
+                auto rarity = enum_name<RARITY_NAMES>(m_item->rarity());
                 if (!rarity)
                     return std::unexpected(std::move(rarity.error()));
                 return String(*rarity);
@@ -397,7 +397,7 @@ std::expected<void, StarException> ItemSlotWidget::renderImpl() {
         if (m_showDurability) {
             bool visible = false;
             if (auto item = as<DurabilityItem>(m_item)) {
-                auto amount = item->durabilityStatus();
+                auto amount = item->durability_status();
                 if (!amount)
                     return std::unexpected(std::move(amount.error()));
                 m_durabilityBar->setCurrentProgressLevel(*amount);

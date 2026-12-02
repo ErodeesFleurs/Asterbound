@@ -61,7 +61,7 @@ damage_assets(GameTest& fixture, Logger& logger, String const& directory,
     Assets::Settings settings{};
     settings.workerPoolSize = 1;
     settings.assetTimeToLive = 10;
-    return Assets::create(logger, fixture.root().random(), fixture.root().logMap(), settings,
+    return Assets::create(logger, fixture.root().random(), fixture.root().log_map(), settings,
                           {directory});
 }
 
@@ -79,25 +79,25 @@ damage_fixture(GameTest& fixture, String const& directory,
 
 TEST(DamageValueTest, DefaultValuesAndRepeatIdentity) {
     DamageSource source;
-    EXPECT_TRUE(source.track_source_entity);
-    EXPECT_FALSE(source.ray_check);
-    EXPECT_EQ(source.damage_type, DamageType::NoDamage);
-    EXPECT_EQ(source.source_entity_id, null_entity_id);
-    EXPECT_TRUE(std::holds_alternative<std::monostate>(source.damage_area));
+    EXPECT_TRUE(source.trackSourceEntity);
+    EXPECT_FALSE(source.rayCheck);
+    EXPECT_EQ(source.damageType, DamageType::NoDamage);
+    EXPECT_EQ(source.sourceEntityId, NULL_ENTITY_ID);
+    EXPECT_TRUE(std::holds_alternative<std::monostate>(source.damageArea));
     auto stored = source.to_json();
     ASSERT_TRUE(stored);
     EXPECT_EQ(DamageSource::create(*stored), source);
     auto other = source;
-    other.damage_repeat_group = "";
+    other.damageRepeatGroup = "";
     EXPECT_NE(other, source);
     other = source;
-    other.damage_repeat_timeout = 0;
+    other.damageRepeatTimeout = 0;
     EXPECT_NE(other, source);
 
     DamageNotification notification;
-    EXPECT_EQ(notification.source_entity_id, null_entity_id);
-    EXPECT_EQ(notification.target_entity_id, null_entity_id);
-    EXPECT_EQ(notification.hit_type, HitType::Hit);
+    EXPECT_EQ(notification.sourceEntityId, NULL_ENTITY_ID);
+    EXPECT_EQ(notification.targetEntityId, NULL_ENTITY_ID);
+    EXPECT_EQ(notification.hitType, HitType::Hit);
     auto event = notification.to_json();
     ASSERT_TRUE(event);
     EXPECT_EQ(event->get_string("hitType"), "Hit");
@@ -119,7 +119,7 @@ TEST(DamageValueTest, ConfigAndStoredGeometryKeepTheirType) {
                           {"statusEffects", JsonArray{"slow"}}};
         auto source = DamageSource::create(config);
         ASSERT_TRUE(source);
-        EXPECT_EQ(std::holds_alternative<Line2F>(source->damage_area), type == "line");
+        EXPECT_EQ(std::holds_alternative<Line2F>(source->damageArea), type == "line");
         auto stored = source->to_json();
         ASSERT_TRUE(stored);
         EXPECT_EQ(stored->get("damageArea"), points);
@@ -129,14 +129,14 @@ TEST(DamageValueTest, ConfigAndStoredGeometryKeepTheirType) {
         ASSERT_TRUE(tagged);
         auto restored = DamageSource::create(*tagged);
         ASSERT_TRUE(restored);
-        EXPECT_EQ(restored->damage_area, source->damage_area);
+        EXPECT_EQ(restored->damageArea, source->damageArea);
     }
     // Config polygons retain precedence over line and presentation keys. Untagged
     // legacy polygons with a point count other than two have unambiguous winding.
     auto both = DamageSource::create(
         JsonObject{{"damage", 4}, {"line", 3}, {"poly", points}, {"damageArea", 42}});
     ASSERT_TRUE(both);
-    EXPECT_TRUE(std::holds_alternative<PolyF>(both->damage_area));
+    EXPECT_TRUE(std::holds_alternative<PolyF>(both->damageArea));
     Json const clockwise = JsonArray{JsonArray{0, 0}, JsonArray{0, 1}, JsonArray{1, 0}};
     auto legacy = DamageSource::create(JsonObject{{"damage", 4}, {"damageArea", clockwise}});
     ASSERT_TRUE(legacy);
@@ -168,25 +168,24 @@ TEST(DamageValueTest, SourceWireRetainsLegacyOrderAndVariantTags) {
                             {},
                             true};
         DataStreamBuffer legacy;
-        ASSERT_TRUE(legacy << source.damage_type << tag);
+        ASSERT_TRUE(legacy << source.damageType << tag);
         if (tag == 1) {
-            source.damage_area = poly;
+            source.damageArea = poly;
             source.knockback = 3.5f;
             ASSERT_TRUE(legacy << poly);
         } else if (tag == 2) {
-            source.damage_area = line;
+            source.damageArea = line;
             source.knockback = vector;
             ASSERT_TRUE(legacy << line);
         }
-        ASSERT_TRUE(legacy << source.damage << source.track_source_entity << source.source_entity_id
-                           << source.team << source.damage_repeat_group
-                           << source.damage_repeat_timeout << source.damage_source_kind
-                           << source.status_effects << tag);
+        ASSERT_TRUE(legacy << source.damage << source.trackSourceEntity << source.sourceEntityId
+                           << source.team << source.damageRepeatGroup << source.damageRepeatTimeout
+                           << source.damageSourceKind << source.statusEffects << tag);
         if (tag == 1)
             ASSERT_TRUE(legacy << 3.5f);
         else if (tag == 2)
             ASSERT_TRUE(legacy << vector);
-        ASSERT_TRUE(legacy << source.ray_check);
+        ASSERT_TRUE(legacy << source.rayCheck);
         auto encoded = DataStreamBuffer::serialize(source);
         ASSERT_TRUE(encoded);
         EXPECT_EQ(*encoded, legacy.data());
@@ -198,20 +197,20 @@ TEST(DamageValueTest, RequestAndNotificationRetainLegacyLayout) {
     DamageRequest request{HitType::Kill, DamageType::Status, 12, Vec2F(3, -1), -37,
                           "ice",         {{"slow", 1.5f}}};
     DataStreamBuffer hit;
-    ASSERT_TRUE(hit << request.hit_type << request.damage_type << request.damage
-                    << request.knockback_momentum << request.source_entity_id
-                    << request.damage_source_kind << request.status_effects);
+    ASSERT_TRUE(hit << request.hitType << request.damageType << request.damage
+                    << request.knockbackMomentum << request.sourceEntityId
+                    << request.damageSourceKind << request.statusEffects);
     EXPECT_EQ(DataStreamBuffer::serialize(request), hit.data());
     EXPECT_EQ(DataStreamBuffer::deserialize<DamageRequest>(hit.span()), request);
 
     DamageNotification event{-37, 65, Vec2F(0.5f, -1), 12, 6, HitType::Kill, "ice", "metal"};
     DataStreamBuffer legacy;
-    ASSERT_TRUE(legacy.viwrite(event.source_entity_id));
-    ASSERT_TRUE(legacy.viwrite(event.target_entity_id));
+    ASSERT_TRUE(legacy.viwrite(event.sourceEntityId));
+    ASSERT_TRUE(legacy.viwrite(event.targetEntityId));
     ASSERT_TRUE(legacy.vfwrite(event.position[0], 0.01f));
     ASSERT_TRUE(legacy.vfwrite(event.position[1], 0.01f));
-    ASSERT_TRUE(legacy << event.damage_dealt << event.health_lost << event.hit_type
-                       << event.damage_source_kind << event.target_material_kind);
+    ASSERT_TRUE(legacy << event.damageDealt << event.healthLost << event.hitType
+                       << event.damageSourceKind << event.targetMaterialKind);
     EXPECT_EQ(DataStreamBuffer::serialize(event), legacy.data());
     EXPECT_EQ(DataStreamBuffer::deserialize<DamageNotification>(legacy.span()), event);
 }
@@ -249,9 +248,9 @@ const GameTestRegistration damage_lookup(
         // is not an elemental type, and must get the domain's unknown-type error.
         auto element = (*database)->elemental_type("ElementOnly");
         ASSERT_TRUE(element) << element.error().what();
-        EXPECT_EQ(element->get().resistance_stat, "elementResistance");
+        EXPECT_EQ(element->get().resistanceStat, "elementResistance");
         fixture.check(element->get().name == "ElementOnly", "element retains its declared name");
-        fixture.check(std::addressof(mixed->get().elemental_type.get()) ==
+        fixture.check(std::addressof(mixed->get().elementalType.get()) ==
                           std::addressof(element->get()),
                       "kind references the element in its own catalog");
         auto kind_only = (*database)->elemental_type("KindOnly");
@@ -265,10 +264,10 @@ const GameTestRegistration damage_lookup(
         if (!fixture.check(bool(default_element) && bool(null_element_kind),
                            "default element and null-element kind resolve"))
             return;
-        fixture.check(std::addressof(default_kind->get().elemental_type.get()) ==
+        fixture.check(std::addressof(default_kind->get().elementalType.get()) ==
                           std::addressof(default_element->get()),
                       "missing elementalType binds the default element");
-        fixture.check(std::addressof(null_element_kind->get().elemental_type.get()) ==
+        fixture.check(std::addressof(null_element_kind->get().elementalType.get()) ==
                           std::addressof(default_element->get()),
                       "null elementalType binds the default element");
     });
@@ -374,7 +373,7 @@ const GameTestRegistration damage_nested_effects(
         ASSERT_TRUE(database) << database.error().what();
         auto elemental = (*database)->elemental_type("default");
         ASSERT_TRUE(elemental);
-        auto number_particle = elemental->get().damage_number_particles.get(HitType::Kill);
+        auto number_particle = elemental->get().damageNumberParticles.get(HitType::Kill);
         ASSERT_TRUE(number_particle);
         EXPECT_EQ(number_particle->get(), "finish");
         auto nested = (*database)->damage_kind("nested");
@@ -461,8 +460,8 @@ const GameTestRegistration damageEnumJsonBoundaries(
               Json(JsonObject{{"damage", 3}, {"hitType", Json()}, {"damageType", Json()}})}) {
             auto request = DamageRequest::create(input);
             ASSERT_TRUE(request);
-            EXPECT_EQ(request->hit_type, HitType::Hit);
-            EXPECT_EQ(request->damage_type, DamageType::Damage);
+            EXPECT_EQ(request->hitType, HitType::Hit);
+            EXPECT_EQ(request->damageType, DamageType::Damage);
             auto stored = request->to_json();
             ASSERT_TRUE(stored);
             EXPECT_EQ(stored->get_string("hitType"), "Hit");
@@ -471,8 +470,8 @@ const GameTestRegistration damageEnumJsonBoundaries(
         auto mixedCase = DamageRequest::create(
             JsonObject{{"damage", 3}, {"hitType", "sTrOnGhIt"}, {"damageType", "iGnOrEsDeF"}});
         ASSERT_TRUE(mixedCase);
-        EXPECT_EQ(mixedCase->hit_type, HitType::StrongHit);
-        EXPECT_EQ(mixedCase->damage_type, DamageType::IgnoresDef);
+        EXPECT_EQ(mixedCase->hitType, HitType::StrongHit);
+        EXPECT_EQ(mixedCase->damageType, DamageType::IgnoresDef);
         auto stored = mixedCase->to_json();
         ASSERT_TRUE(stored);
         EXPECT_EQ(stored->get_string("hitType"), "StrongHit");
@@ -507,8 +506,8 @@ const GameTestRegistration damageEnumLuaBoundaries(
         ASSERT_TRUE(context);
         auto defaults = context->eval<DamageRequest>("return {damage = 3}");
         ASSERT_TRUE(defaults);
-        EXPECT_EQ(defaults->hit_type, HitType::Hit);
-        EXPECT_EQ(defaults->damage_type, DamageType::Damage);
+        EXPECT_EQ(defaults->hitType, HitType::Hit);
+        EXPECT_EQ(defaults->damageType, DamageType::Damage);
         auto request = context->eval<DamageRequest>(
             "return {damage = 3, hitType = 'sTrOnGhIt', damageType = 'iGnOrEsDeF'}");
         ASSERT_TRUE(request);
@@ -536,11 +535,11 @@ const GameTestRegistration damageEnumLuaBoundaries(
         EXPECT_TRUE(rejected.error().is<UnicodeException>());
 
         DamageNotification notification;
-        notification.hit_type = HitType::ShieldHit;
+        notification.hitType = HitType::ShieldHit;
         ASSERT_TRUE(context->set_path("notification", notification));
         auto roundTrip = context->eval<DamageNotification>("return notification");
         ASSERT_TRUE(roundTrip);
-        EXPECT_EQ(roundTrip->hit_type, HitType::ShieldHit);
+        EXPECT_EQ(roundTrip->hitType, HitType::ShieldHit);
         auto unknown =
             context->eval<LuaValue>("notification.hitType = 'unknown'; return notification");
         ASSERT_TRUE(unknown);

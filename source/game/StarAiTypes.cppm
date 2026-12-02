@@ -17,7 +17,7 @@ using AiException = StarError<AiExceptionTag, StarException>;
 struct AiSpeech {
     String animation;
     String text;
-    float speed_modifier;
+    float speedModifier;
 };
 
 struct AiState {
@@ -25,23 +25,23 @@ struct AiState {
 
     Json to_json() const;
 
-    OrderedHashSet<String> available_missions;
-    OrderedHashSet<String> completed_missions;
+    OrderedHashSet<String> availableMissions;
+    OrderedHashSet<String> completedMissions;
 };
 
 struct AiSpeciesMissionText {
-    String button_text;
-    String repeat_button_text;
-    AiSpeech select_speech;
+    String buttonText;
+    String repeatButtonText;
+    AiSpeech selectSpeech;
 };
 
 struct AiMission {
-    String mission_name;
-    String mission_unique_world;
-    std::optional<String> warp_animation;
-    std::optional<bool> warp_deploy;
+    String missionName;
+    String missionUniqueWorld;
+    std::optional<String> warpAnimation;
+    std::optional<bool> warpDeploy;
     String icon;
-    StringMap<AiSpeciesMissionText> species_text;
+    StringMap<AiSpeciesMissionText> speciesText;
 };
 
 }  // namespace Star

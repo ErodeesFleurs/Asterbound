@@ -21,12 +21,12 @@ using StatusEffectDatabaseException = StarError<StatusEffectDatabaseExceptionTag
 // Named, unique, unstackable scripted effects.
 struct UniqueStatusEffectConfig {
     String name;
-    std::optional<String> blocking_stat;
-    Json effect_config;
-    float default_duration;
+    std::optional<String> blockingStat;
+    Json effectConfig;
+    float defaultDuration;
     StringList scripts;
-    unsigned script_delta;
-    std::optional<String> animation_config;
+    unsigned scriptDelta;
+    std::optional<String> animationConfig;
 
     String label;
     String description;
@@ -51,9 +51,9 @@ public:
                                 StarException>
     unique_effect_config(UniqueStatusEffect const& effect) const&;
 private:
-    [[nodiscard]] std::expected<void, StarException> register_file(Assets const& assets,
-                                                                   String const& path);
-    HashMap<UniqueStatusEffect, UniqueStatusEffectConfig> m_unique_effects;
+    [[nodiscard]] std::expected<void, StarException> register_file_(Assets const& assets,
+                                                                    String const& path);
+    HashMap<UniqueStatusEffect, UniqueStatusEffectConfig> uniqueEffects_;
 };
 
 }  // namespace Star

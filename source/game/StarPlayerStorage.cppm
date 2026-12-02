@@ -24,8 +24,8 @@ class PlayerStorage {
 
     struct SavedPlayer {
         Json data;
-        std::optional<String> searchable_name;
-        std::size_t searchable_length = 0;
+        std::optional<String> searchableName;
+        std::size_t searchableLength = 0;
     };
 public:
     class StoredPlayerSnapshot {
@@ -34,12 +34,12 @@ public:
         bool operator==(StoredPlayerSnapshot const&) const = default;
     private:
         StoredPlayerSnapshot(Uuid uuid, std::shared_ptr<SavedPlayer const> entry);
-        Uuid m_uuid;
-        std::shared_ptr<SavedPlayer const> m_entry;
+        Uuid uuid_;
+        std::shared_ptr<SavedPlayer const> entry_;
     };
 
     [[nodiscard]] static std::expected<std::shared_ptr<PlayerStorage>, StarException>
-    create(Root& root, String const& storage_dir);
+    create(Root& root, String const& storageDir);
     PlayerStorage(ConstructionKey, Root& root);
     ~PlayerStorage();
 
@@ -79,24 +79,24 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_metadata(String key, Json value);
     [[nodiscard]] Json get_metadata(String const& key) const;
 private:
-    static SavedPlayer make_saved_player(Json data, std::shared_ptr<String const> const& name);
-    [[nodiscard]] std::expected<void, StarException> initialize(String const& storage_dir);
-    Root& m_root;
-    [[nodiscard]] std::expected<void, StarException> write_metadata_locked();
+    static SavedPlayer make_saved_player_(Json data, std::shared_ptr<String const> const& name);
+    [[nodiscard]] std::expected<void, StarException> initialize_(String const& storageDir);
+    Root& root_;
+    [[nodiscard]] std::expected<void, StarException> write_metadata_locked_();
 
-    mutable std::recursive_mutex m_mutex;
-    bool m_initialized = false;
-    String m_storage_directory;
-    String m_backup_directory;
-    OrderedHashMap<Uuid, std::shared_ptr<SavedPlayer const>> m_saved_players;
-    BiMap<Uuid, String> m_player_file_names;
-    HashSet<String> m_reserved_player_file_names;
-    HashMap<Uuid, StringList> m_duplicate_player_files;
-    JsonObject m_metadata;
+    mutable std::recursive_mutex mutex_;
+    bool initialized_ = false;
+    String storageDirectory_;
+    String backupDirectory_;
+    OrderedHashMap<Uuid, std::shared_ptr<SavedPlayer const>> savedPlayers_;
+    BiMap<Uuid, String> playerFileNames_;
+    HashSet<String> reservedPlayerFileNames_;
+    HashMap<Uuid, StringList> duplicatePlayerFiles_;
+    JsonObject metadata_;
     // Only acknowledge metadata after a successful load or durable replacement.
-    std::optional<Json> m_written_metadata;
-    bool m_order_dirty = true;
-    bool m_metadata_dirty = true;
+    std::optional<Json> writtenMetadata_;
+    bool orderDirty_ = true;
+    bool metadataDirty_ = true;
 };
 
 }  // namespace Star

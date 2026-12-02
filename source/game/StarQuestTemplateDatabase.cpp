@@ -15,7 +15,7 @@ QuestTemplate::create(Json const& config) {
     auto id = config.get_string("id");
     if (!id)
         return std::unexpected(std::move(id.error()));
-    result->template_id = std::move(*id);
+    result->templateId = std::move(*id);
     auto title = config.get_string("title", "");
     if (!title)
         return std::unexpected(std::move(title.error()));
@@ -27,11 +27,11 @@ QuestTemplate::create(Json const& config) {
     auto completion = config.get_string("completionText", "");
     if (!completion)
         return std::unexpected(std::move(completion.error()));
-    result->completion_text = std::move(*completion);
+    result->completionText = std::move(*completion);
     auto failure = config.get_string("failureText", "");
     if (!failure)
         return std::unexpected(std::move(failure.error()));
-    result->failure_text = std::move(*failure);
+    result->failureText = std::move(*failure);
     auto parameters = config.find("parameters");
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
@@ -47,18 +47,18 @@ QuestTemplate::create(Json const& config) {
             if (!example)
                 return std::unexpected(std::move(example.error()));
             if (*example)
-                result->parameter_examples.try_emplace(name, std::move(*type),
-                                                       example->value().get());
+                result->parameterExamples.try_emplace(name, std::move(*type),
+                                                      example->value().get());
         }
     }
-    auto money_range = config.find("moneyRange");
-    if (!money_range)
-        return std::unexpected(std::move(money_range.error()));
-    if (*money_range) {
-        auto range = json_to_vec2u(money_range->value().get());
+    auto moneyRange = config.find("moneyRange");
+    if (!moneyRange)
+        return std::unexpected(std::move(moneyRange.error()));
+    if (*moneyRange) {
+        auto range = json_to_vec2u(moneyRange->value().get());
         if (!range)
             return std::unexpected(std::move(range.error()));
-        result->money_range = *range;
+        result->moneyRange = *range;
     }
     auto rewards = config.find("rewards");
     if (!rewards)
@@ -76,67 +76,67 @@ QuestTemplate::create(Json const& config) {
             result->rewards.push_back(std::move(*items));
         }
     }
-    auto reward_parameters = config.find("rewardParameters");
-    if (!reward_parameters)
-        return std::unexpected(std::move(reward_parameters.error()));
-    if (*reward_parameters) {
-        auto reward_names = json_to_string_list(reward_parameters->value().get());
-        if (!reward_names)
-            return std::unexpected(std::move(reward_names.error()));
-        result->reward_parameters = std::move(*reward_names);
+    auto rewardParameters = config.find("rewardParameters");
+    if (!rewardParameters)
+        return std::unexpected(std::move(rewardParameters.error()));
+    if (*rewardParameters) {
+        auto rewardNames = json_to_string_list(rewardParameters->value().get());
+        if (!rewardNames)
+            return std::unexpected(std::move(rewardNames.error()));
+        result->rewardParameters = std::move(*rewardNames);
     }
     auto cinema = config.opt_string("completionCinema");
     if (!cinema)
         return std::unexpected(std::move(cinema.error()));
-    result->completion_cinema = std::move(*cinema);
-    auto can_be_abandoned = config.get_bool("canBeAbandoned", true);
-    if (!can_be_abandoned)
-        return std::unexpected(std::move(can_be_abandoned.error()));
-    result->can_be_abandoned = *can_be_abandoned;
+    result->completionCinema = std::move(*cinema);
+    auto canBeAbandoned = config.get_bool("canBeAbandoned", true);
+    if (!canBeAbandoned)
+        return std::unexpected(std::move(canBeAbandoned.error()));
+    result->canBeAbandoned = *canBeAbandoned;
     auto ephemeral = config.get_bool("ephemeral", false);
     if (!ephemeral)
         return std::unexpected(std::move(ephemeral.error()));
     result->ephemeral = *ephemeral;
-    auto show_in_log = config.get_bool("showInLog", true);
-    if (!show_in_log)
-        return std::unexpected(std::move(show_in_log.error()));
-    result->show_in_log = *show_in_log;
-    auto show_accept_dialog = config.get_bool("showAcceptDialog", true);
-    if (!show_accept_dialog)
-        return std::unexpected(std::move(show_accept_dialog.error()));
-    result->show_accept_dialog = *show_accept_dialog;
-    auto show_complete_dialog = config.get_bool("showCompleteDialog", true);
-    if (!show_complete_dialog)
-        return std::unexpected(std::move(show_complete_dialog.error()));
-    result->show_complete_dialog = *show_complete_dialog;
-    auto show_fail_dialog = config.get_bool("showFailDialog", true);
-    if (!show_fail_dialog)
-        return std::unexpected(std::move(show_fail_dialog.error()));
-    result->show_fail_dialog = *show_fail_dialog;
-    auto main_quest = config.get_bool("mainQuest", false);
-    if (!main_quest)
-        return std::unexpected(std::move(main_quest.error()));
-    result->main_quest = *main_quest;
-    auto hide_cross_server = config.get_bool("hideCrossServer", false);
-    if (!hide_cross_server)
-        return std::unexpected(std::move(hide_cross_server.error()));
-    result->hide_cross_server = *hide_cross_server;
+    auto showInLog = config.get_bool("showInLog", true);
+    if (!showInLog)
+        return std::unexpected(std::move(showInLog.error()));
+    result->showInLog = *showInLog;
+    auto showAcceptDialog = config.get_bool("showAcceptDialog", true);
+    if (!showAcceptDialog)
+        return std::unexpected(std::move(showAcceptDialog.error()));
+    result->showAcceptDialog = *showAcceptDialog;
+    auto showCompleteDialog = config.get_bool("showCompleteDialog", true);
+    if (!showCompleteDialog)
+        return std::unexpected(std::move(showCompleteDialog.error()));
+    result->showCompleteDialog = *showCompleteDialog;
+    auto showFailDialog = config.get_bool("showFailDialog", true);
+    if (!showFailDialog)
+        return std::unexpected(std::move(showFailDialog.error()));
+    result->showFailDialog = *showFailDialog;
+    auto mainQuest = config.get_bool("mainQuest", false);
+    if (!mainQuest)
+        return std::unexpected(std::move(mainQuest.error()));
+    result->mainQuest = *mainQuest;
+    auto hideCrossServer = config.get_bool("hideCrossServer", false);
+    if (!hideCrossServer)
+        return std::unexpected(std::move(hideCrossServer.error()));
+    result->hideCrossServer = *hideCrossServer;
     auto giver = config.get_string("questGiverIndicator", "questgiver");
     if (!giver)
         return std::unexpected(std::move(giver.error()));
-    result->quest_giver_indicator = std::move(*giver);
+    result->questGiverIndicator = std::move(*giver);
     auto receiver = config.get_string("questReceiverIndicator", "questreceiver");
     if (!receiver)
         return std::unexpected(std::move(receiver.error()));
-    result->quest_receiver_indicator = std::move(*receiver);
+    result->questReceiverIndicator = std::move(*receiver);
     auto prerequisites = config.find("prerequisites");
     if (!prerequisites)
         return std::unexpected(std::move(prerequisites.error()));
     if (*prerequisites) {
-        auto prerequisite_names = json_to_string_list(prerequisites->value().get());
-        if (!prerequisite_names)
-            return std::unexpected(std::move(prerequisite_names.error()));
-        result->prerequisite_quests = std::move(*prerequisite_names);
+        auto prerequisiteNames = json_to_string_list(prerequisites->value().get());
+        if (!prerequisiteNames)
+            return std::unexpected(std::move(prerequisiteNames.error()));
+        result->prerequisiteQuests = std::move(*prerequisiteNames);
     }
     auto level = config.opt_uint("requiredShipLevel");
     if (!level)
@@ -146,7 +146,7 @@ QuestTemplate::create(Json const& config) {
             return std::unexpected(
                 JsonException::format("requiredShipLevel must be between 0 and {}",
                                       std::numeric_limits<unsigned>::max()));
-        result->required_ship_level = static_cast<unsigned>(level->value());
+        result->requiredShipLevel = static_cast<unsigned>(level->value());
     }
     auto items = config.find("requiredItems");
     if (!items)
@@ -157,7 +157,7 @@ QuestTemplate::create(Json const& config) {
         });
         if (!descriptors)
             return std::unexpected(std::move(descriptors.error()));
-        result->required_items = std::move(*descriptors);
+        result->requiredItems = std::move(*descriptors);
     }
     auto delta = config.get_uint("updateDelta", 10);
     if (!delta)
@@ -165,41 +165,41 @@ QuestTemplate::create(Json const& config) {
     if (!std::in_range<unsigned>(*delta))
         return std::unexpected(JsonException::format("updateDelta must be between 0 and {}",
                                                      std::numeric_limits<unsigned>::max()));
-    result->update_delta = static_cast<unsigned>(*delta);
+    result->updateDelta = static_cast<unsigned>(*delta);
     auto script = config.opt_string("script");
     if (!script)
         return std::unexpected(std::move(script.error()));
     result->script = std::move(*script);
-    auto script_config = config.find("scriptConfig");
-    if (!script_config)
-        return std::unexpected(std::move(script_config.error()));
-    if (*script_config && !script_config->value().get().is_null()) {
-        auto const& value = script_config->value().get();
+    auto scriptConfig = config.find("scriptConfig");
+    if (!scriptConfig)
+        return std::unexpected(std::move(scriptConfig.error()));
+    if (*scriptConfig && !scriptConfig->value().get().is_null()) {
+        auto const& value = scriptConfig->value().get();
         if (!value.is_type(Json::Type::Object))
             return std::unexpected(
                 JsonException::format("Improper conversion to JsonObject from {}",
                                       value.type_name()));
-        result->script_config = value;
+        result->scriptConfig = value;
     } else {
-        static Json const empty_script_config = JsonObject{};
-        result->script_config = empty_script_config;
+        static Json const emptyScriptConfig = JsonObject{};
+        result->scriptConfig = emptyScriptConfig;
     }
     auto gui = config.opt("guiConfigs");
     if (!gui)
         return std::unexpected(std::move(gui.error()));
     if (*gui) {
-        auto new_quest = (**gui).opt_string("newQuest");
-        if (!new_quest)
-            return std::unexpected(std::move(new_quest.error()));
-        result->new_quest_gui_config = std::move(*new_quest);
+        auto newQuest = (**gui).opt_string("newQuest");
+        if (!newQuest)
+            return std::unexpected(std::move(newQuest.error()));
+        result->newQuestGuiConfig = std::move(*newQuest);
         auto complete = (**gui).opt_string("questComplete");
         if (!complete)
             return std::unexpected(std::move(complete.error()));
-        result->quest_complete_gui_config = std::move(*complete);
+        result->questCompleteGuiConfig = std::move(*complete);
         auto failed = (**gui).opt_string("questFailed");
         if (!failed)
             return std::unexpected(std::move(failed.error()));
-        result->quest_failed_gui_config = std::move(*failed);
+        result->questFailedGuiConfig = std::move(*failed);
     }
     return std::shared_ptr<QuestTemplate const>(std::move(result));
 }
@@ -221,8 +221,8 @@ QuestTemplateDatabase::create(Assets const& assets, Logger& logger) {
             auto quest = QuestTemplate::create(*config);
             if (!quest)
                 return std::unexpected(std::move(quest.error()));
-            auto const& id = (*quest)->template_id;
-            if (!database->m_templates.try_emplace(id, std::move(*quest)).second)
+            auto const& id = (*quest)->templateId;
+            if (!database->templates_.try_emplace(id, std::move(*quest)).second)
                 return std::unexpected(
                     StarException(Star::format("Duplicate quest template '{}'", id)));
             return {};
@@ -237,30 +237,30 @@ QuestTemplateDatabase::create(Assets const& assets, Logger& logger) {
 
 std::expected<std::shared_ptr<QuestTemplate const>, StarException>
 QuestTemplateDatabase::quest_template(String const& id) const {
-    auto result = lookup_template(id);
+    auto result = lookup_template_(id);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    if (*result == m_templates.end())
+    if (*result == templates_.end())
         return std::shared_ptr<QuestTemplate const>{};
     return (*result)->second;
 }
 
 std::expected<std::optional<std::reference_wrapper<QuestTemplate const>>, StarException>
 QuestTemplateDatabase::find_quest_template(String const& id) const& {
-    auto result = lookup_template(id);
+    auto result = lookup_template_(id);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    if (*result == m_templates.end())
+    if (*result == templates_.end())
         return std::nullopt;
     return std::cref(*(*result)->second);
 }
 
 std::expected<QuestTemplateDatabase::TemplateMap::const_iterator, StarException>
-QuestTemplateDatabase::lookup_template(String const& id) const {
-    auto result = m_templates.find(id);
-    if (result != m_templates.end())
+QuestTemplateDatabase::lookup_template_(String const& id) const {
+    auto result = templates_.find(id);
+    if (result != templates_.end())
         return result;
-    auto logged = m_logger.error("No quest template found for id '{}'", id);
+    auto logged = logger_.error("No quest template found for id '{}'", id);
     if (!logged)
         return std::unexpected(std::move(logged.error()));
     return result;

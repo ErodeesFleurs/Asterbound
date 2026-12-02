@@ -44,53 +44,53 @@ auto invoke_script(LuaBaseComponent& script, Function&& call) -> std::invoke_res
 }
 }  // namespace
 
-Statistics::Statistics(ConstructionKey, Root& root, String storage_directory,
+Statistics::Statistics(ConstructionKey, Root& root, String storageDirectory,
                        std::shared_ptr<StatisticsService> service)
-    : m_root(root),
-      m_storage_directory(std::move(storage_directory)) {
+    : root_(root),
+      storageDirectory_(std::move(storageDirectory)) {
     if (service)
-        m_platform.emplace(std::move(service));
+        platform_.emplace(std::move(service));
 }
 
 std::expected<std::shared_ptr<Statistics>, StarException>
-Statistics::create(Root& root, String storage_directory,
+Statistics::create(Root& root, String storageDirectory,
                    std::shared_ptr<StatisticsService> service) {
-    auto result = std::make_shared<Statistics>(ConstructionKey{}, root,
-                                               std::move(storage_directory), std::move(service));
-    if (auto loaded = result->read_statistics(); !loaded)
+    auto result = std::make_shared<Statistics>(ConstructionKey{}, root, std::move(storageDirectory),
+                                               std::move(service));
+    if (auto loaded = result->read_statistics_(); !loaded)
         return std::unexpected(std::move(loaded.error()));
     return result;
 }
 
 std::expected<void, StarException> Statistics::write_statistics() {
-    auto prepared = prepare_platform();
+    auto prepared = prepare_platform_();
     // A check may schedule another wave. A mod that schedules itself forever
     // must not hang shutdown or prevent already completed progress being saved.
-    constexpr unsigned max_shutdown_waves = 1024;
+    constexpr unsigned MAX_SHUTDOWN_WAVES = 1024;
     std::expected<void, StarException> settled;
-    for (unsigned wave = 0; !m_events.empty() || !m_pending_checks.empty(); ++wave) {
-        if (wave == max_shutdown_waves) {
+    for (unsigned wave = 0; !events_.empty() || !pendingChecks_.empty(); ++wave) {
+        if (wave == MAX_SHUTDOWN_WAVES) {
             settled =
                 std::unexpected(StarException("Statistics checks did not settle before shutdown"));
             break;
         }
-        settled = process_local_batch();
+        settled = process_local_batch_();
         if (!settled)
             break;
     }
-    auto database = m_root.versioningDatabase();
+    auto database = root_.versioning_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    String filename = File::relative_to(m_storage_directory, "statistics");
+    String filename = File::relative_to(storageDirectory_, "statistics");
 
     JsonObject stats;
-    stats.reserve(m_stats.size());
-    for (auto const& [name, stat] : m_stats)
+    stats.reserve(stats_.size());
+    for (auto const& [name, stat] : stats_)
         stats.set(name, stat.to_json());
     JsonObject storage = {{"stats", std::move(stats)},
-                          {"achievements", json_from_string_set(m_achievements)}};
+                          {"achievements", json_from_string_set(achievements_)}};
 
-    auto versioned = (*database)->makeCurrentVersionedJson("Statistics", std::move(storage));
+    auto versioned = (*database)->make_current_versioned_json("Statistics", std::move(storage));
     if (!versioned)
         return std::unexpected(std::move(versioned.error()));
     if (auto saved = VersionedJson::write_file(*versioned, filename); !saved)
@@ -100,92 +100,92 @@ std::expected<void, StarException> Statistics::write_statistics() {
     // The disk snapshot is committed even if final platform submission fails.
     if (!prepared)
         return prepared;
-    return submit_platform();
+    return submit_platform_();
 }
 
 Json Statistics::stat(String const& name, Json def) const {
-    if (auto value = m_stats.find_ref(name))
+    if (auto value = stats_.find_ref(name))
         return value->get().value;
     return def;
 }
 
 std::optional<String> Statistics::stat_type(String const& name) const {
-    if (auto value = m_stats.find_ref(name))
+    if (auto value = stats_.find_ref(name))
         return value->get().type;
     return {};
 }
 
 bool Statistics::achievement_unlocked(String const& name) const {
-    return m_achievements.contains(name);
+    return achievements_.contains(name);
 }
 
 void Statistics::record_event(String name, Json fields) {
-    m_events.emplace_back(std::move(name), std::move(fields));
+    events_.emplace_back(std::move(name), std::move(fields));
 }
 
 bool Statistics::reset() {
-    if (m_platform) {
-        auto& platform = *m_platform;
+    if (platform_) {
+        auto& platform = *platform_;
         if (!platform.ready || platform.service->error() || !platform.service->initialized() ||
             !platform.service->reset())
             return false;
         platform.events.clear();
         platform.stats.clear();
         platform.unlocks.clear();
-        platform.retry_unlocks_at.reset();
-        platform.needs_flush = false;
+        platform.retryUnlocksAt.reset();
+        platform.needsFlush = false;
     }
-    m_events.clear();
-    m_pending_checks.clear();
-    m_stats.clear();
-    m_achievements.clear();
+    events_.clear();
+    pendingChecks_.clear();
+    stats_.clear();
+    achievements_.clear();
     return true;
 }
 
 std::expected<void, StarException> Statistics::update() {
-    if (!m_platform) {
-        if (m_events.empty() && m_pending_checks.empty())
+    if (!platform_) {
+        if (events_.empty() && pendingChecks_.empty())
             return {};
-        return process_local_batch();
+        return process_local_batch_();
     }
-    if (auto prepared = prepare_platform(); !prepared)
+    if (auto prepared = prepare_platform_(); !prepared)
         return prepared;
-    if (auto processed = process_local_batch(); !processed)
+    if (auto processed = process_local_batch_(); !processed)
         return processed;
-    return submit_platform();
+    return submit_platform_();
 }
 
-std::expected<void, StarException> Statistics::process_local_batch() {
-    for (auto remaining = m_events.size(); remaining; --remaining) {
-        auto& event = m_events.front();
-        bool entered_script = false;
-        auto processed = process_event(event, entered_script);
-        if (processed || entered_script) {
-            if (m_platform)
-                m_platform->events.push_back(std::move(event));
-            m_events.pop_front();
+std::expected<void, StarException> Statistics::process_local_batch_() {
+    for (auto remaining = events_.size(); remaining; --remaining) {
+        auto& event = events_.front();
+        bool enteredScript = false;
+        auto processed = process_event_(event, enteredScript);
+        if (processed || enteredScript) {
+            if (platform_)
+                platform_->events.push_back(std::move(event));
+            events_.pop_front();
         }
         if (!processed)
             return processed;
     }
 
-    if (m_pending_checks.empty())
+    if (pendingChecks_.empty())
         return {};
     StringSet batch;
-    batch.swap(m_pending_checks);
+    batch.swap(pendingChecks_);
     for (auto it = batch.begin(); it != batch.end(); ++it) {
-        bool entered_script = false;
-        auto result = check_achievement(*it, entered_script)
+        bool enteredScript = false;
+        auto result = check_achievement_(*it, enteredScript)
                           .and_then([&](bool met) -> std::expected<void, StarException> {
                               if (met)
-                                  return unlock_achievement(*it);
+                                  return unlock_achievement_(*it);
                               return {};
                           });
         if (!result) {
             // Never replay a Lua init/check/uninit with possibly committed side effects.
-            if (entered_script)
+            if (enteredScript)
                 ++it;
-            m_pending_checks.insert(it, batch.end());
+            pendingChecks_.insert(it, batch.end());
             return result;
         }
     }
@@ -206,16 +206,16 @@ Json Statistics::Stat::to_json() const {
     return JsonObject{{"type", type}, {"value", value}};
 }
 
-std::expected<void, StarException> Statistics::process_event(Event const& event,
-                                                             bool& entered_script) {
-    if (m_root.logger().loggable(LogLevel::Debug)) {
+std::expected<void, StarException> Statistics::process_event_(Event const& event,
+                                                              bool& enteredScript) {
+    if (root_.logger().loggable(LogLevel::Debug)) {
         auto text = event.fields.repr();
         if (!text)
             return std::unexpected(std::move(text.error()));
-        if (auto logged = m_root.logger().debug("Event {} {}", event.name, *text); !logged)
+        if (auto logged = root_.logger().debug("Event {} {}", event.name, *text); !logged)
             return std::unexpected(std::move(logged.error()));
     }
-    auto database = m_root.statistics_database();
+    auto database = root_.statistics_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto definition = (*database)->event(event.name);
@@ -223,11 +223,11 @@ std::expected<void, StarException> Statistics::process_event(Event const& event,
         return std::unexpected(std::move(definition.error()));
     if (!*definition)
         return {};
-    LuaBaseComponent script(m_root);
-    if (auto prepared = prepare_script(script, (*definition)->scripts, (*definition)->config);
+    LuaBaseComponent script(root_);
+    if (auto prepared = prepare_script_(script, (*definition)->scripts, (*definition)->config);
         !prepared)
         return prepared;
-    entered_script = true;
+    enteredScript = true;
     auto result = invoke_script(script, [&] {
         return script.invoke<LuaValue>("event", event.name, event.fields);
     });
@@ -236,41 +236,41 @@ std::expected<void, StarException> Statistics::process_event(Event const& event,
     return {};
 }
 
-std::expected<void, StarException> Statistics::set_stat(String const& name, String type,
-                                                        Json value) {
-    if (m_root.logger().loggable(LogLevel::Debug)) {
+std::expected<void, StarException> Statistics::set_stat_(String const& name, String type,
+                                                         Json value) {
+    if (root_.logger().loggable(LogLevel::Debug)) {
         auto text = value.repr();
         if (!text)
             return std::unexpected(std::move(text.error()));
-        if (auto logged = m_root.logger().debug("Stat {} ({}) : {}", name, type, *text); !logged)
+        if (auto logged = root_.logger().debug("Stat {} ({}) : {}", name, type, *text); !logged)
             return std::unexpected(std::move(logged.error()));
     }
-    auto database = m_root.statistics_database();
+    auto database = root_.statistics_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    m_stats[name] = Stat{std::move(type), std::move(value)};
-    m_pending_checks.insert_range((*database)->achievements_for_stat(name));
-    if (m_platform && m_platform->ready)
-        m_platform->stats.add(name);
+    stats_[name] = Stat{std::move(type), std::move(value)};
+    pendingChecks_.insert_range((*database)->achievements_for_stat(name));
+    if (platform_ && platform_->ready)
+        platform_->stats.add(name);
     return {};
 }
 
-std::expected<void, StarException> Statistics::unlock_achievement(String const& name) {
-    if (!m_achievements.add(name))
+std::expected<void, StarException> Statistics::unlock_achievement_(String const& name) {
+    if (!achievements_.add(name))
         return {};
-    if (m_platform && m_platform->ready) {
-        m_platform->unlocks.add(name);
-        m_platform->retry_unlocks_at.reset();
+    if (platform_ && platform_->ready) {
+        platform_->unlocks.add(name);
+        platform_->retryUnlocksAt.reset();
     }
-    return m_root.logger().debug("Achievement get {}", name);
+    return root_.logger().debug("Achievement get {}", name);
 }
 
-std::expected<bool, StarException> Statistics::check_achievement(String const& name,
-                                                                 bool& entered_script) {
-    for (String const& active : m_active_checks)
+std::expected<bool, StarException> Statistics::check_achievement_(String const& name,
+                                                                  bool& enteredScript) {
+    for (String const& active : activeChecks_)
         if (active == name)
             return false;
-    auto database = m_root.statistics_database();
+    auto database = root_.statistics_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto achievement = (*database)->achievement(name);
@@ -280,25 +280,25 @@ std::expected<bool, StarException> Statistics::check_achievement(String const& n
         return std::unexpected(StarException::format("Unknown achievement '{}'", name));
     if (achievement_unlocked(name))
         return true;
-    LuaBaseComponent script(m_root);
-    if (auto prepared = prepare_script(script, (*achievement)->scripts, (*achievement)->config);
+    LuaBaseComponent script(root_);
+    if (auto prepared = prepare_script_(script, (*achievement)->scripts, (*achievement)->config);
         !prepared)
         return std::unexpected(std::move(prepared.error()));
-    m_active_checks.emplace_back(std::cref(name));
-    auto pop = make_scope_exit([&] { m_active_checks.pop_back(); });
-    entered_script = true;
+    activeChecks_.emplace_back(std::cref(name));
+    auto pop = make_scope_exit([&] { activeChecks_.pop_back(); });
+    enteredScript = true;
     auto result = invoke_script(script, [&] { return script.invoke<bool>("check", name); });
     if (!result)
         return std::unexpected(std::move(result.error()));
     return *result && **result;
 }
 
-std::expected<void, StarException> Statistics::read_statistics() {
-    auto database = m_root.versioningDatabase();
+std::expected<void, StarException> Statistics::read_statistics_() {
+    auto database = root_.versioning_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto loaded = [&]() -> std::expected<void, StarException> {
-        String filename = File::relative_to(m_storage_directory, "statistics");
+        String filename = File::relative_to(storageDirectory_, "statistics");
         auto exists = File::exists(filename);
         if (!exists)
             return std::unexpected(std::move(exists.error()));
@@ -307,7 +307,7 @@ std::expected<void, StarException> Statistics::read_statistics() {
         auto versioned = VersionedJson::read_file(filename);
         if (!versioned)
             return std::unexpected(std::move(versioned.error()));
-        auto storage = (*database)->loadVersionedJson(*versioned, "Statistics");
+        auto storage = (*database)->load_versioned_json(*versioned, "Statistics");
         if (!storage)
             return std::unexpected(std::move(storage.error()));
         auto stats = storage->get("stats", JsonObject{});
@@ -316,13 +316,13 @@ std::expected<void, StarException> Statistics::read_statistics() {
         auto entries = stats->object_ref();
         if (!entries)
             return std::unexpected(std::move(entries.error()));
-        StringMap<Stat> parsed_stats;
-        parsed_stats.reserve(entries->get().size());
+        StringMap<Stat> parsedStats;
+        parsedStats.reserve(entries->get().size());
         for (auto const& [key, entry] : entries->get()) {
             auto stat = Stat::from_json(entry);
             if (!stat)
                 return std::unexpected(std::move(stat.error()));
-            parsed_stats.try_emplace(key, std::move(*stat));
+            parsedStats.try_emplace(key, std::move(*stat));
         }
         auto names = storage->get("achievements", JsonArray{});
         if (!names)
@@ -330,30 +330,30 @@ std::expected<void, StarException> Statistics::read_statistics() {
         auto achievements = json_to_string_set(*names);
         if (!achievements)
             return std::unexpected(std::move(achievements.error()));
-        m_stats = std::move(parsed_stats);
-        m_achievements = std::move(*achievements);
+        stats_ = std::move(parsedStats);
+        achievements_ = std::move(*achievements);
         return {};
     }();
     if (!loaded)
-        return m_root.logger()
+        return root_.logger()
             .warn_exception("Error loading local player statistics file, resetting",
                             ExceptionDiagnostic(loaded.error()));
     return {};
 }
 
-std::expected<void, StarException> Statistics::prepare_platform() {
-    if (!m_platform)
+std::expected<void, StarException> Statistics::prepare_platform_() {
+    if (!platform_)
         return {};
-    auto& platform = *m_platform;
+    auto& platform = *platform_;
     if (auto error = platform.service->error()) {
-        m_platform.reset();
-        return m_root.logger().error_exception("Statistics platform service error",
-                                               ExceptionDiagnostic(*error));
+        platform_.reset();
+        return root_.logger().error_exception("Statistics platform service error",
+                                              ExceptionDiagnostic(*error));
     }
     // An idle initialized service only needs its asynchronous error polled.
     // The PC service marshals each query synchronously to the main thread.
-    if (platform.ready && m_events.empty() && m_pending_checks.empty() && platform.events.empty() &&
-        platform.stats.empty() && platform.unlocks.empty() && !platform.needs_flush)
+    if (platform.ready && events_.empty() && pendingChecks_.empty() && platform.events.empty() &&
+        platform.stats.empty() && platform.unlocks.empty() && !platform.needsFlush)
         return {};
     if (!platform.service->initialized()) {
         platform.ready = false;
@@ -364,44 +364,44 @@ std::expected<void, StarException> Statistics::prepare_platform() {
         // platform may only track a subset, so never import its counters.
         auto remote = platform.service->achievements_unlocked();
         platform.unlocks.clear();
-        platform.retry_unlocks_at.reset();
-        for (auto const& name : m_achievements)
+        platform.retryUnlocksAt.reset();
+        for (auto const& name : achievements_)
             if (!remote.contains(name))
                 platform.unlocks.add(name);
-        m_achievements.insert_range(remote);
-        for (auto const& [name, value] : m_stats)
+        achievements_.insert_range(remote);
+        for (auto const& [name, value] : stats_)
             platform.stats.add(name);
         platform.ready = true;
     }
     return {};
 }
 
-std::expected<void, StarException> Statistics::submit_platform() {
-    if (!m_platform || !m_platform->ready)
+std::expected<void, StarException> Statistics::submit_platform_() {
+    if (!platform_ || !platform_->ready)
         return {};
-    auto& platform = *m_platform;
+    auto& platform = *platform_;
     while (!platform.events.empty()) {
         auto const& event = platform.events.front();
-        platform.needs_flush |= platform.service->report_event(event.name, event.fields);
+        platform.needsFlush |= platform.service->report_event(event.name, event.fields);
         platform.events.pop_front();
     }
     for (auto it = platform.stats.begin(); it != platform.stats.end();) {
-        auto const& stat = m_stats.find(*it)->second;
+        auto const& stat = stats_.find(*it)->second;
         auto stored = platform.service->set_stat(*it, stat.type, stat.value);
         if (!stored)
             return std::unexpected(std::move(stored.error()));
-        platform.needs_flush |= *stored;
+        platform.needsFlush |= *stored;
         it = platform.stats.erase(it);  // false: stat not supported by the service
     }
     if (!platform.unlocks.empty() &&
-        (!platform.retry_unlocks_at ||
-         std::chrono::steady_clock::now() >= *platform.retry_unlocks_at)) {
+        (!platform.retryUnlocksAt ||
+         std::chrono::steady_clock::now() >= *platform.retryUnlocksAt)) {
         for (auto it = platform.unlocks.begin(); it != platform.unlocks.end();) {
             auto accepted = platform.service->unlock_achievement(*it);
             if (!accepted)
                 return std::unexpected(std::move(accepted.error()));
             if (*accepted) {
-                platform.needs_flush = true;
+                platform.needsFlush = true;
                 it = platform.unlocks.erase(it);
             } else {
                 ++it;
@@ -410,28 +410,28 @@ std::expected<void, StarException> Statistics::submit_platform() {
         // Retry once next tick, then avoid hammering the backend for a modded
         // achievement it consistently refuses. New unlocks are never delayed.
         if (platform.unlocks.empty())
-            platform.retry_unlocks_at.reset();
-        else if (platform.retry_unlocks_at)
-            platform.retry_unlocks_at = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            platform.retryUnlocksAt.reset();
+        else if (platform.retryUnlocksAt)
+            platform.retryUnlocksAt = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         else
-            platform.retry_unlocks_at = std::chrono::steady_clock::time_point::min();
+            platform.retryUnlocksAt = std::chrono::steady_clock::time_point::min();
     }
-    if (platform.needs_flush) {
+    if (platform.needsFlush) {
         if (auto flushed = platform.service->flush(); !flushed)
             return flushed;
-        platform.needs_flush = false;
+        platform.needsFlush = false;
     }
     return {};
 }
 
-std::expected<LuaCallbacks, StarException> Statistics::make_statistics_callbacks() {
+std::expected<LuaCallbacks, StarException> Statistics::make_statistics_callbacks_() {
     LuaCallbacks callbacks;
 
     if (auto result = callbacks.register_callback_with_signature<
                       std::expected<void, StarException>, String, String,
                       Json>("setStat",
                             [this](String const& name, String type, Json value) {
-                                return set_stat(name, std::move(type), std::move(value));
+                                return set_stat_(name, std::move(type), std::move(value));
                             });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -468,8 +468,8 @@ std::expected<LuaCallbacks, StarException> Statistics::make_statistics_callbacks
                       std::expected<bool, StarException>,
                       String>("checkAchievement",
                               [this](String const& name) {
-                                  bool entered_script = false;
-                                  return check_achievement(name, entered_script);
+                                  bool enteredScript = false;
+                                  return check_achievement_(name, enteredScript);
                               });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -478,7 +478,7 @@ std::expected<LuaCallbacks, StarException> Statistics::make_statistics_callbacks
             callbacks.register_callback_with_signature<std::expected<void, StarException>,
                                                        String>("unlockAchievement",
                                                                [this](String const& name) {
-                                                                   return unlock_achievement(name);
+                                                                   return unlock_achievement_(name);
                                                                });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -486,29 +486,29 @@ std::expected<LuaCallbacks, StarException> Statistics::make_statistics_callbacks
     return callbacks;
 }
 
-std::expected<void, StarException> Statistics::prepare_script(LuaBaseComponent& script,
-                                                              StringList const& scripts,
-                                                              Json const& config) {
-    if (!m_script_runtime) {
-        auto root = LuaRoot::create(m_root);
+std::expected<void, StarException> Statistics::prepare_script_(LuaBaseComponent& script,
+                                                               StringList const& scripts,
+                                                               Json const& config) {
+    if (!scriptRuntime_) {
+        auto root = LuaRoot::create(root_);
         if (!root)
             return std::unexpected(std::move(root.error()));
-        auto callbacks = make_statistics_callbacks();
+        auto callbacks = make_statistics_callbacks_();
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
-        m_script_runtime.emplace(std::move(*root), std::move(*callbacks));
+        scriptRuntime_.emplace(std::move(*root), std::move(*callbacks));
     }
-    if (auto result = script.set_lua_root(m_script_runtime->root); !result)
+    if (auto result = script.set_lua_root(scriptRuntime_->root); !result)
         return result;
     if (auto result = script.set_scripts(scripts); !result)
         return std::unexpected(std::move(result.error()));
-    auto config_callbacks = lua_bindings::makeConfigCallbacks(
+    auto configCallbacks = lua_bindings::make_config_callbacks(
         [config](String const& name, Json const& def) { return config.query(name, def); });
-    if (!config_callbacks)
-        return std::unexpected(std::move(config_callbacks.error()));
-    if (auto result = script.add_callbacks("config", std::move(*config_callbacks)); !result)
+    if (!configCallbacks)
+        return std::unexpected(std::move(configCallbacks.error()));
+    if (auto result = script.add_callbacks("config", std::move(*configCallbacks)); !result)
         return result;
-    return script.add_callbacks("statistics", m_script_runtime->callbacks);
+    return script.add_callbacks("statistics", scriptRuntime_->callbacks);
 }
 
 }  // namespace Star

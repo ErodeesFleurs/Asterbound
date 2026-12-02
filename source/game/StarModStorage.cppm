@@ -14,8 +14,8 @@ namespace Star {
 // flush a barrier for every change accepted before it acquires the mutex.
 class ModStorage {
 public:
-    static constexpr std::size_t max_mod_data_size = 4 * 1024 * 1024;
-    static constexpr auto write_delay = std::chrono::milliseconds(2000);
+    static constexpr std::size_t MAX_MOD_DATA_SIZE = 4 * 1024 * 1024;
+    static constexpr auto WRITE_DELAY = std::chrono::milliseconds(2000);
 
     [[nodiscard]] static std::expected<std::unique_ptr<ModStorage>, StarException>
     create(Logger& logger, String directory);
@@ -33,10 +33,10 @@ public:
 private:
     struct Entry {
         Json value;
-        std::string key_json;
-        std::string value_json;
+        std::string keyJson;
+        std::string valueJson;
         std::size_t size() const {
-            return key_json.size() + 1 + value_json.size();
+            return keyJson.size() + 1 + valueJson.size();
         }
     };
     struct ModData {
@@ -49,24 +49,24 @@ private:
 
     ModStorage(Logger& logger, String directory);
     [[nodiscard]] std::expected<std::reference_wrapper<ModData>, StarException>
-    load(String const& mod);
+    load_(String const& mod);
     [[nodiscard]] static std::expected<void, StarException>
-    insert_new_entry(ModData& data, String const& key, Json const& value);
-    void mark_dirty(ModData& data);
-    void set_write_deadline(std::optional<std::chrono::steady_clock::time_point> deadline);
-    [[nodiscard]] std::expected<void, StarException> flush_locked();
-    [[nodiscard]] std::expected<void, StarException> run();
+    insert_new_entry_(ModData& data, String const& key, Json const& value);
+    void mark_dirty_(ModData& data);
+    void set_write_deadline_(std::optional<std::chrono::steady_clock::time_point> deadline);
+    [[nodiscard]] std::expected<void, StarException> flush_locked_();
+    [[nodiscard]] std::expected<void, StarException> run_();
 
-    Logger& m_logger;
-    String m_directory;
-    std::mutex m_mutex;
-    std::condition_variable m_condition;
-    std::unordered_map<String, ModData, ValueHash<String>> m_mods;
+    Logger& logger_;
+    String directory_;
+    std::mutex mutex_;
+    std::condition_variable condition_;
+    std::unordered_map<String, ModData, ValueHash<String>> mods_;
     // Engaged iff at least one loaded namespace is dirty.
-    std::optional<std::chrono::steady_clock::time_point> m_next_write;
-    bool m_stop = false;
+    std::optional<std::chrono::steady_clock::time_point> nextWrite_;
+    bool stop_ = false;
     // Declared last so joining always precedes destruction of borrowed state.
-    ThreadFunction<void> m_thread;
+    ThreadFunction<void> thread_;
 };
 
 }  // namespace Star

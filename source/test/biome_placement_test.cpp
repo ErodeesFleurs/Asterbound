@@ -233,7 +233,7 @@ const GameTestRegistration stored_ids(
         }
         auto assets = fixture.root().assets();
         ASSERT_TRUE(assets);
-        auto placeables = biome.surface_placeables.to_json();
+        auto placeables = biome.surfacePlaceables.to_json();
         ASSERT_TRUE(placeables);
         for (std::string_view field : {"grassMod", "ceilingGrassMod"}) {
             auto overflow = placeables->set(field, 65536);

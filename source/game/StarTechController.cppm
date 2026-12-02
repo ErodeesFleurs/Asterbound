@@ -58,7 +58,7 @@ class ActorMovementController;
 class TechController : public NetElementGroup {
 public:
     enum class ParentState { Stand, Fly, Fall, Sit, Lay, Duck, Walk, Run, Swim, SwimIdle };
-    static std::expected<EnumMap<ParentState>, StarException> const ParentStateNames;
+    static std::expected<EnumMap<ParentState>, StarException> const PARENT_STATE_NAMES;
 
     [[nodiscard]] static std::expected<std::shared_ptr<TechController>, StarException>
     create(Root& root);
@@ -67,8 +67,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> disk_load(Json const& store);
 
     [[nodiscard]] std::expected<void, StarException>
-    init(Entity& parent_entity, ActorMovementController& movement_controller,
-         StatusController& status_controller);
+    init(Entity& parentEntity, ActorMovementController& movementController,
+         StatusController& statusController);
     [[nodiscard]] std::expected<void, StarException> uninit();
 
     [[nodiscard]] std::expected<void, StarException>
@@ -77,52 +77,52 @@ public:
 
     bool tech_overridden() const;
     [[nodiscard]] std::expected<void, StarException>
-    set_override_tech(StringList const& tech_modules);
+    set_override_tech(StringList const& techModules);
     [[nodiscard]] std::expected<void, StarException> clear_override_tech();
 
-    void setShouldRun(bool shouldRun);
+    void set_should_run(bool shouldRun);
 
-    void beginPrimaryFire();
-    void beginAltFire();
-    void endPrimaryFire();
-    void endAltFire();
+    void begin_primary_fire();
+    void begin_alt_fire();
+    void end_primary_fire();
+    void end_alt_fire();
 
-    void moveUp();
-    void moveDown();
-    void moveLeft();
-    void moveRight();
+    void move_up();
+    void move_down();
+    void move_left();
+    void move_right();
     void jump();
     void special(int specialKey);
-    void resetMoves();
+    void reset_moves();
 
-    void setAimPosition(Vec2F const& aimPosition);
+    void set_aim_position(Vec2F const& aimPosition);
 
-    [[nodiscard]] std::expected<void, StarException> tickMaster(float dt);
-    [[nodiscard]] std::expected<void, StarException> tickSlave(float dt);
+    [[nodiscard]] std::expected<void, StarException> tick_master(float dt);
+    [[nodiscard]] std::expected<void, StarException> tick_slave(float dt);
 
-    std::optional<ParentState> parentState() const;
-    DirectivesGroup const& parentDirectives() const;
-    Vec2F parentOffset() const;
-    bool toolUsageSuppressed() const;
+    std::optional<ParentState> parent_state() const;
+    DirectivesGroup const& parent_directives() const;
+    Vec2F parent_offset() const;
+    bool tool_usage_suppressed() const;
 
-    bool parentHidden() const;
+    bool parent_hidden() const;
 
     [[nodiscard]] std::expected<List<Drawable>, StarException>
-    backDrawables(float interpolation = 1.0f);
+    back_drawables(float interpolation = 1.0f);
     [[nodiscard]] std::expected<List<Drawable>, StarException>
-    frontDrawables(float interpolation = 1.0f);
+    front_drawables(float interpolation = 1.0f);
 
     [[nodiscard]] std::expected<void, StarException>
     append_light_sources(List<LightSource>& lights, float interpolation = 1.0f) const;
 
-    List<std::shared_ptr<AudioInstance>> pullNewAudios();
-    List<Particle> pullNewParticles();
+    List<std::shared_ptr<AudioInstance>> pull_new_audios();
+    List<Particle> pull_new_particles();
 
-    [[nodiscard]] MessageResponseResult receive_message(String const& message, bool local_message,
+    [[nodiscard]] MessageResponseResult receive_message(String const& message, bool localMessage,
                                                         JsonArray const& args = {});
 private:
     explicit TechController(Root& root);
-    Root& m_root;
+    Root& root_;
     struct TechAnimator : public NetElement {
         TechAnimator(Root& root);
         [[nodiscard]] static std::expected<std::shared_ptr<TechAnimator>, StarException>
@@ -137,7 +137,7 @@ private:
         net_load(DataStream& ds, NetCompatibilityRules rules) override;
 
         [[nodiscard]] std::expected<void, StarException>
-        enable_net_interpolation(float extrapolation_hint = 0.0f) override;
+        enable_net_interpolation(float extrapolationHint = 0.0f) override;
         [[nodiscard]] std::expected<void, StarException> disable_net_interpolation() override;
         [[nodiscard]] std::expected<void, StarException> tick_net_interpolation(float dt) override;
 
@@ -151,10 +151,10 @@ private:
         blank_net_delta(float interpolationTime) override;
 
         // If setting invisible, stops all playing audio
-        void setVisible(bool visible);
-        bool isVisible() const;
+        void set_visible(bool visible);
+        bool is_visible() const;
 
-        Root& m_root;
+        Root& root;
         std::optional<String> animationConfig;
         std::shared_ptr<NetworkedAnimator> animator;
         NetworkedAnimator::DynamicTarget dynamicTarget;
@@ -165,18 +165,18 @@ private:
     using TechAnimatorGroup = NetElementDynamicGroup<TechAnimator>;
 
     struct TechModule {
-        TechModule(Root& root, String const& tech_name, Json const& tech_parameters)
-            : name(tech_name),
-              parameters(tech_parameters),
-              script_component(root) {}
+        TechModule(Root& root, String const& techName, Json const& techParameters)
+            : name(techName),
+              parameters(techParameters),
+              scriptComponent(root) {}
 
         String name;
         Json parameters;
-        LuaActorScript script_component;
+        LuaActorScript scriptComponent;
         bool visible = true;
-        bool tool_usage_suppressed = false;
+        bool toolUsageSuppressed = false;
         Directives parentDirectives;
-        TechAnimatorGroup::ElementId animator_id = TechAnimatorGroup::NULL_ELEMENT_ID;
+        TechAnimatorGroup::ElementId animatorId = TechAnimatorGroup::NULL_ELEMENT_ID;
     };
 
     struct PreparedTechModules {
@@ -186,54 +186,54 @@ private:
 
     template <std::ranges::input_range Names>
     requires std::convertible_to<std::ranges::range_reference_t<Names>, String const&>
-    [[nodiscard]] std::expected<void, StarException> load_tech_names(Names&& names);
+    [[nodiscard]] std::expected<void, StarException> load_tech_names_(Names&& names);
 
     [[nodiscard]] std::expected<void, StarException>
-    prepare_tech_module(PreparedTechModules& prepared, TechDatabase const& database,
-                        String const& name, JsonObject storage);
+    prepare_tech_module_(PreparedTechModules& prepared, TechDatabase const& database,
+                         String const& name, JsonObject storage);
     [[nodiscard]] std::expected<void, StarException>
-    install_tech_modules(PreparedTechModules&& prepared, bool initialize_scripts);
+    install_tech_modules_(PreparedTechModules&& prepared, bool initializeScripts);
 
-    [[nodiscard]] std::expected<void, StarException> unload_module(TechModule& tech_module);
-    [[nodiscard]] std::expected<void, StarException> unload_modules();
+    [[nodiscard]] std::expected<void, StarException> unload_module_(TechModule& techModule);
+    [[nodiscard]] std::expected<void, StarException> unload_modules_();
 
-    [[nodiscard]] std::expected<void, StarException> initialize_modules();
+    [[nodiscard]] std::expected<void, StarException> initialize_modules_();
 
-    [[nodiscard]] std::expected<void, StarException> updateAnimators(float dt);
+    [[nodiscard]] std::expected<void, StarException> update_animators_(float dt);
 
     [[nodiscard]] std::expected<LuaCallbacks, StarException>
-    make_tech_callbacks(TechModule& tech_module);
+    make_tech_callbacks_(TechModule& techModule);
 
-    std::optional<StringList> m_overridden_tech;
-    bool m_tech_sync_pending = false;
-    bool m_switching_tech = false;
-    LinkedList<TechModule> m_tech_modules;
-    TechAnimatorGroup m_tech_animators;
+    std::optional<StringList> overriddenTech_;
+    bool techSyncPending_ = false;
+    bool switchingTech_ = false;
+    LinkedList<TechModule> techModules_;
+    TechAnimatorGroup techAnimators_;
 
-    std::optional<std::reference_wrapper<Entity>> m_parent_entity;
-    std::optional<std::reference_wrapper<ActorMovementController>> m_movement_controller;
-    std::optional<std::reference_wrapper<StatusController>> m_status_controller;
+    std::optional<std::reference_wrapper<Entity>> parentEntity_;
+    std::optional<std::reference_wrapper<ActorMovementController>> movementController_;
+    std::optional<std::reference_wrapper<StatusController>> statusController_;
 
-    bool m_moveRun;
-    bool m_movePrimaryFire;
-    bool m_moveAltFire;
-    bool m_moveUp;
-    bool m_moveDown;
-    bool m_moveLeft;
-    bool m_moveRight;
-    bool m_moveJump;
-    bool m_moveSpecial1;
-    bool m_moveSpecial2;
-    bool m_moveSpecial3;
+    bool moveRun_;
+    bool movePrimaryFire_;
+    bool moveAltFire_;
+    bool moveUp_;
+    bool moveDown_;
+    bool moveLeft_;
+    bool moveRight_;
+    bool moveJump_;
+    bool moveSpecial1_;
+    bool moveSpecial2_;
+    bool moveSpecial3_;
 
-    Vec2F m_aimPosition;
+    Vec2F aimPosition_;
 
-    NetElementData<std::optional<ParentState>> m_parentState;
-    NetElementData<DirectivesGroup> m_parentDirectives;
-    NetElementFloat m_xParentOffset;
-    NetElementFloat m_yParentOffset;
-    NetElementBool m_parentHidden;
-    NetElementBool m_toolUsageSuppressed;
+    NetElementData<std::optional<ParentState>> parentState_;
+    NetElementData<DirectivesGroup> parentDirectives_;
+    NetElementFloat xParentOffset_;
+    NetElementFloat yParentOffset_;
+    NetElementBool parentHidden_;
+    NetElementBool toolUsageSuppressed_;
 };
 
 }  // namespace Star

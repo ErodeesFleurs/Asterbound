@@ -88,7 +88,7 @@ public:
     create(Root& rootContext, std::shared_ptr<ObjectConfig const> config,
            Json const& parameters = JsonObject());
 
-    [[nodiscard]] std::expected<Vec2F, StarException> footPosition() const override;
+    [[nodiscard]] std::expected<Vec2F, StarException> foot_position() const override;
 };
 
 }  // namespace Star
@@ -114,7 +114,7 @@ TeleporterObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> 
     return object;
 }
 
-std::expected<Vec2F, StarException> TeleporterObject::footPosition() const {
+std::expected<Vec2F, StarException> TeleporterObject::foot_position() const {
     auto foot = config_value("teleporterFootPosition");
     if (!foot)
         return std::unexpected(std::move(foot.error()));

@@ -26,7 +26,7 @@ StarException invalid_parameters(Json const& value) {
 
 }  // namespace
 
-ItemDescriptor::ItemDescriptor() : m_count(0), m_parameters(empty_parameters()) {}
+ItemDescriptor::ItemDescriptor() : count_(0), parameters_(empty_parameters()) {}
 
 std::expected<ItemDescriptor, StarException>
 ItemDescriptor::create(String name, std::uint64_t count, Json parameters) {
@@ -96,34 +96,34 @@ std::expected<ItemDescriptor, StarException> ItemDescriptor::create(Json const& 
 }
 
 std::expected<ItemDescriptor, StarException>
-ItemDescriptor::load_store(VersioningDatabase const& versioning_database, Json const& spec) {
-    auto versioned = VersionedJson::fromJson(spec);
+ItemDescriptor::load_store(VersioningDatabase const& versioningDatabase, Json const& spec) {
+    auto versioned = VersionedJson::from_json(spec);
     if (!versioned)
         return std::unexpected(std::move(versioned.error()));
-    auto content = versioning_database.loadVersionedJson(*versioned, "Item");
+    auto content = versioningDatabase.load_versioned_json(*versioned, "Item");
     if (!content)
         return std::unexpected(std::move(content.error()));
     return create(*content);
 }
 
 String const& ItemDescriptor::name() const& {
-    return m_name;
+    return name_;
 }
 
 String ItemDescriptor::name() && {
-    return std::move(m_name);
+    return std::move(name_);
 }
 
 std::uint64_t ItemDescriptor::count() const {
-    return m_count;
+    return count_;
 }
 
 Json const& ItemDescriptor::parameters() const& {
-    return m_parameters;
+    return parameters_;
 }
 
 Json ItemDescriptor::parameters() && {
-    return std::move(m_parameters);
+    return std::move(parameters_);
 }
 
 ItemDescriptor ItemDescriptor::singular() const {
@@ -131,27 +131,27 @@ ItemDescriptor ItemDescriptor::singular() const {
 }
 
 ItemDescriptor ItemDescriptor::with_count(std::uint64_t count) const& {
-    return ItemDescriptor(m_name, count, m_parameters);
+    return ItemDescriptor(name_, count, parameters_);
 }
 
 ItemDescriptor ItemDescriptor::with_count(std::uint64_t count) && {
-    return ItemDescriptor(std::move(m_name), count, std::move(m_parameters));
+    return ItemDescriptor(std::move(name_), count, std::move(parameters_));
 }
 
 std::expected<ItemDescriptor, StarException>
 ItemDescriptor::apply_parameters(JsonObject const& overrides) const {
-    if (overrides.empty() && m_parameters.is_type(Json::Type::Object))
+    if (overrides.empty() && parameters_.is_type(Json::Type::Object))
         return *this;
-    auto merged = m_parameters.to_object();
+    auto merged = parameters_.to_object();
     if (!merged)
         return std::unexpected(std::move(merged.error()));
     for (auto const& [key, value] : overrides)
         (*merged)[key] = value;
-    return ItemDescriptor(m_name, m_count, std::move(*merged));
+    return ItemDescriptor(name_, count_, std::move(*merged));
 }
 
 bool ItemDescriptor::is_null() const {
-    return m_name.empty();
+    return name_.empty();
 }
 
 ItemDescriptor::operator bool() const {
@@ -159,37 +159,37 @@ ItemDescriptor::operator bool() const {
 }
 
 bool ItemDescriptor::is_empty() const {
-    return m_name.empty() || m_count == 0;
+    return name_.empty() || count_ == 0;
 }
 
-bool ItemDescriptor::matches(ItemDescriptor const& other, bool exact_match) const {
-    return m_name == other.m_name && (!exact_match || m_parameters == other.m_parameters);
+bool ItemDescriptor::matches(ItemDescriptor const& other, bool exactMatch) const {
+    return name_ == other.name_ && (!exactMatch || parameters_ == other.parameters_);
 }
 
-bool ItemDescriptor::matches(Item const& other, bool exact_match) const {
-    return other.matches(*this, exact_match);
+bool ItemDescriptor::matches(Item const& other, bool exactMatch) const {
+    return other.matches(*this, exactMatch);
 }
 
-Json ItemDescriptor::fields() const {
-    return JsonObject{{"name", m_name}, {"count", m_count}, {"parameters", m_parameters}};
+Json ItemDescriptor::fields_() const {
+    return JsonObject{{"name", name_}, {"count", count_}, {"parameters", parameters_}};
 }
 
 std::expected<Json, StarException>
-ItemDescriptor::disk_store(VersioningDatabase const& versioning_database) const {
-    auto versioned = versioning_database.makeCurrentVersionedJson("Item", fields());
+ItemDescriptor::disk_store(VersioningDatabase const& versioningDatabase) const {
+    auto versioned = versioningDatabase.make_current_versioned_json("Item", fields_());
     if (!versioned)
         return std::unexpected(std::move(versioned.error()));
-    return versioned->toJson();
+    return versioned->to_json();
 }
 
 Json ItemDescriptor::to_json() const {
-    return is_null() ? Json() : fields();
+    return is_null() ? Json() : fields_();
 }
 
 ItemDescriptor::ItemDescriptor(String name, std::uint64_t count, Json parameters)
-    : m_name(std::move(name)),
-      m_count(count),
-      m_parameters(std::move(parameters)) {}
+    : name_(std::move(name)),
+      count_(count),
+      parameters_(std::move(parameters)) {}
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, ItemDescriptor& descriptor) {

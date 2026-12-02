@@ -12,37 +12,37 @@ namespace Star {
 
 namespace {
 
-auto const radio_message_type_names = EnumMap<RadioMessageType>::create({
+auto const RADIO_MESSAGE_TYPE_NAMES = EnumMap<RadioMessageType>::create({
     {RadioMessageType::Generic, "generic"},
     {RadioMessageType::Mission, "mission"},
     {RadioMessageType::Quest, "quest"},
     {RadioMessageType::Tutorial, "tutorial"},
 });
 
-String const species_ai_key = "speciesAiMessage";
-String const species_key = "speciesMessage";
+String const SPECIES_AI_KEY = "speciesAiMessage";
+String const SPECIES_KEY = "speciesMessage";
 
 Json without_species_variants(Json const& config) {
     if (!config.is_type(Json::Type::Object))
         return config;
     auto members = config.object_ptr();
-    if (!(**members).contains(species_ai_key) && !(**members).contains(species_key))
+    if (!(**members).contains(SPECIES_AI_KEY) && !(**members).contains(SPECIES_KEY))
         return config;
     JsonObject stripped = **members;
-    stripped.erase(species_ai_key);
-    stripped.erase(species_key);
+    stripped.erase(SPECIES_AI_KEY);
+    stripped.erase(SPECIES_KEY);
     return stripped;
 }
 
 template <typename Definition>
 requires std::same_as<std::remove_const_t<Definition>, RadioMessageDefinition>
-auto& select_payload(Definition& definition, String const& ship_species,
-                     String const& player_species) {
+auto& select_payload(Definition& definition, String const& shipSpecies,
+                     String const& playerSpecies) {
     auto selected = std::ref(definition);
     for (;;) {
-        auto variant = selected.get().species_ai_message.find_ref(ship_species);
+        auto variant = selected.get().speciesAiMessage.find_ref(shipSpecies);
         if (!variant)
-            variant = selected.get().species_message.find_ref(player_species);
+            variant = selected.get().speciesMessage.find_ref(playerSpecies);
         if (!variant)
             return selected.get().payload;
         selected = *variant;
@@ -89,16 +89,16 @@ std::expected<float, StarException> checked_timing(double value, std::string_vie
 }  // namespace
 
 RadioMessageDatabase::RadioMessageDatabase(Json defaults)
-    : m_defaults(std::move(defaults)),
-      m_inherited_defaults(without_species_variants(m_defaults)) {}
+    : defaults_(std::move(defaults)),
+      inheritedDefaults_(without_species_variants(defaults_)) {}
 
 std::expected<std::shared_ptr<RadioMessageDatabase>, StarException>
 RadioMessageDatabase::create(Root& root) {
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    if (!radio_message_type_names)
-        return std::unexpected(radio_message_type_names.error());
+    if (!RADIO_MESSAGE_TYPE_NAMES)
+        return std::unexpected(RADIO_MESSAGE_TYPE_NAMES.error());
     auto defaults = (*assets)->json("/radiomessages.config:messageDefaults");
     if (!defaults)
         return std::unexpected((*assets)->with_asset_context(std::move(defaults.error()),
@@ -109,8 +109,8 @@ RadioMessageDatabase::create(Root& root) {
     auto files = (*assets)->scan_extension("radiomessages");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    for (auto const& asset_file : files->get()) {
-        auto const& file = asset_file.string();
+    for (auto const& assetFile : files->get()) {
+        auto const& file = assetFile.string();
         auto loaded = [&]() -> std::expected<void, StarException> {
             auto messages = (*assets)->json(file);
             if (!messages)
@@ -119,15 +119,16 @@ RadioMessageDatabase::create(Root& root) {
             if (!entries)
                 return std::unexpected(std::move(entries.error()));
             for (auto const& pair : *entries) {
-                if (result->m_radio_messages.contains(pair.first))
+                if (result->radioMessages_.contains(pair.first))
                     return std::unexpected(RadioMessageDatabaseException(
                         Star::format("Duplicate radiomessage {} in file {}", pair.first, file)));
                 RadioMessageDefinition message;
-                auto parsed = result->parse_radio_message(pair.second, result->m_defaults,
-                                                          std::cref(pair.first), std::ref(message));
+                auto parsed =
+                    result->parse_radio_message_(pair.second, result->defaults_,
+                                                 std::cref(pair.first), std::ref(message));
                 if (!parsed)
                     return std::unexpected(std::move(parsed.error()));
-                result->m_radio_messages.try_emplace(pair.first, std::move(message));
+                result->radioMessages_.try_emplace(pair.first, std::move(message));
             }
             return {};
         }();
@@ -144,43 +145,43 @@ RadioMessageDatabase::create(Root& root) {
 }
 
 std::expected<std::reference_wrapper<RadioMessageDefinition const>, StarException>
-RadioMessageDatabase::find_radio_message(Json const& config) const {
+RadioMessageDatabase::find_radio_message_(Json const& config) const {
     auto name = config.string_ptr();
     if (!name)
         return std::unexpected(std::move(name.error()));
-    if (auto definition = m_radio_messages.find_ref(**name))
+    if (auto definition = radioMessages_.find_ref(**name))
         return *definition;
     return std::unexpected(
         RadioMessageDatabaseException::format("Unknown radio message {}", **name));
 }
 
 std::expected<RadioMessage, StarException>
-RadioMessageDatabase::resolve_radio_message(Json const& config, String const& ship_species,
-                                            String const& player_species) const {
+RadioMessageDatabase::resolve_radio_message(Json const& config, String const& shipSpecies,
+                                            String const& playerSpecies) const {
     if (config.is_type(Json::Type::String)) {
-        auto definition = find_radio_message(config);
+        auto definition = find_radio_message_(config);
         if (!definition)
             return std::unexpected(std::move(definition.error()));
-        return select_payload(definition->get(), ship_species, player_species);
+        return select_payload(definition->get(), shipSpecies, playerSpecies);
     }
     RadioMessageDefinition definition;
-    auto parsed = parse_radio_message(config, m_defaults, {}, std::ref(definition));
+    auto parsed = parse_radio_message_(config, defaults_, {}, std::ref(definition));
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
-    return std::move(select_payload(definition, ship_species, player_species));
+    return std::move(select_payload(definition, shipSpecies, playerSpecies));
 }
 
 std::expected<void, StarException>
 RadioMessageDatabase::validate_radio_message(Json const& config) const {
-    return parse_radio_message(config, m_defaults, {}, {});
+    return parse_radio_message_(config, defaults_, {}, {});
 }
 
-std::expected<void, StarException> RadioMessageDatabase::parse_radio_message(
+std::expected<void, StarException> RadioMessageDatabase::parse_radio_message_(
     Json const& config, Json const& defaults,
-    std::optional<std::reference_wrapper<String const>> message_id,
+    std::optional<std::reference_wrapper<String const>> messageId,
     std::optional<std::reference_wrapper<RadioMessageDefinition>> output) const {
     if (config.is_type(Json::Type::String)) {
-        auto definition = find_radio_message(config);
+        auto definition = find_radio_message_(config);
         if (!definition)
             return std::unexpected(std::move(definition.error()));
         if (output)
@@ -190,61 +191,61 @@ std::expected<void, StarException> RadioMessageDatabase::parse_radio_message(
     if (!config.is_type(Json::Type::Object))
         return std::unexpected(RadioMessageDatabaseException(
             "Invalid radio message specification; expected message name or configuration."));
-    auto merged_config = json_merge(defaults, config);
-    auto configured_id = merged_config.get_string("messageId", "");
-    if (!configured_id)
-        return std::unexpected(std::move(configured_id.error()));
-    if ((message_id ? message_id->get() : *configured_id).empty())
+    auto mergedConfig = json_merge(defaults, config);
+    auto configuredId = mergedConfig.get_string("messageId", "");
+    if (!configuredId)
+        return std::unexpected(std::move(configuredId.error()));
+    if ((messageId ? messageId->get() : *configuredId).empty())
         return std::unexpected(
             RadioMessageDatabaseException("Custom radio messages must specify a messageId!"));
-    auto type_name = merged_config.get_string("type");
-    if (!type_name)
-        return std::unexpected(std::move(type_name.error()));
-    auto type = radio_message_type_names->find_left_ref(*type_name);
+    auto typeName = mergedConfig.get_string("type");
+    if (!typeName)
+        return std::unexpected(std::move(typeName.error()));
+    auto type = RADIO_MESSAGE_TYPE_NAMES->find_left_ref(*typeName);
     if (!type)
         return std::unexpected(std::move(type.error()));
     if (!*type)
         return std::unexpected(RadioMessageDatabaseException(
-            Star::format("Unknown radio message type '{}'", *type_name)));
-    auto message_type = (*type)->get();
+            Star::format("Unknown radio message type '{}'", *typeName)));
+    auto messageType = (*type)->get();
     // Mission messages may repeat when the mission is replayed.
-    auto unique = message_type == RadioMessageType::Mission ? config.get_bool("unique", false)
-                                                            : merged_config.get_bool("unique");
+    auto unique = messageType == RadioMessageType::Mission ? config.get_bool("unique", false)
+                                                           : mergedConfig.get_bool("unique");
     if (!unique)
         return std::unexpected(std::move(unique.error()));
-    auto important = merged_config.get_bool("important");
+    auto important = mergedConfig.get_bool("important");
     if (!important)
         return std::unexpected(std::move(important.error()));
-    auto text = read_payload_string(merged_config, "text", output.has_value());
+    auto text = read_payload_string(mergedConfig, "text", output.has_value());
     if (!text)
         return std::unexpected(std::move(text.error()));
-    auto sender_name = read_payload_string(merged_config, "senderName", output.has_value());
-    if (!sender_name)
-        return std::unexpected(std::move(sender_name.error()));
-    auto portrait_image = read_payload_string(merged_config, "portraitImage", output.has_value());
-    if (!portrait_image)
-        return std::unexpected(std::move(portrait_image.error()));
-    auto portrait_frames = read_portrait_frames(merged_config);
-    if (!portrait_frames)
-        return std::unexpected(std::move(portrait_frames.error()));
-    auto portrait_speed = merged_config.get_double("portraitSpeed");
-    if (!portrait_speed)
-        return std::unexpected(std::move(portrait_speed.error()));
-    auto text_speed = merged_config.get_double("textSpeed");
-    if (!text_speed)
-        return std::unexpected(std::move(text_speed.error()));
-    auto persist_time = merged_config.get_double("persistTime");
-    if (!persist_time)
-        return std::unexpected(std::move(persist_time.error()));
-    auto chatter_sound = read_payload_string(merged_config, "chatterSound", output.has_value());
-    if (!chatter_sound)
-        return std::unexpected(std::move(chatter_sound.error()));
+    auto senderName = read_payload_string(mergedConfig, "senderName", output.has_value());
+    if (!senderName)
+        return std::unexpected(std::move(senderName.error()));
+    auto portraitImage = read_payload_string(mergedConfig, "portraitImage", output.has_value());
+    if (!portraitImage)
+        return std::unexpected(std::move(portraitImage.error()));
+    auto portraitFrames = read_portrait_frames(mergedConfig);
+    if (!portraitFrames)
+        return std::unexpected(std::move(portraitFrames.error()));
+    auto portraitSpeed = mergedConfig.get_double("portraitSpeed");
+    if (!portraitSpeed)
+        return std::unexpected(std::move(portraitSpeed.error()));
+    auto textSpeed = mergedConfig.get_double("textSpeed");
+    if (!textSpeed)
+        return std::unexpected(std::move(textSpeed.error()));
+    auto persistTime = mergedConfig.get_double("persistTime");
+    if (!persistTime)
+        return std::unexpected(std::move(persistTime.error()));
+    auto chatterSound = read_payload_string(mergedConfig, "chatterSound", output.has_value());
+    if (!chatterSound)
+        return std::unexpected(std::move(chatterSound.error()));
 
     // Only branches need an inheritable config. Strip both tables once, and do
     // not reintroduce the root defaults' tables when parsing a descendant.
     std::optional<Json> inherited;
-    for (auto const& key : {std::cref(species_ai_key), std::cref(species_key)}) {
-        auto table = merged_config.find(key.get());
+    for (auto const& key : {std::cref(SPECIES_AI_KEY), std::cref(SPECIES_KEY)}) {
+        auto table = mergedConfig.find(key.get());
         if (!table)
             return std::unexpected(std::move(table.error()));
         if (!*table)
@@ -257,60 +258,59 @@ std::expected<void, StarException> RadioMessageDatabase::parse_radio_message(
         std::optional<std::reference_wrapper<StringMap<RadioMessageDefinition>>> overrides;
         if (output) {
             auto& definition = output->get();
-            overrides = std::ref(key.get() == species_ai_key ? definition.species_ai_message
-                                                             : definition.species_message);
+            overrides = std::ref(key.get() == SPECIES_AI_KEY ? definition.speciesAiMessage
+                                                             : definition.speciesMessage);
             overrides->get().reserve(variants->container->size());
         }
         for (auto const& [species, variant] : *variants) {
             if (!inherited)
                 inherited.emplace(without_species_variants(config));
-            auto nested_config = json_merge(*inherited, variant);
+            auto nestedConfig = json_merge(*inherited, variant);
             if (overrides) {
                 RadioMessageDefinition nested;
-                auto parsed = parse_radio_message(nested_config, m_inherited_defaults, message_id,
-                                                  std::ref(nested));
+                auto parsed = parse_radio_message_(nestedConfig, inheritedDefaults_, messageId,
+                                                   std::ref(nested));
                 if (!parsed)
                     return std::unexpected(std::move(parsed.error()));
                 overrides->get().try_emplace(species, std::move(nested));
             } else {
-                auto parsed =
-                    parse_radio_message(nested_config, m_inherited_defaults, message_id, {});
+                auto parsed = parse_radio_message_(nestedConfig, inheritedDefaults_, messageId, {});
                 if (!parsed)
                     return std::unexpected(std::move(parsed.error()));
             }
         }
     }
-    if (*portrait_frames <= 0 || !std::in_range<int>(*portrait_frames))
+    if (*portraitFrames <= 0 || !std::in_range<int>(*portraitFrames))
         return std::unexpected(
             RadioMessageDatabaseException::
-                format("Invalid portraitFrames {} in radio message config!", *portrait_frames));
-    auto checked_portrait_speed = checked_timing(*portrait_speed, "portraitSpeed");
-    if (!checked_portrait_speed)
-        return std::unexpected(std::move(checked_portrait_speed.error()));
-    auto checked_text_speed = checked_timing(*text_speed, "textSpeed");
-    if (!checked_text_speed)
-        return std::unexpected(std::move(checked_text_speed.error()));
-    auto checked_persist_time = checked_timing(*persist_time, "persistTime");
-    if (!checked_persist_time)
-        return std::unexpected(std::move(checked_persist_time.error()));
-    if (*checked_text_speed != 0.0f && *checked_portrait_speed == 0.0f)
+                format("Invalid portraitFrames {} in radio message config!", *portraitFrames));
+    auto checkedPortraitSpeed = checked_timing(*portraitSpeed, "portraitSpeed");
+    if (!checkedPortraitSpeed)
+        return std::unexpected(std::move(checkedPortraitSpeed.error()));
+    auto checkedTextSpeed = checked_timing(*textSpeed, "textSpeed");
+    if (!checkedTextSpeed)
+        return std::unexpected(std::move(checkedTextSpeed.error()));
+    auto checkedPersistTime = checked_timing(*persistTime, "persistTime");
+    if (!checkedPersistTime)
+        return std::unexpected(std::move(checkedPersistTime.error()));
+    if (*checkedTextSpeed != 0.0f && *checkedPortraitSpeed == 0.0f)
         return std::unexpected(RadioMessageDatabaseException(
             "portraitSpeed must be positive while radio message text scrolls!"));
 
     if (output) {
         output->get().payload = RadioMessage{
-            .message_id = message_id ? message_id->get() : std::move(*configured_id),
-            .type = message_type,
+            .messageId = messageId ? messageId->get() : std::move(*configuredId),
+            .type = messageType,
             .unique = *unique,
             .important = *important,
             .text = std::move(*text),
-            .sender_name = std::move(*sender_name),
-            .portrait_image = std::move(*portrait_image),
-            .portrait_frames = static_cast<int>(*portrait_frames),
-            .portrait_speed = *checked_portrait_speed,
-            .text_speed = *checked_text_speed,
-            .persist_time = *checked_persist_time,
-            .chatter_sound = std::move(*chatter_sound),
+            .senderName = std::move(*senderName),
+            .portraitImage = std::move(*portraitImage),
+            .portraitFrames = static_cast<int>(*portraitFrames),
+            .portraitSpeed = *checkedPortraitSpeed,
+            .textSpeed = *checkedTextSpeed,
+            .persistTime = *checkedPersistTime,
+            .chatterSound = std::move(*chatterSound),
         };
     }
     return {};

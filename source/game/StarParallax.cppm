@@ -26,29 +26,29 @@ struct ParallaxLayer {
 
     Json store() const;
 
-    [[nodiscard]] std::expected<void, StarException> fade_to_sky_color(Color const& sky_color);
-    unsigned animation_frame(double epoch_time) const;
+    [[nodiscard]] std::expected<void, StarException> fade_to_sky_color(Color const& skyColor);
+    unsigned animation_frame(double epochTime) const;
 
     List<String> textures;
     Directives directives;
-    unsigned frame_number = 1;
-    int frame_offset = 0;
-    float animation_cycle = 1.0f;
+    unsigned frameNumber = 1;
+    int frameOffset = 0;
+    float animationCycle = 1.0f;
     float alpha = 1.0f;
-    Vec2F parallax_value{1.0f, 1.0f};
+    Vec2F parallaxValue{1.0f, 1.0f};
     Vec2B repeat{};
-    std::optional<float> tile_limit_top;
-    std::optional<float> tile_limit_bottom;
-    float vertical_origin = 0.0f;
-    float z_level = 0.0f;
-    Vec2F parallax_offset{};
-    String time_of_day_correlation;
+    std::optional<float> tileLimitTop;
+    std::optional<float> tileLimitBottom;
+    float verticalOrigin = 0.0f;
+    float zLevel = 0.0f;
+    Vec2F parallaxOffset{};
+    String timeOfDayCorrelation;
     Vec2F speed{};
-    bool follows_wind = false;
-    std::optional<float> wind_speed_multiplier;
+    bool followsWind = false;
+    std::optional<float> windSpeedMultiplier;
     bool unlit = false;
-    bool light_mapped = false;
-    float fade_percent = 0.0f;
+    bool lightMapped = false;
+    float fadePercent = 0.0f;
 };
 using ParallaxLayers = List<ParallaxLayer>;
 
@@ -63,34 +63,34 @@ class Parallax {
         explicit ConstructionKey() = default;
     };
 public:
-    Parallax(ConstructionKey, Root& root) : m_root(root) {}
+    Parallax(ConstructionKey, Root& root) : root_(root) {}
 
     [[nodiscard]] static std::expected<std::shared_ptr<Parallax>, StarException>
-    create(Root& root, String const& asset_file, std::uint64_t seed, float vertical_origin,
-           float hue_shift, std::optional<TreeVariant> parallax_tree_variant = {});
+    create(Root& root, String const& assetFile, std::uint64_t seed, float verticalOrigin,
+           float hueShift, std::optional<TreeVariant> parallaxTreeVariant = {});
     [[nodiscard]] static std::expected<std::shared_ptr<Parallax>, StarException>
     create(Root& root, Json const& store);
 
     [[nodiscard]] std::expected<Json, StarException> store() const;
 
-    [[nodiscard]] std::expected<void, StarException> fade_to_sky_color(Color const& sky_color);
+    [[nodiscard]] std::expected<void, StarException> fade_to_sky_color(Color const& skyColor);
     [[nodiscard]] std::expected<std::shared_ptr<Parallax>, StarException>
-    create_overlay(String const& asset_file) const;
+    create_overlay(String const& assetFile) const;
 
     ParallaxLayers const& layers() const;
 private:
     [[nodiscard]] std::expected<void, StarException>
-    build_layer(Json const& settings, String const& kind,
-                std::shared_ptr<ImageMetadataDatabase const>& image_metadata);
+    build_layer_(Json const& settings, String const& kind,
+                 std::shared_ptr<ImageMetadataDatabase const>& imageMetadata);
 
-    Root& m_root;
-    std::uint64_t m_seed = 0;
-    float m_vertical_origin = 0.0f;
-    std::optional<TreeVariant> m_parallax_tree_variant;
-    float m_hue_shift = 0.0f;
-    String m_image_directory;
+    Root& root_;
+    std::uint64_t seed_ = 0;
+    float verticalOrigin_ = 0.0f;
+    std::optional<TreeVariant> parallaxTreeVariant_;
+    float hueShift_ = 0.0f;
+    String imageDirectory_;
 
-    ParallaxLayers m_layers;
+    ParallaxLayers layers_;
 };
 
 }  // namespace Star

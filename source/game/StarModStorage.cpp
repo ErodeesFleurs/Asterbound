@@ -17,7 +17,7 @@ namespace {
 
 // Includes the enclosing, top-level namespace object. Bound recursive engine
 // parsers/streamers before descending, not after allocating their full output.
-constexpr unsigned max_storage_depth = 256;
+constexpr unsigned MAX_STORAGE_DEPTH = 256;
 
 StarException size_error() {
     return StarException("Mod storage exceeds the 4 MiB compact JSON limit");
@@ -29,22 +29,22 @@ StarException number_error() {
 
 class StorageOutput {
 public:
-    StorageOutput(std::string& text, std::size_t limit) : m_text(text), m_limit(limit) {}
+    StorageOutput(std::string& text, std::size_t limit) : text_(text), limit_(limit) {}
     std::expected<void, StarException> push(char byte) {
-        if (m_text.size() == m_limit)
+        if (text_.size() == limit_)
             return std::unexpected(size_error());
-        m_text.push_back(byte);
+        text_.push_back(byte);
         return {};
     }
     std::expected<void, StarException> append(std::string_view bytes) {
-        if (bytes.size() > m_limit - m_text.size())
+        if (bytes.size() > limit_ - text_.size())
             return std::unexpected(size_error());
-        m_text.append(bytes);
+        text_.append(bytes);
         return {};
     }
 private:
-    std::string& m_text;
-    std::size_t m_limit;
+    std::string& text_;
+    std::size_t limit_;
 };
 
 class StorageWriter final : public JsonWriter<StorageOutput, true, true> {
@@ -52,23 +52,23 @@ class StorageWriter final : public JsonWriter<StorageOutput, true, true> {
 public:
     explicit StorageWriter(StorageOutput output) : Base(output) {}
     std::expected<void, StarException> begin_object() override {
-        if (m_depth == max_storage_depth)
-            return depth_error();
-        ++m_depth;
+        if (depth_ == MAX_STORAGE_DEPTH)
+            return depth_error_();
+        ++depth_;
         return Base::begin_object();
     }
     std::expected<void, StarException> end_object() override {
-        --m_depth;
+        --depth_;
         return Base::end_object();
     }
     std::expected<void, StarException> begin_array() override {
-        if (m_depth == max_storage_depth)
-            return depth_error();
-        ++m_depth;
+        if (depth_ == MAX_STORAGE_DEPTH)
+            return depth_error_();
+        ++depth_;
         return Base::begin_array();
     }
     std::expected<void, StarException> end_array() override {
-        --m_depth;
+        --depth_;
         return Base::end_array();
     }
     std::expected<void, StarException> put_double(std::string_view token) override {
@@ -98,10 +98,10 @@ public:
         return Base::put_double("null");
     }
 private:
-    static std::expected<void, StarException> depth_error() {
+    static std::expected<void, StarException> depth_error_() {
         return std::unexpected(StarException("Mod storage JSON exceeds 256 container levels"));
     }
-    unsigned m_depth = 1;
+    unsigned depth_ = 1;
 };
 
 // The ordinary engine parser intentionally preserves permissive numeric
@@ -109,31 +109,31 @@ private:
 class StorageBuilder final : public JsonBuilderStream {
 public:
     std::expected<void, StarException> begin_object() override {
-        auto valid = descend();
+        auto valid = descend_();
         if (!valid)
             return std::unexpected(std::move(valid.error()));
         return JsonBuilderStream::begin_object();
     }
     std::expected<void, StarException> end_object() override {
-        --m_depth;
+        --depth_;
         return JsonBuilderStream::end_object();
     }
     std::expected<void, StarException> begin_array() override {
-        auto valid = descend();
+        auto valid = descend_();
         if (!valid)
             return std::unexpected(std::move(valid.error()));
         return JsonBuilderStream::begin_array();
     }
     std::expected<void, StarException> end_array() override {
-        --m_depth;
+        --depth_;
         return JsonBuilderStream::end_array();
     }
     std::expected<void, StarException> put_double(std::string_view token) override {
         double value = 0;
         auto parsed = std::from_chars(token.data(), token.data() + token.size(), value);
-        constexpr std::uint64_t exponent_mask = 0x7ff0000000000000ULL;
+        constexpr std::uint64_t EXPONENT_MASK = 0x7ff0000000000000ULL;
         if (parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size() ||
-            (std::bit_cast<std::uint64_t>(value) & exponent_mask) == exponent_mask)
+            (std::bit_cast<std::uint64_t>(value) & EXPONENT_MASK) == EXPONENT_MASK)
             return std::unexpected(number_error());
         push_double(value);
         return {};
@@ -148,13 +148,13 @@ public:
         return {};
     }
 private:
-    std::expected<void, StarException> descend() {
-        if (m_depth == max_storage_depth)
+    std::expected<void, StarException> descend_() {
+        if (depth_ == MAX_STORAGE_DEPTH)
             return std::unexpected(StarException("Mod storage JSON exceeds 256 container levels"));
-        ++m_depth;
+        ++depth_;
         return {};
     }
-    unsigned m_depth = 0;
+    unsigned depth_ = 0;
 };
 
 std::expected<std::string, StarException> serialize_value(Json const& value, std::size_t limit) {
@@ -199,7 +199,7 @@ std::expected<std::string, StarException> read_bounded(File& file) {
     auto size = file.size();
     if (!size)
         return std::unexpected(std::move(size.error()));
-    if (*size < 0 || *size > static_cast<StreamOffset>(ModStorage::max_mod_data_size))
+    if (*size < 0 || *size > static_cast<StreamOffset>(ModStorage::MAX_MOD_DATA_SIZE))
         return std::unexpected(size_error());
     std::string text;
     text.reserve(static_cast<std::size_t>(*size));
@@ -211,7 +211,7 @@ std::expected<std::string, StarException> read_bounded(File& file) {
         if (*count == 0)
             return text;
         // Read through EOF, bounding growth as well as the initial size hint.
-        if (*count > ModStorage::max_mod_data_size - text.size())
+        if (*count > ModStorage::MAX_MOD_DATA_SIZE - text.size())
             return std::unexpected(size_error());
         text.append(buffer.data(), *count);
     }
@@ -220,8 +220,8 @@ std::expected<std::string, StarException> read_bounded(File& file) {
 }  // namespace
 
 ModStorage::ModStorage(Logger& logger, String directory)
-    : m_logger(logger),
-      m_directory(std::move(directory)) {}
+    : logger_(logger),
+      directory_(std::move(directory)) {}
 
 std::expected<std::unique_ptr<ModStorage>, StarException> ModStorage::create(Logger& logger,
                                                                              String directory) {
@@ -232,23 +232,23 @@ std::expected<std::unique_ptr<ModStorage>, StarException> ModStorage::create(Log
     if (!created)
         return std::unexpected(std::move(created.error()));
     auto result = std::unique_ptr<ModStorage>(new ModStorage(logger, std::move(directory)));
-    auto thread = Thread::invoke("ModStorage", [&storage = *result] { return storage.run(); });
+    auto thread = Thread::invoke("ModStorage", [&storage = *result] { return storage.run_(); });
     if (!thread)
         return std::unexpected(std::move(thread.error()));
-    result->m_thread = std::move(*thread);
+    result->thread_ = std::move(*thread);
     return result;
 }
 
 ModStorage::~ModStorage() {
     {
-        std::lock_guard lock(m_mutex);
-        m_stop = true;
+        std::lock_guard lock(mutex_);
+        stop_ = true;
     }
-    m_condition.notify_one();
-    auto joined = m_thread.finish();
+    condition_.notify_one();
+    auto joined = thread_.finish();
     if (!joined)
         EmergencyLog::error("Mod storage worker shutdown failed: {}", joined.error().what());
-    if (!m_thread.is_finished())
+    if (!thread_.is_finished())
         Star::fatal_error("Cannot destroy mod storage with an unjoined writer", false);
     auto written = flush();
     if (!written)
@@ -256,11 +256,11 @@ ModStorage::~ModStorage() {
 }
 
 std::expected<std::reference_wrapper<ModStorage::ModData>, StarException>
-ModStorage::load(String const& mod) {
-    if (auto found = m_mods.find(mod); found != m_mods.end())
+ModStorage::load_(String const& mod) {
+    if (auto found = mods_.find(mod); found != mods_.end())
         return std::ref(found->second);
     ModData data;
-    data.filename = File::relative_to(m_directory, "mod-" + hex_encode(sha256(mod)) + ".json");
+    data.filename = File::relative_to(directory_, "mod-" + hex_encode(sha256(mod)) + ".json");
     auto exists = storage_file_exists(data.filename);
     if (!exists)
         return std::unexpected(std::move(exists.error()));
@@ -292,17 +292,17 @@ ModStorage::load(String const& mod) {
             return std::unexpected(std::move(object.error()));
         data.entries.reserve((*object)->size());
         for (auto const& [key, value] : **object) {
-            auto inserted = insert_new_entry(data, key, value);
+            auto inserted = insert_new_entry_(data, key, value);
             if (!inserted)
                 return std::unexpected(std::move(inserted.error()));
         }
     }
-    return std::ref(m_mods.emplace(mod, std::move(data)).first->second);
+    return std::ref(mods_.emplace(mod, std::move(data)).first->second);
 }
 
 std::expected<Json, StarException> ModStorage::get(String const& mod, String const& key) {
-    std::lock_guard lock(m_mutex);
-    auto loaded = load(mod);
+    std::lock_guard lock(mutex_);
+    auto loaded = load_(mod);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
     auto& data = loaded->get();
@@ -310,42 +310,43 @@ std::expected<Json, StarException> ModStorage::get(String const& mod, String con
     return found == data.entries.end() ? Json() : found->second.value;
 }
 
-std::expected<void, StarException> ModStorage::insert_new_entry(ModData& data, String const& key,
-                                                                Json const& value) {
-    auto remaining = max_mod_data_size - data.bytes;
-    auto key_json = serialize_key(key, remaining);
-    if (!key_json)
-        return std::unexpected(std::move(key_json.error()));
-    auto overhead = key_json->size() + 1 + (data.entries.empty() ? 0 : 1);
+std::expected<void, StarException> ModStorage::insert_new_entry_(ModData& data, String const& key,
+                                                                 Json const& value) {
+    auto remaining = MAX_MOD_DATA_SIZE - data.bytes;
+    auto keyJson = serialize_key(key, remaining);
+    if (!keyJson)
+        return std::unexpected(std::move(keyJson.error()));
+    auto overhead = keyJson->size() + 1 + (data.entries.empty() ? 0 : 1);
     if (overhead > remaining)
         return std::unexpected(size_error());
-    auto value_json = serialize_value(value, remaining - overhead);
-    if (!value_json)
-        return std::unexpected(std::move(value_json.error()));
+    auto valueJson = serialize_value(value, remaining - overhead);
+    if (!valueJson)
+        return std::unexpected(std::move(valueJson.error()));
 
-    auto added_bytes = overhead + value_json->size();
-    data.entries.emplace(key, Entry{value, std::move(*key_json), std::move(*value_json)});
-    data.bytes += added_bytes;
+    auto addedBytes = overhead + valueJson->size();
+    data.entries.emplace(key, Entry{value, std::move(*keyJson), std::move(*valueJson)});
+    data.bytes += addedBytes;
     return {};
 }
 
-void ModStorage::mark_dirty(ModData& data) {
+void ModStorage::mark_dirty_(ModData& data) {
     data.dirty = true;
-    if (!m_next_write)
-        set_write_deadline(std::chrono::steady_clock::now() + write_delay);
+    if (!nextWrite_)
+        set_write_deadline_(std::chrono::steady_clock::now() + WRITE_DELAY);
 }
 
-void ModStorage::set_write_deadline(std::optional<std::chrono::steady_clock::time_point> deadline) {
-    if (m_next_write == deadline)
+void ModStorage::set_write_deadline_(
+    std::optional<std::chrono::steady_clock::time_point> deadline) {
+    if (nextWrite_ == deadline)
         return;
-    m_next_write = deadline;
-    m_condition.notify_one();
+    nextWrite_ = deadline;
+    condition_.notify_one();
 }
 
 std::expected<void, StarException> ModStorage::set(String const& mod, String const& key,
                                                    Json const& value) {
-    std::lock_guard lock(m_mutex);
-    auto loaded = load(mod);
+    std::lock_guard lock(mutex_);
+    auto loaded = load_(mod);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
     auto& data = loaded->get();
@@ -354,33 +355,33 @@ std::expected<void, StarException> ModStorage::set(String const& mod, String con
         if (found != data.entries.end()) {
             data.bytes -= found->second.size() + (data.entries.size() > 1 ? 1 : 0);
             data.entries.erase(found);
-            mark_dirty(data);
+            mark_dirty_(data);
         }
         return {};
     }
     if (found == data.entries.end()) {
-        auto inserted = insert_new_entry(data, key, value);
+        auto inserted = insert_new_entry_(data, key, value);
         if (!inserted)
             return std::unexpected(std::move(inserted.error()));
     } else {
         auto& entry = found->second;
         if (entry.value == value)
             return {};
-        auto fixed_bytes = data.bytes - entry.value_json.size();
-        auto value_json = serialize_value(value, max_mod_data_size - fixed_bytes);
-        if (!value_json)
-            return std::unexpected(std::move(value_json.error()));
-        data.bytes = fixed_bytes + value_json->size();
+        auto fixedBytes = data.bytes - entry.valueJson.size();
+        auto valueJson = serialize_value(value, MAX_MOD_DATA_SIZE - fixedBytes);
+        if (!valueJson)
+            return std::unexpected(std::move(valueJson.error()));
+        data.bytes = fixedBytes + valueJson->size();
         entry.value = value;
-        entry.value_json = std::move(*value_json);
+        entry.valueJson = std::move(*valueJson);
     }
-    mark_dirty(data);
+    mark_dirty_(data);
     return {};
 }
 
 std::expected<JsonArray, StarException> ModStorage::keys(String const& mod) {
-    std::lock_guard lock(m_mutex);
-    auto loaded = load(mod);
+    std::lock_guard lock(mutex_);
+    auto loaded = load_(mod);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
     JsonArray keys;
@@ -391,26 +392,26 @@ std::expected<JsonArray, StarException> ModStorage::keys(String const& mod) {
 }
 
 std::expected<void, StarException> ModStorage::clear(String const& mod) {
-    std::lock_guard lock(m_mutex);
-    auto loaded = load(mod);
+    std::lock_guard lock(mutex_);
+    auto loaded = load_(mod);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
     auto& data = loaded->get();
     if (!data.entries.empty()) {
         data.entries.clear();
         data.bytes = 2;
-        mark_dirty(data);
+        mark_dirty_(data);
     }
     return {};
 }
 
-std::expected<void, StarException> ModStorage::flush_locked() {
-    if (!m_next_write)
+std::expected<void, StarException> ModStorage::flush_locked_() {
+    if (!nextWrite_)
         return {};
 
     std::optional<StarException> failure;
     std::string contents;
-    for (auto& [mod, data] : m_mods) {
+    for (auto& [mod, data] : mods_) {
         if (!data.dirty)
             continue;
         contents.clear();
@@ -421,9 +422,9 @@ std::expected<void, StarException> ModStorage::flush_locked() {
             if (!first)
                 contents.push_back(',');
             first = false;
-            contents.append(entry.key_json);
+            contents.append(entry.keyJson);
             contents.push_back(':');
-            contents.append(entry.value_json);
+            contents.append(entry.valueJson);
         }
         contents.push_back('}');
         auto written =
@@ -435,38 +436,38 @@ std::expected<void, StarException> ModStorage::flush_locked() {
                 Star::format("Saving mod storage '{}'", data.filename));
     }
     if (failure) {
-        set_write_deadline(std::chrono::steady_clock::now() + write_delay);
+        set_write_deadline_(std::chrono::steady_clock::now() + WRITE_DELAY);
         return std::unexpected(std::move(*failure));
     }
-    set_write_deadline(std::nullopt);
+    set_write_deadline_(std::nullopt);
     return {};
 }
 
 std::expected<void, StarException> ModStorage::flush() {
-    std::lock_guard lock(m_mutex);
-    return flush_locked();
+    std::lock_guard lock(mutex_);
+    return flush_locked_();
 }
 
-std::expected<void, StarException> ModStorage::run() {
-    std::unique_lock lock(m_mutex);
-    while (!m_stop) {
-        if (!m_next_write) {
-            m_condition.wait(lock, [&storage = *this] {
-                return storage.m_stop || storage.m_next_write.has_value();
+std::expected<void, StarException> ModStorage::run_() {
+    std::unique_lock lock(mutex_);
+    while (!stop_) {
+        if (!nextWrite_) {
+            condition_.wait(lock, [&storage = *this] {
+                return storage.stop_ || storage.nextWrite_.has_value();
             });
             continue;
         }
-        auto deadline = *m_next_write;
-        if (m_condition.wait_until(lock, deadline, [&storage = *this, deadline] {
-                return storage.m_stop || storage.m_next_write != deadline;
+        auto deadline = *nextWrite_;
+        if (condition_.wait_until(lock, deadline, [&storage = *this, deadline] {
+                return storage.stop_ || storage.nextWrite_ != deadline;
             }))
             continue;
-        if (auto written = flush_locked(); !written) {
+        if (auto written = flush_locked_(); !written) {
             // Logger sinks are user callbacks; never invoke them under the storage
             // mutex. A sink may itself call one of the storage APIs.
             lock.unlock();
-            auto logged = m_logger.error_exception("Mod storage background flush failed",
-                                                   ExceptionDiagnostic(written.error()));
+            auto logged = logger_.error_exception("Mod storage background flush failed",
+                                                  ExceptionDiagnostic(written.error()));
             if (!logged)
                 EmergencyLog::error("Mod storage background flush diagnostic failed: {}",
                                     logged.error().what());

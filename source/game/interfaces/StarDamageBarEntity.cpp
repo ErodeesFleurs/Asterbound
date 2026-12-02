@@ -28,7 +28,7 @@ import star.damage_bar_entity;
 
 namespace Star {
 
-extern std::expected<EnumMap<DamageBarType>, StarException> const DamageBarTypeNames =
+extern std::expected<EnumMap<DamageBarType>, StarException> const DAMAGE_BAR_TYPE_NAMES =
     EnumMap<DamageBarType>::create({{DamageBarType::Default, "Default"},
                                     {DamageBarType::None, "None"},
                                     {DamageBarType::Special, "Special"}});

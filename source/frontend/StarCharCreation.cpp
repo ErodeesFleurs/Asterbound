@@ -452,7 +452,7 @@ std::expected<void, StarException> CharCreationPane::randomize_name() {
     auto text_box = requireChild<TextBoxWidget>("name");
     if (!text_box)
         return std::unexpected(std::move(text_box.error()));
-    auto const& options = (*species)->options().gender_options;
+    auto const& options = (*species)->options().genderOptions;
     auto gender_option = options.wrap(m_genderChoice);
     if (!gender_option)
         return std::unexpected(std::move(gender_option.error()));
@@ -497,7 +497,7 @@ std::expected<void, StarException> CharCreationPane::changed() {
     if (!speciesDefinition)
         return std::unexpected(std::move(speciesDefinition.error()));
     auto const& species = (*speciesDefinition)->options();
-    auto const& gender_options = species.gender_options;
+    auto const& gender_options = species.genderOptions;
     if (gender_options.empty())
         return std::unexpected(OutOfRangeException("wrap() called on empty list"));
     auto gender_index = m_genderChoice % gender_options.size();
@@ -576,10 +576,10 @@ std::expected<void, StarException> CharCreationPane::changed() {
         if (!button)
             return std::unexpected(std::move(button.error()));
         if (*button) {
-            auto option = found->second->options().gender_options.wrap(m_genderChoice);
+            auto option = found->second->options().genderOptions.wrap(m_genderChoice);
             if (!option)
                 return std::unexpected(std::move(option.error()));
-            (*button)->setOverlayImage(option->get().character_image);
+            (*button)->setOverlayImage(option->get().characterImage);
         }
     }
     auto portrait = requireChild<PortraitWidget>("charPreview");
@@ -602,17 +602,17 @@ std::expected<void, StarException> CharCreationPane::changed() {
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
-            m_previewPlayer->set_humanoid_parameters(std::move(results->humanoid_parameters));
+            m_previewPlayer->set_humanoid_parameters(std::move(results->humanoidParameters));
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = m_previewPlayer->set_identity(std::move(results->identity)); !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = m_previewPlayer->refresh_humanoid_parameters(); !result)
         return std::unexpected(std::move(result.error()));
-    auto itemDatabase = root.itemDatabase();
+    auto itemDatabase = root.item_database();
     if (!itemDatabase)
         return std::unexpected(std::move(itemDatabase.error()));
-    for (auto const& slot : equipment_slot_names) {
+    for (auto const& slot : EQUIPMENT_SLOT_NAMES) {
         if (auto equipment = results->armor.maybe(slot.second)) {
             auto descriptor = ItemDescriptor::create(*equipment);
             if (!descriptor)
@@ -670,14 +670,14 @@ CharCreationPane::createTooltip(Vec2I const& screenPosition) {
                 return std::unexpected(std::move(config.error()));
             if (auto result = reader.construct(*config, **tooltip); !result)
                 return std::unexpected(std::move(result.error()));
-            auto genderOption = (*definition)->options().gender_options.wrap(m_genderChoice);
+            auto genderOption = (*definition)->options().genderOptions.wrap(m_genderChoice);
             if (!genderOption)
                 return std::unexpected(std::move(genderOption.error()));
-            auto icon = ImageWidget::create(context(), genderOption->get().character_image);
+            auto icon = ImageWidget::create(context(), genderOption->get().characterImage);
             if (!icon)
                 return std::unexpected(std::move(icon.error()));
             if (auto result = (*tooltip)->setTitle(*icon, (*definition)->tooltip().title,
-                                                   (*definition)->tooltip().sub_title);
+                                                   (*definition)->tooltip().subTitle);
                 !result)
                 return std::unexpected(std::move(result.error()));
             if (auto result =

@@ -62,8 +62,8 @@ public:
     // Saturated value of the whole stack, before applying a wallet's limit.
     std::uint64_t total_value() const;
 private:
-    String m_currency;
-    std::uint64_t m_value;
+    String currency_;
+    std::uint64_t value_;
 };
 
 }  // namespace Star
@@ -79,11 +79,11 @@ CurrencyItem::create(Root& root, Json const& config, String const& directory) {
     auto currency = config.get_string("currency");
     if (!currency)
         return std::unexpected(std::move(currency.error()));
-    item->m_currency = std::move(*currency);
+    item->currency_ = std::move(*currency);
     auto value = config.get_uint("value");
     if (!value)
         return std::unexpected(std::move(value.error()));
-    item->m_value = *value;
+    item->value_ = *value;
     return item;
 }
 
@@ -92,30 +92,30 @@ std::expected<std::shared_ptr<Item>, StarException> CurrencyItem::clone() const 
 }
 
 std::expected<String, StarException> CurrencyItem::pickup_sound() const {
-    auto small_limit_value = instance_value("smallStackLimit", 100);
-    if (!small_limit_value)
-        return std::unexpected(std::move(small_limit_value.error()));
-    auto small_limit = small_limit_value->to_uint();
-    if (!small_limit)
-        return std::unexpected(std::move(small_limit.error()));
-    String sounds_key;
-    if (count() <= *small_limit) {
-        sounds_key = "pickupSoundsSmall";
+    auto smallLimitValue = instance_value("smallStackLimit", 100);
+    if (!smallLimitValue)
+        return std::unexpected(std::move(smallLimitValue.error()));
+    auto smallLimit = smallLimitValue->to_uint();
+    if (!smallLimit)
+        return std::unexpected(std::move(smallLimit.error()));
+    String soundsKey;
+    if (count() <= *smallLimit) {
+        soundsKey = "pickupSoundsSmall";
     } else {
-        auto medium_limit_value = instance_value("mediumStackLimit", 10000);
-        if (!medium_limit_value)
-            return std::unexpected(std::move(medium_limit_value.error()));
-        auto medium_limit = medium_limit_value->to_uint();
-        if (!medium_limit)
-            return std::unexpected(std::move(medium_limit.error()));
-        sounds_key = count() <= *medium_limit ? std::string_view("pickupSoundsMedium")
-                                              : std::string_view("pickupSoundsLarge");
+        auto mediumLimitValue = instance_value("mediumStackLimit", 10000);
+        if (!mediumLimitValue)
+            return std::unexpected(std::move(mediumLimitValue.error()));
+        auto mediumLimit = mediumLimitValue->to_uint();
+        if (!mediumLimit)
+            return std::unexpected(std::move(mediumLimit.error()));
+        soundsKey = count() <= *mediumLimit ? std::string_view("pickupSoundsMedium")
+                                            : std::string_view("pickupSoundsLarge");
     }
-    auto sounds_value = instance_value(sounds_key, {});
-    if (!sounds_value)
-        return std::unexpected(std::move(sounds_value.error()));
-    if (!sounds_value->is_null()) {
-        auto sounds = json_to_string_set(*sounds_value);
+    auto soundsValue = instance_value(soundsKey, {});
+    if (!soundsValue)
+        return std::unexpected(std::move(soundsValue.error()));
+    if (!soundsValue->is_null()) {
+        auto sounds = json_to_string_set(*soundsValue);
         if (!sounds)
             return std::unexpected(std::move(sounds.error()));
         auto sound = root().random().sample_ref(*sounds);
@@ -127,16 +127,16 @@ std::expected<String, StarException> CurrencyItem::pickup_sound() const {
 }
 
 String const& CurrencyItem::currency_type() const {
-    return m_currency;
+    return currency_;
 }
 
 std::uint64_t CurrencyItem::currency_value() const {
-    return m_value;
+    return value_;
 }
 
 std::uint64_t CurrencyItem::total_value() const {
-    constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
-    return m_value && count() > maximum / m_value ? maximum : m_value * count();
+    constexpr auto MAXIMUM = std::numeric_limits<std::uint64_t>::max();
+    return value_ && count() > MAXIMUM / value_ ? MAXIMUM : value_ * count();
 }
 
 }  // namespace Star

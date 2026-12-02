@@ -55,21 +55,21 @@ import star.math_common;
 namespace Star {
 
 std::expected<std::shared_ptr<ItemDrop>, StarException>
-ItemDrop::create_randomized_drop(Root& root_context, std::shared_ptr<Item> const& item,
+ItemDrop::create_randomized_drop(Root& rootContext, std::shared_ptr<Item> const& item,
                                  Vec2F const& position, bool eternal) {
     if (!item)
         return std::shared_ptr<ItemDrop>();
-    auto drop = create(root_context, item);
+    auto drop = create(rootContext, item);
     if (!drop)
         return std::unexpected(std::move(drop.error()));
-    auto distance = (*drop)->m_config.get_float("randomizedDistance");
+    auto distance = (*drop)->config_.get_float("randomizedDistance");
     if (!distance)
         return std::unexpected(std::move(distance.error()));
     auto offset =
-        Vec2F(*distance, 0).rotate(std::numbers::pi * 2.0 * root_context.random().uniform_float());
+        Vec2F(*distance, 0).rotate(std::numbers::pi * 2.0 * rootContext.random().uniform_float());
     offset[1] = std::fabs(offset[1]);
-    (*drop)->set_position(position + offset / tile_pixels);
-    auto speed = (*drop)->m_config.get_float("randomizedSpeed");
+    (*drop)->set_position(position + offset / TILE_PIXELS);
+    auto speed = (*drop)->config_.get_float("randomizedSpeed");
     if (!speed)
         return std::unexpected(std::move(speed.error()));
     (*drop)->set_velocity(offset * *speed);
@@ -78,149 +78,149 @@ ItemDrop::create_randomized_drop(Root& root_context, std::shared_ptr<Item> const
 }
 
 std::expected<std::shared_ptr<ItemDrop>, StarException>
-ItemDrop::create_randomized_drop(Root& root_context, ItemDescriptor const& descriptor,
+ItemDrop::create_randomized_drop(Root& rootContext, ItemDescriptor const& descriptor,
                                  Vec2F const& position, bool eternal) {
     if (descriptor.is_empty())
         return std::shared_ptr<ItemDrop>();
-    auto database = root_context.itemDatabase();
+    auto database = rootContext.item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto item = (*database)->item(descriptor);
     if (!item)
         return std::unexpected(std::move(item.error()));
-    return create_randomized_drop(root_context, *item, position, eternal);
+    return create_randomized_drop(rootContext, *item, position, eternal);
 }
 
 std::expected<std::shared_ptr<ItemDrop>, StarException>
-ItemDrop::throw_drop(Root& root_context, std::shared_ptr<Item> const& item, Vec2F const& position,
+ItemDrop::throw_drop(Root& rootContext, std::shared_ptr<Item> const& item, Vec2F const& position,
                      Vec2F const& velocity, Vec2F const& direction, bool eternal) {
     if (!item)
         return std::shared_ptr<ItemDrop>();
-    auto drop = create(root_context, item);
+    auto drop = create(rootContext, item);
     if (!drop)
         return std::unexpected(std::move(drop.error()));
     (*drop)->set_position(position);
     if (direction != Vec2F()) {
-        auto speed = (*drop)->m_config.get_float("throwSpeed");
+        auto speed = (*drop)->config_.get_float("throwSpeed");
         if (!speed)
             return std::unexpected(std::move(speed.error()));
         (*drop)->set_velocity(velocity + vnorm(direction) * *speed);
     }
     (*drop)->set_eternal(eternal);
-    auto intangible_time = (*drop)->m_config.get_float("throwIntangibleTime");
-    if (!intangible_time)
-        return std::unexpected(std::move(intangible_time.error()));
-    (*drop)->set_intangible_time(*intangible_time);
+    auto intangibleTime = (*drop)->config_.get_float("throwIntangibleTime");
+    if (!intangibleTime)
+        return std::unexpected(std::move(intangibleTime.error()));
+    (*drop)->set_intangible_time(*intangibleTime);
     return drop;
 }
 
 std::expected<std::shared_ptr<ItemDrop>, StarException>
-ItemDrop::throw_drop(Root& root_context, ItemDescriptor const& descriptor, Vec2F const& position,
+ItemDrop::throw_drop(Root& rootContext, ItemDescriptor const& descriptor, Vec2F const& position,
                      Vec2F const& velocity, Vec2F const& direction, bool eternal) {
     if (descriptor.is_empty())
         return std::shared_ptr<ItemDrop>();
-    auto database = root_context.itemDatabase();
+    auto database = rootContext.item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto item = (*database)->item(descriptor);
     if (!item)
         return std::unexpected(std::move(item.error()));
-    return throw_drop(root_context, *item, position, velocity, direction, eternal);
+    return throw_drop(rootContext, *item, position, velocity, direction, eternal);
 }
 
-std::expected<void, StarException> ItemDrop::initialize_item(std::shared_ptr<Item> item) {
+std::expected<void, StarException> ItemDrop::initialize_item_(std::shared_ptr<Item> item) {
     if (!item)
         return std::unexpected(ItemException("Cannot construct an item drop without an item"));
     auto parameters = item->instance_value_of_type("itemDrop", Json::Type::Object, JsonObject{});
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    m_item = std::move(item);
-    m_parameters = std::move(*parameters);
-    m_item_descriptor.set(m_item->descriptor());
-    auto mode_name =
+    item_ = std::move(item);
+    parameters_ = std::move(*parameters);
+    itemDescriptor_.set(item_->descriptor());
+    auto modeName =
         config_value("clientEntityMode", "ClientSlaveOnly").and_then([](Json const& value) {
             return value.to_string();
         });
-    if (!mode_name)
-        return std::unexpected(std::move(mode_name.error()));
-    if (!ClientEntityModeNames)
-        return std::unexpected(ClientEntityModeNames.error());
-    auto mode = ClientEntityModeNames->get_left(*mode_name);
+    if (!modeName)
+        return std::unexpected(std::move(modeName.error()));
+    if (!CLIENT_ENTITY_MODE_NAMES)
+        return std::unexpected(CLIENT_ENTITY_MODE_NAMES.error());
+    auto mode = CLIENT_ENTITY_MODE_NAMES->get_left(*modeName);
     if (!mode)
         return std::unexpected(std::move(mode.error()));
-    m_client_entity_mode = mode->get();
+    clientEntityMode_ = mode->get();
     return {};
 }
 
 std::expected<std::shared_ptr<ItemDrop>, StarException>
-ItemDrop::create(Root& root_context, std::shared_ptr<Item> item) {
-    auto drop = std::make_shared<ItemDrop>(ConstructionKey{}, root_context);
-    if (auto initialized = drop->initialize(); !initialized)
+ItemDrop::create(Root& rootContext, std::shared_ptr<Item> item) {
+    auto drop = std::make_shared<ItemDrop>(ConstructionKey{}, rootContext);
+    if (auto initialized = drop->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    if (auto initialized = drop->initialize_item(std::move(item)); !initialized)
+    if (auto initialized = drop->initialize_item_(std::move(item)); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    drop->m_owning_entity.set(null_entity_id);
-    drop->m_mode.set(Mode::Available);
+    drop->owningEntity_.set(NULL_ENTITY_ID);
+    drop->mode_.set(Mode::Available);
     return drop;
 }
 
-std::expected<std::shared_ptr<ItemDrop>, StarException> ItemDrop::create(Root& root_context,
+std::expected<std::shared_ptr<ItemDrop>, StarException> ItemDrop::create(Root& rootContext,
                                                                          Json const& store) {
-    auto drop = std::make_shared<ItemDrop>(ConstructionKey{}, root_context);
-    if (auto initialized = drop->initialize(); !initialized)
+    auto drop = std::make_shared<ItemDrop>(ConstructionKey{}, rootContext);
+    if (auto initialized = drop->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto database = root_context.itemDatabase();
+    auto database = rootContext.item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto item_store = store.get("item");
-    if (!item_store)
-        return std::unexpected(std::move(item_store.error()));
-    auto item = (*database)->disk_load(*item_store);
+    auto itemStore = store.get("item");
+    if (!itemStore)
+        return std::unexpected(std::move(itemStore.error()));
+    auto item = (*database)->disk_load(*itemStore);
     if (!item)
         return std::unexpected(std::move(item.error()));
-    if (auto initialized = drop->initialize_item(std::move(*item)); !initialized)
+    if (auto initialized = drop->initialize_item_(std::move(*item)); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto position =
         store.get("position").and_then([](Json const& value) { return json_to_vec2f(value); });
     if (!position)
         return std::unexpected(std::move(position.error()));
-    drop->m_movement_controller->set_position(*position);
-    auto mode_name = store.get_string("mode");
-    if (!mode_name)
-        return std::unexpected(std::move(mode_name.error()));
-    if (!mode_names)
-        return std::unexpected(mode_names.error());
-    auto mode = mode_names->get_left(*mode_name);
+    drop->movementController_->set_position(*position);
+    auto modeName = store.get_string("mode");
+    if (!modeName)
+        return std::unexpected(std::move(modeName.error()));
+    if (!MODE_NAMES)
+        return std::unexpected(MODE_NAMES.error());
+    auto mode = MODE_NAMES->get_left(*modeName);
     if (!mode)
         return std::unexpected(std::move(mode.error()));
-    drop->m_mode.set(mode->get());
+    drop->mode_.set(mode->get());
     auto eternal = store.get_bool("eternal");
     if (!eternal)
         return std::unexpected(std::move(eternal.error()));
-    drop->m_eternal = *eternal;
+    drop->eternal_ = *eternal;
     auto age = store.get("dropAge").and_then(EpochTimer::from_json);
     if (!age)
         return std::unexpected(std::move(age.error()));
-    drop->m_drop_age = *age;
+    drop->dropAge_ = *age;
     auto aging = store.get("ageItemsTimer").and_then(EpochTimer::from_json);
     if (!aging)
         return std::unexpected(std::move(aging.error()));
-    drop->m_age_items_timer = *aging;
-    drop->m_owning_entity.set(null_entity_id);
+    drop->ageItemsTimer_ = *aging;
+    drop->owningEntity_.set(NULL_ENTITY_ID);
     return drop;
 }
 
 std::expected<std::shared_ptr<ItemDrop>, StarException>
-ItemDrop::create(Root& root_context, ByteArray store, NetCompatibilityRules rules) {
-    auto drop = std::make_shared<ItemDrop>(ConstructionKey{}, root_context);
-    if (auto initialized = drop->initialize(); !initialized)
+ItemDrop::create(Root& rootContext, ByteArray store, NetCompatibilityRules rules) {
+    auto drop = std::make_shared<ItemDrop>(ConstructionKey{}, rootContext);
+    if (auto initialized = drop->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     DataStreamBuffer ds(std::move(store));
     ds.set_stream_compatibility_version(rules);
     auto descriptor = ds.read<ItemDescriptor>();
     if (!descriptor)
         return std::unexpected(std::move(descriptor.error()));
-    auto database = root_context.itemDatabase();
+    auto database = rootContext.item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto item = (*database)->item(*descriptor);
@@ -229,47 +229,47 @@ ItemDrop::create(Root& root_context, ByteArray store, NetCompatibilityRules rule
     // The master may hold an overfilled stack; a replica is not an inventory slot.
     if (*item)
         (*item)->set_count(descriptor->count(), true);
-    if (auto initialized = drop->initialize_item(std::move(*item)); !initialized)
+    if (auto initialized = drop->initialize_item_(std::move(*item)); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    if (auto read = ds.read(drop->m_eternal); !read)
+    if (auto read = ds.read(drop->eternal_); !read)
         return std::unexpected(std::move(read.error()));
-    if (auto read = ds.read(drop->m_drop_age); !read)
+    if (auto read = ds.read(drop->dropAge_); !read)
         return std::unexpected(std::move(read.error()));
-    if (auto read = ds.read(drop->m_intangible_timer); !read)
+    if (auto read = ds.read(drop->intangibleTimer_); !read)
         return std::unexpected(std::move(read.error()));
     return drop;
 }
 
 std::expected<Json, StarException> ItemDrop::disk_store() const {
-    auto database = root().itemDatabase();
+    auto database = root().item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto stored = (*database)->disk_store(m_item);
+    auto stored = (*database)->disk_store(item_);
     if (!stored)
         return std::unexpected(std::move(stored.error()));
-    if (!mode_names)
-        return std::unexpected(mode_names.error());
-    auto mode = mode_names->get_right(m_mode.get());
+    if (!MODE_NAMES)
+        return std::unexpected(MODE_NAMES.error());
+    auto mode = MODE_NAMES->get_right(mode_.get());
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     return Json(JsonObject{{"item", std::move(*stored)},
-                           {"position", json_from_vec2f(m_movement_controller->position())},
+                           {"position", json_from_vec2f(movementController_->position())},
                            {"mode", mode->get()},
-                           {"eternal", m_eternal},
-                           {"dropAge", m_drop_age.to_json()},
-                           {"ageItemsTimer", m_age_items_timer.to_json()}});
+                           {"eternal", eternal_},
+                           {"dropAge", dropAge_.to_json()},
+                           {"ageItemsTimer", ageItemsTimer_.to_json()}});
 }
 
 std::expected<ByteArray, StarException> ItemDrop::net_store(NetCompatibilityRules rules) const {
     DataStreamBuffer ds;
     ds.set_stream_compatibility_version(rules);
-    if (auto written = ds.write(item_safe_descriptor(m_item)); !written)
+    if (auto written = ds.write(item_safe_descriptor(item_)); !written)
         return std::unexpected(std::move(written.error()));
-    if (auto written = ds.write(m_eternal); !written)
+    if (auto written = ds.write(eternal_); !written)
         return std::unexpected(std::move(written.error()));
-    if (auto written = ds.write(m_drop_age); !written)
+    if (auto written = ds.write(dropAge_); !written)
         return std::unexpected(std::move(written.error()));
-    if (auto written = ds.write(m_intangible_timer); !written)
+    if (auto written = ds.write(intangibleTimer_); !written)
         return std::unexpected(std::move(written.error()));
     return ds.take_data();
 }
@@ -278,14 +278,14 @@ EntityType ItemDrop::entity_type() const {
     return EntityType::ItemDrop;
 }
 
-std::expected<void, StarException> ItemDrop::init(World& world, EntityId entity_id,
+std::expected<void, StarException> ItemDrop::init(World& world, EntityId entityId,
                                                   EntityMode mode) {
-    auto initialized = Entity::init(world, entity_id, mode);
+    auto initialized = Entity::init(world, entityId, mode);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    m_movement_controller->init(world);
+    movementController_->init(world);
     auto setup = [&]() -> std::expected<void, StarException> {
-        if (!isMaster())
+        if (!is_master())
             return {};
         auto scripts =
             config_value("scripts").and_then([](Json const& value) { return value.opt_array(); });
@@ -293,43 +293,43 @@ std::expected<void, StarException> ItemDrop::init(World& world, EntityId entity_
             return std::unexpected(std::move(scripts.error()));
         if (!*scripts)
             return {};
-        auto script_paths = json_to_string_list(Json(**scripts));
-        if (!script_paths)
-            return std::unexpected(std::move(script_paths.error()));
-        if (script_paths->empty())
+        auto scriptPaths = json_to_string_list(Json(**scripts));
+        if (!scriptPaths)
+            return std::unexpected(std::move(scriptPaths.error()));
+        if (scriptPaths->empty())
             return {};
-        if (auto set = m_script_component.set_scripts(std::move(*script_paths)); !set)
+        if (auto set = scriptComponent_.set_scripts(std::move(*scriptPaths)); !set)
             return std::unexpected(std::move(set.error()));
         auto delta = config_value("scriptDelta", 1).and_then([](Json const& value) {
             return value.to_uint();
         });
         if (!delta)
             return std::unexpected(std::move(delta.error()));
-        m_script_component.set_update_delta(*delta);
+        scriptComponent_.set_update_delta(*delta);
         auto add = [&](String name, std::expected<LuaCallbacks, StarException> callbacks)
             -> std::expected<void, StarException> {
             if (!callbacks)
                 return std::unexpected(std::move(callbacks.error()));
-            return m_script_component.add_callbacks(std::move(name), std::move(*callbacks));
+            return scriptComponent_.add_callbacks(std::move(name), std::move(*callbacks));
         };
-        if (auto added = add("itemDrop", make_item_drop_callbacks()); !added)
+        if (auto added = add("itemDrop", make_item_drop_callbacks_()); !added)
             return std::unexpected(std::move(added.error()));
-        if (auto added = add("item", lua_bindings::make_item_slot_callbacks(std::cref(m_item)));
+        if (auto added = add("item", lua_bindings::make_item_slot_callbacks(std::cref(item_)));
             !added)
             return std::unexpected(std::move(added.error()));
-        if (auto added = add("config", lua_bindings::makeConfigCallbacks(
+        if (auto added = add("config", lua_bindings::make_config_callbacks(
                                            [this](String const& name, Json const& def) {
                                                return config_value(name, def);
                                            }));
             !added)
             return std::unexpected(std::move(added.error()));
-        if (auto added = add("entity", lua_bindings::makeEntityCallbacks(*this)); !added)
+        if (auto added = add("entity", lua_bindings::make_entity_callbacks(*this)); !added)
             return std::unexpected(std::move(added.error()));
         if (auto added = add("mcontroller", lua_bindings::make_movement_controller_callbacks(
-                                                *m_movement_controller));
+                                                *movementController_));
             !added)
             return std::unexpected(std::move(added.error()));
-        return recover_lua_script_error(m_script_component.init(world));
+        return recover_lua_script_error(scriptComponent_.init(world));
     }();
     if (!setup) {
         auto cleaned = uninit();
@@ -341,7 +341,7 @@ std::expected<void, StarException> ItemDrop::init(World& world, EntityId entity_
 }
 
 ClientEntityMode ItemDrop::client_entity_mode() const {
-    return m_client_entity_mode;
+    return clientEntityMode_;
 }
 
 std::expected<void, StarException> ItemDrop::uninit() {
@@ -356,15 +356,15 @@ std::expected<void, StarException> ItemDrop::uninit() {
                 error = std::move(result.error());
         }
     };
-    if (isMaster()) {
-        remember(recover_lua_script_error(m_script_component.uninit()));
-        remember(m_script_component.remove_callbacks("itemDrop"));
-        remember(m_script_component.remove_callbacks("item"));
-        remember(m_script_component.remove_callbacks("config"));
-        remember(m_script_component.remove_callbacks("entity"));
-        remember(m_script_component.remove_callbacks("mcontroller"));
+    if (is_master()) {
+        remember(recover_lua_script_error(scriptComponent_.uninit()));
+        remember(scriptComponent_.remove_callbacks("itemDrop"));
+        remember(scriptComponent_.remove_callbacks("item"));
+        remember(scriptComponent_.remove_callbacks("config"));
+        remember(scriptComponent_.remove_callbacks("entity"));
+        remember(scriptComponent_.remove_callbacks("mcontroller"));
     }
-    m_movement_controller->uninit();
+    movementController_->uninit();
     remember(Entity::uninit());
     if (error)
         return std::unexpected(std::move(*error));
@@ -372,44 +372,44 @@ std::expected<void, StarException> ItemDrop::uninit() {
 }
 
 std::expected<String, StarException> ItemDrop::name() const {
-    if (m_item)
-        return m_item->name();
+    if (item_)
+        return item_->name();
     return Entity::name();
 }
 
 std::expected<String, StarException> ItemDrop::description() const {
-    return m_item->description();
+    return item_->description();
 }
 
 std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
-ItemDrop::write_net_state(std::uint64_t from_version, NetCompatibilityRules rules) {
-    return m_net_group.write_net_state(from_version, rules);
+ItemDrop::write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules) {
+    return netGroup_.write_net_state(fromVersion, rules);
 }
 
 std::expected<void, StarException> ItemDrop::read_net_state(ByteArray const& data,
-                                                            float interpolation_time,
+                                                            float interpolationTime,
                                                             NetCompatibilityRules rules) {
-    return m_net_group.read_net_state(data, interpolation_time, rules);
+    return netGroup_.read_net_state(data, interpolationTime, rules);
 }
 
-std::expected<void, StarException> ItemDrop::enable_interpolation(float extrapolation_hint) {
-    if (auto enabled = m_net_group.enable_net_interpolation(extrapolation_hint); !enabled)
+std::expected<void, StarException> ItemDrop::enable_interpolation(float extrapolationHint) {
+    if (auto enabled = netGroup_.enable_net_interpolation(extrapolationHint); !enabled)
         return std::unexpected(std::move(enabled.error()));
-    if (auto disabled = m_mode.disable_net_interpolation(); !disabled)
+    if (auto disabled = mode_.disable_net_interpolation(); !disabled)
         return std::unexpected(std::move(disabled.error()));
-    return m_owning_entity.disable_net_interpolation();
+    return owningEntity_.disable_net_interpolation();
 }
 
 std::expected<void, StarException> ItemDrop::disable_interpolation() {
-    return m_net_group.disable_net_interpolation();
+    return netGroup_.disable_net_interpolation();
 }
 
 Vec2F ItemDrop::position() const {
-    return m_movement_controller->position();
+    return movementController_->position();
 }
 
 RectF ItemDrop::meta_bound_box() const {
-    return m_bound_box;
+    return boundBox_;
 }
 
 bool ItemDrop::ephemeral() const {
@@ -417,140 +417,139 @@ bool ItemDrop::ephemeral() const {
 }
 
 RectF ItemDrop::collision_area() const {
-    return m_bound_box;
+    return boundBox_;
 }
 
 std::expected<void, StarException> ItemDrop::update(float dt, std::uint64_t) {
-    auto current_world = world();
-    if (!current_world)
-        return std::unexpected(std::move(current_world.error()));
-    auto& world = current_world->get();
-    m_drop_age.update(world.epochTime());
-    if (isMaster()) {
+    auto currentWorld = world();
+    if (!currentWorld)
+        return std::unexpected(std::move(currentWorld.error()));
+    auto& world = currentWorld->get();
+    dropAge_.update(world.epoch_time());
+    if (is_master()) {
         auto updated =
-            recover_lua_script_error(m_script_component.update(m_script_component.update_dt(dt)));
+            recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
         if (!updated)
             return std::unexpected(std::move(updated.error()));
-        if (m_owning_entity.get() != null_entity_id) {
-            if (auto taken = update_taken(true); !taken)
+        if (owningEntity_.get() != NULL_ENTITY_ID) {
+            if (auto taken = update_taken_(true); !taken)
                 return std::unexpected(std::move(taken.error()));
         } else {
             auto takeable = can_take();
             if (!takeable)
                 return std::unexpected(std::move(takeable.error()));
-            if (*takeable && root().random().uniform_float() < m_combine_chance &&
-                m_combine_radius > 0.0f) {
-                auto const radius_squared = m_combine_radius * m_combine_radius;
+            if (*takeable && root().random().uniform_float() < combineChance_ &&
+                combineRadius_ > 0.0f) {
+                auto const radiusSquared = combineRadius_ * combineRadius_;
                 auto found =
-                    world.findEntity(RectF::with_center(position(),
-                                                        Vec2F::filled(2.0f * m_combine_radius)),
-                                     [&](std::shared_ptr<Entity> const& entity)
-                                         -> std::expected<bool, StarException> {
-                                         auto close_drop_ref = as_ref<ItemDrop>(*entity);
-                                         if (!close_drop_ref)
-                                             return false;
-                                         auto& close_drop = close_drop_ref->get();
-                                         if (std::addressof(close_drop) == this ||
-                                             !close_drop.isMaster())
-                                             return false;
-                                         auto allowed = close_drop.can_take();
-                                         if (!allowed)
-                                             return std::unexpected(std::move(allowed.error()));
-                                         // The source's script can change either drop before the transfer.
-                                         if (!*allowed || !isMaster() || !pickup_available() ||
-                                             m_item == close_drop.m_item)
-                                             return false;
-                                         auto const receiver_position = position();
-                                         auto const displacement =
-                                             world.geometry().diff(close_drop.position(),
-                                                                   receiver_position);
-                                         if (!(displacement.magnitude_squared() < radius_squared))
-                                             return false;
-                                         auto& source = *close_drop.m_item;
-                                         auto const count = source.count();
-                                         if (m_item->could_stack(std::cref(source)) != count ||
-                                             !source.consume(count))
-                                             return false;
+                    world.find_entity(RectF::with_center(position(),
+                                                         Vec2F::filled(2.0f * combineRadius_)),
+                                      [&](std::shared_ptr<Entity> const& entity)
+                                          -> std::expected<bool, StarException> {
+                                          auto closeDropRef = as_ref<ItemDrop>(*entity);
+                                          if (!closeDropRef)
+                                              return false;
+                                          auto& closeDrop = closeDropRef->get();
+                                          if (std::addressof(closeDrop) == this ||
+                                              !closeDrop.is_master())
+                                              return false;
+                                          auto allowed = closeDrop.can_take();
+                                          if (!allowed)
+                                              return std::unexpected(std::move(allowed.error()));
+                                          // The source's script can change either drop before the transfer.
+                                          if (!*allowed || !is_master() || !pickup_available() ||
+                                              item_ == closeDrop.item_)
+                                              return false;
+                                          auto const receiverPosition = position();
+                                          auto const displacement =
+                                              world.geometry().diff(closeDrop.position(),
+                                                                    receiverPosition);
+                                          if (!(displacement.magnitude_squared() < radiusSquared))
+                                              return false;
+                                          auto& source = *closeDrop.item_;
+                                          auto const count = source.count();
+                                          if (item_->could_stack(std::cref(source)) != count ||
+                                              !source.consume(count))
+                                              return false;
 
-                                         // Capacity was checked for the whole stack; no clone or partial pickup is needed.
-                                         m_item->set_count(m_item->count() + count);
-                                         close_drop.m_mode.set(Mode::Taken);
-                                         m_item_descriptor.set(m_item->descriptor());
-                                         m_drop_age.set_elapsed_time(
-                                             std::min(m_drop_age.elapsed_time(),
-                                                      close_drop.m_drop_age.elapsed_time()));
-                                         m_movement_controller->set_position(receiver_position +
-                                                                             displacement / 2.0f);
-                                         m_movement_controller->set_velocity(
-                                             (m_movement_controller->velocity() +
-                                              close_drop.velocity()) /
-                                             2.0f);
-                                         return true;
-                                     });
+                                          // Capacity was checked for the whole stack; no clone or partial pickup is needed.
+                                          item_->set_count(item_->count() + count);
+                                          closeDrop.mode_.set(Mode::Taken);
+                                          itemDescriptor_.set(item_->descriptor());
+                                          dropAge_.set_elapsed_time(
+                                              std::min(dropAge_.elapsed_time(),
+                                                       closeDrop.dropAge_.elapsed_time()));
+                                          movementController_->set_position(receiverPosition +
+                                                                            displacement / 2.0f);
+                                          movementController_->set_velocity(
+                                              (movementController_->velocity() +
+                                               closeDrop.velocity()) /
+                                              2.0f);
+                                          return true;
+                                      });
                 if (!found)
                     return std::unexpected(std::move(found.error()));
             }
-            auto const& current = m_movement_controller->parameters();
-            if (current.collision_enabled != true || current.gravity_enabled != true) {
+            auto const& current = movementController_->parameters();
+            if (current.collisionEnabled != true || current.gravityEnabled != true) {
                 MovementParameters parameters;
-                parameters.collision_enabled = true;
-                parameters.gravity_enabled = true;
-                if (auto applied = m_movement_controller->apply_parameters(parameters); !applied)
+                parameters.collisionEnabled = true;
+                parameters.gravityEnabled = true;
+                if (auto applied = movementController_->apply_parameters(parameters); !applied)
                     return std::unexpected(std::move(applied.error()));
             }
         }
-        if (auto ticked = m_movement_controller->tick_master(dt); !ticked)
+        if (auto ticked = movementController_->tick_master(dt); !ticked)
             return std::unexpected(std::move(ticked.error()));
-        m_intangible_timer.tick(dt);
-        m_age_items_timer.update(world.epochTime());
-        if ((m_mode.get() == Mode::Intangible || m_mode.get() == Mode::Available) &&
-            m_movement_controller->at_world_limit())
-            m_mode.set(Mode::Dead);
-        if (m_mode.get() == Mode::Intangible && m_intangible_timer.ready())
-            m_mode.set(Mode::Available);
-        if (!m_eternal && m_mode.get() == Mode::Available &&
-            m_drop_age.elapsed_time() > m_item->time_to_live())
-            m_mode.set(Mode::Dead);
-        if (m_mode.get() == Mode::Taken && m_drop_age.elapsed_time() > m_after_taken_life)
-            m_mode.set(Mode::Dead);
-        if (m_override_mode)
-            m_mode.set(*m_override_mode);
-        if (m_client_entity_mode != ClientEntityMode::ClientSlaveOnly &&
-            m_mode.get() == Mode::Available)
-            m_mode.set(Mode::Intangible);
-        if (m_mode.get() <= Mode::Available &&
-            m_age_items_timer.elapsed_time() > m_age_items_every) {
-            auto database = root().itemDatabase();
+        intangibleTimer_.tick(dt);
+        ageItemsTimer_.update(world.epoch_time());
+        if ((mode_.get() == Mode::Intangible || mode_.get() == Mode::Available) &&
+            movementController_->at_world_limit())
+            mode_.set(Mode::Dead);
+        if (mode_.get() == Mode::Intangible && intangibleTimer_.ready())
+            mode_.set(Mode::Available);
+        if (!eternal_ && mode_.get() == Mode::Available &&
+            dropAge_.elapsed_time() > item_->time_to_live())
+            mode_.set(Mode::Dead);
+        if (mode_.get() == Mode::Taken && dropAge_.elapsed_time() > afterTakenLife_)
+            mode_.set(Mode::Dead);
+        if (overrideMode_)
+            mode_.set(*overrideMode_);
+        if (clientEntityMode_ != ClientEntityMode::ClientSlaveOnly &&
+            mode_.get() == Mode::Available)
+            mode_.set(Mode::Intangible);
+        if (mode_.get() <= Mode::Available && ageItemsTimer_.elapsed_time() > ageItemsEvery_) {
+            auto database = root().item_database();
             if (!database)
                 return std::unexpected(std::move(database.error()));
-            auto replacement = m_item;
-            auto aged = (*database)->age_item(replacement, m_age_items_timer.elapsed_time());
+            auto replacement = item_;
+            auto aged = (*database)->age_item(replacement, ageItemsTimer_.elapsed_time());
             if (!aged)
                 return std::unexpected(std::move(aged.error()));
             if (*aged) {
                 if (!replacement)
                     return std::unexpected(ItemException("Item drop aging produced no item"));
-                m_item_descriptor.set(replacement->descriptor());
-                replace_item(std::move(replacement));
+                itemDescriptor_.set(replacement->descriptor());
+                replace_item_(std::move(replacement));
             }
-            m_age_items_timer.set_elapsed_time(0.0);
+            ageItemsTimer_.set_elapsed_time(0.0);
         }
     } else {
-        if (auto ticked = m_net_group.tick_net_interpolation(dt); !ticked)
+        if (auto ticked = netGroup_.tick_net_interpolation(dt); !ticked)
             return std::unexpected(std::move(ticked.error()));
         // Pulling the field consumes its notification, not the pending load.
-        m_item_descriptor_pending |= m_item_descriptor.pull_updated();
-        if (m_item_descriptor_pending) {
-            ItemDescriptor const& descriptor = m_item_descriptor.get();
+        itemDescriptorPending_ |= itemDescriptor_.pull_updated();
+        if (itemDescriptorPending_) {
+            ItemDescriptor const& descriptor = itemDescriptor_.get();
             if (descriptor.is_null())
                 return std::unexpected(ItemException("Item drop network state contains no item"));
             // Drops may contain authoritative overflow. The inventory loader would
             // clamp an exact match or a new item to its nominal stack limit.
-            if (m_item->matches(descriptor, true)) {
-                if (m_item->count() != descriptor.count())
-                    m_item->set_count(descriptor.count(), true);
+            if (item_->matches(descriptor, true)) {
+                if (item_->count() != descriptor.count())
+                    item_->set_count(descriptor.count(), true);
             } else {
-                auto database = root().itemDatabase();
+                auto database = root().item_database();
                 if (!database)
                     return std::unexpected(std::move(database.error()));
                 auto replacement = (*database)->item(descriptor);
@@ -560,183 +559,182 @@ std::expected<void, StarException> ItemDrop::update(float dt, std::uint64_t) {
                     return std::unexpected(
                         ItemException("Item drop network state contains no item"));
                 (*replacement)->set_count(descriptor.count(), true);
-                replace_item(std::move(*replacement));
+                replace_item_(std::move(*replacement));
             }
-            m_item_descriptor_pending = false;
+            itemDescriptorPending_ = false;
         }
-        if (m_owning_entity.get() != null_entity_id) {
-            if (m_drop_age.elapsed_time() > 1.0f) {
-                m_owning_entity.set(null_entity_id);
+        if (owningEntity_.get() != NULL_ENTITY_ID) {
+            if (dropAge_.elapsed_time() > 1.0f) {
+                owningEntity_.set(NULL_ENTITY_ID);
             } else {
-                if (auto taken = update_taken(false); !taken)
+                if (auto taken = update_taken_(false); !taken)
                     return std::unexpected(std::move(taken.error()));
-                if (auto ticked = m_movement_controller->tick_master(dt); !ticked)
+                if (auto ticked = movementController_->tick_master(dt); !ticked)
                     return std::unexpected(std::move(ticked.error()));
             }
-        } else if (auto ticked = m_movement_controller->tick_slave(dt); !ticked) {
+        } else if (auto ticked = movementController_->tick_slave(dt); !ticked) {
             return std::unexpected(std::move(ticked.error()));
         }
     }
-    if (world.isClient() && root().spatialLogger().observed()) {
+    if (world.is_client() && root().spatial_logger().observed()) {
         auto takeable = can_take();
         if (!takeable)
             return std::unexpected(std::move(takeable.error()));
-        root().spatialLogger().log_poly("world", m_movement_controller->collision_body(),
-                                        (*takeable ? Color::PALETTE_GREEN : Color::PALETTE_RED)
-                                            .to_rgba());
+        root().spatial_logger().log_poly("world", movementController_->collision_body(),
+                                         (*takeable ? Color::PALETTE_GREEN : Color::PALETTE_RED)
+                                             .to_rgba());
     }
     return {};
 }
 
-void ItemDrop::replace_item(std::shared_ptr<Item> replacement) {
-    if (m_item == replacement)
+void ItemDrop::replace_item_(std::shared_ptr<Item> replacement) {
+    if (item_ == replacement)
         return;
-    m_drawables.reset();
-    m_over_foreground = false;
-    resetPresentation();
-    m_item = std::move(replacement);
+    drawables_.reset();
+    overForeground_ = false;
+    reset_presentation();
+    item_ = std::move(replacement);
 }
 
 std::expected<bool, StarException> ItemDrop::should_destroy() const {
-    return m_mode.get() == Mode::Dead ||
-           (m_item->empty() && m_owning_entity.get() == null_entity_id);
+    return mode_.get() == Mode::Dead || (item_->empty() && owningEntity_.get() == NULL_ENTITY_ID);
 }
 
 std::uint64_t ItemDrop::presentation_epoch() const {
-    return Entity::presentation_epoch() + m_movement_controller->presentation_epoch();
+    return Entity::presentation_epoch() + movementController_->presentation_epoch();
 }
 
-std::expected<void, StarException> ItemDrop::render(RenderCallback& render_callback) {
-    if (m_mode.get() != Mode::Taken && m_draw_rarity_beam) {
-        Color beam_color;
-        switch (m_item->rarity()) {
+std::expected<void, StarException> ItemDrop::render(RenderCallback& renderCallback) {
+    if (mode_.get() != Mode::Taken && drawRarityBeam_) {
+        Color beamColor;
+        switch (item_->rarity()) {
             case Rarity::Uncommon:
-                beam_color = Color::rgb(87, 255, 81);
+                beamColor = Color::rgb(87, 255, 81);
                 break;
             case Rarity::Rare:
-                beam_color = Color::rgb(87, 220, 255);
+                beamColor = Color::rgb(87, 220, 255);
                 break;
             case Rarity::Legendary:
-                beam_color = Color::rgb(176, 81, 255);
+                beamColor = Color::rgb(176, 81, 255);
                 break;
             case Rarity::Essential:
-                beam_color = Color::rgb(255, 255, 81);
+                beamColor = Color::rgb(255, 255, 81);
                 break;
             default:
-                beam_color = Color::PALETTE_WHITE;
+                beamColor = Color::PALETTE_WHITE;
         }
 
-        beam_color.set_alpha_f(0.8f);
-        Line2F line = {Vec2F(), Vec2F(0.0f, 1.0f + m_bound_box.height() / 2)};
-        float width = std::min(2.0f, m_bound_box.width() * tile_pixels);
-        auto drawable = Drawable::make_line(line, width, beam_color, position());
-        (drawable.line_part().end_color = beam_color)->set_alpha_f(0.0f);
+        beamColor.set_alpha_f(0.8f);
+        Line2F line = {Vec2F(), Vec2F(0.0f, 1.0f + boundBox_.height() / 2)};
+        float width = std::min(2.0f, boundBox_.width() * TILE_PIXELS);
+        auto drawable = Drawable::make_line(line, width, beamColor, position());
+        (drawable.line_part().endColor = beamColor)->set_alpha_f(0.0f);
         drawable.fullbright = true;
-        if (auto added = render_callback.add_drawable(std::move(drawable), render_layer_item_drop);
+        if (auto added = renderCallback.add_drawable(std::move(drawable), RENDER_LAYER_ITEM_DROP);
             !added)
             return std::unexpected(std::move(added.error()));
     }
 
-    if (!m_drawables) {
-        auto mat = as_ref<MaterialItem>(*m_item);
+    if (!drawables_) {
+        auto mat = as_ref<MaterialItem>(*item_);
         List<Drawable> generated;
         if (mat) {
-            auto preview = mat->get().generated_preview(render_callback.tile_drawer(),
+            auto preview = mat->get().generated_preview(renderCallback.tile_drawer(),
                                                         Vec2I(position().floor()));
             if (!preview)
                 return std::unexpected(std::move(preview.error()));
             generated = preview->get();
         } else {
-            auto drawables = m_item->drop_drawables(render_callback.tile_drawer());
+            auto drawables = item_->drop_drawables(renderCallback.tile_drawer());
             if (!drawables)
                 return std::unexpected(std::move(drawables.error()));
             generated = std::move(*drawables);
         }
-        auto directives = m_config.get_string("directives", "");
+        auto directives = config_.get_string("directives", "");
         if (!directives)
             return std::unexpected(std::move(directives.error()));
-        if (Directives drop_directives = *directives) {
+        if (Directives dropDirectives = *directives) {
             auto metadata = root().image_metadata_database();
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
             for (auto& drawable : generated) {
                 if (drawable.is_image()) {
                     auto added =
-                        drawable.image_part().add_directives(**metadata, drop_directives, true);
+                        drawable.image_part().add_directives(**metadata, dropDirectives, true);
                     if (!added)
                         return std::unexpected(std::move(added.error()));
                 }
             }
         }
-        m_drawables = std::move(generated);
-        m_over_foreground = mat.has_value();
+        drawables_ = std::move(generated);
+        overForeground_ = mat.has_value();
     }
-    EntityRenderLayer render_layer = m_mode.get() == Mode::Taken || m_over_foreground
-                                         ? render_layer_foreground_tile
-                                         : render_layer_item_drop;
-    Vec2F drop_position = position();
-    for (Drawable drawable : *m_drawables) {
-        drawable.position += drop_position;
-        if (auto added = render_callback.add_drawable(std::move(drawable), render_layer); !added)
+    EntityRenderLayer renderLayer = mode_.get() == Mode::Taken || overForeground_
+                                        ? RENDER_LAYER_FOREGROUND_TILE
+                                        : RENDER_LAYER_ITEM_DROP;
+    Vec2F dropPosition = position();
+    for (Drawable drawable : *drawables_) {
+        drawable.position += dropPosition;
+        if (auto added = renderCallback.add_drawable(std::move(drawable), renderLayer); !added)
             return std::unexpected(std::move(added.error()));
     }
     return {};
 }
 
-std::expected<void, StarException> ItemDrop::render_light_sources(RenderCallback& render_callback) {
-    return render_callback.add_light_source({
+std::expected<void, StarException> ItemDrop::render_light_sources(RenderCallback& renderCallback) {
+    return renderCallback.add_light_source({
         .position = position(),
         .color = Vec3F::filled(20.f / 255.f),
     });
 }
 
 MovementController& ItemDrop::movement_controller() {
-    return *m_movement_controller;
+    return *movementController_;
 }
 
 std::shared_ptr<Item> ItemDrop::item() const {
-    return m_item;
+    return item_;
 }
 
 void ItemDrop::set_eternal(bool eternal) {
-    m_eternal = eternal;
+    eternal_ = eternal;
 }
 
-void ItemDrop::set_intangible_time(float intangible_time) {
-    m_intangible_timer = GameTimer(intangible_time);
-    if (m_mode.get() == Mode::Available)
-        m_mode.set(Mode::Intangible);
+void ItemDrop::set_intangible_time(float intangibleTime) {
+    intangibleTimer_ = GameTimer(intangibleTime);
+    if (mode_.get() == Mode::Available)
+        mode_.set(Mode::Intangible);
 }
 
 bool ItemDrop::pickup_available() const {
-    return !m_checking_pickup && m_mode.get() == Mode::Available &&
-           m_owning_entity.get() == null_entity_id && m_item && !m_item->empty();
+    return !checkingPickup_ && mode_.get() == Mode::Available &&
+           owningEntity_.get() == NULL_ENTITY_ID && item_ && !item_->empty();
 }
 
 std::expected<bool, StarException> ItemDrop::can_take() const {
     if (!pickup_available())
         return false;
-    if (!isMaster())
+    if (!is_master())
         return true;
 
     auto result = [&] {
-        m_checking_pickup = true;
-        auto restore = make_scope_exit([this] { m_checking_pickup = false; });
-        return recover_lua_script_error(m_script_component.invoke<bool>("canTake"));
+        checkingPickup_ = true;
+        auto restore = make_scope_exit([this] { checkingPickup_ = false; });
+        return recover_lua_script_error(scriptComponent_.invoke<bool>("canTake"));
     }();
     if (!result)
         return std::unexpected(std::move(result.error()));
-    return result->value_or(true) && isMaster() && pickup_available();
+    return result->value_or(true) && is_master() && pickup_available();
 }
 
-std::expected<std::shared_ptr<Item>, StarException> ItemDrop::take_by(EntityId entity_id,
-                                                                      float time_offset) {
+std::expected<std::shared_ptr<Item>, StarException> ItemDrop::take_by(EntityId entityId,
+                                                                      float timeOffset) {
     auto taken = take();
-    if (!taken || !*taken || !m_item->empty())
+    if (!taken || !*taken || !item_->empty())
         return taken;
-    m_owning_entity.set(entity_id);
-    m_drop_age.set_elapsed_time(time_offset);
-    setPersistent(false);
+    owningEntity_.set(entityId);
+    dropAge_.set_elapsed_time(timeOffset);
+    set_persistent(false);
     return taken;
 }
 
@@ -746,32 +744,32 @@ std::expected<std::shared_ptr<Item>, StarException> ItemDrop::take() {
         return std::unexpected(std::move(takeable.error()));
     if (!*takeable)
         return std::shared_ptr<Item>();
-    auto taken = m_item->take();
+    auto taken = item_->take();
     if (!taken)
         return std::unexpected(std::move(taken.error()));
     if (!*taken || (*taken)->empty())
         return std::shared_ptr<Item>();
-    if (m_item->empty())
-        m_mode.set(Mode::Taken);
-    else if (isMaster())
-        m_item_descriptor.set(m_item->descriptor());
+    if (item_->empty())
+        mode_.set(Mode::Taken);
+    else if (is_master())
+        itemDescriptor_.set(item_->descriptor());
     return taken;
 }
 
 void ItemDrop::set_position(Vec2F const& position) {
-    resetPresentation();
-    m_movement_controller->set_position(position);
+    reset_presentation();
+    movementController_->set_position(position);
 }
 
 Vec2F ItemDrop::velocity() const {
-    return m_movement_controller->velocity();
+    return movementController_->velocity();
 }
 
 void ItemDrop::set_velocity(Vec2F const& velocity) {
-    m_movement_controller->set_velocity(velocity);
+    movementController_->set_velocity(velocity);
 }
 
-std::expected<EnumMap<ItemDrop::Mode>, StarException> const ItemDrop::mode_names =
+std::expected<EnumMap<ItemDrop::Mode>, StarException> const ItemDrop::MODE_NAMES =
     EnumMap<Mode>::create({{ItemDrop::Mode::Intangible, "Intangible"},
                            {ItemDrop::Mode::Available, "Available"},
                            {ItemDrop::Mode::Taken, "Taken"},
@@ -779,156 +777,154 @@ std::expected<EnumMap<ItemDrop::Mode>, StarException> const ItemDrop::mode_names
 
 std::expected<Json, StarException> ItemDrop::config_value(String const& name,
                                                           Json const& def) const {
-    auto config = m_config.query(name, def);
+    auto config = config_.query(name, def);
     if (!config)
         return std::unexpected(std::move(config.error()));
-    return m_parameters.query(name, std::move(*config));
+    return parameters_.query(name, std::move(*config));
 }
 
-ItemDrop::ItemDrop(ConstructionKey, Root& root_context)
-    : Entity(root_context),
-      m_parameters(JsonObject{}),
-      m_script_component(root_context) {
-    setPersistent(true);
+ItemDrop::ItemDrop(ConstructionKey, Root& rootContext)
+    : Entity(rootContext),
+      parameters_(JsonObject{}),
+      scriptComponent_(rootContext) {
+    set_persistent(true);
 }
 
-std::expected<void, StarException> ItemDrop::initialize() {
+std::expected<void, StarException> ItemDrop::initialize_() {
     auto controller = MovementController::create(root());
     if (!controller)
         return std::unexpected(std::move(controller.error()));
-    m_movement_controller = std::move(*controller);
+    movementController_ = std::move(*controller);
     auto assets = root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json("/itemdrop.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    m_config = std::move(*config);
-    auto parameters =
-        m_config.get("movementSettings", JsonObject()).and_then([](Json const& value) {
-            return MovementParameters::create(value);
-        });
+    config_ = std::move(*config);
+    auto parameters = config_.get("movementSettings", JsonObject()).and_then([](Json const& value) {
+        return MovementParameters::create(value);
+    });
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    if (!parameters->physics_effect_categories)
-        parameters->physics_effect_categories = StringSet({"itemdrop"});
-    if (parameters->collision_poly)
-        m_bound_box = parameters->collision_poly->bounding_box();
+    if (!parameters->physicsEffectCategories)
+        parameters->physicsEffectCategories = StringSet({"itemdrop"});
+    if (parameters->collisionPoly)
+        boundBox_ = parameters->collisionPoly->bounding_box();
     else
-        m_bound_box = RectF{-0.499, -0.499, 0.499, 0.499};
-    if (auto applied = m_movement_controller->apply_parameters(*parameters); !applied)
+        boundBox_ = RectF{-0.499, -0.499, 0.499, 0.499};
+    if (auto applied = movementController_->apply_parameters(*parameters); !applied)
         return std::unexpected(std::move(applied.error()));
-    if (auto added = m_net_group.add_net_element(m_mode); !added)
+    if (auto added = netGroup_.add_net_element(mode_); !added)
         return std::unexpected(std::move(added.error()));
-    if (auto added = m_net_group.add_net_element(m_owning_entity); !added)
+    if (auto added = netGroup_.add_net_element(owningEntity_); !added)
         return std::unexpected(std::move(added.error()));
-    if (auto added = m_net_group.add_net_element(*m_movement_controller); !added)
+    if (auto added = netGroup_.add_net_element(*movementController_); !added)
         return std::unexpected(std::move(added.error()));
-    if (auto added = m_net_group.add_net_element(m_item_descriptor); !added)
+    if (auto added = netGroup_.add_net_element(itemDescriptor_); !added)
         return std::unexpected(std::move(added.error()));
-    auto load_float = [&](String const& key, float& target) -> std::expected<void, StarException> {
-        auto value = m_config.get_float(key);
+    auto loadFloat = [&](String const& key, float& target) -> std::expected<void, StarException> {
+        auto value = config_.get_float(key);
         if (!value)
             return std::unexpected(std::move(value.error()));
         target = *value;
         return {};
     };
-    if (auto loaded = load_float("afterTakenLife", m_after_taken_life); !loaded)
+    if (auto loaded = loadFloat("afterTakenLife", afterTakenLife_); !loaded)
         return std::unexpected(std::move(loaded.error()));
-    if (auto loaded = load_float("overheadTime", m_overhead_time); !loaded)
+    if (auto loaded = loadFloat("overheadTime", overheadTime_); !loaded)
         return std::unexpected(std::move(loaded.error()));
-    if (auto loaded = load_float("pickupDistance", m_pickup_distance); !loaded)
+    if (auto loaded = loadFloat("pickupDistance", pickupDistance_); !loaded)
         return std::unexpected(std::move(loaded.error()));
-    if (auto loaded = load_float("velocity", m_velocity); !loaded)
+    if (auto loaded = loadFloat("velocity", velocity_); !loaded)
         return std::unexpected(std::move(loaded.error()));
-    if (auto loaded = load_float("velocityApproach", m_velocity_approach); !loaded)
+    if (auto loaded = loadFloat("velocityApproach", velocityApproach_); !loaded)
         return std::unexpected(std::move(loaded.error()));
-    if (auto loaded = load_float("overheadApproach", m_overhead_approach); !loaded)
+    if (auto loaded = loadFloat("overheadApproach", overheadApproach_); !loaded)
         return std::unexpected(std::move(loaded.error()));
-    auto overhead_distance = m_config.get_float("overheadRandomizedDistance");
-    if (!overhead_distance)
-        return std::unexpected(std::move(overhead_distance.error()));
-    m_overhead_offset = Vec2F(*overhead_distance, 0)
-                            .rotate(std::numbers::pi * 2.0 * root().random().uniform_float());
-    if (auto loaded = load_float("combineChance", m_combine_chance); !loaded)
+    auto overheadDistance = config_.get_float("overheadRandomizedDistance");
+    if (!overheadDistance)
+        return std::unexpected(std::move(overheadDistance.error()));
+    overheadOffset_ = Vec2F(*overheadDistance, 0)
+                          .rotate(std::numbers::pi * 2.0 * root().random().uniform_float());
+    if (auto loaded = loadFloat("combineChance", combineChance_); !loaded)
         return std::unexpected(std::move(loaded.error()));
-    if (auto loaded = load_float("combineRadius", m_combine_radius); !loaded)
+    if (auto loaded = loadFloat("combineRadius", combineRadius_); !loaded)
         return std::unexpected(std::move(loaded.error()));
-    auto age_every = m_config.get_double("ageItemsEvery", 10);
-    if (!age_every)
-        return std::unexpected(std::move(age_every.error()));
-    m_age_items_every = *age_every;
-    auto rarity_beam = m_config.get_bool("drawRarityBeam", false);
-    if (!rarity_beam)
-        return std::unexpected(std::move(rarity_beam.error()));
-    m_draw_rarity_beam = *rarity_beam;
-    m_eternal = false;
-    m_over_foreground = false;
-    m_client_entity_mode = ClientEntityMode::ClientSlaveOnly;
+    auto ageEvery = config_.get_double("ageItemsEvery", 10);
+    if (!ageEvery)
+        return std::unexpected(std::move(ageEvery.error()));
+    ageItemsEvery_ = *ageEvery;
+    auto rarityBeam = config_.get_bool("drawRarityBeam", false);
+    if (!rarityBeam)
+        return std::unexpected(std::move(rarityBeam.error()));
+    drawRarityBeam_ = *rarityBeam;
+    eternal_ = false;
+    overForeground_ = false;
+    clientEntityMode_ = ClientEntityMode::ClientSlaveOnly;
     return {};
 }
 
-std::expected<void, StarException> ItemDrop::update_taken(bool master) {
-    auto current_world = world();
-    if (!current_world)
-        return std::unexpected(std::move(current_world.error()));
-    auto& world = current_world->get();
-    if (auto owning_entity = world.entity(m_owning_entity.get())) {
-        Vec2F position = m_movement_controller->position();
-        bool overhead = m_drop_age.elapsed_time() < m_overhead_time;
-        Vec2F target_position = owning_entity->position();
+std::expected<void, StarException> ItemDrop::update_taken_(bool master) {
+    auto currentWorld = world();
+    if (!currentWorld)
+        return std::unexpected(std::move(currentWorld.error()));
+    auto& world = currentWorld->get();
+    if (auto owningEntity = world.entity(owningEntity_.get())) {
+        Vec2F position = movementController_->position();
+        bool overhead = dropAge_.elapsed_time() < overheadTime_;
+        Vec2F targetPosition = owningEntity->position();
         if (overhead) {
-            target_position += m_overhead_offset;
-            auto rect = owning_entity->collision_area();
+            targetPosition += overheadOffset_;
+            auto rect = owningEntity->collision_area();
             if (!rect.is_null())
-                target_position[1] += rect.y_max() + 1.5f;
+                targetPosition[1] += rect.y_max() + 1.5f;
             else
-                target_position[1] += 1.5f;
+                targetPosition[1] += 1.5f;
         }
-        Vec2F diff = world.geometry().diff(target_position, position);
+        Vec2F diff = world.geometry().diff(targetPosition, position);
         float magnitude = diff.magnitude();
-        Vec2F velocity = diff.normalized() * m_velocity * std::min(1.0f, magnitude);
-        if (auto player_entity = as_ref<Player>(*owning_entity))
-            velocity += player_entity->get().velocity();
-        m_movement_controller->approach_velocity(velocity, overhead ? m_overhead_approach
-                                                                    : m_velocity_approach);
-        if (master && !overhead && magnitude < m_pickup_distance)
-            m_mode.set(Mode::Dead);
+        Vec2F velocity = diff.normalized() * velocity_ * std::min(1.0f, magnitude);
+        if (auto playerEntity = as_ref<Player>(*owningEntity))
+            velocity += playerEntity->get().velocity();
+        movementController_->approach_velocity(velocity,
+                                               overhead ? overheadApproach_ : velocityApproach_);
+        if (master && !overhead && magnitude < pickupDistance_)
+            mode_.set(Mode::Dead);
 
     } else if (master) {
         // Our owning entity left, disappear quickly
-        m_mode.set(Mode::Dead);
+        mode_.set(Mode::Dead);
     }
 
-    auto const& current = m_movement_controller->parameters();
-    if (current.max_movement_per_step == 1000.0f && current.collision_enabled == false &&
-        current.gravity_enabled == false)
+    auto const& current = movementController_->parameters();
+    if (current.maxMovementPerStep == 1000.0f && current.collisionEnabled == false &&
+        current.gravityEnabled == false)
         return {};
     MovementParameters parameters;
-    parameters.max_movement_per_step = 1000.0f;
-    parameters.collision_enabled = false;
-    parameters.gravity_enabled = false;
-    return m_movement_controller->apply_parameters(parameters);
+    parameters.maxMovementPerStep = 1000.0f;
+    parameters.collisionEnabled = false;
+    parameters.gravityEnabled = false;
+    return movementController_->apply_parameters(parameters);
 }
 
 std::expected<std::optional<LuaValue>, StarException>
 ItemDrop::call_script(String const& func, LuaVariadic<LuaValue> const& args) {
-    return recover_lua_script_error(m_script_component.invoke(func, args));
+    return recover_lua_script_error(scriptComponent_.invoke(func, args));
 }
 
 std::expected<std::optional<LuaValue>, StarException> ItemDrop::eval_script(String const& code) {
-    return recover_lua_script_error(m_script_component.eval(code));
+    return recover_lua_script_error(scriptComponent_.eval(code));
 }
 
-std::expected<LuaCallbacks, StarException> ItemDrop::make_item_drop_callbacks() {
+std::expected<LuaCallbacks, StarException> ItemDrop::make_item_drop_callbacks_() {
     LuaCallbacks callbacks;
-    if (auto registered =
-            callbacks.register_callback("takingEntity",
-                                        [this]() -> std::optional<EntityId> {
-                                            if (m_owning_entity.get() == null_entity_id)
-                                                return {};
-                                            return m_owning_entity.get();
-                                        });
+    if (auto registered = callbacks.register_callback("takingEntity",
+                                                      [this]() -> std::optional<EntityId> {
+                                                          if (owningEntity_.get() == NULL_ENTITY_ID)
+                                                              return {};
+                                                          return owningEntity_.get();
+                                                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
@@ -936,7 +932,7 @@ std::expected<LuaCallbacks, StarException> ItemDrop::make_item_drop_callbacks() 
                                         [this](bool eternal) { set_eternal(eternal); });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("eternal", [this]() { return m_eternal; });
+    if (auto registered = callbacks.register_callback("eternal", [this]() { return eternal_; });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
@@ -946,7 +942,7 @@ std::expected<LuaCallbacks, StarException> ItemDrop::make_item_drop_callbacks() 
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             callbacks.register_callback("intangibleTime",
-                                        [this]() { return m_intangible_timer.remaining; });
+                                        [this]() { return intangibleTimer_.remaining; });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
@@ -954,15 +950,15 @@ std::expected<LuaCallbacks, StarException> ItemDrop::make_item_drop_callbacks() 
                                         [this](std::optional<String> const& mode)
                                             -> std::expected<void, StarException> {
                                             if (!mode) {
-                                                m_override_mode.reset();
+                                                overrideMode_.reset();
                                                 return {};
                                             }
-                                            if (!mode_names)
-                                                return std::unexpected(mode_names.error());
-                                            auto value = mode_names->get_left(*mode);
+                                            if (!MODE_NAMES)
+                                                return std::unexpected(MODE_NAMES.error());
+                                            auto value = MODE_NAMES->get_left(*mode);
                                             if (!value)
                                                 return std::unexpected(std::move(value.error()));
-                                            m_override_mode = value->get();
+                                            overrideMode_ = value->get();
                                             return {};
                                         });
         !registered)
@@ -971,11 +967,11 @@ std::expected<LuaCallbacks, StarException> ItemDrop::make_item_drop_callbacks() 
             callbacks.register_callback("overrideMode",
                                         [this]()
                                             -> std::expected<std::optional<String>, StarException> {
-                                            if (!m_override_mode)
+                                            if (!overrideMode_)
                                                 return std::optional<String>();
-                                            if (!mode_names)
-                                                return std::unexpected(mode_names.error());
-                                            auto value = mode_names->get_right(*m_override_mode);
+                                            if (!MODE_NAMES)
+                                                return std::unexpected(MODE_NAMES.error());
+                                            auto value = MODE_NAMES->get_right(*overrideMode_);
                                             if (!value)
                                                 return std::unexpected(std::move(value.error()));
                                             return std::optional<String>(value->get());

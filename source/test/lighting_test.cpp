@@ -168,12 +168,12 @@ void gatherTileOracle(CellularLightingCalculator& calculator, ClientTileSectorAr
                 continue;
             auto const& tile = tiles.tile(position);
             Vec3F emission;
-            if (tile.foreground != empty_material_id || tile.foregroundMod != no_mod_id)
+            if (tile.foreground != EMPTY_MATERIAL_ID || tile.foregroundMod != NO_MOD_ID)
                 emission += materials.radiant_light(tile.foreground, tile.foregroundMod);
-            if (tile.liquid.liquid != empty_liquid_id && tile.liquid.level != 0.0f)
+            if (tile.liquid.liquid != EMPTY_LIQUID_ID && tile.liquid.level != 0.0f)
                 emission += liquids.radiant_light(tile.liquid);
             if (tile.foregroundLightTransparent) {
-                if (tile.background != empty_material_id || tile.backgroundMod != no_mod_id)
+                if (tile.background != EMPTY_MATERIAL_ID || tile.backgroundMod != NO_MOD_ID)
                     emission += materials.radiant_light(tile.background, tile.backgroundMod);
                 if (tile.backgroundLightTransparent && y > underground)
                     emission += environment;
@@ -203,7 +203,7 @@ void checkWideLightingSnapshot(GameTest& fixture, RectI const& query) {
     for (auto const& name : names) {
         auto id = (*materials)->material_id(name);
         ASSERT_TRUE(id);
-        if ((*materials)->radiant_light(*id, no_mod_id).max() > 0.0f) {
+        if ((*materials)->radiant_light(*id, NO_MOD_ID).max() > 0.0f) {
             radiantMaterial = *id;
             break;
         }
@@ -232,10 +232,10 @@ void checkWideLightingSnapshot(GameTest& fixture, RectI const& query) {
                         [&](Vec2I const& pos,
                             ClientTile& tile) -> std::expected<void, StarException> {
                             int key = pos[0] * 11 + pos[1] * 23;
-                            tile.foreground = key % 17 == 0 ? *radiantMaterial : empty_material_id;
-                            tile.foregroundMod = no_mod_id;
-                            tile.background = key % 19 == 0 ? *radiantMaterial : empty_material_id;
-                            tile.backgroundMod = no_mod_id;
+                            tile.foreground = key % 17 == 0 ? *radiantMaterial : EMPTY_MATERIAL_ID;
+                            tile.foregroundMod = NO_MOD_ID;
+                            tile.background = key % 19 == 0 ? *radiantMaterial : EMPTY_MATERIAL_ID;
+                            tile.backgroundMod = NO_MOD_ID;
                             tile.foregroundLightTransparent = pos[0] % 13 != 0 || pos[1] % 7 == 0;
                             tile.backgroundLightTransparent = key % 5 != 0;
                             tile.liquid = key % 7 == 0
@@ -260,8 +260,9 @@ void checkWideLightingSnapshot(GameTest& fixture, RectI const& query) {
             CellularLightingCalculator actual(monochrome);
             ASSERT_TRUE(actual.set_parameters(*parameters));
             ASSERT_TRUE(actual.begin(query));
-            ASSERT_TRUE(gatherClientLightingTiles(actual, tiles, parallel ? workers->get() : caller,
-                                                  **materials, **liquids, environment, 13.0f));
+            ASSERT_TRUE(gather_client_lighting_tiles(actual, tiles,
+                                                     parallel ? workers->get() : caller,
+                                                     **materials, **liquids, environment, 13.0f));
             Lightmap output;
             ASSERT_TRUE(actual.calculate(output));
             ASSERT_EQ(output.size(), Vec2U(query.size()));
@@ -638,7 +639,7 @@ const GameTestRegistration clientLightingGatherMatchesTileSnapshot(
         for (auto const& name : names) {
             auto id = (*materials)->material_id(name);
             ASSERT_TRUE(id);
-            if ((*materials)->radiant_light(*id, no_mod_id).max() > 0.0f) {
+            if ((*materials)->radiant_light(*id, NO_MOD_ID).max() > 0.0f) {
                 radiantMaterial = *id;
                 break;
             }
@@ -662,7 +663,7 @@ const GameTestRegistration clientLightingGatherMatchesTileSnapshot(
         for (auto const& name : mod_names) {
             auto id = (*materials)->mod_id(name);
             ASSERT_TRUE(id);
-            if ((*materials)->radiant_light(empty_material_id, *id).max() > 0.0f) {
+            if ((*materials)->radiant_light(EMPTY_MATERIAL_ID, *id).max() > 0.0f) {
                 radiantMod = *id;
                 break;
             }
@@ -689,11 +690,11 @@ const GameTestRegistration clientLightingGatherMatchesTileSnapshot(
                                 ClientTile& tile) -> std::expected<void, StarException> {
                                 int key = pos[0] * 11 + pos[1] * 23;
                                 tile.foreground =
-                                    key % 17 == 0 ? *radiantMaterial : empty_material_id;
-                                tile.foregroundMod = key % 29 == 0 ? *radiantMod : no_mod_id;
+                                    key % 17 == 0 ? *radiantMaterial : EMPTY_MATERIAL_ID;
+                                tile.foregroundMod = key % 29 == 0 ? *radiantMod : NO_MOD_ID;
                                 tile.background =
-                                    key % 19 == 0 ? *radiantMaterial : empty_material_id;
-                                tile.backgroundMod = key % 31 == 0 ? *radiantMod : no_mod_id;
+                                    key % 19 == 0 ? *radiantMaterial : EMPTY_MATERIAL_ID;
+                                tile.backgroundMod = key % 31 == 0 ? *radiantMod : NO_MOD_ID;
                                 tile.foregroundLightTransparent =
                                     pos[0] % 13 != 0 || pos[1] % 7 == 0;
                                 tile.backgroundLightTransparent = key % 5 != 0;
@@ -724,10 +725,10 @@ const GameTestRegistration clientLightingGatherMatchesTileSnapshot(
                         CellularLightingCalculator actual(monochrome);
                         ASSERT_TRUE(actual.set_parameters(*config));
                         ASSERT_TRUE(actual.begin(query));
-                        ASSERT_TRUE(gatherClientLightingTiles(actual, tiles,
-                                                              parallel ? workers->get() : caller,
-                                                              **materials, **liquids, environment,
-                                                              13.0f));
+                        ASSERT_TRUE(gather_client_lighting_tiles(actual, tiles,
+                                                                 parallel ? workers->get() : caller,
+                                                                 **materials, **liquids,
+                                                                 environment, 13.0f));
                         addBoundaryLights(actual, query);
                         Lightmap output;
                         ASSERT_TRUE(actual.calculate(output));

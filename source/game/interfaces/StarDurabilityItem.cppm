@@ -16,7 +16,7 @@ public:
 
     virtual ~DurabilityItem() = default;
     [[nodiscard]]
-    virtual std::expected<float, StarException> durabilityStatus() = 0;
+    virtual std::expected<float, StarException> durability_status() = 0;
 };
 
 }  // namespace Star

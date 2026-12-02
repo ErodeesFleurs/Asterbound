@@ -33,7 +33,7 @@ struct Drawable {
         Line2F line;
         float width;
         // Local/JSON gradient; legacy network packets carry only the start color.
-        std::optional<Color> end_color;
+        std::optional<Color> endColor;
         bool operator==(LinePart const&) const = default;
     };
 
@@ -53,63 +53,63 @@ struct Drawable {
         // transformed center of the image the same if the directives change the
         // image size.
         [[nodiscard]] std::expected<std::reference_wrapper<ImagePart>, StarException>
-        add_directives(ImageMetadataDatabase const& image_metadata, Directives const& directives,
-                       bool keep_center = false);
+        add_directives(ImageMetadataDatabase const& imageMetadata, Directives const& directives,
+                       bool keepCenter = false);
         [[nodiscard]] std::expected<std::reference_wrapper<ImagePart>, StarException>
-        add_directives_group(ImageMetadataDatabase const& image_metadata,
-                             DirectivesGroup const& directives, bool keep_center = false);
+        add_directives_group(ImageMetadataDatabase const& imageMetadata,
+                             DirectivesGroup const& directives, bool keepCenter = false);
 
         // Remove directives from this ImagePart, while optionally keeping the
         // transformed center of the image the same if the directives change the
         // image size.
         [[nodiscard]] std::expected<std::reference_wrapper<ImagePart>, StarException>
-        remove_directives(ImageMetadataDatabase const& image_metadata, bool keep_center = false);
+        remove_directives(ImageMetadataDatabase const& imageMetadata, bool keepCenter = false);
     };
 
-    static Drawable make_line(Line2F const& line, float line_width, Color const& color,
+    static Drawable make_line(Line2F const& line, float lineWidth, Color const& color,
                               Vec2F const& position = Vec2F());
     static Drawable make_poly(PolyF poly, Color const& color, Vec2F const& position = Vec2F());
     [[nodiscard]] static std::expected<Drawable, StarException>
-    make_image(ImageMetadataDatabase const& image_metadata, AssetPath image, float pixel_size,
+    make_image(ImageMetadataDatabase const& imageMetadata, AssetPath image, float pixelSize,
                bool centered, Vec2F const& position, Color const& color = Color::PALETTE_WHITE);
     [[nodiscard]] static std::expected<Drawable, StarException>
-    make_animation_image(ImageMetadataDatabase const& image_metadata, AssetPath image,
-                         float pixel_size, bool centered, Vec2F const& position,
+    make_animation_image(ImageMetadataDatabase const& imageMetadata, AssetPath image,
+                         float pixelSize, bool centered, Vec2F const& position,
                          DirectivesGroup const& processing, Color const& color);
 
     static void translate_all(std::span<Drawable> drawables, Vec2F const& translation);
     static void rotate_all(std::span<Drawable> drawables, float rotation,
-                           Vec2F const& rotation_center = Vec2F());
+                           Vec2F const& rotationCenter = Vec2F());
     static void scale_all(std::span<Drawable> drawables, float scaling,
-                          Vec2F const& scale_center = Vec2F());
+                          Vec2F const& scaleCenter = Vec2F());
     static void scale_all(std::span<Drawable> drawables, Vec2F const& scaling,
-                          Vec2F const& scale_center = Vec2F());
+                          Vec2F const& scaleCenter = Vec2F());
     static void transform_all(std::span<Drawable> drawables, Mat3F const& transformation);
-    static void rebase_all(std::span<Drawable> drawables, Vec2F const& new_base = Vec2F());
+    static void rebase_all(std::span<Drawable> drawables, Vec2F const& newBase = Vec2F());
     [[nodiscard]] static std::expected<RectF, StarException>
-    bound_box_all(ImageMetadataDatabase const& image_metadata, std::span<Drawable const> drawables,
-                  bool crop_images);
+    bound_box_all(ImageMetadataDatabase const& imageMetadata, std::span<Drawable const> drawables,
+                  bool cropImages);
 
     Drawable();
     [[nodiscard]] static std::expected<Drawable, StarException>
-    create(ImageMetadataDatabase const& image_metadata, Json const& json);
+    create(ImageMetadataDatabase const& imageMetadata, Json const& json);
 
     [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
     void translate(Vec2F const& translation);
-    void rotate(float rotation, Vec2F const& rotation_center = Vec2F());
-    void scale(float scaling, Vec2F const& scale_center = Vec2F());
-    void scale(Vec2F const& scaling, Vec2F const& scale_center = Vec2F());
+    void rotate(float rotation, Vec2F const& rotationCenter = Vec2F());
+    void scale(float scaling, Vec2F const& scaleCenter = Vec2F());
+    void scale(Vec2F const& scaling, Vec2F const& scaleCenter = Vec2F());
     void transform(Mat3F const& transformation);
 
     // Change the base position of a drawable without changing the position that
     // the drawable appears, useful to re-base a set of drawables at the same
     // position so that they will be transformed together with minimal drift
     // between them.
-    void rebase(Vec2F const& new_base = Vec2F());
+    void rebase(Vec2F const& newBase = Vec2F());
 
     [[nodiscard]] std::expected<RectF, StarException>
-    bound_box(ImageMetadataDatabase const& image_metadata, bool crop_images) const;
+    bound_box(ImageMetadataDatabase const& imageMetadata, bool cropImages) const;
 
     bool is_line() const;
     LinePart& line_part();

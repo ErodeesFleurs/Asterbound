@@ -132,9 +132,9 @@ public:
         drop_drawables(std::optional<std::reference_wrapper<TileDrawer>>) const override;
 private:
     explicit BlueprintItem(Root& root) : Item(root) {}
-    ItemDescriptor m_recipe;
-    Drawable m_recipeIconUnderlay;
-    List<Drawable> m_inHandDrawable;
+    ItemDescriptor recipe_;
+    Drawable recipeIconUnderlay_;
+    List<Drawable> inHandDrawable_;
 };
 
 }  // namespace Star
@@ -147,19 +147,19 @@ BlueprintItem::create(Root& root, Json const& config, String const& directory, J
     auto initialized = item->initialize(config, directory, data);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto swingable = item->initializeSwingable(config);
+    auto swingable = item->initialize_swingable(config);
     if (!swingable)
         return std::unexpected(std::move(swingable.error()));
-    item->setWindupTime(0.2f);
-    item->setCooldownTime(0.1f);
-    item->m_requireEdgeTrigger = true;
+    item->set_windup_time(0.2f);
+    item->set_cooldown_time(0.1f);
+    item->requireEdgeTrigger = true;
     auto recipeValue = item->instance_value("recipe");
     if (!recipeValue)
         return std::unexpected(std::move(recipeValue.error()));
     auto recipe = ItemDescriptor::create(*recipeValue);
     if (!recipe)
         return std::unexpected(std::move(recipe.error()));
-    item->m_recipe = std::move(*recipe);
+    item->recipe_ = std::move(*recipe);
     auto metadata = root.image_metadata_database();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
@@ -172,16 +172,16 @@ BlueprintItem::create(Root& root, Json const& config, String const& directory, J
     auto underlay = Drawable::create(**metadata, *underlayValue);
     if (!underlay)
         return std::unexpected(std::move(underlay.error()));
-    item->m_recipeIconUnderlay = std::move(*underlay);
+    item->recipeIconUnderlay_ = std::move(*underlay);
     auto image = (*assets)->json("/blueprint.config:inHandImage").and_then([](Json const& value) {
         return value.to_string();
     });
     if (!image)
         return std::unexpected(std::move(image.error()));
-    auto drawable = Drawable::make_image(**metadata, *image, 1.0f / tile_pixels, true, Vec2F());
+    auto drawable = Drawable::make_image(**metadata, *image, 1.0f / TILE_PIXELS, true, Vec2F());
     if (!drawable)
         return std::unexpected(std::move(drawable.error()));
-    item->m_inHandDrawable = {std::move(*drawable)};
+    item->inHandDrawable_ = {std::move(*drawable)};
     auto factor = (*assets)
                       ->json("/items/defaultParameters.config:blueprintPriceFactor")
                       .and_then([](Json const& value) { return value.to_float(); });
@@ -196,7 +196,7 @@ std::expected<std::shared_ptr<Item>, StarException> BlueprintItem::clone() const
 }
 
 std::expected<List<Drawable>, StarException> BlueprintItem::drawables() const {
-    return m_inHandDrawable;
+    return inHandDrawable_;
 }
 
 std::expected<void, StarException> BlueprintItem::fire_triggered() {
@@ -205,7 +205,7 @@ std::expected<void, StarException> BlueprintItem::fire_triggered() {
         if (!itemOwner)
             return std::unexpected(std::move(itemOwner.error()));
         if (auto player = as_ref<Player>(itemOwner->get())) {
-            auto learned = player->get().add_blueprint(m_recipe, true);
+            auto learned = player->get().add_blueprint(recipe_, true);
             if (!learned)
                 return std::unexpected(std::move(learned.error()));
             if (*learned)
@@ -217,7 +217,7 @@ std::expected<void, StarException> BlueprintItem::fire_triggered() {
 
 std::expected<List<Drawable>, StarException> BlueprintItem::icon_drawables() const {
     List<Drawable> result;
-    result.push_back(m_recipeIconUnderlay);
+    result.push_back(recipeIconUnderlay_);
     auto icons = Item::icon_drawables();
     if (!icons)
         return std::unexpected(std::move(icons.error()));
@@ -227,7 +227,7 @@ std::expected<List<Drawable>, StarException> BlueprintItem::icon_drawables() con
 
 std::expected<List<Drawable>, StarException>
 BlueprintItem::drop_drawables(std::optional<std::reference_wrapper<TileDrawer>>) const {
-    return m_inHandDrawable;
+    return inHandDrawable_;
 }
 
 }  // namespace Star

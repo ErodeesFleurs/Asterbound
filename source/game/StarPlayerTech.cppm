@@ -28,11 +28,11 @@ public:
 
     [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
-    void make_available(String const& tech_name);
-    void make_unavailable(String const& tech_name);
-    [[nodiscard]] std::expected<void, StarException> enable(String const& tech_name);
-    [[nodiscard]] std::expected<void, StarException> equip(Root& root, String const& tech_name);
-    void unequip(String const& tech_name);
+    void make_available(String const& techName);
+    void make_unavailable(String const& techName);
+    [[nodiscard]] std::expected<void, StarException> enable(String const& techName);
+    [[nodiscard]] std::expected<void, StarException> equip(Root& root, String const& techName);
+    void unequip(String const& techName);
 
     StringSet const& available_techs() const&;
     StringSet const& available_techs() const&& = delete;
@@ -44,9 +44,9 @@ public:
     HashMap<TechType, String> const& equipped_techs() const&;
     HashMap<TechType, String> const& equipped_techs() const&& = delete;
 private:
-    StringSet m_available_techs;
-    StringSet m_enabled_techs;
-    HashMap<TechType, String> m_equipped_techs;
+    StringSet availableTechs_;
+    StringSet enabledTechs_;
+    HashMap<TechType, String> equippedTechs_;
 };
 
 }  // namespace Star

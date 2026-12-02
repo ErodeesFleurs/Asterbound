@@ -52,7 +52,7 @@ const GameTestRegistration in_flight_requests(
         Vec3I location{1, -1, 7};
         CelestialCoordinate system(location);
         CelestialChunk chunk;
-        chunk.chunk_index = {0, -1};
+        chunk.chunkIndex = {0, -1};
         ASSERT_TRUE(slave.push_responses({make_left(chunk)}));
 
         ASSERT_TRUE(slave.signal_system(system));
@@ -97,15 +97,15 @@ const GameTestRegistration
         if (!check_result(star))
             return;
         CelestialChunk chunk;
-        chunk.chunk_index = {0, 0};
-        chunk.system_parameters[location] = std::move(*star);
+        chunk.chunkIndex = {0, 0};
+        chunk.systemParameters[location] = std::move(*star);
         if (!check_result((*database)->push_responses({make_left(std::move(chunk))})))
             return;
         auto unloaded = SkyParameters::create(root, planet_coordinate, *database);
         if (!check_result(unloaded))
             return;
-        fixture.check(unloaded->sun_type.empty(), "Unloaded planet sky has no sun type");
-        fixture.check(unloaded->nearby_moons.empty(), "Unloaded planet sky has no moons");
+        fixture.check(unloaded->sunType.empty(), "Unloaded planet sky has no sun type");
+        fixture.check(unloaded->nearbyMoons.empty(), "Unloaded planet sky has no moons");
 
         CelestialSystemObjects objects{location, {}};
         auto& planet = objects.planets[1];
@@ -116,7 +116,7 @@ const GameTestRegistration
                                                    {"terrestrialType", JsonArray{"garden"}}});
         if (!check_result(parent))
             return;
-        planet.planet_parameters = std::move(*parent);
+        planet.planetParameters = std::move(*parent);
         for (int orbit : {2, 1}) {
             auto moon = CelestialParameters::create(root, CelestialCoordinate(location, 1, orbit),
                                                     41 + orbit, "Moon",
@@ -124,7 +124,7 @@ const GameTestRegistration
                                                                {"imageScale", 1.0f / orbit}});
             if (!check_result(moon))
                 return;
-            planet.satellite_parameters[orbit] = std::move(*moon);
+            planet.satelliteParameters[orbit] = std::move(*moon);
         }
         if (!check_result((*database)->push_responses({make_right(std::move(objects))})))
             return;
@@ -161,29 +161,28 @@ const GameTestRegistration
         auto planet_sky = SkyParameters::create(root, planet_coordinate, *database);
         if (!check_result(planet_sky))
             return;
-        fixture.check(planet_sky->sun_type == "whitestar",
+        fixture.check(planet_sky->sunType == "whitestar",
                       "Sky uses the celestial system's sun type");
         fixture.check(planet_sky->seed == static_random_u64((**planet_snapshot).seed(), "SkySeed"),
                       "Planet sky seed matches the body seed");
-        fixture.check(!planet_sky->nearby_planet, "Planet sky has no nearby parent");
-        if (!fixture.check(planet_sky->nearby_moons.size() == 2u, "Planet sky has both moons"))
+        fixture.check(!planet_sky->nearbyPlanet, "Planet sky has no nearby parent");
+        if (!fixture.check(planet_sky->nearbyMoons.size() == 2u, "Planet sky has both moons"))
             return;
         auto parent_shadow = std::cref(**planet_snapshot);
-        check_body(planet_sky->nearby_moons[0], (**planet_snapshot).seed(), **first_moon,
+        check_body(planet_sky->nearbyMoons[0], (**planet_snapshot).seed(), **first_moon,
                    parent_shadow);
-        check_body(planet_sky->nearby_moons[1], (**planet_snapshot).seed(), **second_moon,
+        check_body(planet_sky->nearbyMoons[1], (**planet_snapshot).seed(), **second_moon,
                    parent_shadow);
 
         auto moon_sky = SkyParameters::create(root, (*children)[0], *database);
         if (!check_result(moon_sky) ||
-            !fixture.check(bool(moon_sky->nearby_planet), "Moon sky has a nearby parent"))
+            !fixture.check(bool(moon_sky->nearbyPlanet), "Moon sky has a nearby parent"))
             return;
-        check_body(*moon_sky->nearby_planet, (**first_moon).seed(), **planet_snapshot,
-                   std::nullopt);
-        if (!fixture.check(moon_sky->nearby_moons.size() == 1u,
+        check_body(*moon_sky->nearbyPlanet, (**first_moon).seed(), **planet_snapshot, std::nullopt);
+        if (!fixture.check(moon_sky->nearbyMoons.size() == 1u,
                            "Moon sky excludes the observer moon"))
             return;
-        check_body(moon_sky->nearby_moons[0], (**first_moon).seed(), **second_moon, parent_shadow);
+        check_body(moon_sky->nearbyMoons[0], (**first_moon).seed(), **second_moon, parent_shadow);
 
         auto server = SystemWorldServer::create(root,
                                                 JsonObject{{"location", JsonArray{1, 1, 7}},
@@ -193,32 +192,32 @@ const GameTestRegistration
                                                 std::make_shared<Clock>(false), *database);
         if (!check_result(server))
             return;
-        constexpr ConnectionId client_id = min_client_connection_id;
+        constexpr ConnectionId client_id = MIN_CLIENT_CONNECTION_ID;
         auto ship_id = Uuid::from_hex("00000000000000000000000000000001");
         if (!check_result(ship_id))
             return;
-        if (!check_result(
-                (*server)->addClientShip(client_id, *ship_id, 1.0f,
-                                         CelestialOrbit{planet_coordinate, 1, 0.0, Vec2F(200, 0)})))
+        if (!check_result((*server)->add_client_ship(client_id, *ship_id, 1.0f,
+                                                     CelestialOrbit{planet_coordinate, 1, 0.0,
+                                                                    Vec2F(200, 0)})))
             return;
-        auto orbit_sky = (*server)->clientSkyParameters(client_id);
+        auto orbit_sky = (*server)->client_sky_parameters(client_id);
         if (!check_result(orbit_sky))
             return;
-        auto first = (*server)->systemConfig().emptySkyParameters.nearby_moons.size();
-        if (!fixture.check(orbit_sky->nearby_moons.size() == first + 3,
+        auto first = (*server)->system_config().emptySkyParameters.nearbyMoons.size();
+        if (!fixture.check(orbit_sky->nearbyMoons.size() == first + 3,
                            "Orbit sky appends the parent and both moons"))
             return;
         auto orbit_seed = static_random_u64(Star::to_string(location));
         CelestialParameters const default_shadow;
-        check_body(orbit_sky->nearby_moons[first], orbit_seed, **planet_snapshot,
+        check_body(orbit_sky->nearbyMoons[first], orbit_seed, **planet_snapshot,
                    std::cref(default_shadow));
         auto self_layers = CelestialGraphics::draw_world(root, **planet_snapshot, std::nullopt);
         if (!check_result(self_layers))
             return;
-        fixture.check(orbit_sky->nearby_moons[first].layers != *self_layers,
+        fixture.check(orbit_sky->nearbyMoons[first].layers != *self_layers,
                       "Orbit's first body uses default shadow instead of its own");
-        check_body(orbit_sky->nearby_moons[first + 1], orbit_seed, **first_moon, parent_shadow);
-        check_body(orbit_sky->nearby_moons[first + 2], orbit_seed, **second_moon, parent_shadow);
+        check_body(orbit_sky->nearbyMoons[first + 1], orbit_seed, **first_moon, parent_shadow);
+        check_body(orbit_sky->nearbyMoons[first + 2], orbit_seed, **second_moon, parent_shadow);
     });
 
 const GameTestRegistration timeout_reregistration(
@@ -234,14 +233,14 @@ const GameTestRegistration timeout_reregistration(
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
         auto assets =
-            Assets::create(root.logger(), root.random(), root.logMap(), settings, {*directory});
+            Assets::create(root.logger(), root.random(), root.log_map(), settings, {*directory});
         ASSERT_TRUE(assets) << assets.error().what();
         auto database = CelestialSlaveDatabase::create(*assets, root.random(), base_info());
         ASSERT_TRUE(database) << database.error().what();
         auto& slave = **database;
         Vec3I location{1, -1, 7};
         CelestialChunk chunk;
-        chunk.chunk_index = {0, -1};
+        chunk.chunkIndex = {0, -1};
         ASSERT_TRUE(slave.push_responses({make_left(std::move(chunk))}));
         ASSERT_TRUE(slave.signal_system(CelestialCoordinate(location)));
         ASSERT_NO_FATAL_FAILURE(expect_system_request(slave, location));
@@ -264,8 +263,8 @@ const GameTestRegistration region_prefetch(
             ASSERT_TRUE(database) << database.error().what();
             auto& slave = **database;
             CelestialChunk cached;
-            cached.chunk_index = {-1, -1};
-            cached.system_parameters[included] = CelestialParameters();
+            cached.chunkIndex = {-1, -1};
+            cached.systemParameters[included] = CelestialParameters();
             cached.constellations = {{{{-3, -3}, {-1, -1}}}};
             ASSERT_TRUE(slave.push_responses({make_left(std::move(cached))}));
             if (scan == 0) {
@@ -293,10 +292,10 @@ const GameTestRegistration region_prefetch(
                 auto index = request.left_ref();
                 pending.emplace(index[0], index[1]);
                 CelestialChunk chunk;
-                chunk.chunk_index = index;
+                chunk.chunkIndex = index;
                 if (index == Vec2I(0, 0)) {
-                    chunk.system_parameters[Vec3I(3, 1, 2)] = CelestialParameters();
-                    chunk.system_parameters[Vec3I(1, 3, 2)] = CelestialParameters();
+                    chunk.systemParameters[Vec3I(3, 1, 2)] = CelestialParameters();
+                    chunk.systemParameters[Vec3I(1, 3, 2)] = CelestialParameters();
                 }
                 ASSERT_TRUE(slave.push_responses({make_left(std::move(chunk))}));
             }
@@ -358,7 +357,7 @@ const GameTestRegistration invalid_geometry(
         for (auto [size, z] : std::array{std::pair{0, Vec2I(0, 1)}, std::pair{-1, Vec2I(0, 1)},
                                          std::pair{4, Vec2I(3, 3)}, std::pair{4, Vec2I(8, 3)}}) {
             auto info = base_info(size);
-            info.z_coord_range = z;
+            info.zCoordRange = z;
             auto slave = CelestialSlaveDatabase::create(*assets, fixture.root().random(), info);
             EXPECT_FALSE(slave);
             auto const field = size <= 0 ? String("chunkSize") : String("zCoordRange");

@@ -44,7 +44,7 @@ public:
     create(std::shared_ptr<WorldServer> server, WorldId worldId);
     ~WorldServerThread() override;
 
-    WorldId worldId() const;
+    WorldId world_id() const;
 
     [[nodiscard]]
     std::expected<void, StarException> start();
@@ -55,102 +55,103 @@ public:
     // Unlike stop(), this removes clients and closes storage.
     [[nodiscard]]
     std::expected<void, StarException> close();
-    void setPause(std::shared_ptr<const std::atomic<bool>> pause);
+    void set_pause(std::shared_ptr<const std::atomic<bool>> pause);
 
     // A world failure has been logged and stopped the server thread.
-    bool serverErrorOccurred();
-    bool shouldExpire();
+    bool server_error_occurred();
+    bool should_expire();
 
     [[nodiscard]]
-    std::expected<bool, StarException> spawnTargetValid(SpawnTarget const& spawnTarget);
+    std::expected<bool, StarException> spawn_target_valid(SpawnTarget const& spawnTarget);
 
     [[nodiscard]]
     std::expected<bool, StarException>
-    addClient(ConnectionId clientId, SpawnTarget const& spawnTarget, bool isLocal,
-              bool isAdmin = false, NetCompatibilityRules netRules = {},
-              ClientSubWorldId subWorldId = main_client_world_id);
+    add_client(ConnectionId clientId, SpawnTarget const& spawnTarget, bool isLocal,
+               bool isAdmin = false, NetCompatibilityRules netRules = {},
+               ClientSubWorldId subWorldId = MAIN_CLIENT_WORLD_ID);
     // Returns final outgoing packets
     [[nodiscard]]
-    std::expected<List<std::shared_ptr<Packet>>, StarException> removeClient(ConnectionId clientId);
+    std::expected<List<std::shared_ptr<Packet>>, StarException>
+    remove_client(ConnectionId clientId);
 
     List<ConnectionId> clients() const;
-    bool hasClient(ConnectionId clientId) const;
-    bool noClients() const;
-    ClientSubWorldId clientSubWorld(ConnectionId clientId) const;
+    bool has_client(ConnectionId clientId) const;
+    bool no_clients() const;
+    ClientSubWorldId client_sub_world(ConnectionId clientId) const;
 
     // Clients that have caused an error with incoming packets are removed from
     // the world and no further packets are handled from them.  They are still
     // added to this WorldServerThread, and must be removed and the final
     // outgoing packets should be sent to them.
-    List<ConnectionId> erroredClients() const;
+    List<ConnectionId> errored_clients() const;
 
-    void pushIncomingPackets(ConnectionId clientId, List<std::shared_ptr<Packet>> packets);
-    List<std::shared_ptr<Packet>> pullOutgoingPackets(ConnectionId clientId);
+    void push_incoming_packets(ConnectionId clientId, List<std::shared_ptr<Packet>> packets);
+    List<std::shared_ptr<Packet>> pull_outgoing_packets(ConnectionId clientId);
 
     [[nodiscard]]
     std::expected<std::optional<Vec2F>, StarException>
-    playerRevivePosition(ConnectionId clientId) const;
+    player_revive_position(ConnectionId clientId) const;
 
     // Worlds use this to notify the universe server that their celestial type should change
     [[nodiscard]]
-    std::expected<std::optional<std::pair<String, String>>, StarException> pullNewPlanetType();
+    std::expected<std::optional<std::pair<String, String>>, StarException> pull_new_planet_type();
 
     // Executes an action under the world lock; returns its failure to the caller.
     [[nodiscard]]
-    std::expected<void, StarException> executeAction(WorldServerAction action);
+    std::expected<void, StarException> execute_action(WorldServerAction action);
 
     // If a callback is set here, then this is called after every world update,
     // also in a thread safe context.
-    void setUpdateAction(WorldServerAction updateAction);
+    void set_update_action(WorldServerAction updateAction);
 
     //
-    void passMessages(List<Message>&& messages);
+    void pass_messages(List<Message>&& messages);
 
     [[nodiscard]]
-    std::expected<void, StarException> unloadAll(bool force = false);
+    std::expected<void, StarException> unload_all(bool force = false);
 
     // Syncs all active sectors to disk and reads the full content of the world
     // into memory, useful for the ship.
     [[nodiscard]]
-    std::expected<WorldChunks, StarException> readChunks();
+    std::expected<WorldChunks, StarException> read_chunks();
 protected:
     [[nodiscard]]
     std::expected<void, StarException> run() override;
 private:
     WorldServerThread(std::shared_ptr<WorldServer> server, WorldId worldId, String worldName);
     [[nodiscard]]
-    std::expected<void, StarException> recordError(StarException const& error) const;
+    std::expected<void, StarException> record_error_(StarException const& error) const;
     [[nodiscard]]
-    std::expected<void, StarException> runLoop(std::stop_token stopToken);
+    std::expected<void, StarException> run_loop_(std::stop_token stopToken);
     [[nodiscard]]
-    std::expected<void, StarException> drainMessages();
+    std::expected<void, StarException> drain_messages_();
     [[nodiscard]]
-    std::expected<void, StarException> update(WorldServerFidelity fidelity);
+    std::expected<void, StarException> update_(WorldServerFidelity fidelity);
     [[nodiscard]]
-    std::expected<void, StarException> sync();
+    std::expected<void, StarException> sync_();
 
-    mutable std::recursive_mutex m_mutex;
+    mutable std::recursive_mutex mutex_;
 
-    HashSet<ConnectionId> m_clients;
+    HashSet<ConnectionId> clients_;
     // A failed removal may be retried, but its incoming packets must not run again.
-    HashSet<ConnectionId> m_removingClients;
+    HashSet<ConnectionId> removingClients_;
 
-    std::shared_ptr<WorldServer> m_worldServer;
-    WorldId m_worldId;
-    String m_worldName;
-    WorldServerAction m_updateAction;
+    std::shared_ptr<WorldServer> worldServer_;
+    WorldId worldId_;
+    String worldName_;
+    WorldServerAction updateAction_;
 
-    mutable std::recursive_mutex m_queueMutex;
-    Map<ConnectionId, List<std::shared_ptr<Packet>>> m_incomingPacketQueue;
-    Map<ConnectionId, List<std::shared_ptr<Packet>>> m_outgoingPacketQueue;
+    mutable std::recursive_mutex queueMutex_;
+    Map<ConnectionId, List<std::shared_ptr<Packet>>> incomingPacketQueue_;
+    Map<ConnectionId, List<std::shared_ptr<Packet>>> outgoingPacketQueue_;
 
-    mutable std::recursive_mutex m_messageMutex;
-    List<Message> m_messages;
+    mutable std::recursive_mutex messageMutex_;
+    List<Message> messages_;
 
-    std::stop_source m_stopSource;
-    std::shared_ptr<const std::atomic<bool>> m_pause;
-    mutable std::atomic<bool> m_errorOccurred;
-    mutable std::atomic<bool> m_shouldExpire;
+    std::stop_source stopSource_;
+    std::shared_ptr<const std::atomic<bool>> pause_;
+    mutable std::atomic<bool> errorOccurred_;
+    mutable std::atomic<bool> shouldExpire_;
 };
 
 }  // namespace Star

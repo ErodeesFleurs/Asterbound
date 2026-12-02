@@ -52,39 +52,39 @@ protected:
     [[nodiscard]] std::expected<void, StarException> run() override;
 private:
     ScriptableThread(Json parameters, String name, LuaBaseComponent& parent);
-    void request_stop();
-    [[nodiscard]] std::expected<void, StarException> update();
-    [[nodiscard]] MessageResponseResult receive_message(String const& message,
-                                                        JsonArray const& args);
+    void request_stop_();
+    [[nodiscard]] std::expected<void, StarException> update_();
+    [[nodiscard]] MessageResponseResult receive_message_(String const& message,
+                                                         JsonArray const& args);
 
-    std::mutex m_sleepMutex;
-    std::condition_variable m_stopped;
+    std::mutex sleepMutex_;
+    std::condition_variable stopped_;
 
-    std::shared_ptr<LuaRoot> m_luaRoot;
-    StringMap<std::shared_ptr<ScriptableThread::ScriptComponent>> m_scriptContexts;
+    std::shared_ptr<LuaRoot> luaRoot_;
+    StringMap<std::shared_ptr<ScriptableThread::ScriptComponent>> scriptContexts_;
 
-    Json m_parameters;
-    String m_name;
+    Json parameters_;
+    String name_;
     // log mapping can be disabled on scriptable threads to reduce debug clutter
-    bool m_logMapped;
+    bool logMapped_;
 
-    float m_timestep;
+    float timestep_;
 
-    mutable std::recursive_mutex m_messageMutex;
-    List<Message> m_messages;
+    mutable std::recursive_mutex messageMutex_;
+    List<Message> messages_;
 
-    std::stop_source m_stopSource;
-    std::atomic<bool> m_pause;
-    mutable std::atomic<bool> m_errorOccurred;
-    mutable std::atomic<bool> m_shouldExpire;
+    std::stop_source stopSource_;
+    std::atomic<bool> pause_;
+    mutable std::atomic<bool> errorOccurred_;
+    mutable std::atomic<bool> shouldExpire_;
 
-    std::reference_wrapper<LuaBaseComponent> m_parent;
+    std::reference_wrapper<LuaBaseComponent> parent_;
 
-    StringMap<LuaCallbacks> m_threadCallbacks;
+    StringMap<LuaCallbacks> threadCallbacks_;
 
-    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_thread_callbacks();
-    [[nodiscard]] std::expected<Json, StarException> config_value(String const& name,
-                                                                  Json def) const;
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_thread_callbacks_();
+    [[nodiscard]] std::expected<Json, StarException> config_value_(String const& name,
+                                                                   Json def) const;
 };
 
 }  // namespace Star

@@ -32,9 +32,9 @@ template <celestial_integer_target T = int>
         if (!number)
             return std::unexpected(std::move(number.error()));
         // An exclusive power-of-two bound remains exact even for 64-bit destinations.
-        constexpr double upper = double(std::numeric_limits<T>::max() / 2 + 1) * 2;
-        constexpr double lower = std::is_signed_v<T> ? -upper : 0;
-        if (!is_finite(*number) || *number < lower || *number >= upper ||
+        constexpr double UPPER = double(std::numeric_limits<T>::max() / 2 + 1) * 2;
+        constexpr double LOWER = std::is_signed_v<T> ? -UPPER : 0;
+        if (!is_finite(*number) || *number < LOWER || *number >= UPPER ||
             std::trunc(*number) != *number)
             return std::unexpected(
                 CelestialException("Celestial value is not a representable integer"));
@@ -84,8 +84,7 @@ public:
     // Creates the null CelestialCoordinate
     CelestialCoordinate();
     // Native callers supply a well-formed hierarchy; decoding validates external input.
-    CelestialCoordinate(Vec3I location, int planetary_orbit_number = 0,
-                        int satellite_orbit_number = 0);
+    CelestialCoordinate(Vec3I location, int planetaryOrbitNumber = 0, int satelliteOrbitNumber = 0);
     // Parses JSON/string coordinates, preserving parsing context in returned errors.
     [[nodiscard]] static std::expected<CelestialCoordinate, StarException> create(Json const& json);
 
@@ -102,10 +101,10 @@ public:
 
     Vec3I location() const;
     int planetary_orbit_number() const noexcept {
-        return m_planetary_orbit_number;
+        return planetaryOrbitNumber_;
     }
     int satellite_orbit_number() const noexcept {
-        return m_satellite_orbit_number;
+        return satelliteOrbitNumber_;
     }
 
     // Returns just the system coordinate portion of this celestial coordinate.
@@ -121,7 +120,7 @@ public:
     [[nodiscard]] std::expected<CelestialCoordinate, StarException> parent() const;
 
     // Returns a child, or an error for null/satellite coordinates.
-    [[nodiscard]] std::expected<CelestialCoordinate, StarException> child(int orbit_number) const;
+    [[nodiscard]] std::expected<CelestialCoordinate, StarException> child(int orbitNumber) const;
 
     // Stores coordinate in json form that can be used to reconstruct it.
     Json to_json() const;
@@ -151,9 +150,9 @@ public:
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, CelestialCoordinate const& coordinate);
 private:
-    Vec3I m_location;
-    int m_planetary_orbit_number;
-    int m_satellite_orbit_number;
+    Vec3I location_;
+    int planetaryOrbitNumber_;
+    int satelliteOrbitNumber_;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>

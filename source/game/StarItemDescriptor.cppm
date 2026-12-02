@@ -16,7 +16,7 @@ class VersioningDatabase;
 class ItemDescriptor {
 public:
     [[nodiscard]] static std::expected<ItemDescriptor, StarException>
-    load_store(VersioningDatabase const& versioning_database, Json const& store);
+    load_store(VersioningDatabase const& versioningDatabase, Json const& store);
 
     ItemDescriptor();
     [[nodiscard]]
@@ -55,13 +55,13 @@ public:
 
     bool operator==(ItemDescriptor const&) const = default;
 
-    bool matches(ItemDescriptor const& other, bool exact_match = false) const;
-    bool matches(Item const& other, bool exact_match = false) const;
+    bool matches(ItemDescriptor const& other, bool exactMatch = false) const;
+    bool matches(Item const& other, bool exactMatch = false) const;
 
     // Stores ItemDescriptor to versioned structure not meant for human reading / writing.
     [[nodiscard]]
     std::expected<Json, StarException>
-    disk_store(VersioningDatabase const& versioning_database) const;
+    disk_store(VersioningDatabase const& versioningDatabase) const;
 
     // Converts ItemDescriptor to spec format
     Json to_json() const;
@@ -73,11 +73,11 @@ public:
 private:
     friend class Item;
     ItemDescriptor(String name, std::uint64_t count, Json parameters);
-    Json fields() const;
+    Json fields_() const;
 
-    String m_name;
-    std::uint64_t m_count;
-    Json m_parameters;
+    String name_;
+    std::uint64_t count_;
+    Json parameters_;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>

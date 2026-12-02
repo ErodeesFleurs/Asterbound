@@ -30,10 +30,10 @@ public:
 
     // A player load may replace the domain even when UUID and revision are unchanged.
     std::uint64_t domain_id() const {
-        return m_domain_id;
+        return domainId_;
     }
     std::uint64_t revision() const {
-        return m_revision;
+        return revision_;
     }
     // Owning snapshot, ordered by unread first, then title, then ID.
     List<CodexEntry> entries() const;
@@ -42,26 +42,26 @@ public:
     bool is_read(String const& id) const;
     bool set_read(String const& id, bool read);
     std::shared_ptr<Codex const> first_unread() const {
-        if (m_unread_count == 0)
+        if (unreadCount_ == 0)
             return {};
-        return find_first_unread();
+        return find_first_unread_();
     }
 
     [[nodiscard]] std::expected<CodexLearnResult, StarException> learn(String const& id,
                                                                        bool read = false);
     [[nodiscard]] std::expected<void, StarException> learn_initial(String const& species);
 private:
-    CodexLearnResult insert(String const& id, std::shared_ptr<Codex const> codex, bool read);
-    std::shared_ptr<Codex const> find_first_unread() const;
+    CodexLearnResult insert_(String const& id, std::shared_ptr<Codex const> codex, bool read);
+    std::shared_ptr<Codex const> find_first_unread_() const;
 
-    Root& m_root;
-    StringMap<CodexEntry> m_codexes;
+    Root& root_;
+    StringMap<CodexEntry> codexes_;
     // The owning player serializes access. Successful inserts may relocate flat-map
     // entries, so the cached references are valid only until the next insertion.
-    mutable List<std::reference_wrapper<CodexEntry const>> m_title_order;
-    std::uint64_t const m_domain_id;
-    std::uint64_t m_revision = 0;
-    std::size_t m_unread_count = 0;
+    mutable List<std::reference_wrapper<CodexEntry const>> titleOrder_;
+    std::uint64_t const domainId_;
+    std::uint64_t revision_ = 0;
+    std::size_t unreadCount_ = 0;
 };
 
 }  // namespace Star

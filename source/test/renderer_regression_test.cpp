@@ -671,11 +671,11 @@ class TileDirectiveRegression : public VulkanRendererRegression {
 
         WorldRenderData data;
         data.geometry = WorldGeometry(128, 128);
-        data.tile_min_position = {0, 0};
+        data.tileMinPosition = {0, 0};
         checked(data.tiles.set_size({48, 48}));
         RenderTile empty_tile{};
-        empty_tile.foreground = empty_tile.background = empty_material_id;
-        empty_tile.foregroundMod = empty_tile.backgroundMod = no_mod_id;
+        empty_tile.foreground = empty_tile.background = EMPTY_MATERIAL_ID;
+        empty_tile.foregroundMod = empty_tile.backgroundMod = NO_MOD_ID;
         for (unsigned x = 0; x != 48; ++x)
             for (unsigned y = 0; y != 48; ++y)
                 data.tiles(x, y) = empty_tile;
@@ -684,11 +684,11 @@ class TileDirectiveRegression : public VulkanRendererRegression {
         tile.foregroundMod = 1;
 
         WorldCamera camera;
-        camera.setWorldGeometry(data.geometry);
-        camera.setScreenSize({Width, Height});
-        camera.setCenterWorldPosition({24, 24}, true);
-        auto material_pixel = camera.worldToScreen({24.25f, 24.5f});
-        auto mod_pixel = camera.worldToScreen({24.75f, 24.5f});
+        camera.set_world_geometry(data.geometry);
+        camera.set_screen_size({Width, Height});
+        camera.set_center_world_position({24, 24}, true);
+        auto material_pixel = camera.world_to_screen({24.25f, 24.5f});
+        auto mod_pixel = camera.world_to_screen({24.75f, 24.5f});
         std::array const expected_material{Pixel{255, 0, 0, 255}, Pixel{0, 255, 0, 255}};
         std::array const expected_mod{Pixel{0, 0, 255, 255}, Pixel{255, 255, 0, 255}};
         auto draw = [&](TilePainter& painter, unsigned slot, std::string const& phase) {
@@ -775,23 +775,23 @@ TEST_F(VulkanRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryT
     auto painter = checked(EnvironmentPainter::create(*root, renderer));
 
     WorldCamera camera;
-    camera.setScreenSize({Width, Height});
+    camera.set_screen_size({Width, Height});
     SkyRenderData sky{};
-    sky.day_length = 120;
+    sky.dayLength = 120;
     ParallaxLayer layer;
     layer.textures = {"/parallax_base.png", "/parallax_overlay.png"};
-    layer.frame_number = 3;
-    layer.frame_offset = -1;  // Epoch zero selects frame two, not frame zero.
-    layer.animation_cycle = 3;
-    layer.parallax_value = {1, 1};
+    layer.frameNumber = 3;
+    layer.frameOffset = -1;  // Epoch zero selects frame two, not frame zero.
+    layer.animationCycle = 3;
+    layer.parallaxValue = {1, 1};
     layer.repeat = {false, false};
     layer.unlit = true;
     std::array samples{ParallaxLayerSample{.layer = std::cref(layer),
                                            .alpha = 0.5f,
-                                           .parallax_offset = {},
+                                           .parallaxOffset = {},
                                            .speed = {},
-                                           .source_index = 0,
-                                           .submission_order = 0}};
+                                           .sourceIndex = 0,
+                                           .submissionOrder = 0}};
     auto draw = [&](Vec2F world_position = {}) {
         checked(renderer->startFrame());
         select("internal");
@@ -819,21 +819,21 @@ TEST_F(VulkanRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryT
     expectPixel(before_seam, Width, 51, 34, {95, 0, 64, 255});
 
     layer.repeat = {false, true};
-    layer.tile_limit_top = -8;
+    layer.tileLimitTop = -8;
     auto fractional_top = draw();
     expectPixel(fractional_top, Width, 50, 33,
                 {95, 95, 64, 255});  // Clipped UV starts in the upper half.
     expectPixel(fractional_top, Width, 50, 40, black);
-    layer.tile_limit_top = -16;
+    layer.tileLimitTop = -16;
     auto integer_top = draw();
     expectPixel(integer_top, Width, 50, 33, {95, 0, 64, 255});
     expectPixel(integer_top, Width, 50, 48, black);
-    layer.tile_limit_top.reset();
-    layer.tile_limit_bottom = 8;
+    layer.tileLimitTop.reset();
+    layer.tileLimitBottom = 8;
     auto fractional_bottom = draw();
     expectPixel(fractional_bottom, Width, 50, 23, black);
     expectPixel(fractional_bottom, Width, 50, 25, {95, 0, 64, 255});
-    layer.tile_limit_bottom = 0;  // Keep the complete row with y + 1 equal to the cutoff.
+    layer.tileLimitBottom = 0;  // Keep the complete row with y + 1 equal to the cutoff.
     auto integer_bottom = draw();
     expectPixel(integer_bottom, Width, 50, 14, black);
     expectPixel(integer_bottom, Width, 50, 17, {95, 0, 64, 255});
@@ -884,12 +884,12 @@ class SkyFieldRegression : public VulkanRendererRegression {
             auto definition = std::make_shared<SkyRenderDefinition>();
             definition->settings = std::move(config);
             definition->parameters.seed = 177;
-            definition->star_list.emplace_back(std::move(path));
-            definition->star_frames = frame_count;
+            definition->starList.emplace_back(std::move(path));
+            definition->starFrames = frame_count;
             SkyRenderData sky{};
             sky.definition = std::move(definition);
             sky.type = SkyType::Atmospheric;
-            sky.sky_alpha = 1.0f;
+            sky.skyAlpha = 1.0f;
             return sky;
         };
         auto original = make_sky(json(R"({
@@ -919,7 +919,7 @@ class SkyFieldRegression : public VulkanRendererRegression {
         expect(std::ranges::all_of(original_frame,
                                    [&](Pixel const& p) { return p == red || p == black; }),
                "only original stars are visible");
-        changed.day_level = 1.0f;
+        changed.dayLevel = 1.0f;
         auto daytime = draw(changed, true);
         if (!expect(std::ranges::count(daytime, cyan) > 0,
                     "daytime must initialize and draw current debris"))
@@ -928,7 +928,7 @@ class SkyFieldRegression : public VulkanRendererRegression {
                                    [&](Pixel const& p) { return p == cyan || p == black; }),
                "daylight suppresses stars but not debris");
 
-        changed.day_level = 0.0f;
+        changed.dayLevel = 0.0f;
         auto night = draw(changed, false);
         expect(std::ranges::count(night, green) > 0, "new atlas frame zero");
         expect(std::ranges::count(night, blue) > 0, "new atlas frame one");
@@ -937,7 +937,7 @@ class SkyFieldRegression : public VulkanRendererRegression {
                                        return p == green || p == blue || p == black;
                                    }),
                "night has no stale red atlas");
-        changed.epoch_time = 1.0;
+        changed.epochTime = 1.0;
         auto next_frame = draw(changed, false);
         expect(std::ranges::equal(night, next_frame,
                                   [&](Pixel const& before, Pixel const& after) {
@@ -946,10 +946,10 @@ class SkyFieldRegression : public VulkanRendererRegression {
                                                                         : before);
                                   }),
                "all stars advance one atlas frame");
-        changed.epoch_time = -1.0;
+        changed.epochTime = -1.0;
         expect(std::ranges::equal(draw(changed, false), next_frame),
                "negative phase wraps to frame one");  // Finite phase below zero wraps safely.
-        changed.epoch_time = 0.0;
+        changed.epochTime = 0.0;
 
         constexpr Vec2U smaller{80, 48};
         constexpr unsigned margin_x = (Width - smaller[0]) / 2,
@@ -1023,12 +1023,12 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
 
     WorldRenderData frame{};
     frame.geometry = WorldGeometry(128, 128);
-    frame.is_fullbright = true;
-    auto& sky = frame.sky_render_data;
-    sky.day_level = sky.sky_alpha = 1;
-    sky.top_rect_color = sky.bottom_rect_color = Color::PALETTE_BLACK;
-    sky.flash_color = Color::PALETTE_CLEAR;
-    painter->camera().setScreenSize({Width, Height});
+    frame.isFullbright = true;
+    auto& sky = frame.skyRenderData;
+    sky.dayLevel = sky.skyAlpha = 1;
+    sky.topRectColor = sky.bottomRectColor = Color::PALETTE_BLACK;
+    sky.flashColor = Color::PALETTE_CLEAR;
+    painter->camera().set_screen_size({Width, Height});
     painter->setCameraPosition(frame.geometry, {0, 24});
     using Layer = Particle::Layer;
     using Type = Particle::Type;
@@ -1112,20 +1112,20 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
 TEST_F(VulkanRendererRegression, RekeyedLayersPreserveOverlappingPixelsAndEntityOrder) {
     DrawablePainter painter(renderer, {});
     WorldRenderData frame;
-    frame.entity_drawables.resize(2);
+    frame.entityDrawables.resize(2);
     FrameLayers<EntityDrawableGroup> routes;
     checked(renderer->loadConfig(json(R"({})")));
     solid("layers", R"({"includeVBTextures":false})");
     for (unsigned vehicle_layer : {10u, 30u, 5u}) {
         frame.prepare_frame();
-        auto& first = frame.entity_drawables[0].layers;
-        auto& second = frame.entity_drawables[1].layers;
+        auto& first = frame.entityDrawables[0].layers;
+        auto& second = frame.entityDrawables[1].layers;
         first.append(20u, Drawable::make_poly(PolyF(RectF(10, 10, 80, 50)), Color::rgb(0, 255, 0)));
         first.append(vehicle_layer,
                      Drawable::make_poly(PolyF(RectF(0, 0, Width, Height)), Color::rgb(255, 0, 0)));
         second.append(20u,
                       Drawable::make_poly(PolyF(RectF(25, 20, 70, 40)), Color::rgb(0, 0, 255)));
-        route_entity_drawables(routes, frame.entity_drawables);
+        route_entity_drawables(routes, frame.entityDrawables);
         checked(renderer->startFrame());
         select("layers");
         for (auto const& [key, groups] : routes)
@@ -1160,7 +1160,7 @@ TEST_F(VulkanRendererRegression, ProjectedDrawableEdgesAndVertices) {
         ASSERT_TRUE(submitted.empty());
         auto stroke = [&](Vec2F start, Vec2F end, Color const& color, bool fullbright,
                           std::optional<Color> tail = {}, float width = 8.0f) {
-            float scale = tile_pixels * zoom;
+            float scale = TILE_PIXELS * zoom;
             Drawable::LinePart part{Line2F({}, (end - start) / scale), width, tail};
             painter.draw_projected_line(part, color, fullbright, start, scale, zoom,
                                         std::cref(viewport));

@@ -32,30 +32,30 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<StatisticsDatabase>, StarException>
     create(Root& root);
     StatisticsDatabase(ConstructionKey, std::shared_ptr<Assets const> assets)
-        : m_assets(std::move(assets)) {}
+        : assets_(std::move(assets)) {}
 
     [[nodiscard]] std::expected<std::shared_ptr<StatisticsScriptDefinition const>, StarException>
     event(String const& name) const;
     [[nodiscard]] std::expected<std::shared_ptr<StatisticsScriptDefinition const>, StarException>
     achievement(String const& name) const;
     std::size_t achievement_count() const noexcept {
-        return m_achievements.size();
+        return achievements_.size();
     }
     // The index is immutable after creation; the view is valid while this database lives.
-    std::span<String const> achievements_for_stat(String const& stat_name) const;
+    std::span<String const> achievements_for_stat(String const& statName) const;
 private:
-    [[nodiscard]] std::expected<void, StarException> load(Logger& logger);
-    [[nodiscard]] std::expected<void, StarException> register_file(Kind kind, String const& path,
-                                                                   Logger& logger);
+    [[nodiscard]] std::expected<void, StarException> load_(Logger& logger);
+    [[nodiscard]] std::expected<void, StarException> register_file_(Kind kind, String const& path,
+                                                                    Logger& logger);
     [[nodiscard]] std::expected<std::shared_ptr<StatisticsScriptDefinition const>, StarException>
-    resolve(String const& name, StringMap<Slot> const& entries, std::string_view operation) const;
+    resolve_(String const& name, StringMap<Slot> const& entries, std::string_view operation) const;
 
     // Also retain this generation's provider index for errors in deferred scripts.
-    std::shared_ptr<Assets const> m_assets;
-    StringMap<Slot> m_events;
-    StringMap<Slot> m_achievements;
-    StringMap<StringList> m_stat_achievements;
-    mutable std::mutex m_cache_mutex;
+    std::shared_ptr<Assets const> assets_;
+    StringMap<Slot> events_;
+    StringMap<Slot> achievements_;
+    StringMap<StringList> statAchievements_;
+    mutable std::mutex cacheMutex_;
 };
 
 }  // namespace Star

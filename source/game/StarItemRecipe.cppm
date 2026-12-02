@@ -22,8 +22,8 @@ using RecipeException = StarError<RecipeExceptionTag, StarException>;
 
 struct RecipeStock {
     void add(ItemDescriptor const& item);
-    StringMap<std::uint64_t> by_name;
-    HashMap<ItemDescriptor, std::uint64_t> by_parameters;
+    StringMap<std::uint64_t> byName;
+    HashMap<ItemDescriptor, std::uint64_t> byParameters;
 };
 
 struct ItemRecipe {
@@ -34,17 +34,17 @@ struct ItemRecipe {
 
     bool operator==(ItemRecipe const& rhs) const;
 
-    StringMap<std::uint64_t> currency_inputs;
+    StringMap<std::uint64_t> currencyInputs;
     List<ItemDescriptor> inputs;
     ItemDescriptor output;
     float duration = 0;
     StringSet groups;
-    Rarity output_rarity = Rarity::Common;
-    String gui_filter_string;
+    Rarity outputRarity = Rarity::Common;
+    String guiFilterString;
     StringMap<String> collectables;
-    bool match_input_parameters = false;
+    bool matchInputParameters = false;
     // Catalog tie-break only; not part of recipe identity or serialization.
-    String source_path;
+    String sourcePath;
 };
 
 template <>

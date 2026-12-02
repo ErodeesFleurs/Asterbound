@@ -122,7 +122,7 @@ end
     for (auto _ : state) {
         state.PauseTiming();
         auto assets = Assets::create(session.root.logger(), session.root.random(),
-                                     session.root.logMap(), settings, {*directory});
+                                     session.root.log_map(), settings, {*directory});
         if (!assets) {
             state.ResumeTiming();
             session.fail(state, assets.error());
@@ -214,7 +214,7 @@ void idle_worker_dispatch(benchmark::State& state, PerformanceBenchmarkSession& 
         // One worker may already be collecting Lua when the VM is held.
         settings.workerPoolSize = 2;
         auto assets = Assets::create(session.root.logger(), session.root.random(),
-                                     session.root.logMap(), settings, {*directory});
+                                     session.root.log_map(), settings, {*directory});
         if (!assets)
             return session.fail(state, assets.error());
         std::vector<std::future<std::expected<Json, StarException>>> readers;
@@ -328,7 +328,7 @@ void catalog_work(benchmark::State& state, PerformanceBenchmarkSession& session,
     settings.assetTimeToLive = -1;
     settings.referenceImagePixelBudget = 4 * (count / 2);
     auto assets = Assets::create(session.root.logger(), session.root.random(),
-                                 session.root.logMap(), settings, {*directory});
+                                 session.root.log_map(), settings, {*directory});
     if (!assets)
         return session.fail(state, assets.error());
     auto indexed = (*assets)->scan_extension("png");

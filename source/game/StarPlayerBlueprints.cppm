@@ -20,8 +20,8 @@ public:
     void add(ItemDescriptor const& descriptor);
     void mark_as_read(ItemDescriptor const& descriptor);
 private:
-    HashSet<ItemDescriptor> m_known_blueprints;
-    HashSet<ItemDescriptor> m_new_blueprints;
+    HashSet<ItemDescriptor> knownBlueprints_;
+    HashSet<ItemDescriptor> newBlueprints_;
 };
 
 }  // namespace Star

@@ -26,34 +26,34 @@ struct Packet;
 enum class PacketType : std::uint8_t;
 
 struct PacketStats {
-    HashMap<PacketType, float> packet_bytes_per_second;
-    float bytes_per_second;
-    PacketType worst_packet_type;
-    std::size_t worst_packet_size;
+    HashMap<PacketType, float> packetBytesPerSecond;
+    float bytesPerSecond;
+    PacketType worstPacketType;
+    std::size_t worstPacketSize;
 };
 
 // Collects PacketStats over a given window of time.
 class PacketStatCollector {
 public:
     PacketStatCollector();
-    PacketStatCollector(float calculation_window);
+    PacketStatCollector(float calculationWindow);
 
     void mix(std::size_t size);
-    void mix(PacketType type, std::size_t size, bool add_to_total = true);
-    void mix(HashMap<PacketType, std::size_t> const& sizes, bool add_to_total = true);
+    void mix(PacketType type, std::size_t size, bool addToTotal = true);
+    void mix(HashMap<PacketType, std::size_t> const& sizes, bool addToTotal = true);
 
     // Should always return packet statistics for the most recent completed
     // window of time
     PacketStats stats() const;
 private:
     friend struct SocketTestAccess;
-    void calculate();
+    void calculate_();
 
-    std::chrono::duration<float> m_calculation_window;
-    PacketStats m_stats;
-    Map<PacketType, float> m_unmixed;
-    std::size_t m_total_bytes;
-    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> m_last_mix_time;
+    std::chrono::duration<float> calculationWindow_;
+    PacketStats stats_;
+    Map<PacketType, float> unmixed_;
+    std::size_t totalBytes_;
+    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> lastMixTime_;
 };
 
 // Interface for bidirectional communication using NetPackets, based around a
@@ -103,10 +103,10 @@ public:
     virtual std::optional<PacketStats> incoming_stats() const;
     virtual std::optional<PacketStats> outgoing_stats() const;
 
-    virtual void set_net_rules(NetCompatibilityRules net_rules);
+    virtual void set_net_rules(NetCompatibilityRules netRules);
     virtual NetCompatibilityRules net_rules() const;
 private:
-    NetCompatibilityRules m_net_rules;
+    NetCompatibilityRules netRules_;
 };
 
 class CompressedPacketSocket : public PacketSocket {
@@ -123,15 +123,15 @@ public:
     virtual void set_compression_stream_enabled(bool enabled);
     virtual bool compression_stream_enabled() const;
 private:
-    bool m_use_compression_stream = false;
+    bool useCompressionStream_ = false;
 protected:
     [[nodiscard]] std::expected<void, StarException> initialize_compression();
-    std::optional<CompressionStream> m_compression_stream;
-    std::optional<DecompressionStream> m_decompression_stream;
+    std::optional<CompressionStream> compressionStream;
+    std::optional<DecompressionStream> decompressionStream;
 
-    DataStreamBuffer m_packet_payload;
-    ByteArray m_codec_scratch;
-    HashMap<PacketType, std::size_t> m_encoded_packet_sizes;
+    DataStreamBuffer packetPayload;
+    ByteArray codecScratch;
+    HashMap<PacketType, std::size_t> encodedPacketSizes;
 };
 
 // PacketSocket for local communication.
@@ -150,8 +150,8 @@ public:
 
     static std::pair<std::unique_ptr<LocalPacketSocket>, std::unique_ptr<LocalPacketSocket>>
     open_pair();
-    LocalPacketSocket(ConstructionKey, std::shared_ptr<Pipe> incoming_pipe,
-                      std::weak_ptr<Pipe> outgoing_pipe);
+    LocalPacketSocket(ConstructionKey, std::shared_ptr<Pipe> incomingPipe,
+                      std::weak_ptr<Pipe> outgoingPipe);
     ~LocalPacketSocket() override;
 
     bool is_open() const override;
@@ -176,11 +176,11 @@ private:
         std::condition_variable ready;
         Deque<std::shared_ptr<Packet>> queue;
         bool open = true;
-        bool peer_open = true;
+        bool peerOpen = true;
     };
 
-    std::shared_ptr<Pipe> m_incoming_pipe;
-    std::weak_ptr<Pipe> m_outgoing_pipe;
+    std::shared_ptr<Pipe> incomingPipe_;
+    std::weak_ptr<Pipe> outgoingPipe_;
 };
 
 // Wraps a TCP socket into a PacketSocket.
@@ -220,16 +220,16 @@ public:
 private:
     friend struct SocketTestAccess;
 
-    Logger& m_logger;
-    std::shared_ptr<TcpSocket> m_socket;
+    Logger& logger_;
+    std::shared_ptr<TcpSocket> socket_;
 
-    PacketStatCollector m_incoming_stats;
-    PacketStatCollector m_outgoing_stats;
-    ByteArray m_output_buffer;
-    ByteArray m_input_buffer;
-    ByteArray m_compressed_output_buffer;
-    ByteArray m_compressed_input;
-    bool m_decompression_pending = false;
+    PacketStatCollector incomingStats_;
+    PacketStatCollector outgoingStats_;
+    ByteArray outputBuffer_;
+    ByteArray inputBuffer_;
+    ByteArray compressedOutputBuffer_;
+    ByteArray compressedInput_;
+    bool decompressionPending_ = false;
 };
 
 // Wraps a P2PSocket into a PacketSocket
@@ -267,16 +267,16 @@ public:
     std::optional<PacketStats> incoming_stats() const override;
     std::optional<PacketStats> outgoing_stats() const override;
 private:
-    Logger& m_logger;
-    std::unique_ptr<P2PSocket> m_socket;
-    std::mutex m_wait_mutex;
-    std::condition_variable m_wait_condition;
-    bool m_closed = false;
+    Logger& logger_;
+    std::unique_ptr<P2PSocket> socket_;
+    std::mutex waitMutex_;
+    std::condition_variable waitCondition_;
+    bool closed_ = false;
 
-    PacketStatCollector m_incoming_stats;
-    PacketStatCollector m_outgoing_stats;
-    Deque<ByteArray> m_output_messages;
-    Deque<ByteArray> m_input_messages;
+    PacketStatCollector incomingStats_;
+    PacketStatCollector outgoingStats_;
+    Deque<ByteArray> outputMessages_;
+    Deque<ByteArray> inputMessages_;
 };
 
 }  // namespace Star

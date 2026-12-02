@@ -38,13 +38,13 @@ AmbientTrackGroup::AmbientTrackGroup(StringList tracks) : tracks(std::move(track
 
 std::expected<AmbientTrackGroup, StarException> AmbientTrackGroup::create(Json const& config,
                                                                           String const& directory) {
-    auto track_config = config.find("tracks");
-    if (!track_config)
-        return std::unexpected(std::move(track_config.error()));
+    auto trackConfig = config.find("tracks");
+    if (!trackConfig)
+        return std::unexpected(std::move(trackConfig.error()));
     AmbientTrackGroup group;
-    if (!*track_config)
+    if (!*trackConfig)
         return group;
-    auto values = (*track_config)->get().array_ptr();
+    auto values = (*trackConfig)->get().array_ptr();
     if (!values)
         return std::unexpected(std::move(values.error()));
     group.tracks.reserve((*values)->size());
@@ -63,9 +63,9 @@ Json AmbientTrackGroup::to_json() const {
 
 AmbientNoisesDescription::AmbientNoisesDescription(AmbientTrackGroup day, AmbientTrackGroup night,
                                                    int loops)
-    : day_sounds(std::move(day)),
-      night_sounds(std::move(night)),
-      track_loops(loops) {}
+    : daySounds(std::move(day)),
+      nightSounds(std::move(night)),
+      trackLoops(loops) {}
 
 std::expected<AmbientNoisesDescription, StarException>
 AmbientNoisesDescription::create(Json const& config, String const& directory) {
@@ -77,7 +77,7 @@ AmbientNoisesDescription::create(Json const& config, String const& directory) {
         auto sounds = AmbientTrackGroup::create(**day, directory);
         if (!sounds)
             return std::unexpected(std::move(sounds.error()));
-        result.day_sounds = std::move(*sounds);
+        result.daySounds = std::move(*sounds);
     }
     auto night = config.opt("night");
     if (!night)
@@ -86,115 +86,115 @@ AmbientNoisesDescription::create(Json const& config, String const& directory) {
         auto sounds = AmbientTrackGroup::create(**night, directory);
         if (!sounds)
             return std::unexpected(std::move(sounds.error()));
-        result.night_sounds = std::move(*sounds);
+        result.nightSounds = std::move(*sounds);
     }
     auto loops = config.opt_int("loops");
     if (!loops)
         return std::unexpected(std::move(loops.error()));
     if (*loops)
-        result.track_loops = **loops;
+        result.trackLoops = **loops;
     return result;
 }
 
 Json AmbientNoisesDescription::to_json() const {
-    return JsonObject{{"day", day_sounds.to_json()},
-                      {"night", night_sounds.to_json()},
-                      {"loops", track_loops}};
+    return JsonObject{{"day", daySounds.to_json()},
+                      {"night", nightSounds.to_json()},
+                      {"loops", trackLoops}};
 }
 
-AmbientManager::AmbientManager(Root& root) : m_root(root) {}
+AmbientManager::AmbientManager(Root& root) : root_(root) {}
 
 AmbientManager::~AmbientManager() {
     cancel_all();
 }
 
 void AmbientManager::set_track_switch_grace(float grace) {
-    m_track_switch_grace = std::chrono::duration<float>(grace);
+    trackSwitchGrace_ = std::chrono::duration<float>(grace);
 }
 
-void AmbientManager::set_track_fade_in_time(float fade_in_time) {
-    m_track_fade_in_time = fade_in_time;
+void AmbientManager::set_track_fade_in_time(float fadeInTime) {
+    trackFadeInTime_ = fadeInTime;
 }
 
 std::expected<std::shared_ptr<AudioInstance>, StarException>
 AmbientManager::update_ambient(std::shared_ptr<AmbientNoisesDescription const> const& current,
-                               bool day_time) {
+                               bool dayTime) {
     std::span<String const> tracks;
     if (current)
-        tracks = day_time ? current->day_sounds.tracks : current->night_sounds.tracks;
-    return update_tracks(tracks, current ? current->track_loops : 0);
+        tracks = dayTime ? current->daySounds.tracks : current->nightSounds.tracks;
+    return update_tracks(tracks, current ? current->trackLoops : 0);
 }
 
 std::expected<std::shared_ptr<AudioInstance>, StarException>
 AmbientManager::update_tracks(std::span<String const> tracks, int loops,
-                              std::optional<std::reference_wrapper<std::size_t>> failed_index) {
+                              std::optional<std::reference_wrapper<std::size_t>> failedIndex) {
 
-    if (m_current_track) {
-        if (m_current_track->finished()) {
-            m_current_track.reset();
+    if (currentTrack_) {
+        if (currentTrack_->finished()) {
+            currentTrack_.reset();
         } else {
             auto now = std::chrono::steady_clock::now();
-            if (std::ranges::contains(tracks, m_current_track_name))
-                m_track_grace_timestamp = now;
-            else if (now - m_track_grace_timestamp >= m_track_switch_grace)
-                stop_ambient(m_track_fade_in_time);
+            if (std::ranges::contains(tracks, currentTrackName_))
+                trackGraceTimestamp_ = now;
+            else if (now - trackGraceTimestamp_ >= trackSwitchGrace_)
+                stop_ambient(trackFadeInTime_);
         }
     }
-    if (!m_current_track && !tracks.empty()) {
-        while (m_recent_tracks.size() / 2 >= tracks.size()) {
-            auto removed = m_recent_tracks.pop_front_checked();
+    if (!currentTrack_ && !tracks.empty()) {
+        while (recentTracks_.size() / 2 >= tracks.size()) {
+            auto removed = recentTracks_.pop_front_checked();
             if (!removed)
                 return std::unexpected(std::move(removed.error()));
         }
         while (true) {
-            auto sampled = m_root.random().sample_ref(tracks);
+            auto sampled = root_.random().sample_ref(tracks);
             if (!sampled)
                 return std::unexpected(std::move(sampled.error()));
             auto const& track = sampled->get();
             if (track.empty())
                 break;
-            if (m_recent_tracks.contains(track)) {
-                auto removed = m_recent_tracks.pop_front_checked();
+            if (recentTracks_.contains(track)) {
+                auto removed = recentTracks_.pop_front_checked();
                 if (!removed)
                     return std::unexpected(std::move(removed.error()));
                 continue;
             }
-            auto assets = m_root.assets();
+            auto assets = root_.assets();
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
             auto audio = (*assets)->try_audio(track);
             if (!audio) {
-                if (failed_index)
-                    failed_index->get() = std::addressof(track) - tracks.data();
+                if (failedIndex)
+                    failedIndex->get() = std::addressof(track) - tracks.data();
                 return std::unexpected(std::move(audio.error()));
             }
             if (!*audio)
                 break;
-            m_recent_tracks.push_back(track);
+            recentTracks_.push_back(track);
             auto instance = AudioInstance::create(**audio);
             if (!instance) {
-                if (failed_index)
-                    failed_index->get() = std::addressof(track) - tracks.data();
+                if (failedIndex)
+                    failedIndex->get() = std::addressof(track) - tracks.data();
                 return std::unexpected(std::move(instance.error()));
             }
-            m_current_track = std::move(*instance);
-            m_current_track_name = track;
-            m_current_track->set_loops(loops);
-            m_current_track->set_volume(0.0f);
-            m_current_track->set_volume(m_volume, m_track_fade_in_time);
-            m_delay = 0;
-            m_duration = 0;
-            m_volume_changed = false;
-            return m_current_track;
+            currentTrack_ = std::move(*instance);
+            currentTrackName_ = track;
+            currentTrack_->set_loops(loops);
+            currentTrack_->set_volume(0.0f);
+            currentTrack_->set_volume(volume_, trackFadeInTime_);
+            delay_ = 0;
+            duration_ = 0;
+            volumeChanged_ = false;
+            return currentTrack_;
         }
     }
-    if (m_volume_changed) {
-        if (m_delay > 0)
-            m_delay -= m_root.timing().time_step;
+    if (volumeChanged_) {
+        if (delay_ > 0)
+            delay_ -= root_.timing().timeStep;
         else {
-            m_volume_changed = false;
-            if (m_current_track)
-                m_current_track->set_volume(m_volume, m_duration);
+            volumeChanged_ = false;
+            if (currentTrack_)
+                currentTrack_->set_volume(volume_, duration_);
         }
     }
 
@@ -203,22 +203,22 @@ AmbientManager::update_tracks(std::span<String const> tracks, int loops,
 
 std::expected<std::shared_ptr<AudioInstance>, StarException>
 AmbientManager::update_weather(std::span<String const> tracks) {
-    if (m_weather_track) {
-        if (m_weather_track->finished()) {
-            m_weather_track.reset();
-        } else if (!std::ranges::contains(tracks, m_weather_track_name)) {
-            m_weather_track->stop(10.0f);
-            m_weather_track.reset();
+    if (weatherTrack_) {
+        if (weatherTrack_->finished()) {
+            weatherTrack_.reset();
+        } else if (!std::ranges::contains(tracks, weatherTrackName_)) {
+            weatherTrack_->stop(10.0f);
+            weatherTrack_.reset();
         }
     }
 
-    if (!m_weather_track && !tracks.empty()) {
-        auto sampled = m_root.random().sample_ref(tracks);
+    if (!weatherTrack_ && !tracks.empty()) {
+        auto sampled = root_.random().sample_ref(tracks);
         if (!sampled)
             return std::unexpected(std::move(sampled.error()));
         auto const& track = sampled->get();
         if (!track.empty()) {
-            auto assets = m_root.assets();
+            auto assets = root_.assets();
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
             auto audio = (*assets)->try_audio(track);
@@ -228,12 +228,12 @@ AmbientManager::update_weather(std::span<String const> tracks) {
                 auto instance = AudioInstance::create(**audio);
                 if (!instance)
                     return std::unexpected(std::move(instance.error()));
-                m_weather_track = std::move(*instance);
-                m_weather_track_name = track;
-                m_weather_track->set_loops(-1);
-                m_weather_track->set_volume(0.0f);
-                m_weather_track->set_volume(1, m_track_fade_in_time);
-                return m_weather_track;
+                weatherTrack_ = std::move(*instance);
+                weatherTrackName_ = track;
+                weatherTrack_->set_loops(-1);
+                weatherTrack_->set_volume(0.0f);
+                weatherTrack_->set_volume(1, trackFadeInTime_);
+                return weatherTrack_;
             }
         }
     }
@@ -241,28 +241,28 @@ AmbientManager::update_weather(std::span<String const> tracks) {
     return {};
 }
 
-void AmbientManager::stop_ambient(float fade_time) {
-    if (m_current_track) {
-        m_current_track->stop(fade_time);
-        m_current_track.reset();
+void AmbientManager::stop_ambient(float fadeTime) {
+    if (currentTrack_) {
+        currentTrack_->stop(fadeTime);
+        currentTrack_.reset();
     }
 }
 
 void AmbientManager::cancel_all() {
-    if (m_weather_track) {
-        m_weather_track->stop();
-        m_weather_track.reset();
+    if (weatherTrack_) {
+        weatherTrack_->stop();
+        weatherTrack_.reset();
     }
     stop_ambient(0.0f);
 }
 
 void AmbientManager::set_volume(float volume, float delay, float duration) {
-    if (m_volume == volume)
+    if (volume_ == volume)
         return;
-    m_volume = volume;
-    m_delay = delay;
-    m_duration = duration;
-    m_volume_changed = true;
+    volume_ = volume;
+    delay_ = delay;
+    duration_ = duration;
+    volumeChanged_ = true;
 }
 
 }  // namespace Star

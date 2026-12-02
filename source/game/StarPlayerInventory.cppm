@@ -63,13 +63,13 @@ class PlayerInventory : public NetElementSyncGroup {
 public:
     // Whether the given item is allowed to go in the given slot type
     [[nodiscard]] std::expected<bool, StarException>
-    item_allowed_in_bag(std::shared_ptr<Item> const& item, String const& bag_type) const;
+    item_allowed_in_bag(std::shared_ptr<Item> const& item, String const& bagType) const;
     static bool item_allowed_as_equipment(std::shared_ptr<Item> const& item,
-                                          EquipmentSlot equipment_slot);
+                                          EquipmentSlot equipmentSlot);
 
     [[nodiscard]] static std::expected<std::shared_ptr<PlayerInventory>, StarException>
     create(Root& root);
-    PlayerInventory(ConstructionKey, Root& root, Json inventory_config, Json currencies_config);
+    PlayerInventory(ConstructionKey, Root& root, Json inventoryConfig, Json currenciesConfig);
 
     // Items may be consumed through shared aliases. Queries observe exhausted
     // stacks as empty without releasing the inventory's ownership.
@@ -116,17 +116,16 @@ public:
     [[nodiscard]] std::expected<std::uint64_t, StarException>
     items_can_fit(std::shared_ptr<Item> const& items) const;
 
-    bool has_item(ItemDescriptor const& descriptor, bool exact_match = false) const;
+    bool has_item(ItemDescriptor const& descriptor, bool exactMatch = false) const;
     std::uint64_t has_count_of_item(ItemDescriptor const& descriptor,
-                                    bool exact_match = false) const;
+                                    bool exactMatch = false) const;
 
     // Consume items based on ItemDescriptor. Can take from any manageable item slot.
     [[nodiscard]] std::expected<bool, StarException> consume_recipe(ItemRecipe const& recipe,
                                                                     std::uint64_t batches);
-    bool consume_items(ItemDescriptor const& descriptor, bool exact_match = false);
+    bool consume_items(ItemDescriptor const& descriptor, bool exactMatch = false);
     [[nodiscard]] std::expected<ItemDescriptor, StarException>
-    take_items(ItemDescriptor const& descriptor, bool take_partial = false,
-               bool exact_match = false);
+    take_items(ItemDescriptor const& descriptor, bool takePartial = false, bool exactMatch = false);
     // Return a summary of every item that can be consumed by ItemDescriptor.
     [[nodiscard]] std::expected<RecipeStock, StarException> available_items() const;
 
@@ -140,7 +139,7 @@ public:
     std::shared_ptr<LegsArmor> legs_cosmetic() const;
     std::shared_ptr<BackArmor> back_cosmetic() const;
 
-    std::shared_ptr<ArmorItem> equipment(EquipmentSlot slot, bool test_mask = false) const;
+    std::shared_ptr<ArmorItem> equipment(EquipmentSlot slot, bool testMask = false) const;
 
     std::shared_ptr<ItemBag const> bag_contents(String const& bag) const;
 
@@ -167,15 +166,15 @@ public:
 
     // Non-manageable essential items that are always available as action bar
     // entries.
-    std::shared_ptr<Item> essential_item(EssentialItem essential_item) const;
-    void set_essential_item(EssentialItem essential_item, std::shared_ptr<Item> item);
+    std::shared_ptr<Item> essential_item(EssentialItem essentialItem) const;
+    void set_essential_item(EssentialItem essentialItem, std::shared_ptr<Item> item);
 
     // Non-manageable currencies
     StringMap<std::uint64_t> available_currencies() const;
-    std::uint64_t currency(String const& currency_type) const;
-    [[nodiscard]] std::expected<void, StarException> add_currency(String const& currency_type,
+    std::uint64_t currency(String const& currencyType) const;
+    [[nodiscard]] std::expected<void, StarException> add_currency(String const& currencyType,
                                                                   std::uint64_t amount);
-    bool consume_currency(String const& currency_type, std::uint64_t amount);
+    bool consume_currency(String const& currencyType, std::uint64_t amount);
 
     // A custom bar location primary and secondary cannot point to a slot that
     // has no item, and rather than set an empty slot to that location, the slot
@@ -264,40 +263,41 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     net_store(DataStream& ds, NetCompatibilityRules rules = {}) const override;
     [[nodiscard]] std::expected<bool, StarException>
-    write_net_delta(DataStream& ds, std::uint64_t from_version,
+    write_net_delta(DataStream& ds, std::uint64_t fromVersion,
                     NetCompatibilityRules rules = {}) const override;
 private:
     template <std::derived_from<NetElement>>
     friend class NetElementTop;
     explicit PlayerInventory(Root& root);
-    PlayerInventory(Root& root, Json inventory_config, Json currencies_config)
-        : PlayerInventory(ConstructionKey{}, root, std::move(inventory_config),
-                          std::move(currencies_config)) {}
+    PlayerInventory(Root& root, Json inventoryConfig, Json currenciesConfig)
+        : PlayerInventory(ConstructionKey{}, root, std::move(inventoryConfig),
+                          std::move(currenciesConfig)) {}
     [[nodiscard]] static std::expected<std::shared_ptr<PlayerInventory>, StarException>
-    create(Root& root, Json inventory_config, Json currencies_config);
+    create_(Root& root, Json inventoryConfig, Json currenciesConfig);
+    // NOLINTNEXTLINE(readability-identifier-naming): NetElementTop::create initialization hook.
     [[nodiscard]] std::expected<void, StarException> initialize();
 
     [[nodiscard]] std::expected<bool, StarException>
-    check_inventory_filter(std::shared_ptr<Item> const& items, String const& filter_name) const;
+    check_inventory_filter_(std::shared_ptr<Item> const& items, String const& filterName) const;
 
     struct ItemDebitPlan;
     template <std::predicate<std::shared_ptr<Item> const&> Visit>
-    void visit_debit_slots(Visit&& visit) const;
-    std::uint64_t count_debit_items(ItemDescriptor const& descriptor, bool exact_match,
-                                    std::uint64_t limit) const;
+    void visit_debit_slots_(Visit&& visit) const;
+    std::uint64_t count_debit_items_(ItemDescriptor const& descriptor, bool exactMatch,
+                                     std::uint64_t limit) const;
 
-    static void normalize_item(std::shared_ptr<Item>& item);
+    static void normalize_item_(std::shared_ptr<Item>& item);
     [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
-    retrieve(InventorySlot const& slot) const;
+    retrieve_(InventorySlot const& slot) const;
     [[nodiscard]] std::expected<std::reference_wrapper<std::shared_ptr<Item>>, StarException>
-    retrieve_for_mutation(InventorySlot const& slot);
+    retrieve_for_mutation_(InventorySlot const& slot);
 
-    bool action_bar_location_valid(SelectedActionBarLocation const& location) const;
+    bool action_bar_location_valid_(SelectedActionBarLocation const& location) const;
     [[nodiscard]] std::expected<std::optional<std::reference_wrapper<InventorySlot const>>,
                                 StarException>
-    secondary_held_link() const;
-    void swap_custom_bar_links(InventorySlot const& a, InventorySlot const& b);
-    [[nodiscard]] std::expected<void, StarException> auto_add_to_custom_bar(InventorySlot slot);
+    secondary_held_link_() const;
+    void swap_custom_bar_links_(InventorySlot const& a, InventorySlot const& b);
+    [[nodiscard]] std::expected<void, StarException> auto_add_to_custom_bar_(InventorySlot slot);
 
     [[nodiscard]] std::expected<void, StarException> net_elements_need_load(bool full) override;
     [[nodiscard]] std::expected<void, StarException> net_elements_need_store() override;
@@ -310,41 +310,41 @@ private:
     protected:
         void updated() override;
     private:
-        std::uint64_t m_revision = 0;
+        std::uint64_t revision_ = 0;
     };
 
     // Borrowed for this inventory's lifetime; resource lookups remain reload-aware.
-    Root& m_root;
+    Root& root_;
     // Preserve the construction schema for the per-inventory empty network state.
-    Json m_inventory_config;
-    Json m_currencies_config;
-    mutable std::shared_ptr<PlayerInventory> m_blank_inventory;
+    Json inventoryConfig_;
+    Json currenciesConfig_;
+    mutable std::shared_ptr<PlayerInventory> blankInventory_;
 
-    Map<EquipmentSlot, std::shared_ptr<Item>> m_equipment;
-    Map<String, std::shared_ptr<ItemBag>> m_bags;
-    std::shared_ptr<Item> m_swap_slot;
-    std::optional<InventorySlot> m_swap_return_slot;
-    std::shared_ptr<Item> m_trash_slot;
-    Map<EssentialItem, std::shared_ptr<Item>> m_essential;
-    StringMap<std::uint64_t> m_currencies;
-    std::uint8_t m_custom_bar_group;
-    MultiArray<CustomBarLink, 2> m_custom_bar;
-    SelectedActionBarLocation m_selected_action_bar;
+    Map<EquipmentSlot, std::shared_ptr<Item>> equipment_;
+    Map<String, std::shared_ptr<ItemBag>> bags_;
+    std::shared_ptr<Item> swapSlot_;
+    std::optional<InventorySlot> swapReturnSlot_;
+    std::shared_ptr<Item> trashSlot_;
+    Map<EssentialItem, std::shared_ptr<Item>> essential_;
+    StringMap<std::uint64_t> currencies_;
+    std::uint8_t customBarGroup_;
+    MultiArray<CustomBarLink, 2> customBar_;
+    SelectedActionBarLocation selectedActionBar_;
 
-    Map<EquipmentSlot, NetItem> m_equipment_net_state;
-    Map<String, List<NetItem>> m_bags_net_state;
-    NetItem m_swap_slot_net_state;
-    NetItem m_trash_slot_net_state;
-    Map<EssentialItem, NetItem> m_essential_net_state;
-    NetElementData<StringMap<std::uint64_t>> m_currencies_net_state;
-    NetElementUInt m_custom_bar_group_net_state;
-    MultiArray<NetElementData<CustomBarLink>, 2> m_custom_bar_net_state;
-    NetElementData<SelectedActionBarLocation> m_selected_action_bar_net_state;
+    Map<EquipmentSlot, NetItem> equipmentNetState_;
+    Map<String, List<NetItem>> bagsNetState_;
+    NetItem swapSlotNetState_;
+    NetItem trashSlotNetState_;
+    Map<EssentialItem, NetItem> essentialNetState_;
+    NetElementData<StringMap<std::uint64_t>> currenciesNetState_;
+    NetElementUInt customBarGroupNetState_;
+    MultiArray<NetElementData<CustomBarLink>, 2> customBarNetState_;
+    NetElementData<SelectedActionBarLocation> selectedActionBarNetState_;
 
-    List<std::shared_ptr<Item>> m_inventory_load_overflow;
-    unsigned m_equipment_visibility_mask;
+    List<std::shared_ptr<Item>> inventoryLoadOverflow_;
+    unsigned equipmentVisibilityMask_;
 
-    std::optional<std::reference_wrapper<Player>> m_player;
+    std::optional<std::reference_wrapper<Player>> player_;
 };
 
 }  // namespace Star

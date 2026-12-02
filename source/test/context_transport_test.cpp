@@ -66,12 +66,12 @@ deliver_v14_context_update(ServerClientContext& server, ClientContext& client) {
     std::optional<bool> has_net_fields;
     auto sent = server.send_update([&](std::shared_ptr<ClientContextUpdatePacket> const& packet)
                                        -> std::expected<void, StarException> {
-        DataStreamReader frame(packet->update_data.span());
+        DataStreamReader frame(packet->updateData.span());
         ByteArray rpc, ship, net;
         if (auto fields = frame >> rpc >> ship >> net; !fields)
             return std::unexpected(std::move(fields.error()));
         has_net_fields = !net.empty();
-        return client.read_update(packet->update_data.span());
+        return client.read_update(packet->updateData.span());
     });
     if (!sent)
         return std::unexpected(std::move(sent.error()));
@@ -88,10 +88,10 @@ const GameTestRegistration ship_upgrade_publication(
             return;
 
         ShipUpgrades expected;
-        expected.ship_level = 3;
-        expected.max_fuel = 200;
-        expected.crew_size = 4;
-        expected.ship_speed = 0.5f;
+        expected.shipLevel = 3;
+        expected.maxFuel = 200;
+        expected.crewSize = 4;
+        expected.shipSpeed = 0.5f;
         for (unsigned i = 0; i < 1024; ++i)
             expected.capabilities.add(Star::format("upgrade-rpc-capability-{}", i));
         (*server)->set_ship_upgrades(expected);
@@ -144,7 +144,7 @@ const GameTestRegistration ship_upgrade_publication(
                            "replicated fields unchanged"))
             return;
 
-        expected.ship_speed = 1.5f;
+        expected.shipSpeed = 1.5f;
         expected.capabilities.add("committed-capability");
         if (!check_patch(JsonObject{{"shipSpeed", 1.5},
                                     {"capabilities", JsonArray{"committed-capability"}}},
@@ -164,9 +164,9 @@ const GameTestRegistration ship_structure_merge(
             return;
 
         ShipUpgrades initial;
-        initial.ship_level = 3;
-        initial.max_fuel = 200;
-        initial.crew_size = 2;
+        initial.shipLevel = 3;
+        initial.maxFuel = 200;
+        initial.crewSize = 2;
         initial.capabilities.add("initial-capability");
         (*server)->set_ship_upgrades(initial);
         auto first = deliver_v14_context_update(**server, **client);
@@ -211,10 +211,9 @@ const GameTestRegistration ship_structure_merge(
         auto const& merged = (*client)->ship_upgrades();
         auto capabilities = StringSet{"initial-capability", "rpc-capability", "shared-capability",
                                       "structure-capability"};
-        if (!fixture.check(structure_update && *structure_update == true &&
-                               merged.ship_level == 9 && merged.crew_size == 7 &&
-                               merged.max_fuel == 888 && merged.ship_speed == 1.5f &&
-                               merged.fuel_efficiency == 1.5f &&
+        if (!fixture.check(structure_update && *structure_update == true && merged.shipLevel == 9 &&
+                               merged.crewSize == 7 && merged.maxFuel == 888 &&
+                               merged.shipSpeed == 1.5f && merged.fuelEfficiency == 1.5f &&
                                merged.capabilities == capabilities,
                            "merge growth and capabilities, preserve newer RPC replacements, and "
                            "apply the untouched efficiency field"))
@@ -275,10 +274,10 @@ const GameTestRegistration stable_ship_period(
 
         auto& server = *(*universe)->server();
         auto marked =
-            server.executeForClient(context->connection_id(),
-                                    [](WorldServer& world, std::shared_ptr<Player> const&) {
-                                        return world.setProperty("ship.maxFuel", 0u);
-                                    });
+            server.execute_for_client(context->connection_id(),
+                                      [](WorldServer& world, std::shared_ptr<Player> const&) {
+                                          return world.set_property("ship.maxFuel", 0u);
+                                      });
         if (!fixture.check(marked && *marked,
                            "mark the live ship property without changing the context"))
             return;
@@ -287,19 +286,19 @@ const GameTestRegistration stable_ship_period(
             if (!tick_client())
                 return;
             auto checked =
-                server.executeForClient(context->connection_id(),
-                                        [&](WorldServer& world, std::shared_ptr<Player> const&)
-                                            -> std::expected<void, StarException> {
-                                            auto fuel = world.getProperty("ship.maxFuel");
-                                            if (!fuel)
-                                                return std::unexpected(std::move(fuel.error()));
-                                            auto level = world.getProperty("ship.level");
-                                            if (!level)
-                                                return std::unexpected(std::move(level.error()));
-                                            restored = *fuel == Json(max_fuel) &&
-                                                       *level == Json(ship_level);
-                                            return {};
-                                        });
+                server.execute_for_client(context->connection_id(),
+                                          [&](WorldServer& world, std::shared_ptr<Player> const&)
+                                              -> std::expected<void, StarException> {
+                                              auto fuel = world.get_property("ship.maxFuel");
+                                              if (!fuel)
+                                                  return std::unexpected(std::move(fuel.error()));
+                                              auto level = world.get_property("ship.level");
+                                              if (!level)
+                                                  return std::unexpected(std::move(level.error()));
+                                              restored = *fuel == Json(max_fuel) &&
+                                                         *level == Json(ship_level);
+                                              return {};
+                                          });
             if (!fixture.check(checked && *checked, "read the live ship after its update"))
                 return;
         }
@@ -328,7 +327,7 @@ const GameTestRegistration retry_enqueued_packets(
             1);
         ASSERT_TRUE(server);
         auto pair = LocalPacketSocket::open_pair();
-        ASSERT_TRUE((*server)->addConnection(1, UniverseConnection(std::move(pair.first))));
+        ASSERT_TRUE((*server)->add_connection(1, UniverseConnection(std::move(pair.first))));
         UniverseConnection first_wire(std::move(pair.second));
         auto send = [&](ServerClientContext& session) {
             return session.send_update(
@@ -357,31 +356,31 @@ const GameTestRegistration retry_enqueued_packets(
 
         ASSERT_TRUE(send(**first));
         ASSERT_FALSE(send(**second));  // No registered local queue for this session yet.
-        ASSERT_EQ(first_wire.receiveAny(2000), true);
-        auto accepted = first_wire.pullSingle();
+        ASSERT_EQ(first_wire.receive_any(2000), true);
+        auto accepted = first_wire.pull_single();
         ASSERT_TRUE(accepted && as<ClientContextUpdatePacket>(*accepted));
         ASSERT_TRUE(send(**first));
-        EXPECT_EQ(first_wire.receiveAny(0), false);
+        EXPECT_EQ(first_wire.receive_any(0), false);
 
         WorldChunks new_chunks{{key, ByteArray{}}};  // Present, zero-length chunk, not a deletion.
         (*second)->update_ship_chunks(new_chunks);
         (*second)->update_custom_world_chunks("garden", {});
         (*second)->set_admin(false);
         auto other_pair = LocalPacketSocket::open_pair();
-        ASSERT_TRUE((*server)->addConnection(2, UniverseConnection(std::move(other_pair.first))));
+        ASSERT_TRUE((*server)->add_connection(2, UniverseConnection(std::move(other_pair.first))));
         UniverseConnection second_wire(std::move(other_pair.second));
         ASSERT_TRUE(send(**second));
         for (bool old_frame : {true, false}) {
-            ASSERT_EQ(second_wire.receiveAny(2000), true);
-            auto received = second_wire.pullSingle();
+            ASSERT_EQ(second_wire.receive_any(2000), true);
+            auto received = second_wire.pull_single();
             ASSERT_TRUE(received);
             auto packet = as<ClientContextUpdatePacket>(*received);
             ASSERT_TRUE(packet);
-            DataStreamReader stream(packet->update_data.span());
+            DataStreamReader stream(packet->updateData.span());
             auto rpc = stream.read<ByteArray>();
             ASSERT_TRUE(rpc);
             EXPECT_EQ(!rpc->empty(), old_frame);
-            ASSERT_TRUE((*receiver)->read_update(packet->update_data.span()));
+            ASSERT_TRUE((*receiver)->read_update(packet->updateData.span()));
             EXPECT_EQ((*receiver)->is_admin(), old_frame);
             EXPECT_EQ((*receiver)->pending_ship_updates(), old_frame ? old_chunks : new_chunks);
             auto world = (*receiver)->pending_custom_world_updates().find_ref("garden");
@@ -399,7 +398,7 @@ const GameTestRegistration retry_enqueued_packets(
                                         {"count", 1},
                                         {"parameters", JsonObject{}}}}));
         ASSERT_TRUE(send(**second));
-        EXPECT_EQ(second_wire.receiveAny(0), false);
+        EXPECT_EQ(second_wire.receive_any(0), false);
     });
 
 const GameTestRegistration legacy_custom_chunks(
@@ -411,7 +410,7 @@ const GameTestRegistration legacy_custom_chunks(
         auto receive = [&](std::shared_ptr<ClientContextUpdatePacket> const& packet)
             -> std::expected<void, StarException> {
             ++frames;
-            DataStreamReader stream(packet->update_data.span());
+            DataStreamReader stream(packet->updateData.span());
             auto rpc = stream.read<ByteArray>();
             auto ship = stream.read<ByteArray>();
             auto net = stream.read<ByteArray>();
@@ -565,7 +564,7 @@ const GameTestRegistration custom_world_activation(
         auto deliver = [&] {
             return session.send_update(
                 [&](std::shared_ptr<ClientContextUpdatePacket> const& packet) {
-                    return (*client)->read_update(packet->update_data.span());
+                    return (*client)->read_update(packet->updateData.span());
                 });
         };
         if (!fixture.check(deliver() && (*client)->pending_custom_world_updates().empty(),
@@ -609,14 +608,14 @@ const GameTestRegistration world_membership(
         ASSERT_TRUE(world);
         auto settings = UniverseSettings::create(root);
         ASSERT_TRUE(settings);
-        (*world)->setUniverseSettings(*settings);
+        (*world)->set_universe_settings(*settings);
         auto worker = WorldServerThread::create(*world, ClientShipWorldId(Uuid::nil()));
         ASSERT_TRUE(worker);
         NetCompatibilityRules rules(15u);
-        auto server = make_session(root, min_client_connection_id, rules);
+        auto server = make_session(root, MIN_CLIENT_CONNECTION_ID, rules);
         ASSERT_TRUE(server);
-        auto added = (*worker)->addClient(min_client_connection_id, SpawnTargetPosition(1024, 1024),
-                                          true, false, rules);
+        auto added = (*worker)->add_client(MIN_CLIENT_CONNECTION_ID,
+                                           SpawnTargetPosition(1024, 1024), true, false, rules);
         ASSERT_EQ(added, true);
         (*server)->set_player_world(*worker);
         JsonRpc peer(root.logger());
@@ -631,7 +630,7 @@ const GameTestRegistration world_membership(
         };
         ASSERT_TRUE(set_flag("attached"));
         EXPECT_TRUE((*settings)->flags().contains("attached"));
-        ASSERT_TRUE((*worker)->removeClient(min_client_connection_id));
+        ASSERT_TRUE((*worker)->remove_client(MIN_CLIENT_CONNECTION_ID));
         // The world stays alive and the session still references it. Neither is
         // proof that this client can still act on its universe settings.
         ASSERT_TRUE(set_flag("departed"));
@@ -671,7 +670,7 @@ const GameTestRegistration handler_lock_order(
                     EXPECT_TRUE(
                         (*server)
                             ->is_admin());  // The enqueue callback also runs outside the data lock.
-                    DataStreamReader stream(packet->update_data.span());
+                    DataStreamReader stream(packet->updateData.span());
                     EXPECT_EQ(stream.read<ByteArray>(), ByteArray{});
                     return {};
                 });
@@ -683,7 +682,7 @@ const GameTestRegistration handler_lock_order(
         ASSERT_TRUE(
             (*server)->send_update([&](std::shared_ptr<ClientContextUpdatePacket> const& packet)
                                        -> std::expected<void, StarException> {
-                DataStreamReader stream(packet->update_data.span());
+                DataStreamReader stream(packet->updateData.span());
                 auto rpc = stream.read<ByteArray>();
                 if (!rpc)
                     return std::unexpected(std::move(rpc.error()));

@@ -18,7 +18,7 @@ import star.effect_source_database;
 namespace Star {
 
 std::expected<EffectSourceDatabase::CanonicalKind, StarException>
-EffectSourceDatabase::canonical_kind(String const& kind) {
+EffectSourceDatabase::canonical_kind_(String const& kind) {
     auto key = kind.to_lower();
     if (!key)
         return std::unexpected(std::move(key.error()));
@@ -37,7 +37,7 @@ EffectSourceDatabase::create(Root& root) {
     auto queued = (*assets)->queue_jsons(files->get());
     if (!queued)
         return std::unexpected(std::move(queued.error()));
-    result->m_source_configs.reserve(files->get().size());
+    result->sourceConfigs_.reserve(files->get().size());
     for (auto const& file : files->get()) {
         auto loaded = [&]() -> std::expected<void, StarException> {
             auto json = (*assets)->json(file.string());
@@ -49,11 +49,10 @@ EffectSourceDatabase::create(Root& root) {
             auto spelling = kind->string_ref();
             if (!spelling)
                 return std::unexpected(std::move(spelling.error()));
-            auto key = canonical_kind(spelling->get());
+            auto key = canonical_kind_(spelling->get());
             if (!key)
                 return std::unexpected(std::move(key.error()));
-            if (!result->m_source_configs.try_emplace(std::move(key->value), std::move(*json))
-                     .second)
+            if (!result->sourceConfigs_.try_emplace(std::move(key->value), std::move(*json)).second)
                 return std::unexpected(StarException(
                     Star::format("Duplicate effect source asset kind Name {}. configfile {}",
                                  spelling->get(), file.string())));
@@ -69,17 +68,17 @@ EffectSourceDatabase::create(Root& root) {
 
 std::expected<std::unique_ptr<EffectSource>, StarException>
 EffectSourceDatabase::create_source(String const& kind,
-                                    String const& suggested_spawn_location) const {
-    auto key = canonical_kind(kind);
+                                    String const& suggestedSpawnLocation) const {
+    auto key = canonical_kind_(kind);
     if (!key)
         return std::unexpected(std::move(key.error()));
-    return create_source(*key, kind, suggested_spawn_location);
+    return create_source_(*key, kind, suggestedSpawnLocation);
 }
 
 std::expected<std::unique_ptr<EffectSource>, StarException>
-EffectSourceDatabase::create_source(CanonicalKind const& key, String const& spelling,
-                                    String const& suggested_spawn_location) const {
-    auto config = m_source_configs.find_ref(key.value);
+EffectSourceDatabase::create_source_(CanonicalKind const& key, String const& spelling,
+                                     String const& suggestedSpawnLocation) const {
+    auto config = sourceConfigs_.find_ref(key.value);
     if (!config)
         return std::unexpected(StarException(
             Star::format("Unknown effect source definition with kind '{}'.", spelling)));
@@ -90,21 +89,21 @@ EffectSourceDatabase::create_source(CanonicalKind const& key, String const& spel
     auto object = definition->object_ref();
     if (!object)
         return std::unexpected(std::move(object.error()));
-    return EffectSource::create(m_root, suggested_spawn_location, std::move(*definition));
+    return EffectSource::create(root_, suggestedSpawnLocation, std::move(*definition));
 }
 
 EffectSource::EffectSource(ConstructionKey, Root& root, Json definition, bool loops, float duration,
-                           float variance, float timer, String spawn_location)
-    : m_root(root),
-      m_config(std::move(definition)),
-      m_loops(loops),
-      m_loop_duration(duration),
-      m_duration_variance(variance),
-      m_effect_spawn_location(std::move(spawn_location)),
-      m_timer(timer) {}
+                           float variance, float timer, String spawnLocation)
+    : root_(root),
+      config_(std::move(definition)),
+      loops_(loops),
+      loopDuration_(duration),
+      durationVariance_(variance),
+      effectSpawnLocation_(std::move(spawnLocation)),
+      timer_(timer) {}
 
 std::expected<std::unique_ptr<EffectSource>, StarException>
-EffectSource::create(Root& root, String const& suggested_spawn_location, Json definition) {
+EffectSource::create(Root& root, String const& suggestedSpawnLocation, Json definition) {
     auto duration = definition.get_float("duration", 0);
     if (!duration)
         return std::unexpected(std::move(duration.error()));
@@ -119,47 +118,47 @@ EffectSource::create(Root& root, String const& suggested_spawn_location, Json de
     auto location = definition.get_string("location", "normal");
     if (!location)
         return std::unexpected(std::move(location.error()));
-    auto spawn_location = *location == "normal" && !suggested_spawn_location.empty()
-                              ? suggested_spawn_location
-                              : std::move(*location);
+    auto spawnLocation = *location == "normal" && !suggestedSpawnLocation.empty()
+                             ? suggestedSpawnLocation
+                             : std::move(*location);
     return std::make_unique<EffectSource>(ConstructionKey{}, root, std::move(definition), *loops,
-                                          *duration, *variance, timer, std::move(spawn_location));
+                                          *duration, *variance, timer, std::move(spawnLocation));
 }
 
 EffectSource::~EffectSource() {
-    stop_main_sounds();
+    stop_main_sounds_();
 }
 
-void EffectSource::stop_main_sounds() {
-    for (auto const& sound : m_main_sounds)
+void EffectSource::stop_main_sounds_() {
+    for (auto const& sound : mainSounds_)
         sound->stop();
-    m_main_sounds.clear();
+    mainSounds_.clear();
 }
 
 bool EffectSource::expired() const {
-    return m_expired;
+    return expired_;
 }
 
 void EffectSource::stop() {
-    m_stop = true;
+    stop_ = true;
 }
 
 void EffectSource::tick(float dt) {
-    m_timer -= dt;
-    if ((m_timer <= 0) && m_loops) {
-        m_timer = m_loop_duration + m_duration_variance * (m_root.random().uniform_float() - 0.5f);
-        m_stages[1] = true;
+    timer_ -= dt;
+    if ((timer_ <= 0) && loops_) {
+        timer_ = loopDuration_ + durationVariance_ * (root_.random().uniform_float() - 0.5f);
+        stages_[1] = true;
     }
-    if (m_stop || (m_timer <= 0))
-        if (!m_expired)
-            m_stages[2] = true;
+    if (stop_ || (timer_ <= 0))
+        if (!expired_)
+            stages_[2] = true;
 }
 
 std::expected<std::reference_wrapper<Json const>, StarException>
-EffectSource::stage_config(std::size_t stage) const {
+EffectSource::stage_config_(std::size_t stage) const {
     if (stage == 1)
-        return std::cref(m_config);
-    auto config = stage == 0 ? m_config.find("start") : m_config.find("stop");
+        return std::cref(config_);
+    auto config = stage == 0 ? config_.find("start") : config_.find("stop");
     if (!config)
         return std::unexpected(std::move(config.error()));
     if (*config)
@@ -169,10 +168,10 @@ EffectSource::stage_config(std::size_t stage) const {
 }
 
 std::expected<std::span<String const>, StarException>
-EffectSource::select_particles(std::size_t stage, std::optional<std::size_t>& selection) {
-    auto& choices = m_particle_choices[stage];
+EffectSource::select_particles_(std::size_t stage, std::optional<std::size_t>& selection) {
+    auto& choices = particleChoices_[stage];
     if (!choices.options) {
-        auto config = stage_config(stage);
+        auto config = stage_config_(stage);
         if (!config)
             return std::unexpected(std::move(config.error()));
         auto particles = config->get().find("particles");
@@ -191,7 +190,7 @@ EffectSource::select_particles(std::size_t stage, std::optional<std::size_t>& se
         return std::span<String const>{};
     if (!selection) {
         // Preserve the original inclusive draw, including the one-option case.
-        auto index = m_root.random().uniform_int(options.size() - 1);
+        auto index = root_.random().uniform_int(options.size() - 1);
         if (!index)
             return std::unexpected(std::move(index.error()));
         selection = static_cast<std::size_t>(*index);
@@ -208,11 +207,11 @@ EffectSource::select_particles(std::size_t stage, std::optional<std::size_t>& se
 
 std::expected<List<String>, StarException> EffectSource::particles() {
     List<String> result;
-    for (std::size_t stage = 0; stage < m_stages.size(); ++stage) {
-        if (!m_stages[stage])
+    for (std::size_t stage = 0; stage < stages_.size(); ++stage) {
+        if (!stages_[stage])
             continue;
         std::optional<std::size_t> selection;
-        auto names = select_particles(stage, selection);
+        auto names = select_particles_(stage, selection);
         if (!names)
             return std::unexpected(std::move(names.error()));
         result.append_range(*names);
@@ -221,26 +220,26 @@ std::expected<List<String>, StarException> EffectSource::particles() {
 }
 
 bool EffectSource::has_pending_events() const {
-    return m_stages[0] || m_stages[1] || m_stages[2];
+    return stages_[0] || stages_[1] || stages_[2];
 }
 
-EffectSource::Stages EffectSource::take_stages() {
-    return std::exchange(m_stages, Stages{});
+EffectSource::Stages EffectSource::take_stages_() {
+    return std::exchange(stages_, Stages{});
 }
 
-void EffectSource::finish_stages(Stages const& stages) {
+void EffectSource::finish_stages_(Stages const& stages) {
     if (stages[2]) {
-        m_stages = {};
-        m_expired = true;
+        stages_ = {};
+        expired_ = true;
     }
 }
 
 void EffectSource::finish_event_collection() {
-    finish_stages(take_stages());
+    finish_stages_(take_stages_());
 }
 
 String const& EffectSource::effect_spawn_location() const {
-    return m_effect_spawn_location;
+    return effectSpawnLocation_;
 }
 
 namespace {
@@ -281,12 +280,12 @@ prepare_sound(Root& root, Assets const& assets, Json const& entry, Vec2F const& 
             return std::unexpected(std::move(audio.error()));
         return AudioInstance::create(**audio);
     };
-    bool const is_object = entry.type() == Json::Type::Object;
-    auto sample = is_object ? entry.get("resource").and_then(load) : load(entry);
+    bool const isObject = entry.type() == Json::Type::Object;
+    auto sample = isObject ? entry.get("resource").and_then(load) : load(entry);
     if (!sample)
         return std::unexpected(std::move(sample.error()));
 
-    if (is_object) {
+    if (isObject) {
         auto loops = entry.get_int("loops", 0);
         if (!loops)
             return std::unexpected(std::move(loops.error()));
@@ -304,8 +303,8 @@ prepare_sound(Root& root, Assets const& assets, Json const& entry, Vec2F const& 
         auto range = entry.get_float("audioRangeMultiplier", 1.0f);
         if (!range)
             return std::unexpected(std::move(range.error()));
-        auto random_pitch = root.random().uniform_float() * 2.0f - 1.0f;
-        (*sample)->set_pitch_multiplier(*pitch + random_pitch * *variability);
+        auto randomPitch = root.random().uniform_float() * 2.0f - 1.0f;
+        (*sample)->set_pitch_multiplier(*pitch + randomPitch * *variability);
         (*sample)->set_range_multiplier(*range);
     } else {
         // Scalar sounds keep the default pitch but still consume the pitch draw.
@@ -345,16 +344,16 @@ particles_from_definition(Root& root, Json const& config, Vec2F const& position)
             auto particle = Particle::create(root, entry);
             if (!particle)
                 return std::unexpected(std::move(particle.error()));
-            auto variance_config = entry.find("variance");
-            if (!variance_config)
-                return std::unexpected(std::move(variance_config.error()));
-            static Json const empty_variance = JsonObject{};
-            auto const& variance_definition =
-                *variance_config && !(*variance_config)->get().is_null() ? (*variance_config)->get()
-                                                                         : empty_variance;
-            if (auto object = variance_definition.object_ref(); !object)
+            auto varianceConfig = entry.find("variance");
+            if (!varianceConfig)
+                return std::unexpected(std::move(varianceConfig.error()));
+            static Json const emptyVariance = JsonObject{};
+            auto const& varianceDefinition = *varianceConfig && !(*varianceConfig)->get().is_null()
+                                                 ? (*varianceConfig)->get()
+                                                 : emptyVariance;
+            if (auto object = varianceDefinition.object_ref(); !object)
                 return std::unexpected(std::move(object.error()));
-            auto variance = Particle::create(root, variance_definition);
+            auto variance = Particle::create(root, varianceDefinition);
             if (!variance)
                 return std::unexpected(std::move(variance.error()));
             particle->apply_variance(root, *variance);
@@ -365,16 +364,16 @@ particles_from_definition(Root& root, Json const& config, Vec2F const& position)
     return result;
 }
 
-std::expected<void, StarException> EffectSource::prepare_sounds(Stages const& stages,
-                                                                SoundBatch& batch, Vec2F offset) {
+std::expected<void, StarException> EffectSource::prepare_sounds_(Stages const& stages,
+                                                                 SoundBatch& batch, Vec2F offset) {
     for (; batch.stage < stages.size(); ++batch.stage) {
         // Main looping audio starts once, alongside the start audio, not on loop ticks.
         if (!(batch.stage == 2 ? stages[2] : stages[0]))
             continue;
         if (batch.selection.is_null()) {
             if (batch.stage == 2)
-                stop_main_sounds();
-            auto config = stage_config(batch.stage);
+                stop_main_sounds_();
+            auto config = stage_config_(batch.stage);
             if (!config)
                 return std::unexpected(std::move(config.error()));
             auto sounds = config->get().find("sounds");
@@ -382,7 +381,7 @@ std::expected<void, StarException> EffectSource::prepare_sounds(Stages const& st
                 return std::unexpected(std::move(sounds.error()));
             if (!*sounds)
                 continue;
-            auto selected = select_payload(m_root, (*sounds)->get());
+            auto selected = select_payload(root_, (*sounds)->get());
             if (!selected)
                 return std::unexpected(std::move(selected.error()));
             batch.selection = selected->get();
@@ -391,15 +390,15 @@ std::expected<void, StarException> EffectSource::prepare_sounds(Stages const& st
         if (!entries)
             return std::unexpected(std::move(entries.error()));
         if (!entries->empty()) {
-            auto assets = m_root.assets();
+            auto assets = root_.assets();
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
             for (; batch.entry < entries->size(); ++batch.entry) {
-                auto sound = prepare_sound(m_root, **assets, (*entries)[batch.entry], offset);
+                auto sound = prepare_sound(root_, **assets, (*entries)[batch.entry], offset);
                 if (!sound)
                     return std::unexpected(std::move(sound.error()));
                 if (batch.stage == 1)
-                    m_main_sounds.push_back(*sound);
+                    mainSounds_.push_back(*sound);
                 batch.sounds.push_back(std::move(*sound));
             }
         }

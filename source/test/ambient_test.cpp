@@ -20,17 +20,17 @@ TEST(AmbientConfigTest, TrackConfiguration) {
                    {"loops", 0}};
     auto parsed = AmbientNoisesDescription::create(config, "/biomes/test.biome");
     ASSERT_TRUE(parsed);
-    EXPECT_EQ(parsed->day_sounds.tracks,
+    EXPECT_EQ(parsed->daySounds.tracks,
               (StringList{"/biomes/bird.ogg", "/music/rain.ogg", "/biomes/bird.ogg"}));
-    EXPECT_TRUE(parsed->night_sounds.tracks.empty());
-    EXPECT_EQ(parsed->track_loops, 0);
+    EXPECT_TRUE(parsed->nightSounds.tracks.empty());
+    EXPECT_EQ(parsed->trackLoops, 0);
     auto stored = parsed->to_json();
     auto restored = AmbientNoisesDescription::create(stored);
     ASSERT_TRUE(restored);
     EXPECT_EQ(restored->to_json(), stored);
     auto defaults = AmbientNoisesDescription::create(JsonObject{});
     ASSERT_TRUE(defaults);
-    EXPECT_EQ(defaults->track_loops, -1);
+    EXPECT_EQ(defaults->trackLoops, -1);
     EXPECT_FALSE(AmbientTrackGroup::create(JsonObject{{"tracks", Json{}}}));
     EXPECT_FALSE(AmbientTrackGroup::create(JsonObject{{"tracks", JsonArray{"valid", 42}}}));
 }

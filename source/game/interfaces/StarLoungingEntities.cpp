@@ -44,13 +44,13 @@ import star.world;
 
 namespace Star {
 
-extern std::expected<EnumMap<LoungeOrientation>, StarException> const LoungeOrientationNames =
+extern std::expected<EnumMap<LoungeOrientation>, StarException> const LOUNGE_ORIENTATION_NAMES =
     EnumMap<LoungeOrientation>::create({{LoungeOrientation::None, "none"},
                                         {LoungeOrientation::Sit, "sit"},
                                         {LoungeOrientation::Lay, "lay"},
                                         {LoungeOrientation::Stand, "stand"}});
 
-extern std::expected<EnumMap<LoungeControl>, StarException> const LoungeControlNames =
+extern std::expected<EnumMap<LoungeControl>, StarException> const LOUNGE_CONTROL_NAMES =
     EnumMap<LoungeControl>::create({
         {LoungeControl::Left, "Left"},
         {LoungeControl::Right, "Right"},
@@ -67,23 +67,23 @@ extern std::expected<EnumMap<LoungeControl>, StarException> const LoungeControlN
 
 std::expected<std::shared_ptr<EntityAnchor const>, StarException>
 LoungeableEntity::anchor(std::size_t anchorPositionIndex) const {
-    auto result = loungeAnchor(anchorPositionIndex);
+    auto result = lounge_anchor(anchorPositionIndex);
     if (!result)
         return std::unexpected(std::move(result.error()));
     return std::shared_ptr<EntityAnchor const>(std::move(*result));
 }
 
-std::expected<void, StarException> LoungeableEntity::loungeControl(std::size_t, LoungeControl) {
+std::expected<void, StarException> LoungeableEntity::lounge_control(std::size_t, LoungeControl) {
     return {};
 }
 
-std::expected<void, StarException> LoungeableEntity::loungeAim(std::size_t, Vec2F const&) {
+std::expected<void, StarException> LoungeableEntity::lounge_aim(std::size_t, Vec2F const&) {
     return {};
 }
 
 std::expected<Set<EntityId>, StarException>
-LoungeableEntity::entitiesLoungingIn(std::size_t positionIndex) const {
-    auto lounging = entitiesLounging();
+LoungeableEntity::entities_lounging_in(std::size_t positionIndex) const {
+    auto lounging = entities_lounging();
     if (!lounging)
         return std::unexpected(std::move(lounging.error()));
     Set<EntityId> loungingInEntities;
@@ -95,31 +95,32 @@ LoungeableEntity::entitiesLoungingIn(std::size_t positionIndex) const {
 }
 
 std::expected<Set<std::pair<EntityId, std::size_t>>, StarException>
-LoungeableEntity::entitiesLounging() const {
+LoungeableEntity::entities_lounging() const {
     auto currentWorld = world();
     if (!currentWorld)
         return std::unexpected(std::move(currentWorld.error()));
     Set<std::pair<EntityId, std::size_t>> loungingInEntities;
     auto scanned =
-        currentWorld->get().forEachEntity(meta_bound_box().translated(position()),
-                                          [&](std::shared_ptr<Entity> const& entity)
-                                              -> std::expected<void, StarException> {
-                                              if (auto lounger = as<LoungingEntity>(entity)) {
-                                                  if (auto anchorStatus = lounger->lounging_in()) {
-                                                      if (anchorStatus->entityId == entityId())
-                                                          loungingInEntities.add(
-                                                              {entity->entityId(),
-                                                               anchorStatus->positionIndex});
-                                                  }
-                                              }
-                                              return {};
-                                          });
+        currentWorld->get().for_each_entity(meta_bound_box().translated(position()),
+                                            [&](std::shared_ptr<Entity> const& entity)
+                                                -> std::expected<void, StarException> {
+                                                if (auto lounger = as<LoungingEntity>(entity)) {
+                                                    if (auto anchorStatus =
+                                                            lounger->lounging_in()) {
+                                                        if (anchorStatus->entityId == entity_id())
+                                                            loungingInEntities.add(
+                                                                {entity->entity_id(),
+                                                                 anchorStatus->positionIndex});
+                                                    }
+                                                }
+                                                return {};
+                                            });
     if (!scanned)
         return std::unexpected(std::move(scanned.error()));
     return loungingInEntities;
 }
 
-std::expected<bool, StarException> LoungingEntity::inConflictingLoungeAnchor() const {
+std::expected<bool, StarException> LoungingEntity::in_conflicting_lounge_anchor() const {
     if (auto loungeAnchorState = lounging_in()) {
         auto currentWorld = world();
         if (!currentWorld)
@@ -127,10 +128,10 @@ std::expected<bool, StarException> LoungingEntity::inConflictingLoungeAnchor() c
         if (auto loungeableEntity =
                 currentWorld->get().get<LoungeableEntity>(loungeAnchorState->entityId)) {
             auto entitiesLoungingIn =
-                loungeableEntity->entitiesLoungingIn(loungeAnchorState->positionIndex);
+                loungeableEntity->entities_lounging_in(loungeAnchorState->positionIndex);
             if (!entitiesLoungingIn)
                 return std::unexpected(std::move(entitiesLoungingIn.error()));
-            return entitiesLoungingIn->size() > 1 || !entitiesLoungingIn->contains(entityId());
+            return entitiesLoungingIn->size() > 1 || !entitiesLoungingIn->contains(entity_id());
         }
     }
     return false;

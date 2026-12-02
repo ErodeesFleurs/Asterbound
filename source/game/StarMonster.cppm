@@ -125,12 +125,12 @@ public:
         String image;
     };
 
-    Monster(ConstructionKey, Root& root_context, MonsterVariant&& variant);
+    Monster(ConstructionKey, Root& rootContext, MonsterVariant&& variant);
 
     [[nodiscard]] static std::expected<std::shared_ptr<Monster>, StarException>
-    create(Root& root_context, MonsterVariant&& variant, std::optional<float> level = {});
+    create(Root& rootContext, MonsterVariant&& variant, std::optional<float> level = {});
     [[nodiscard]] static std::expected<std::shared_ptr<Monster>, StarException>
-    create(Root& root_context, Json const& disk_store);
+    create(Root& rootContext, Json const& diskStore);
 
     [[nodiscard]] std::expected<Json, StarException> disk_store() const;
     [[nodiscard]] std::expected<ByteArray, StarException>
@@ -156,11 +156,11 @@ public:
     [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
     write_net_state(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {}) override;
     [[nodiscard]] std::expected<void, StarException>
-    read_net_state(ByteArray const& data, float interpolation_time = 0.0f,
+    read_net_state(ByteArray const& data, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {}) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    enable_interpolation(float extrapolation_hint) override;
+    enable_interpolation(float extrapolationHint) override;
     [[nodiscard]] std::expected<void, StarException> disable_interpolation() override;
 
     [[nodiscard]] std::expected<String, StarException> name() const override;
@@ -189,7 +189,7 @@ public:
 
     [[nodiscard]] std::expected<bool, StarException> should_destroy() const override;
     [[nodiscard]] std::expected<void, StarException>
-    destroy(std::optional<std::reference_wrapper<RenderCallback>> render_callback) override;
+    destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCallback) override;
 
     [[nodiscard]] std::expected<void, StarException> update(float dt,
                                                             std::uint64_t currentStep) override;
@@ -197,17 +197,17 @@ public:
     std::uint64_t presentation_epoch() const override;
 
     [[nodiscard]] std::expected<void, StarException>
-    collect_render_events(RenderCallback& render_callback) override;
+    collect_render_events(RenderCallback& renderCallback) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    render(RenderCallback& render_callback) override;
+    render(RenderCallback& renderCallback) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    render_light_sources(RenderCallback& render_callback) override;
+    render_light_sources(RenderCallback& renderCallback) override;
 
-    void setPosition(Vec2F const& pos);
+    void set_position(Vec2F const& pos);
 
-    [[nodiscard]] MessageResponseResult receive_message(ConnectionId sending_connection,
+    [[nodiscard]] MessageResponseResult receive_message(ConnectionId sendingConnection,
                                                         String const& message,
                                                         JsonArray const& args) override;
 
@@ -216,7 +216,7 @@ public:
     DamageBarType damage_bar() const override;
 
     [[nodiscard]] std::expected<float, StarException> monster_level() const;
-    [[nodiscard]] std::expected<SkillInfo, StarException> activeSkillInfo() const;
+    [[nodiscard]] std::expected<SkillInfo, StarException> active_skill_info() const;
 
     [[nodiscard]] std::expected<List<Drawable>, StarException>
     portrait(PortraitMode mode) const override;
@@ -238,7 +238,7 @@ public:
 
     [[nodiscard]] std::expected<Vec2F, StarException> mouth_position() const override;
     [[nodiscard]] std::expected<Vec2F, StarException>
-    mouth_position(bool ignore_adjustments) const override;
+    mouth_position(bool ignoreAdjustments) const override;
     List<ChatAction> pull_pending_chat_actions() override;
 
     [[nodiscard]] std::expected<List<PhysicsForceRegion>, StarException>
@@ -253,23 +253,23 @@ public:
     ActorMovementController& movement_controller() override;
     StatusController& status_controller() override;
 
-    using Entity::setKeepAlive;
+    using Entity::set_keep_alive;
     using Entity::set_unique_id;
 private:
-    [[nodiscard]] std::expected<void, StarException> initialize(std::optional<float> level);
-    [[nodiscard]] std::expected<void, StarException> loadState(Json const& diskStore);
+    [[nodiscard]] std::expected<void, StarException> initialize_(std::optional<float> level);
+    [[nodiscard]] std::expected<void, StarException> load_state_(Json const& diskStore);
 
-    [[nodiscard]] Vec2F absolute_position(Vec2F relative_position) const;
+    [[nodiscard]] Vec2F absolute_position_(Vec2F relativePosition) const;
 
-    [[nodiscard]] std::expected<void, StarException> update_status(float dt);
-    [[nodiscard]] std::expected<LuaCallbacks, StarException> makeMonsterCallbacks();
+    [[nodiscard]] std::expected<void, StarException> update_status_(float dt);
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_monster_callbacks_();
 
-    [[nodiscard]] std::expected<void, StarException> add_chat_message(String const& message,
-                                                                      String const& portrait = "");
+    [[nodiscard]] std::expected<void, StarException> add_chat_message_(String const& message,
+                                                                       String const& portrait = "");
 
-    [[nodiscard]] std::expected<void, StarException> setupNetStates();
-    [[nodiscard]] std::expected<void, StarException> getNetStates(bool initial);
-    [[nodiscard]] std::expected<void, StarException> setNetStates();
+    [[nodiscard]] std::expected<void, StarException> setup_net_states_();
+    [[nodiscard]] std::expected<void, StarException> get_net_states_(bool initial);
+    [[nodiscard]] std::expected<void, StarException> set_net_states_();
 
     struct AnimationDamageSourceTemplate {
         struct LineCollision {
@@ -277,83 +277,83 @@ private:
             std::int64_t bounces;
         };
 
-        String anchor_part;
+        String anchorPart;
         DamageSource source;
-        std::optional<LineCollision> line_collision;
+        std::optional<LineCollision> lineCollision;
     };
 
     struct DamageLevelPower {
         std::weak_ptr<FunctionDatabase const> functions;
-        std::uint32_t level_bits = 0;
+        std::uint32_t levelBits = 0;
         float multiplier = 0.0f;
     };
 
-    [[nodiscard]] std::expected<float, StarException> damage_level_power() const;
+    [[nodiscard]] std::expected<float, StarException> damage_level_power_() const;
 
-    mutable DamageLevelPower m_damage_level_power;
-    mutable std::optional<DamageSource> m_touch_damage_source_template;
+    mutable DamageLevelPower damageLevelPower_;
+    mutable std::optional<DamageSource> touchDamageSourceTemplate_;
     // Allocated on first use and indexed in immutable variant iteration order.
-    mutable List<std::optional<AnimationDamageSourceTemplate>> m_animation_damage_source_templates;
+    mutable List<std::optional<AnimationDamageSourceTemplate>> animationDamageSourceTemplates_;
 
-    NetElementTopGroup m_net_group;
+    NetElementTopGroup netGroup_;
 
-    NetElementData<std::optional<String>> m_unique_id_net_state;
-    NetElementData<EntityDamageTeam> m_team_net_state;
-    MonsterVariant m_monster_variant;
-    std::optional<float> m_monster_level;
+    NetElementData<std::optional<String>> uniqueIdNetState_;
+    NetElementData<EntityDamageTeam> teamNetState_;
+    MonsterVariant monsterVariant_;
+    std::optional<float> monsterLevel_;
 
-    std::shared_ptr<NetworkedAnimator> m_networked_animator;
-    NetworkedAnimator::DynamicTarget m_networked_animator_dynamic_target;
+    std::shared_ptr<NetworkedAnimator> networkedAnimator_;
+    NetworkedAnimator::DynamicTarget networkedAnimatorDynamicTarget_;
 
-    std::shared_ptr<ActorMovementController> m_movement_controller;
-    std::shared_ptr<StatusController> m_status_controller;
+    std::shared_ptr<ActorMovementController> movementController_;
+    std::shared_ptr<StatusController> statusController_;
 
-    std::shared_ptr<EffectEmitter> m_effect_emitter;
+    std::shared_ptr<EffectEmitter> effectEmitter_;
 
     // The set of damage source kinds that were used to kill this entity.
-    StringSet m_death_damage_source_kinds;
+    StringSet deathDamageSourceKinds_;
 
-    bool m_damage_on_touch;
-    bool m_aggressive;
+    bool damageOnTouch_;
+    bool aggressive_;
 
-    bool m_knocked_out;
-    double m_knockout_timer;
-    String m_death_particle_burst;
-    String m_death_sound;
+    bool knockedOut_;
+    double knockoutTimer_;
+    String deathParticleBurst_;
+    String deathSound_;
 
-    String m_active_skill_name;
-    Json m_drop_pool;
+    String activeSkillName_;
+    Json dropPool_;
 
-    Vec2F m_quest_indicator_offset;
+    Vec2F questIndicatorOffset_;
 
-    List<std::shared_ptr<BehaviorState>> m_behaviors;
-    mutable LuaActorScript m_script_component;
-    LuaAnimationScript m_scripted_animator;
+    List<std::shared_ptr<BehaviorState>> behaviors_;
+    mutable LuaActorScript scriptComponent_;
+    LuaAnimationScript scriptedAnimator_;
 
-    NetElementData<List<PhysicsForceRegion>> m_physics_forces;
+    NetElementData<List<PhysicsForceRegion>> physicsForces_;
 
-    NetElementData<std::optional<float>> m_monster_level_net_state;
-    NetElementBool m_damage_on_touch_net_state;
-    NetElementData<StringSet> m_animation_damage_parts;
-    NetElementData<List<DamageSource>> m_damage_sources;
-    NetElementData<Json> m_drop_pool_net_state;
-    NetElementBool m_aggressive_net_state;
-    NetElementBool m_knocked_out_net_state;
-    NetElementString m_death_particle_burst_net_state;
-    NetElementString m_death_sound_net_state;
-    NetElementString m_active_skill_name_net_state;
-    NetElementData<std::optional<String>> m_name;
-    NetElementBool m_display_nametag;
-    NetElementBool m_interactive;
+    NetElementData<std::optional<float>> monsterLevelNetState_;
+    NetElementBool damageOnTouchNetState_;
+    NetElementData<StringSet> animationDamageParts_;
+    NetElementData<List<DamageSource>> damageSources_;
+    NetElementData<Json> dropPoolNetState_;
+    NetElementBool aggressiveNetState_;
+    NetElementBool knockedOutNetState_;
+    NetElementString deathParticleBurstNetState_;
+    NetElementString deathSoundNetState_;
+    NetElementString activeSkillNameNetState_;
+    NetElementData<std::optional<String>> name_;
+    NetElementBool displayNametag_;
+    NetElementBool interactive_;
 
-    List<ChatAction> m_pending_chat_actions;
-    NetElementEvent m_new_chat_message_event;
-    NetElementString m_chat_message;
-    NetElementString m_chat_portrait;
+    List<ChatAction> pendingChatActions_;
+    NetElementEvent newChatMessageEvent_;
+    NetElementString chatMessage_;
+    NetElementString chatPortrait_;
 
-    NetElementData<DamageBarType> m_damage_bar;
+    NetElementData<DamageBarType> damageBar_;
 
-    NetElementHashMap<String, Json> m_scripted_animation_parameters;
+    NetElementHashMap<String, Json> scriptedAnimationParameters_;
 };
 
 }  // namespace Star

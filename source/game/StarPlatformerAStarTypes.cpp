@@ -3,7 +3,7 @@ import star.format;
 import star.map;
 import star.platformer_astar_types;
 
-namespace Star { namespace PlatformerAStar {
+namespace Star { namespace platformer_a_star {
 
 std::expected<std::string_view, StarException> action_name(Action action) {
     using namespace std::string_view_literals;
@@ -26,4 +26,4 @@ std::expected<std::string_view, StarException> action_name(Action action) {
     return std::unexpected(
         MapException::format("Key '{}' not found in Map::get()", std::to_underlying(action)));
 }
-}}  // namespace Star::PlatformerAStar
+}}  // namespace Star::platformer_a_star

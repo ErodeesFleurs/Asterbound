@@ -21,23 +21,23 @@ struct ParticleDefinition {
 };
 
 std::expected<ParticleDefinition, StarException>
-parse_particle_definition(Root& root, Json const& definition, String const& relative_path,
-                          NullVariance null_variance) {
+parse_particle_definition(Root& root, Json const& definition, String const& relativePath,
+                          NullVariance nullVariance) {
     if (auto object = definition.object_ptr(); !object)
         return std::unexpected(std::move(object.error()));
-    auto particle = Particle::create(root, definition, relative_path);
+    auto particle = Particle::create(root, definition, relativePath);
     if (!particle)
         return std::unexpected(std::move(particle.error()));
-    auto variance_config = definition.find("variance");
-    if (!variance_config)
-        return std::unexpected(std::move(variance_config.error()));
-    auto has_variance = variance_config->has_value() && (null_variance == NullVariance::Reject ||
-                                                         !(*variance_config)->get().is_null());
-    static Json const empty_variance = JsonObject{};
-    auto const& variance_definition = has_variance ? (*variance_config)->get() : empty_variance;
-    if (auto object = variance_definition.object_ptr(); !object)
+    auto varianceConfig = definition.find("variance");
+    if (!varianceConfig)
+        return std::unexpected(std::move(varianceConfig.error()));
+    auto hasVariance = varianceConfig->has_value() && (nullVariance == NullVariance::Reject ||
+                                                       !(*varianceConfig)->get().is_null());
+    static Json const emptyVariance = JsonObject{};
+    auto const& varianceDefinition = hasVariance ? (*varianceConfig)->get() : emptyVariance;
+    if (auto object = varianceDefinition.object_ptr(); !object)
         return std::unexpected(std::move(object.error()));
-    auto variance = Particle::create(root, variance_definition, relative_path);
+    auto variance = Particle::create(root, varianceDefinition, relativePath);
     if (!variance)
         return std::unexpected(std::move(variance.error()));
     return ParticleDefinition{std::move(*particle), std::move(*variance)};
@@ -62,12 +62,12 @@ ParticleConfig::create(Root& root, Json const& config) {
 }
 
 String const& ParticleConfig::kind() const {
-    return m_kind;
+    return kind_;
 }
 
 Particle ParticleConfig::instance() const {
-    auto particle = m_particle;
-    particle.apply_variance(m_root, m_variance);
+    auto particle = particle_;
+    particle.apply_variance(root_, variance_);
     return particle;
 }
 
@@ -94,7 +94,7 @@ ParticleDatabase::create(Root& root) {
             auto key = (*config)->kind().to_lower();
             if (!key)
                 return std::unexpected(std::move(key.error()));
-            if (!result->m_configs.try_emplace(std::move(*key), std::move(*config)).second)
+            if (!result->configs_.try_emplace(std::move(*key), std::move(*config)).second)
                 return std::unexpected(StarException(
                     Star::format("Duplicate particle asset kind Name {}. configfile {}",
                                  (*config)->kind(), file.string())));
@@ -110,58 +110,58 @@ ParticleDatabase::create(Root& root) {
 
 std::expected<std::shared_ptr<ParticleConfig>, StarException>
 ParticleDatabase::config(String const& kind) const {
-    auto found = find_config(kind);
+    auto found = find_config_(kind);
     if (!found)
         return std::unexpected(std::move(found.error()));
     return found->get();
 }
 
 std::expected<std::reference_wrapper<std::shared_ptr<ParticleConfig> const>, StarException>
-ParticleDatabase::find_config(String const& kind) const {
+ParticleDatabase::find_config_(String const& kind) const {
     auto key = kind.to_lower();
     if (!key)
         return std::unexpected(std::move(key.error()));
-    if (auto config = m_configs.find_ref(*key))
+    if (auto config = configs_.find_ref(*key))
         return *config;
     return std::unexpected(
         StarException(Star::format("Unknown particle definition with kind {}.", kind)));
 }
 
 std::expected<ParticleVariantCreator, StarException>
-ParticleDatabase::particle_creator(Json const& kind_or_config, String const& relative_path) const {
-    if (kind_or_config.is_type(Json::Type::String)) {
-        auto name = kind_or_config.string_ptr();
+ParticleDatabase::particle_creator(Json const& kindOrConfig, String const& relativePath) const {
+    if (kindOrConfig.is_type(Json::Type::String)) {
+        auto name = kindOrConfig.string_ptr();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto registered = find_config(**name);
+        auto registered = find_config_(**name);
         if (!registered)
             return std::unexpected(std::move(registered.error()));
         return ParticleVariantCreator([config = registered->get()] { return config->instance(); });
     }
     auto definition =
-        parse_particle_definition(m_root, kind_or_config, relative_path, NullVariance::Reject);
+        parse_particle_definition(root_, kindOrConfig, relativePath, NullVariance::Reject);
     if (!definition)
         return std::unexpected(std::move(definition.error()));
-    return make_particle_variant_creator(m_root, std::move(definition->particle),
+    return make_particle_variant_creator(root_, std::move(definition->particle),
                                          std::move(definition->variance));
 }
 
 std::expected<Particle, StarException>
-ParticleDatabase::particle(Json const& kind_or_config, String const& relative_path) const {
-    if (kind_or_config.is_type(Json::Type::String)) {
-        auto name = kind_or_config.string_ptr();
+ParticleDatabase::particle(Json const& kindOrConfig, String const& relativePath) const {
+    if (kindOrConfig.is_type(Json::Type::String)) {
+        auto name = kindOrConfig.string_ptr();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto registered = find_config(**name);
+        auto registered = find_config_(**name);
         if (!registered)
             return std::unexpected(std::move(registered.error()));
         return registered->get()->instance();
     }
     auto definition =
-        parse_particle_definition(m_root, kind_or_config, relative_path, NullVariance::Reject);
+        parse_particle_definition(root_, kindOrConfig, relativePath, NullVariance::Reject);
     if (!definition)
         return std::unexpected(std::move(definition.error()));
-    definition->particle.apply_variance(m_root, definition->variance);
+    definition->particle.apply_variance(root_, definition->variance);
     return std::move(definition->particle);
 }
 

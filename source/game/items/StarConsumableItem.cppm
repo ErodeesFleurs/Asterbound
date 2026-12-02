@@ -121,18 +121,18 @@ public:
 private:
     explicit ConsumableItem(Root& root) : Item(root) {}
     [[nodiscard]]
-    std::expected<bool, StarException> canUse() const;
+    std::expected<bool, StarException> can_use_() const;
 
     [[nodiscard]]
-    std::expected<void, StarException> triggerEffects();
+    std::expected<void, StarException> trigger_effects_();
     [[nodiscard]]
-    std::expected<void, StarException> maybeConsume();
+    std::expected<void, StarException> maybe_consume_();
 
-    StringSet m_blockingEffects;
-    std::optional<float> m_foodValue;
-    StringSet m_emitters;
-    String m_emote;
-    bool m_consuming;
+    StringSet blockingEffects_;
+    std::optional<float> foodValue_;
+    StringSet emitters_;
+    String emote_;
+    bool consuming_;
 };
 
 }  // namespace Star
@@ -145,29 +145,29 @@ ConsumableItem::create(Root& root, Json const& config, String const& directory, 
     auto initialized = item->initialize(config, directory, data);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto swingable = item->initializeSwingable(config);
+    auto swingable = item->initialize_swingable(config);
     if (!swingable)
         return std::unexpected(std::move(swingable.error()));
-    item->setWindupTime(0);
-    item->setCooldownTime(0.25f);
-    item->m_requireEdgeTrigger = true;
+    item->set_windup_time(0);
+    item->set_cooldown_time(0.25f);
+    item->requireEdgeTrigger = true;
     auto start = config.get_float("swingStart", -60);
     if (!start)
         return std::unexpected(std::move(start.error()));
-    item->m_swingStart = *start * std::numbers::pi / 180;
+    item->swingStart = *start * std::numbers::pi / 180;
     auto finish = config.get_float("swingFinish", 40);
     if (!finish)
         return std::unexpected(std::move(finish.error()));
-    item->m_swingFinish = *finish * std::numbers::pi / 180;
+    item->swingFinish = *finish * std::numbers::pi / 180;
     auto aim = config.get_float("swingAimFactor", 0.2f);
     if (!aim)
         return std::unexpected(std::move(aim.error()));
-    item->m_swingAimFactor = *aim;
+    item->swingAimFactor = *aim;
     auto blocking =
         item->instance_value("blockingEffects", JsonArray()).and_then(json_to_string_set);
     if (!blocking)
         return std::unexpected(std::move(blocking.error()));
-    item->m_blockingEffects = std::move(*blocking);
+    item->blockingEffects_ = std::move(*blocking);
     auto food = item->instance_value("foodValue");
     if (!food)
         return std::unexpected(std::move(food.error()));
@@ -175,21 +175,21 @@ ConsumableItem::create(Root& root, Json const& config, String const& directory, 
         auto foodValue = food->to_float();
         if (!foodValue)
             return std::unexpected(std::move(foodValue.error()));
-        item->m_foodValue = *foodValue;
-        item->m_blockingEffects.add("wellfed");
+        item->foodValue_ = *foodValue;
+        item->blockingEffects_.add("wellfed");
     }
     auto emitters =
         item->instance_value("emitters", JsonArray{"eating"}).and_then(json_to_string_set);
     if (!emitters)
         return std::unexpected(std::move(emitters.error()));
-    item->m_emitters = std::move(*emitters);
+    item->emitters_ = std::move(*emitters);
     auto emote = item->instance_value("emote", "eat").and_then([](Json const& value) {
         return value.to_string();
     });
     if (!emote)
         return std::unexpected(std::move(emote.error()));
-    item->m_emote = std::move(*emote);
-    item->m_consuming = false;
+    item->emote_ = std::move(*emote);
+    item->consuming_ = false;
     return item;
 }
 
@@ -201,8 +201,8 @@ std::expected<List<Drawable>, StarException> ConsumableItem::drawables() const {
     auto drawables = icon_drawables();
     if (!drawables)
         return std::unexpected(std::move(drawables.error()));
-    Drawable::scale_all(*drawables, 1.0f / tile_pixels);
-    Drawable::translate_all(*drawables, -handPosition() / tile_pixels);
+    Drawable::scale_all(*drawables, 1.0f / TILE_PIXELS);
+    Drawable::translate_all(*drawables, -hand_position() / TILE_PIXELS);
     return drawables;
 }
 
@@ -212,27 +212,27 @@ std::expected<void, StarException> ConsumableItem::update(float dt, FireMode fir
     auto updated = SwingableItem::update(dt, fireMode, shifting, moves);
     if (!updated)
         return std::unexpected(std::move(updated.error()));
-    auto mode = entityMode();
+    auto mode = entity_mode();
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     if (*mode == EntityMode::Master) {
-        if (m_consuming) {
+        if (consuming_) {
             auto itemOwner = owner();
             if (!itemOwner)
                 return std::unexpected(std::move(itemOwner.error()));
-            auto emitted = itemOwner->get().add_effect_emitters(m_emitters);
+            auto emitted = itemOwner->get().add_effect_emitters(emitters_);
             if (!emitted)
                 return std::unexpected(std::move(emitted.error()));
         }
         if (ready())
-            return maybeConsume();
+            return maybe_consume_();
     }
     return {};
 }
 
 std::expected<void, StarException> ConsumableItem::fire(FireMode mode, bool shifting,
                                                         bool edgeTriggered) {
-    auto usable = canUse();
+    auto usable = can_use_();
     if (!usable)
         return std::unexpected(std::move(usable.error()));
     if (*usable)
@@ -241,11 +241,11 @@ std::expected<void, StarException> ConsumableItem::fire(FireMode mode, bool shif
 }
 
 std::expected<void, StarException> ConsumableItem::fire_triggered() {
-    auto usable = canUse();
+    auto usable = can_use_();
     if (!usable)
         return std::unexpected(std::move(usable.error()));
     if (*usable) {
-        auto triggered = triggerEffects();
+        auto triggered = trigger_effects_();
         if (!triggered)
             return std::unexpected(std::move(triggered.error()));
         return FireableItem::fire_triggered();
@@ -254,23 +254,22 @@ std::expected<void, StarException> ConsumableItem::fire_triggered() {
 }
 
 std::expected<void, StarException> ConsumableItem::uninit() {
-    auto consumed = maybeConsume();
+    auto consumed = maybe_consume_();
     if (!consumed)
         return std::unexpected(std::move(consumed.error()));
     return FireableItem::uninit();
 }
 
-std::expected<bool, StarException> ConsumableItem::canUse() const {
-    if (!count() || m_consuming)
+std::expected<bool, StarException> ConsumableItem::can_use_() const {
+    if (!count() || consuming_)
         return false;
-    auto item_owner = owner();
-    if (!item_owner)
-        return std::unexpected(std::move(item_owner.error()));
-    return !item_owner->get().status_controller().any_unique_status_effect_active(
-        m_blockingEffects);
+    auto itemOwner = owner();
+    if (!itemOwner)
+        return std::unexpected(std::move(itemOwner.error()));
+    return !itemOwner->get().status_controller().any_unique_status_effect_active(blockingEffects_);
 }
 
-std::expected<void, StarException> ConsumableItem::triggerEffects() {
+std::expected<void, StarException> ConsumableItem::trigger_effects_() {
     auto options = instance_value("effects", JsonArray()).and_then([](Json const& value) {
         return value.to_array();
     });
@@ -297,31 +296,31 @@ std::expected<void, StarException> ConsumableItem::triggerEffects() {
         if (!added)
             return std::unexpected(std::move(added.error()));
     }
-    if (m_foodValue) {
-        itemOwner->get().status_controller().give_resource("food", *m_foodValue);
+    if (foodValue_) {
+        itemOwner->get().status_controller().give_resource("food", *foodValue_);
         auto percentage = itemOwner->get().status_controller().resource_percentage("food");
         if (!percentage)
             return std::unexpected(std::move(percentage.error()));
         if (*percentage == 1.0f) {
             auto added = itemOwner->get().status_controller().add_ephemeral_effect(
-                EphemeralStatusEffect{.unique_effect = UniqueStatusEffect("wellfed"),
+                EphemeralStatusEffect{.uniqueEffect = UniqueStatusEffect("wellfed"),
                                       .duration = {}});
             if (!added)
                 return std::unexpected(std::move(added.error()));
         }
     }
-    if (!m_emote.empty()) {
-        auto emote = itemOwner->get().request_emote(m_emote);
+    if (!emote_.empty()) {
+        auto emote = itemOwner->get().request_emote(emote_);
         if (!emote)
             return std::unexpected(std::move(emote.error()));
     }
-    m_consuming = true;
+    consuming_ = true;
     return {};
 }
 
-std::expected<void, StarException> ConsumableItem::maybeConsume() {
-    if (m_consuming) {
-        m_consuming = false;
+std::expected<void, StarException> ConsumableItem::maybe_consume_() {
+    if (consuming_) {
+        consuming_ = false;
         auto itemWorld = world();
         if (!itemWorld)
             return std::unexpected(std::move(itemWorld.error()));
@@ -329,7 +328,7 @@ std::expected<void, StarException> ConsumableItem::maybeConsume() {
         if (!itemOwner)
             return std::unexpected(std::move(itemOwner.error()));
         auto sent =
-            itemWorld->get().send_entity_message(itemOwner->get().entityId(), "recordEvent",
+            itemWorld->get().send_entity_message(itemOwner->get().entity_id(), "recordEvent",
                                                  {"useItem", JsonObject{{"itemType", name()}}});
         if (!sent)
             return std::unexpected(std::move(sent.error()));

@@ -20,8 +20,8 @@ class Statistics {
     };
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<Statistics>, StarException>
-    create(Root& root, String storage_directory, std::shared_ptr<StatisticsService> service = {});
-    Statistics(ConstructionKey, Root& root, String storage_directory,
+    create(Root& root, String storageDirectory, std::shared_ptr<StatisticsService> service = {});
+    Statistics(ConstructionKey, Root& root, String storageDirectory,
                std::shared_ptr<StatisticsService> service);
     Statistics(Statistics const&) = delete;
     Statistics& operator=(Statistics const&) = delete;
@@ -57,9 +57,9 @@ private:
         std::deque<Event> events;
         StringSet stats;
         StringSet unlocks;
-        std::optional<std::chrono::steady_clock::time_point> retry_unlocks_at;
+        std::optional<std::chrono::steady_clock::time_point> retryUnlocksAt;
         bool ready = false;
-        bool needs_flush = false;
+        bool needsFlush = false;
     };
 
     struct ScriptRuntime {
@@ -67,31 +67,31 @@ private:
         LuaCallbacks callbacks;
     };
 
-    [[nodiscard]] std::expected<void, StarException> process_local_batch();
-    [[nodiscard]] std::expected<void, StarException> process_event(Event const& event,
-                                                                   bool& entered_script);
-    [[nodiscard]] std::expected<bool, StarException> check_achievement(String const& name,
-                                                                       bool& entered_script);
-    [[nodiscard]] std::expected<void, StarException> set_stat(String const& name, String type,
-                                                              Json value);
-    [[nodiscard]] std::expected<void, StarException> unlock_achievement(String const& name);
-    [[nodiscard]] std::expected<void, StarException> prepare_platform();
-    [[nodiscard]] std::expected<void, StarException> submit_platform();
-    [[nodiscard]] std::expected<void, StarException> read_statistics();
-    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_statistics_callbacks();
+    [[nodiscard]] std::expected<void, StarException> process_local_batch_();
+    [[nodiscard]] std::expected<void, StarException> process_event_(Event const& event,
+                                                                    bool& enteredScript);
+    [[nodiscard]] std::expected<bool, StarException> check_achievement_(String const& name,
+                                                                        bool& enteredScript);
+    [[nodiscard]] std::expected<void, StarException> set_stat_(String const& name, String type,
+                                                               Json value);
+    [[nodiscard]] std::expected<void, StarException> unlock_achievement_(String const& name);
+    [[nodiscard]] std::expected<void, StarException> prepare_platform_();
+    [[nodiscard]] std::expected<void, StarException> submit_platform_();
+    [[nodiscard]] std::expected<void, StarException> read_statistics_();
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_statistics_callbacks_();
     [[nodiscard]] std::expected<void, StarException>
-    prepare_script(LuaBaseComponent& script, StringList const& scripts, Json const& config);
+    prepare_script_(LuaBaseComponent& script, StringList const& scripts, Json const& config);
 
-    Root& m_root;
-    String m_storage_directory;
-    std::optional<Platform> m_platform;
-    std::deque<Event> m_events;
-    StringSet m_pending_checks;
-    List<std::reference_wrapper<String const>> m_active_checks;
-    StringMap<Stat> m_stats;
-    StringSet m_achievements;
+    Root& root_;
+    String storageDirectory_;
+    std::optional<Platform> platform_;
+    std::deque<Event> events_;
+    StringSet pendingChecks_;
+    List<std::reference_wrapper<String const>> activeChecks_;
+    StringMap<Stat> stats_;
+    StringSet achievements_;
 
-    std::optional<ScriptRuntime> m_script_runtime;
+    std::optional<ScriptRuntime> scriptRuntime_;
 };
 
 }  // namespace Star

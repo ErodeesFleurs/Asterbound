@@ -154,9 +154,9 @@ public:
     [[nodiscard]] std::expected<bool, StarException> pauseRequested() const;
 
     [[nodiscard]] std::expected<void, StarException>
-    openCraftingWindow(Json const& config, EntityId sourceEntityId = null_entity_id);
+    openCraftingWindow(Json const& config, EntityId sourceEntityId = NULL_ENTITY_ID);
     [[nodiscard]] std::expected<void, StarException>
-    openMerchantWindow(Json const& config, EntityId sourceEntityId = null_entity_id);
+    openMerchantWindow(Json const& config, EntityId sourceEntityId = NULL_ENTITY_ID);
     [[nodiscard]] std::expected<void, StarException> togglePlainCraftingWindow();
 
     bool windowsOpen() const;

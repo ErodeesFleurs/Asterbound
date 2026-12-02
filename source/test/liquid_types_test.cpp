@@ -39,7 +39,7 @@ TEST(DungeonLiquidTest, PressureTracksHighestConnectedCellOfSameLiquid) {
     liquids[{1, 0}] = LiquidStore::endless(1, 9.0f);
     add(0, -1, 2);  // Touches water; its pressure must be independent.
     add(2, 1, 1);   // Diagonal contact is not connected.
-    ASSERT_TRUE(Dungeon::pressurize_liquids(liquids));
+    ASSERT_TRUE(dungeon::pressurize_liquids(liquids));
     auto cell = [&](int x, int y) -> LiquidStore const& { return liquids[{x, y}]; };
     EXPECT_EQ(cell(0, -2).pressure, 3.0f);
     EXPECT_EQ(cell(1, -2).pressure, 3.0f);
@@ -66,7 +66,7 @@ const GameTestRegistration dungeon_pressure_edges(
         Map<Vec2I, LiquidStore> liquids;
         for (auto const& [position, pressure] : cells)
             liquids[position] = LiquidStore::filled(1, 0.5f);
-        auto result = Dungeon::pressurize_liquids(liquids);
+        auto result = dungeon::pressurize_liquids(liquids);
         if (!fixture.check(result.has_value(), "pressurize liquid cells at coordinate limits"))
             return;
         for (auto const& [position, pressure] : cells) {
@@ -79,17 +79,17 @@ const GameTestRegistration dungeon_pressure_edges(
 const GameTestRegistration liquid_default_values(
     "LiquidStoreTest", "DefaultsAndFactoriesPreserveEmptyAndSourceState", [](GameTest& fixture) {
         LiquidLevel level;
-        fixture.check(level.liquid == empty_liquid_id && level.level == 0.0f,
+        fixture.check(level.liquid == EMPTY_LIQUID_ID && level.level == 0.0f,
                       "default liquid level is empty");
         LiquidNetUpdate net;
         level = net.liquid_level();
-        fixture.check(net.liquid == empty_liquid_id && net.level == 0 &&
-                          level.liquid == empty_liquid_id && level.level == 0.0f,
+        fixture.check(net.liquid == EMPTY_LIQUID_ID && net.level == 0 &&
+                          level.liquid == EMPTY_LIQUID_ID && level.level == 0.0f,
                       "default network update decodes as empty");
 
-        for (auto const& store : {LiquidStore{}, LiquidStore::filled(empty_liquid_id, 0.5f, 4.0f),
-                                  LiquidStore::endless(empty_liquid_id, 4.0f)}) {
-            fixture.check(store.liquid == empty_liquid_id && store.level == 0.0f &&
+        for (auto const& store : {LiquidStore{}, LiquidStore::filled(EMPTY_LIQUID_ID, 0.5f, 4.0f),
+                                  LiquidStore::endless(EMPTY_LIQUID_ID, 4.0f)}) {
+            fixture.check(store.liquid == EMPTY_LIQUID_ID && store.level == 0.0f &&
                               store.pressure == 0.0f && !store.source,
                           "default and empty factories produce an ordinary empty store");
         }
@@ -123,8 +123,8 @@ const GameTestRegistration liquid_drain_values(
                       "partial drains preserve pressure");
         level.drain(2.0f);
         store.drain(2.0f);
-        fixture.check(level.liquid == empty_liquid_id && level.level == 0.0f &&
-                          store.liquid == empty_liquid_id && store.level == 0.0f &&
+        fixture.check(level.liquid == EMPTY_LIQUID_ID && level.level == 0.0f &&
+                          store.liquid == EMPTY_LIQUID_ID && store.level == 0.0f &&
                           store.pressure == 0.0f,
                       "overdrain clears liquid and pressure without going below zero");
         store.drain(1.0f);
@@ -182,7 +182,7 @@ const GameTestRegistration liquid_source_updates(
 
         auto flow = LiquidStore::filled(7, 0.001f, 3.0f);
         fixture.check(flow.net_update().level == 0, "a small positive level can encode to zero");
-        fixture.check(flow.update(7, -0.25f, 4.0f) && flow.liquid == empty_liquid_id &&
+        fixture.check(flow.update(7, -0.25f, 4.0f) && flow.liquid == EMPTY_LIQUID_ID &&
                           flow.level == -0.25f && flow.pressure == 0.0f &&
                           flow.net_update().level == 0,
                       "an exhausted flow changes ID and clears pressure without rewriting the "
@@ -256,7 +256,7 @@ const GameTestRegistration splash_world_cases(
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
         Vec2F position(1024.25f, 1024.75f);
         Vec2I bottom(1023, 1024), top(1024, 1025);
-        ASSERT_TRUE(world.generateRegion(RectI::with_size(bottom, Vec2I(4, 4))));
+        ASSERT_TRUE(world.generate_region(RectI::with_size(bottom, Vec2I(4, 4))));
         auto database = root.liquids_database();
         ASSERT_TRUE(database);
         auto water = (*database)->liquid_id("water");
@@ -264,8 +264,8 @@ const GameTestRegistration splash_world_cases(
         ASSERT_TRUE(water && lava);
         auto config = EntitySplashConfig::create(root, splash_config());
         ASSERT_TRUE(config) << config.error().what();
-        ASSERT_TRUE(world.setLiquid(bottom, *water, 0.75f, 1));
-        ASSERT_TRUE(world.setLiquid(top, *lava, 0.25f, 1));
+        ASSERT_TRUE(world.set_liquid(bottom, *water, 0.75f, 1));
+        ASSERT_TRUE(world.set_liquid(top, *lava, 0.25f, 1));
         constexpr std::uint64_t seed = 31097;
         auto expect_empty = [&](float speed) {
             root.random().seed(seed);
@@ -275,9 +275,9 @@ const GameTestRegistration splash_world_cases(
             EXPECT_EQ(root.random().next_u32(), RandomService(seed).next_u32());
         };
         expect_empty(3.99f);
-        config->splash_min_water_level = 0.51f;
+        config->splashMinWaterLevel = 0.51f;
         expect_empty(-4);
-        config->splash_min_water_level = 0.5f;
+        config->splashMinWaterLevel = 0.5f;
         auto expect_batch = [&](float speed, LiquidId id) {
             root.random().seed(seed);
             auto particles = config->generate_particles(position, {99, speed}, world);
@@ -292,11 +292,11 @@ const GameTestRegistration splash_world_cases(
             auto settings = (*database)->liquid_settings(id);
             ASSERT_TRUE(settings);
             for (auto const& particle : *particles) {
-                auto expected = config->splash_particle;
+                auto expected = config->splashParticle;
                 expected.position = position;
                 expected.velocity = {3, std::fabs(speed) * 2};
-                expected.color = Color::rgba(settings->get().liquid_color);
-                expected.apply_variance(root, config->splash_particle_variance);
+                expected.color = Color::rgba(settings->get().liquidColor);
+                expected.apply_variance(root, config->splashParticleVariance);
                 auto expected_json = expected.to_json();
                 auto actual_json = particle.to_json();
                 ASSERT_TRUE(expected_json && actual_json);
@@ -305,24 +305,24 @@ const GameTestRegistration splash_world_cases(
         };
         expect_batch(4, *water);
         expect_batch(-4, *water);
-        config->splash_top_sensor = config->splash_bottom_sensor;
+        config->splashTopSensor = config->splashBottomSensor;
         expect_empty(4);
-        config->splash_min_water_level = 0;
+        config->splashMinWaterLevel = 0;
         auto zero_variance = Particle::create(root, JsonObject{});
         ASSERT_TRUE(zero_variance);
-        config->splash_particle_variance = std::move(*zero_variance);
+        config->splashParticleVariance = std::move(*zero_variance);
         expect_batch(4, *water);
-        config->num_splash_particles = 0;
+        config->numSplashParticles = 0;
         expect_empty(4);
-        config->num_splash_particles = 3;
-        ASSERT_TRUE(world.setLiquid(bottom, empty_liquid_id, 0, 0));
+        config->numSplashParticles = 3;
+        ASSERT_TRUE(world.set_liquid(bottom, EMPTY_LIQUID_ID, 0, 0));
         expect_empty(4);
-        config->splash_top_sensor = {0, 0.5f};
-        config->splash_min_water_level = -0.25f;
+        config->splashTopSensor = {0, 0.5f};
+        config->splashMinWaterLevel = -0.25f;
         expect_batch(4, *lava);
         auto unknown = std::numeric_limits<LiquidId>::max();
         ASSERT_FALSE((*database)->is_valid_liquid_id(unknown));
-        ASSERT_TRUE(world.setLiquid(bottom, unknown, 1, 1));
+        ASSERT_TRUE(world.set_liquid(bottom, unknown, 1, 1));
         auto failed = config->generate_particles(position, {0, 4}, world);
         EXPECT_FALSE(failed);
     });
@@ -393,7 +393,7 @@ open_liquid_fixture_assets(GameTest& fixture, String const& directory, Logger& l
     Assets::Settings settings{};
     settings.workerPoolSize = 1;
     settings.assetTimeToLive = 10;
-    return Assets::create(logger, fixture.root().random(), fixture.root().logMap(), settings,
+    return Assets::create(logger, fixture.root().random(), fixture.root().log_map(), settings,
                           {directory});
 }
 
@@ -501,9 +501,9 @@ const GameTestRegistration liquid_material_config(
                     auto material_rule = (*database)->liquid_material_interaction(id, 1);
                     auto mod_rule = (*database)->liquid_mod_interaction(id, 1);
                     float expected = id == 3 ? 0.25f : 0.0f;
-                    fixture.check(material_rule && material_rule->consume_liquid == expected,
+                    fixture.check(material_rule && material_rule->consumeLiquid == expected,
                                   "preserve valid material consumption");
-                    fixture.check(mod_rule && mod_rule->consume_liquid == expected,
+                    fixture.check(mod_rule && mod_rule->consumeLiquid == expected,
                                   "preserve valid mod consumption");
                 }
             } else {
@@ -668,7 +668,7 @@ const GameTestRegistration liquid_conflict_providers(
         Logger logger;
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
-        auto assets = Assets::create(logger, root.random(), root.logMap(), settings, {a, b});
+        auto assets = Assets::create(logger, root.random(), root.log_map(), settings, {a, b});
         ASSERT_TRUE(assets) << assets.error().what();
         auto materials = root.material_database();
         ASSERT_TRUE(materials) << materials.error().what();
@@ -790,16 +790,16 @@ const GameTestRegistration liquid_catalog_lookup(
         fixture.check(catalog.liquid_id("source") == LiquidId{17} &&
                           catalog.liquid_name(255) == String("high"),
                       "look up registered IDs and names");
-        fixture.check(catalog.is_valid_liquid_id(empty_liquid_id) &&
+        fixture.check(catalog.is_valid_liquid_id(EMPTY_LIQUID_ID) &&
                           catalog.is_liquid_name("empty") &&
-                          catalog.liquid_id("empty") == empty_liquid_id &&
-                          catalog.liquid_name(empty_liquid_id) == String("empty") &&
-                          !catalog.liquid_settings(empty_liquid_id),
+                          catalog.liquid_id("empty") == EMPTY_LIQUID_ID &&
+                          catalog.liquid_name(EMPTY_LIQUID_ID) == String("empty") &&
+                          !catalog.liquid_settings(EMPTY_LIQUID_ID),
                       "empty is a reserved name and ID, not a catalog entry");
         fixture.check(!catalog.is_valid_liquid_id(91) && !catalog.liquid_settings(91),
                       "an unregistered interaction target does not fill a catalog hole");
         auto entry = catalog.liquid_settings(17);
-        fixture.check(entry && entry->get().tick_delta == 0, "zero tickDelta disables scheduling");
+        fixture.check(entry && entry->get().tickDelta == 0, "zero tickDelta disables scheduling");
 
         auto forward = catalog.interact(17, 255);
         auto backwards = catalog.interact(255, 17);
@@ -817,8 +817,8 @@ const GameTestRegistration liquid_catalog_lookup(
         auto unregistered = catalog.interact(17, 92);
         fixture.check(unregistered && unregistered->maybe_right() == LiquidId{93},
                       "in-range targets and results need not be registered");
-        auto empty = catalog.interact(17, empty_liquid_id);
-        fixture.check(empty && empty->maybe_right() == empty_liquid_id,
+        auto empty = catalog.interact(17, EMPTY_LIQUID_ID);
+        fixture.check(empty && empty->maybe_right() == EMPTY_LIQUID_ID,
                       "interaction IDs may be zero");
 
         fixture.check(catalog.liquid_description(17, "human") == String("Human description"),
@@ -830,7 +830,7 @@ const GameTestRegistration liquid_catalog_lookup(
         fixture.check(!malformed && malformed.error().is<JsonException>(),
                       "malformed species description fails only when requested");
         fixture.check(catalog.liquid_description(2, "avian") == String() &&
-                          catalog.liquid_description(empty_liquid_id) == String(),
+                          catalog.liquid_description(EMPTY_LIQUID_ID) == String(),
                       "missing descriptions and empty liquid yield empty text");
     });
 

@@ -26,7 +26,7 @@ import star.version;
 
 namespace Star {
 
-extern VersionNumber const TeamClientVersion;
+extern VersionNumber const TEAM_CLIENT_VERSION;
 
 class Root;
 class Player;
@@ -48,81 +48,81 @@ public:
     };
 
     TeamClient(Root& root, std::shared_ptr<Player> mainPlayer,
-               std::shared_ptr<ClientContext> client_context);
+               std::shared_ptr<ClientContext> clientContext);
 
-    [[nodiscard]] std::expected<void, StarException> invitePlayer(String const& playerName);
-    [[nodiscard]] std::expected<void, StarException> acceptInvitation(Uuid const& inviterUuid);
+    [[nodiscard]] std::expected<void, StarException> invite_player(String const& playerName);
+    [[nodiscard]] std::expected<void, StarException> accept_invitation(Uuid const& inviterUuid);
 
-    std::optional<Uuid> currentTeam() const;
+    std::optional<Uuid> current_team() const;
 
-    [[nodiscard]] std::expected<void, StarException> makeLeader(Uuid const& playerUuid);
-    [[nodiscard]] std::expected<void, StarException> removeFromTeam(Uuid const& playerUuid);
+    [[nodiscard]] std::expected<void, StarException> make_leader(Uuid const& playerUuid);
+    [[nodiscard]] std::expected<void, StarException> remove_from_team(Uuid const& playerUuid);
 
-    bool isTeamLeader();
-    bool isTeamLeader(Uuid const& playerUuid);
-    bool isMemberOfTeam();
+    bool is_team_leader();
+    bool is_team_leader(Uuid const& playerUuid);
+    bool is_member_of_team();
 
-    bool hasInvitationPending();
-    std::pair<Uuid, String> pullInvitation();
-    List<std::variant<std::pair<String, bool>, StringList>> pullInviteResults();
+    bool has_invitation_pending();
+    std::pair<Uuid, String> pull_invitation();
+    List<std::variant<std::pair<String, bool>, StringList>> pull_invite_results();
 
     [[nodiscard]] std::expected<void, StarException> update();
 
-    [[nodiscard]] std::expected<void, StarException> pullFullUpdate();
-    [[nodiscard]] std::expected<void, StarException> statusUpdate();
+    [[nodiscard]] std::expected<void, StarException> pull_full_update();
+    [[nodiscard]] std::expected<void, StarException> status_update();
 
-    void forceUpdate();
+    void force_update();
     void set_main_player(std::shared_ptr<Player> player);
 
     List<Member> const& members() const;
-    JsonArray memberStatus() const;
+    JsonArray member_status() const;
     [[nodiscard]] std::expected<std::optional<Json>, StarException>
-    memberPortrait(Uuid const& uuid, std::optional<std::uint64_t> knownRevision) const;
+    member_portrait(Uuid const& uuid, std::optional<std::uint64_t> knownRevision) const;
 private:
     using RpcResponseHandler =
         std::pair<RpcPromise<Json>, std::function<std::expected<void, StarException>(Json const&)>>;
 
-    [[nodiscard]] std::expected<void, StarException> invoke_remote(
+    [[nodiscard]] std::expected<void, StarException> invoke_remote_(
         String const& method, Json args,
         std::function<std::expected<void, StarException>(Json const&)> responseFunction = {});
-    [[nodiscard]] std::expected<void, StarException> handleRpcResponses();
+    [[nodiscard]] std::expected<void, StarException> handle_rpc_responses_();
 
-    [[nodiscard]] std::expected<void, StarException> writePlayerData(JsonObject& request,
-                                                                     std::shared_ptr<Player> player,
-                                                                     bool fullWrite = false) const;
+    [[nodiscard]] std::expected<void, StarException>
+    write_player_data_(JsonObject& request, std::shared_ptr<Player> player,
+                       bool fullWrite = false) const;
 
-    void clearTeam();
+    void clear_team_();
 
-    Root& m_root;
-    std::shared_ptr<Player> m_mainPlayer;
-    std::shared_ptr<ClientContext> m_client_context;
-    std::optional<Uuid> m_teamUuid;
+    Root& root_;
+    std::shared_ptr<Player> mainPlayer_;
+    std::shared_ptr<ClientContext> clientContext_;
+    std::optional<Uuid> teamUuid_;
 
-    Uuid m_teamLeader;
+    Uuid teamLeader_;
 
-    List<Member> m_members;
-    std::uint64_t m_nextPortraitRevision = 0;
+    List<Member> members_;
+    std::uint64_t nextPortraitRevision_ = 0;
 
-    bool m_hasPendingInvitation;
-    std::pair<Uuid, String> m_pendingInvitation;
+    bool hasPendingInvitation_;
+    std::pair<Uuid, String> pendingInvitation_;
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>>
-        m_pollInvitationsTimer;
-    List<std::variant<std::pair<String, bool>, StringList>> m_pendingInviteResults;
+        pollInvitationsTimer_;
+    List<std::variant<std::pair<String, bool>, StringList>> pendingInviteResults_;
 
-    bool m_fullUpdateRunning;
+    bool fullUpdateRunning_;
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>>
-        m_fullUpdateTimer;
+        fullUpdateTimer_;
 
-    bool m_statusUpdateRunning;
+    bool statusUpdateRunning_;
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>>
-        m_statusUpdateTimer;
+        statusUpdateTimer_;
     std::optional<std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>>>
-        m_lastFullStatusUpdate;
-    bool m_fullStatusRequired = true;
+        lastFullStatusUpdate_;
+    bool fullStatusRequired_ = true;
 
-    List<RpcResponseHandler> m_pendingResponses;
+    List<RpcResponseHandler> pendingResponses_;
 
-    int m_teamManagerVersion = 0;
+    int teamManagerVersion_ = 0;
 };
 
 }  // namespace Star
@@ -130,7 +130,7 @@ private:
 export module star.team_client;
 
 export namespace Star {
-using ::Star::TeamClientVersion;
+using ::Star::TEAM_CLIENT_VERSION;
 using ::Star::Player;
 using ::Star::ClientContext;
 using ::Star::TeamClient;

@@ -55,12 +55,12 @@ struct WorldTile {
 
     MaterialId material(TileLayer layer) const;
     ModId mod(TileLayer layer) const;
-    MaterialColorVariant materialColor(TileLayer layer) const;
-    CollisionKind getCollision() const;
+    MaterialColorVariant material_color(TileLayer layer) const;
+    CollisionKind get_collision() const;
     std::tuple<MaterialId, MaterialHue, MaterialColorVariant>
-    materialAndColor(TileLayer layer) const;
-    bool isConnectable(TileLayer layer, bool materialOnly) const;
-    bool isColliding(CollisionSet const& collisionSet) const;
+    material_and_color(TileLayer layer) const;
+    bool is_connectable(TileLayer layer, bool materialOnly) const;
+    bool is_colliding(CollisionSet const& collisionSet) const;
 
     MaterialId foreground;
     MaterialHue foregroundHueShift;
@@ -78,8 +78,8 @@ struct WorldTile {
     // a tile through it (the members used to be indeterminate there).
     CollisionKind collision = CollisionKind::Null;
 
-    bool collision_cache_dirty = true;
-    StaticList<CollisionBlock, CollisionGenerator::maximum_collisions_per_space> collision_cache;
+    bool collisionCacheDirty = true;
+    StaticList<CollisionBlock, CollisionGenerator::MAXIMUM_COLLISIONS_PER_SPACE> collisionCache;
 
     BiomeIndex blockBiomeIndex;
     BiomeIndex environmentBiomeIndex;
@@ -95,14 +95,14 @@ struct WorldTile {
 };
 
 struct ServerTile : public WorldTile {
-    static VersionNumber const CurrentSerializationVersion;
+    static VersionNumber const CURRENT_SERIALIZATION_VERSION;
 
     ServerTile();
 
     ServerTile(ServerTile const& serverTile);
     ServerTile& operator=(ServerTile const& serverTile);
 
-    bool isColliding(CollisionSet const& collisionSet) const;
+    bool is_colliding(CollisionSet const& collisionSet) const;
 
     [[nodiscard]]
     std::expected<void, StarException> write(DataStream& ds) const;
@@ -114,7 +114,7 @@ struct ServerTile : public WorldTile {
     bool update_object_collision(CollisionKind kind);
 
     // Calculates the actually-used collision kind based on the tile and object collision kinds.
-    CollisionKind getCollision() const;
+    CollisionKind get_collision() const;
 
     LiquidStore liquid;
 
@@ -125,7 +125,7 @@ struct ServerTile : public WorldTile {
     // Do not serialize - calculated at runtime
     CollisionKind objectCollision;
 };
-using ServerTileSectorArray = TileSectorArray<ServerTile, world_sector_size>;
+using ServerTileSectorArray = TileSectorArray<ServerTile, WORLD_SECTOR_SIZE>;
 
 struct ClientTile : public WorldTile {
     ClientTile();
@@ -140,7 +140,7 @@ struct ClientTile : public WorldTile {
 
     float gravity;
 };
-using ClientTileSectorArray = TileSectorArray<ClientTile, world_sector_size>;
+using ClientTileSectorArray = TileSectorArray<ClientTile, WORLD_SECTOR_SIZE>;
 
 // Tile structure to transfer all data from client to server
 struct NetTile {
@@ -186,19 +186,19 @@ struct PredictedTile {
     std::optional<MaterialColorVariant> foregroundColorVariant;
     std::optional<ModId> foregroundMod;
     std::optional<MaterialHue> foregroundModHueShift;
-    std::optional<LiquidLevel> liquid_remainder;
-    std::optional<LiquidLevel> liquid_delta;
+    std::optional<LiquidLevel> liquidRemainder;
+    std::optional<LiquidLevel> liquidDelta;
     std::optional<CollisionKind> collision;
 
     operator bool() const;
 
     LiquidLevel effective_liquid(LiquidLevel authoritative) const {
-        if (liquid_remainder)
-            authoritative = *liquid_remainder;
-        if (liquid_delta) {
-            if (authoritative.liquid != liquid_delta->liquid)
-                return *liquid_delta;
-            authoritative.level += liquid_delta->level;
+        if (liquidRemainder)
+            authoritative = *liquidRemainder;
+        if (liquidDelta) {
+            if (authoritative.liquid != liquidDelta->liquid)
+                return *liquidDelta;
+            authoritative.level += liquidDelta->level;
         }
         return authoritative;
     }
@@ -255,10 +255,10 @@ struct RenderTile {
     std::uint8_t liquidLevel;
 
     template <typename Hasher>
-    void hashPushTerrain(Hasher& hasher) const;
+    void hash_push_terrain(Hasher& hasher) const;
 
     template <typename Hasher>
-    void hashPushLiquid(Hasher& hasher) const;
+    void hash_push_liquid(Hasher& hasher) const;
 };
 [[nodiscard]]
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
@@ -270,19 +270,19 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(Data
 using RenderTileArray = MultiArray<RenderTile, 2>;
 
 inline WorldTile::WorldTile()
-    : foreground(null_material_id),
+    : foreground(NULL_MATERIAL_ID),
       foregroundHueShift(),
-      foregroundMod(no_mod_id),
+      foregroundMod(NO_MOD_ID),
       foregroundModHueShift(),
-      foregroundColorVariant(default_material_color_variant),
-      background(null_material_id),
+      foregroundColorVariant(DEFAULT_MATERIAL_COLOR_VARIANT),
+      background(NULL_MATERIAL_ID),
       backgroundHueShift(),
-      backgroundMod(no_mod_id),
+      backgroundMod(NO_MOD_ID),
       backgroundModHueShift(),
-      backgroundColorVariant(default_material_color_variant),
+      backgroundColorVariant(DEFAULT_MATERIAL_COLOR_VARIANT),
       blockBiomeIndex(),
       environmentBiomeIndex(),
-      dungeonId(no_dungeon_id) {}
+      dungeonId(NO_DUNGEON_ID) {}
 
 inline WorldTile::WorldTile(WorldTile const& worldTile) {
     *this = worldTile;
@@ -302,7 +302,7 @@ inline WorldTile& WorldTile::operator=(WorldTile const& worldTile) {
     backgroundColorVariant = worldTile.backgroundColorVariant;
 
     // Don't bother copying collision cache
-    collision_cache_dirty = true;
+    collisionCacheDirty = true;
 
     collision = worldTile.collision;
     blockBiomeIndex = worldTile.blockBiomeIndex;
@@ -330,19 +330,19 @@ inline ModId WorldTile::mod(TileLayer layer) const {
         return backgroundMod;
 }
 
-inline MaterialColorVariant WorldTile::materialColor(TileLayer layer) const {
+inline MaterialColorVariant WorldTile::material_color(TileLayer layer) const {
     if (layer == TileLayer::Foreground)
         return foregroundColorVariant;
     else
         return backgroundColorVariant;
 }
 
-inline CollisionKind WorldTile::getCollision() const {
+inline CollisionKind WorldTile::get_collision() const {
     return collision;
 }
 
 inline std::tuple<MaterialId, MaterialHue, MaterialColorVariant>
-WorldTile::materialAndColor(TileLayer layer) const {
+WorldTile::material_and_color(TileLayer layer) const {
     if (layer == TileLayer::Foreground)
         return std::tuple<MaterialId, MaterialHue, MaterialColorVariant>{foreground,
                                                                          foregroundHueShift,
@@ -374,41 +374,41 @@ inline ClientTile& ClientTile::operator=(ClientTile const& clientTile) {
 }
 
 inline NetTile::NetTile()
-    : background(null_material_id),
+    : background(NULL_MATERIAL_ID),
       backgroundHueShift(),
       backgroundColorVariant(),
-      backgroundMod(no_mod_id),
+      backgroundMod(NO_MOD_ID),
       backgroundModHueShift(),
-      foreground(null_material_id),
+      foreground(NULL_MATERIAL_ID),
       foregroundHueShift(),
       foregroundColorVariant(),
-      foregroundMod(no_mod_id),
+      foregroundMod(NO_MOD_ID),
       foregroundModHueShift(),
       collision(),
       blockBiomeIndex(),
       environmentBiomeIndex(),
-      dungeonId(no_dungeon_id) {}
+      dungeonId(NO_DUNGEON_ID) {}
 
 template <typename Hasher>
-inline void RenderTile::hashPushTerrain(Hasher& hasher) const {
+inline void RenderTile::hash_push_terrain(Hasher& hasher) const {
     // Do the fast path hash if the last (terrain relevant) field is at byte 20, because that means
     // there are no padding bytes between any field and we can simply pass the
     // entire tile as one block of memory.
-    static std::size_t const TerrainEndOffset = offsetof(RenderTile, liquidId);
-    static std::size_t const TotalTerrainSize =
+    static std::size_t const terrainEndOffset = offsetof(RenderTile, liquidId);
+    static std::size_t const totalTerrainSize =
         sizeof(MaterialId) * 2 + sizeof(ModId) * 2 + sizeof(MaterialHue) * 4 +
         sizeof(MaterialColorVariant) * 2 * sizeof(TileDamageType) * 2 + 2;
 
 #ifndef NDEBUG
-    static bool const FastHash = false;
+    static bool const fastHash = false;
 #else
-    static bool const FastHash = TerrainEndOffset == TotalTerrainSize;
+    static bool const fastHash = terrainEndOffset == totalTerrainSize;
 #endif
 
-    if (FastHash) {
-        hasher.push(std::span(reinterpret_cast<char const*>(this), TerrainEndOffset));
+    if (fastHash) {
+        hasher.push(std::span(reinterpret_cast<char const*>(this), terrainEndOffset));
     } else {
-        char buffer[TotalTerrainSize];
+        char buffer[totalTerrainSize];
         std::size_t bufferSize = 0;
 
         auto hashTilePart = [&]<typename T>(T const& value) {
@@ -439,7 +439,7 @@ inline void RenderTile::hashPushTerrain(Hasher& hasher) const {
 }
 
 template <typename Hasher>
-inline void RenderTile::hashPushLiquid(Hasher& hasher) const {
+inline void RenderTile::hash_push_liquid(Hasher& hasher) const {
     char buffer[sizeof(liquidLevel) + sizeof(liquidId)];
 
     std::memcpy(buffer, &liquidLevel, sizeof(liquidLevel));

@@ -26,32 +26,32 @@ struct StatBaseMultiplier {
     operator>>(DataStream& ds, StatBaseMultiplier& value);
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, StatBaseMultiplier const& value);
-    String stat_name;
-    float base_multiplier;
+    String statName;
+    float baseMultiplier;
 
     bool operator==(StatBaseMultiplier const&) const = default;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, StatBaseMultiplier& base_multiplier);
+operator>>(DataStream& ds, StatBaseMultiplier& baseMultiplier);
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, StatBaseMultiplier const& base_multiplier);
+operator<<(DataStream& ds, StatBaseMultiplier const& baseMultiplier);
 
 struct StatValueModifier {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator>>(DataStream& ds, StatValueModifier& value);
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, StatValueModifier const& value);
-    String stat_name;
+    String statName;
     float value;
 
     bool operator==(StatValueModifier const&) const = default;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, StatValueModifier& value_modifier);
+operator>>(DataStream& ds, StatValueModifier& valueModifier);
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, StatValueModifier const& value_modifier);
+operator<<(DataStream& ds, StatValueModifier const& valueModifier);
 
 // Unlike base multipliers, these all stack multiplicatively with the final
 // stat value (including all base and value modifiers) such that an effective
@@ -62,16 +62,16 @@ struct StatEffectiveMultiplier {
     operator>>(DataStream& ds, StatEffectiveMultiplier& value);
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, StatEffectiveMultiplier const& value);
-    String stat_name;
-    float effective_multiplier;
+    String statName;
+    float effectiveMultiplier;
 
     bool operator==(StatEffectiveMultiplier const&) const = default;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, StatEffectiveMultiplier& effective_multiplier);
+operator>>(DataStream& ds, StatEffectiveMultiplier& effectiveMultiplier);
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, StatEffectiveMultiplier const& effective_multiplier);
+operator<<(DataStream& ds, StatEffectiveMultiplier const& effectiveMultiplier);
 
 using StatModifier =
     std::variant<std::monostate, StatValueModifier, StatBaseMultiplier, StatEffectiveMultiplier>;
@@ -106,16 +106,16 @@ struct EphemeralStatusEffect {
     operator>>(DataStream& ds, EphemeralStatusEffect& value);
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, EphemeralStatusEffect const& value);
-    UniqueStatusEffect unique_effect;
+    UniqueStatusEffect uniqueEffect;
     std::optional<float> duration;
 
     bool operator==(EphemeralStatusEffect const&) const = default;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator>>(DataStream& ds, EphemeralStatusEffect& ephemeral_status_effect);
+operator>>(DataStream& ds, EphemeralStatusEffect& ephemeralStatusEffect);
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
-operator<<(DataStream& ds, EphemeralStatusEffect const& ephemeral_status_effect);
+operator<<(DataStream& ds, EphemeralStatusEffect const& ephemeralStatusEffect);
 
 // Reads either a name of a unique stat effect or an object containing the
 // type name and optionally the duration.

@@ -28,12 +28,12 @@ bool check(bool passed, std::string_view message,
 }
 
 bool same_request(InteractRequest const& a, InteractRequest const& b) {
-    return a.source_id == b.source_id && a.source_position == b.source_position &&
-           a.target_id == b.target_id && a.interact_position == b.interact_position;
+    return a.sourceId == b.sourceId && a.sourcePosition == b.sourcePosition &&
+           a.targetId == b.targetId && a.interactPosition == b.interactPosition;
 }
 
 bool same_action(InteractAction const& a, InteractAction const& b) {
-    return a.type == b.type && a.entity_id == b.entity_id && a.data == b.data;
+    return a.type == b.type && a.entityId == b.entityId && a.data == b.data;
 }
 
 const GameTestRegistration
@@ -129,12 +129,12 @@ const GameTestRegistration request_wire("InteractionTypes", "RequestWire", [](Ga
           "request packet bytes");
 
     EntityInteractPacket target;
-    check(same_request(target.interact_request, {null_entity_id, {}, null_entity_id, {}}) &&
-              target.request_id == Uuid::nil(),
+    check(same_request(target.interactRequest, {NULL_ENTITY_ID, {}, NULL_ENTITY_ID, {}}) &&
+              target.requestId == Uuid::nil(),
           "default packet and request");
     InteractRequest const sentinel{5, {6, 7}, 8, {9, 10}};
     InteractRequest value = sentinel;
-    target.interact_request = sentinel;
+    target.interactRequest = sentinel;
     for (std::size_t n = 0; n < bytes.size(); ++n) {
         if (n < request_bytes.size()) {
             DataStreamExternalBuffer stream(bytes.first(n));
@@ -142,15 +142,15 @@ const GameTestRegistration request_wire("InteractionTypes", "RequestWire", [](Ga
                   "truncated request modified destination");
         }
         DataStreamExternalBuffer stream(bytes.first(n));
-        check(!target.read(stream) && same_request(target.interact_request, sentinel) &&
-                  target.request_id == Uuid::nil(),
+        check(!target.read(stream) && same_request(target.interactRequest, sentinel) &&
+                  target.requestId == Uuid::nil(),
               "truncated request packet modified destination");
     }
     DataStreamExternalBuffer input(request_bytes), packet_input(bytes);
     check(input.read(value) && input.remaining() == 0u && same_request(value, sent),
           "complete request");
     check(target.read(packet_input) && packet_input.remaining() == 0u &&
-              same_request(target.interact_request, sent) && target.request_id == *uuid,
+              same_request(target.interactRequest, sent) && target.requestId == *uuid,
           "complete request packet");
 });
 
@@ -175,14 +175,14 @@ const GameTestRegistration result_wire("InteractionTypes", "ResultWire", [](Game
           "result packet bytes");
 
     EntityInteractResultPacket target;
-    check(!target.action && target.action.entity_id == null_entity_id &&
-              target.action.data.is_null() && target.request_id == Uuid::nil() &&
-              target.source_entity_id == null_entity_id,
+    check(!target.action && target.action.entityId == NULL_ENTITY_ID &&
+              target.action.data.is_null() && target.requestId == Uuid::nil() &&
+              target.sourceEntityId == NULL_ENTITY_ID,
           "default result packet and action");
     InteractAction const sentinel{InteractActionType::Message, 9, true};
     InteractAction value = sentinel;
     target.action = sentinel;
-    target.source_entity_id = -9;
+    target.sourceEntityId = -9;
     for (std::size_t n = 0; n < bytes.size(); ++n) {
         if (n < action_bytes.size()) {
             DataStreamExternalBuffer stream(bytes.first(n));
@@ -191,22 +191,22 @@ const GameTestRegistration result_wire("InteractionTypes", "ResultWire", [](Game
         }
         DataStreamExternalBuffer stream(bytes.first(n));
         check(!target.read(stream) && same_action(target.action, sentinel) &&
-                  target.request_id == Uuid::nil() && target.source_entity_id == -9,
+                  target.requestId == Uuid::nil() && target.sourceEntityId == -9,
               "truncated result packet modified destination");
     }
     DataStreamExternalBuffer input(action_bytes), packet_input(bytes);
     check(input.read(value) && input.remaining() == 0u && same_action(value, sent),
           "complete action");
     check(target.read(packet_input) && packet_input.remaining() == 0u &&
-              same_action(target.action, sent) && target.request_id == *uuid &&
-              target.source_entity_id == 0x12345678,
+              same_action(target.action, sent) && target.requestId == *uuid &&
+              target.sourceEntityId == 0x12345678,
           "complete result packet");
 
     constexpr auto unknown = "\x81\x23\x45\x67\x00\x00\x00\x01\x01"sv;
     DataStreamExternalBuffer unknown_input{std::span<char const>(unknown)};
     DataStreamBuffer forwarded;
     check(unknown_input.read(value) && static_cast<std::uint32_t>(value.type) == 0x81234567u &&
-              value && value.entity_id == 1 && value.data.is_null() && forwarded.write(value) &&
+              value && value.entityId == 1 && value.data.is_null() && forwarded.write(value) &&
               std::ranges::equal(forwarded.span(), unknown),
           "unknown wire action survives decode and forwarding");
 });

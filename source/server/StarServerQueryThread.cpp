@@ -107,7 +107,7 @@ std::expected<void, StarException> ServerQueryThread::sendTo(HostAddressWithPort
 }
 
 std::uint8_t ServerQueryThread::serverPlayerCount() {
-    return m_universe.get().numberOfClients();
+    return m_universe.get().number_of_clients();
 }
 
 bool ServerQueryThread::serverPassworded() {
@@ -116,7 +116,7 @@ bool ServerQueryThread::serverPassworded() {
 }
 
 std::expected<String, StarException> ServerQueryThread::serverWorldNames() {
-    auto activeWorlds = m_universe.get().activeWorlds();
+    auto activeWorlds = m_universe.get().active_worlds();
     if (!activeWorlds)
         return std::unexpected(std::move(activeWorlds.error()));
     if (activeWorlds->empty())
@@ -243,7 +243,7 @@ std::expected<void, StarException> ServerQueryThread::buildPlayerResponse() {
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
     if (now < m_lastPlayersResponse + responseCacheTime)
         return {};
-    auto clientIds = m_universe.get().clientIdsAndCreationTime();
+    auto clientIds = m_universe.get().client_ids_and_creation_time();
     if (!clientIds)
         return std::unexpected(std::move(clientIds.error()));
     std::uint8_t count = static_cast<std::uint8_t>(clientIds->size());

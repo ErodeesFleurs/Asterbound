@@ -83,7 +83,7 @@ const GameTestRegistration sparse_worlds(
                       "only worlds with unsent changes survive cleanup");
         auto delivered =
             (*session)->send_update([&](std::shared_ptr<ClientContextUpdatePacket> const& packet) {
-                return (*receiver)->read_update(packet->update_data.span());
+                return (*receiver)->read_update(packet->updateData.span());
             });
         if (!fixture.check(bool(delivered), "decode the actual staged frame"))
             return;
@@ -121,7 +121,7 @@ TEST(ContextClient, HandshakeAndHistoricalFullAndSparseUpdates) {
         WorldId world = ClientShipWorldId(*player);
         EntityDamageTeam team(TeamType::PVP, 19);
         ShipUpgrades upgrades;
-        upgrades.ship_level = 6;
+        upgrades.shipLevel = 6;
         upgrades.capabilities.add("teleport");
         CelestialCoordinate coordinate({-2, 3, 4}, 2);
         DataStreamBuffer full;
@@ -291,7 +291,7 @@ const GameTestRegistration disk_retry(
         auto retried = client.disconnect();
         ASSERT_TRUE(retried) << retried.error().what();
         EXPECT_TRUE(context->pending_custom_world_updates().empty());
-        auto saved = WorldStorage::getWorldChunksFromFile(fixture.root().logger(), path);
+        auto saved = WorldStorage::get_world_chunks_from_file(fixture.root().logger(), path);
         ASSERT_TRUE(saved) << saved.error().what();
         EXPECT_EQ(*saved, expected);
         ASSERT_TRUE((*universe)->close());
@@ -316,14 +316,14 @@ const GameTestRegistration dock_mapping(
 
         auto make_object = [&](String const& type, JsonObject parameters)
             -> std::expected<std::shared_ptr<SystemObject>, StarException> {
-            auto config = world.systemObjectConfig(type, *station);
+            auto config = world.system_object_config(type, *station);
             if (!config)
                 return std::unexpected(std::move(config.error()));
             return SystemObject::create(root, std::move(*config), *station, Vec2F{10.0f, -15.0f},
                                         std::move(parameters));
         };
         auto apply = [&](std::shared_ptr<Packet> packet) {
-            auto handled = world.handleIncomingPacket(std::move(packet));
+            auto handled = world.handle_incoming_packet(std::move(packet));
             return fixture.check(handled && *handled,
                                  handled ? "handle system packet" : handled.error().what());
         };
@@ -387,16 +387,16 @@ const GameTestRegistration dock_mapping(
                                  "unchanged dock retains mapped values"))
             return;
 
-        (*remote)->enterOrbit(system, Vec2F{}, 2.0);
+        (*remote)->enter_orbit(system, Vec2F{}, 2.0);
         auto initial_state = (*remote)->write_net_state(0);
         if (!fixture.check(bool(initial_state), "encode initial orbit") ||
             !send_state(initial_state->first) || !tick() ||
-            !check_mapped_object(permanent_type, (*remote)->orbit()->toJson(), merged_parameters,
+            !check_mapped_object(permanent_type, (*remote)->orbit()->to_json(), merged_parameters,
                                  "map observes the initial network orbit"))
             return;
-        (*remote)->enterOrbit(system, Vec2F{}, 3.0);
+        (*remote)->enter_orbit(system, Vec2F{}, 3.0);
         auto changed_state = (*remote)->write_net_state(initial_state->second);
-        Json const changed_orbit = (*remote)->orbit()->toJson();
+        Json const changed_orbit = (*remote)->orbit()->to_json();
         if (!fixture.check(changed_state && !changed_state->first.empty(),
                            "encode changed orbit delta") ||
             !send_state(changed_state->first) || !tick() ||

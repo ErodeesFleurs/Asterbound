@@ -447,7 +447,7 @@ std::expected<void, StarException> MerchantPane::dismissed() {
             return std::unexpected(std::move(giveItemResult613.error()));
     }
 
-    if (m_sourceEntityId != null_entity_id) {
+    if (m_sourceEntityId != NULL_ENTITY_ID) {
         auto sendEntityMessageResult614 =
             m_worldClient->send_entity_message(m_sourceEntityId, "onMerchantClosed");
         if (!sendEntityMessageResult614)
@@ -464,7 +464,7 @@ MerchantPane::createTooltip(Vec2I const& screenPosition) {
             auto entry = m_itemGuiList->itemAt(i);
             if (entry->getChildAt(screenPosition)) {
                 auto itemConfig = m_itemList.get(i);
-                auto itemDatabaseResult615 = context().root().itemDatabase();
+                auto itemDatabaseResult615 = context().root().item_database();
                 if (!itemDatabaseResult615)
                     return std::unexpected(std::move(itemDatabaseResult615.error()));
                 auto getResult616 = itemConfig.get("item");
@@ -508,10 +508,10 @@ std::expected<void, StarException> MerchantPane::update(float dt) {
         return std::unexpected(std::move(updateResult622.error()));
 
     {
-        bool condition624 = static_cast<bool>(m_sourceEntityId != null_entity_id);
+        bool condition624 = static_cast<bool>(m_sourceEntityId != NULL_ENTITY_ID);
         if (condition624) {
             auto playerCanReachEntityResult623 =
-                m_worldClient->playerCanReachEntity(m_sourceEntityId);
+                m_worldClient->player_can_reach_entity(m_sourceEntityId);
             if (!playerCanReachEntityResult623)
                 return std::unexpected(std::move(playerCanReachEntityResult623.error()));
             condition624 = static_cast<bool>(!std::move(*playerCanReachEntityResult623));
@@ -520,7 +520,7 @@ std::expected<void, StarException> MerchantPane::update(float dt) {
             dismiss();
     }
 
-    if (m_refresh_timer.wrap_tick(context().root().timing().time_step)) {
+    if (m_refresh_timer.wrap_tick(context().root().timing().timeStep)) {
         for (std::size_t i = 0; i < m_itemList.size(); ++i) {
             auto itemConfig = m_itemList.get(i);
             auto itemWidget = m_itemGuiList->itemAt(i);
@@ -619,7 +619,7 @@ std::expected<void, StarException> MerchantPane::buildItemList() {
         return std::unexpected(std::move(getArrayResult640.error()));
     m_itemList = std::move(*getArrayResult640);
 
-    auto itemDatabaseResult641 = context().root().itemDatabase();
+    auto itemDatabaseResult641 = context().root().item_database();
     if (!itemDatabaseResult641)
         return std::unexpected(std::move(itemDatabaseResult641.error()));
     auto itemDatabase = std::move(*itemDatabaseResult641);
@@ -669,7 +669,7 @@ std::expected<void, StarException> MerchantPane::buildItemList() {
                 if (!optUIntResult647)
                     return std::unexpected(std::move(optUIntResult647.error()));
                 if (auto prerequisite = std::move(*optUIntResult647)) {
-                    if (m_player->ship_upgrades().ship_level < *prerequisite)
+                    if (m_player->ship_upgrades().shipLevel < *prerequisite)
                         return false;
                 }
             }
@@ -679,7 +679,7 @@ std::expected<void, StarException> MerchantPane::buildItemList() {
                 if (!optUIntResult648)
                     return std::unexpected(std::move(optUIntResult648.error()));
                 if (auto maxLevel = std::move(*optUIntResult648)) {
-                    if (m_player->ship_upgrades().ship_level > *maxLevel)
+                    if (m_player->ship_upgrades().shipLevel > *maxLevel)
                         return false;
                 }
             }
@@ -712,7 +712,7 @@ std::expected<void, StarException> MerchantPane::setupWidget(std::shared_ptr<Wid
     if (!assetsResult651)
         return std::unexpected(std::move(assetsResult651.error()));
     auto assets = std::move(*assetsResult651);
-    auto itemDatabaseResult652 = root.itemDatabase();
+    auto itemDatabaseResult652 = root.item_database();
     if (!itemDatabaseResult652)
         return std::unexpected(std::move(itemDatabaseResult652.error()));
     auto getResult653 = itemConfig.get("item");
@@ -792,7 +792,7 @@ std::expected<void, StarException> MerchantPane::updateSelection() {
 
         if (m_selectedIndex != npos) {
             auto itemConfig = m_itemList.get(m_selectedIndex);
-            auto itemDatabaseResult665 = context().root().itemDatabase();
+            auto itemDatabaseResult665 = context().root().item_database();
             if (!itemDatabaseResult665)
                 return std::unexpected(std::move(itemDatabaseResult665.error()));
             auto getResult666 = itemConfig.get("item");
@@ -879,7 +879,7 @@ std::expected<void, StarException> MerchantPane::buy() {
         remaining_items = overflow;
     }
 
-    if (m_sourceEntityId != null_entity_id) {
+    if (m_sourceEntityId != NULL_ENTITY_ID) {
         auto descriptor = m_selectedItem->descriptor().with_count(total_items);
         auto summary = JsonObject{{"item", descriptor.to_json()}, {"total", m_buy_total}};
         auto sent =

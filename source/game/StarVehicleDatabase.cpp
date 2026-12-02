@@ -23,7 +23,7 @@ std::expected<std::shared_ptr<VehicleDatabase>, StarException> VehicleDatabase::
     auto rebuilder = Rebuilder::create(root, "vehicle");
     if (!rebuilder)
         return std::unexpected(std::move(rebuilder.error()));
-    database->m_rebuilder = std::move(*rebuilder);
+    database->rebuilder_ = std::move(*rebuilder);
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -41,11 +41,11 @@ std::expected<std::shared_ptr<VehicleDatabase>, StarException> VehicleDatabase::
             auto name = config->get_string("name");
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            if (database->m_vehicles.contains(*name))
+            if (database->vehicles_.contains(*name))
                 return std::unexpected(
                     VehicleDatabaseException::format("Repeat vehicle name '{}'", *name));
-            auto added = database->m_vehicles.add(std::move(*name),
-                                                  std::make_pair(file, std::move(*config)));
+            auto added =
+                database->vehicles_.add(std::move(*name), std::make_pair(file, std::move(*config)));
             if (!added)
                 return std::unexpected(std::move(added.error()));
             return {};
@@ -60,13 +60,13 @@ std::expected<std::shared_ptr<VehicleDatabase>, StarException> VehicleDatabase::
 }
 
 std::expected<std::shared_ptr<Vehicle>, StarException>
-VehicleDatabase::create(String const& vehicle_name, Json const& extra_config) const {
-    auto config_pair = m_vehicles.find_ref(vehicle_name);
-    if (!config_pair)
+VehicleDatabase::create(String const& vehicleName, Json const& extraConfig) const {
+    auto configPair = vehicles_.find_ref(vehicleName);
+    if (!configPair)
         return std::unexpected(
-            VehicleDatabaseException::format("No such vehicle named '{}'", vehicle_name));
-    auto const& [path, config] = config_pair->get();
-    return Vehicle::create(m_root, config, path, extra_config);
+            VehicleDatabaseException::format("No such vehicle named '{}'", vehicleName));
+    auto const& [path, config] = configPair->get();
+    return Vehicle::create(root_, config, path, extraConfig);
 }
 
 std::expected<ByteArray, StarException>
@@ -84,16 +84,16 @@ VehicleDatabase::net_store(Vehicle const& vehicle, NetCompatibilityRules rules) 
 }
 
 std::expected<std::shared_ptr<Vehicle>, StarException>
-VehicleDatabase::net_load(ByteArray const& net_store, NetCompatibilityRules rules) const {
-    DataStreamReader ds(net_store.span());
+VehicleDatabase::net_load(ByteArray const& netStore, NetCompatibilityRules rules) const {
+    DataStreamReader ds(netStore.span());
     ds.set_stream_compatibility_version(rules);
     auto name = ds.read<String>();
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto dynamic_config = ds.read<Json>();
-    if (!dynamic_config)
-        return std::unexpected(std::move(dynamic_config.error()));
-    return create(*name, *dynamic_config);
+    auto dynamicConfig = ds.read<Json>();
+    if (!dynamicConfig)
+        return std::unexpected(std::move(dynamicConfig.error()));
+    return create(*name, *dynamicConfig);
 }
 
 std::expected<Json, StarException> VehicleDatabase::disk_store(Vehicle const& vehicle) const {
@@ -109,9 +109,9 @@ std::expected<Json, StarException> VehicleDatabase::disk_store(Vehicle const& ve
 }
 
 std::expected<std::shared_ptr<Vehicle>, StarException>
-VehicleDatabase::disk_load(Json const& disk_store) const {
-    return m_rebuilder
-        ->load_with_repair(disk_store,
+VehicleDatabase::disk_load(Json const& diskStore) const {
+    return rebuilder_
+        ->load_with_repair(diskStore,
                            [&database = *this](Json const& store)
                                -> std::expected<std::shared_ptr<Vehicle>, StarException> {
                                auto name = json_detail::string_field(store, "name");

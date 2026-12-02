@@ -11,7 +11,7 @@ namespace Star {
 
 enum class ChatSendMode : std::uint8_t { Broadcast, Local, Party };
 
-inline constexpr auto chat_send_mode_names =
+inline constexpr auto CHAT_SEND_MODE_NAMES =
     sorted_enum_names(std::to_array<std::pair<ChatSendMode, std::string_view>>(
         {{ChatSendMode::Broadcast, "Broadcast"},
          {ChatSendMode::Local, "Local"},
@@ -35,10 +35,10 @@ struct MessageContext {
     Mode mode = Local;
 
     // only for Local and Party modes
-    String channel_name{};
+    String channelName{};
 };
 
-inline constexpr auto message_context_mode_names =
+inline constexpr auto MESSAGE_CONTEXT_MODE_NAMES =
     sorted_enum_names(std::to_array<std::pair<MessageContext::Mode, std::string_view>>(
         {{MessageContext::Mode::Local, "Local"},
          {MessageContext::Mode::Party, "Party"},
@@ -66,8 +66,8 @@ struct ChatReceivedMessage {
     [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
     MessageContext context;
-    ConnectionId from_connection = 0;
-    String from_nick;
+    ConnectionId fromConnection = 0;
+    String fromNick;
     String text;
     String portrait{};
     JsonObject data{};
@@ -84,9 +84,9 @@ export module star.chat_types;
 
 export namespace Star {
 using ::Star::ChatSendMode;
-using ::Star::chat_send_mode_names;
+using ::Star::CHAT_SEND_MODE_NAMES;
 using ::Star::chat_connection_id;
 using ::Star::MessageContext;
-using ::Star::message_context_mode_names;
+using ::Star::MESSAGE_CONTEXT_MODE_NAMES;
 using ::Star::ChatReceivedMessage;
 }  // namespace Star

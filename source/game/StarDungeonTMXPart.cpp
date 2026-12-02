@@ -5,10 +5,10 @@ import star.json_extra;
 import star.byte_array;
 import star.data_stream_devices;
 
-using ZSTD_CCtx = struct ZSTD_CCtx_s;
-using ZSTD_DCtx = struct ZSTD_DCtx_s;
-using ZSTD_DStream = ZSTD_DCtx;
-using ZSTD_CStream = ZSTD_CCtx;
+using ZstdCCtx = struct ZSTD_CCtx_s;
+using ZstdDCtx = struct ZSTD_DCtx_s;
+using ZstdDStream = ZstdDCtx;
+using ZstdCStream = ZstdCCtx;
 import star.zstd_compression;
 import star.string;
 import star.encode;
@@ -53,7 +53,7 @@ import star.tileset_database;
 import star.compression;
 import star.object_database;
 
-namespace Star::Dungeon {
+namespace Star::dungeon {
 
 namespace {
 using WideTmxPosition = Vector<std::int64_t, 2>;
@@ -122,21 +122,21 @@ std::expected<bool, StarException> TmxMap::for_each_tile(TileCallback const& cal
 
 std::expected<bool, StarException> TmxTileLayer::for_each_tile(TmxMap const& map,
                                                                TileCallback const& callback) const {
-    auto const row_origin = static_cast<std::int64_t>(map.height()) - 1;
-    if (!std::in_range<int>(row_origin - rect_.y_min()) ||
-        !std::in_range<int>(row_origin - rect_.y_max()))
+    auto const rowOrigin = static_cast<std::int64_t>(map.height()) - 1;
+    if (!std::in_range<int>(rowOrigin - rect_.y_min()) ||
+        !std::in_range<int>(rowOrigin - rect_.y_max()))
         return std::unexpected(invalid_tmx_position());
     auto const& tilesets = map.tilesets();
-    auto gid = tile_data_.begin();
+    auto gid = tileData_.begin();
     for (std::int64_t y = rect_.y_min(); y <= rect_.y_max(); ++y) {
-        auto const local_y = static_cast<int>(row_origin - y);
+        auto const localY = static_cast<int>(rowOrigin - y);
         for (std::int64_t x = rect_.x_min(); x <= rect_.x_max(); ++x) {
             auto tile = tilesets.get_tile(*gid++, layer_);
             if (!tile)
                 return std::unexpected(std::move(tile.error()));
             if (!callback)
                 return std::unexpected(DungeonException("Empty dungeon tile callback"));
-            auto result = callback(Vec2I(x, local_y), tile->get());
+            auto result = callback(Vec2I(x, localY), tile->get());
             if (!result)
                 return std::unexpected(std::move(result.error()));
             if (*result)
@@ -160,12 +160,12 @@ TmxObjectGroup::for_each_tile(TmxMap const& map, TileCallback const& callback) c
 
 std::expected<bool, StarException> TmxObject::for_each_tile(TmxMap const& map,
                                                             TileCallback const& callback) const {
-    return visit_tiles(map, {}, callback);
+    return visit_tiles_(map, {}, callback);
 }
 
-std::expected<bool, StarException> TmxObject::visit_tiles(TmxMap const& map,
-                                                          std::optional<Vec2I> query,
-                                                          TileCallback const& callback) const {
+std::expected<bool, StarException> TmxObject::visit_tiles_(TmxMap const& map,
+                                                           std::optional<Vec2I> query,
+                                                           TileCallback const& callback) const {
     auto emit = [&](Vec2I position) -> std::expected<bool, StarException> {
         if (query && *query != position)
             return false;
@@ -173,21 +173,21 @@ std::expected<bool, StarException> TmxObject::visit_tiles(TmxMap const& map,
             return std::unexpected(DungeonException("Empty dungeon tile callback"));
         return callback(position, tile());
     };
-    auto emit_offset = [&](WideTmxPosition position) -> std::expected<bool, StarException> {
+    auto emitOffset = [&](WideTmxPosition position) -> std::expected<bool, StarException> {
         if (!tmx_position_fits(position))
             return std::unexpected(invalid_tmx_position());
         return emit(Vec2I(position));
     };
     auto const height = static_cast<std::int64_t>(map.height());
     if (kind_ == ObjectKind::Stagehand) {
-        auto const x_sum = static_cast<std::int64_t>(rect_.x_min()) + rect_.x_max();
-        auto const y_sum = static_cast<std::int64_t>(rect_.y_min()) + rect_.y_max();
+        auto const xSum = static_cast<std::int64_t>(rect_.x_min()) + rect_.x_max();
+        auto const ySum = static_cast<std::int64_t>(rect_.y_min()) + rect_.y_max();
         // X truncates toward zero, but Tiled's bottom-anchored Y rounds up.
-        auto const center_y = y_sum / 2 + (y_sum % 2 > 0);
-        return emit_offset({x_sum / 2, height - center_y});
+        auto const centerY = ySum / 2 + (ySum % 2 > 0);
+        return emitOffset({xSum / 2, height - centerY});
     }
     if (kind_ == ObjectKind::Tile)
-        return emit_offset({pos().x(), height - pos().y()});
+        return emitOffset({pos().x(), height - pos().y()});
     if (kind_ == ObjectKind::Rectangle) {
         if (query) {
             auto const y = height - 1 - query->y();
@@ -198,13 +198,13 @@ std::expected<bool, StarException> TmxObject::visit_tiles(TmxMap const& map,
         }
         if (rect_.x_min() == rect_.x_max() || rect_.y_min() == rect_.y_max())
             return false;
-        auto const row_origin = height - 1;
-        if (!std::in_range<int>(row_origin - rect_.y_min()) ||
-            !std::in_range<int>(row_origin - (rect_.y_max() - 1)))
+        auto const rowOrigin = height - 1;
+        if (!std::in_range<int>(rowOrigin - rect_.y_min()) ||
+            !std::in_range<int>(rowOrigin - (rect_.y_max() - 1)))
             return std::unexpected(invalid_tmx_position());
         for (int x = rect_.min().x(); x < rect_.max().x(); ++x) {
             for (int y = rect_.min().y(); y < rect_.max().y(); ++y) {
-                auto result = emit(Vec2I(x, row_origin - y));
+                auto result = emit(Vec2I(x, rowOrigin - y));
                 if (!result)
                     return std::unexpected(std::move(result.error()));
                 if (*result)
@@ -216,8 +216,8 @@ std::expected<bool, StarException> TmxObject::visit_tiles(TmxMap const& map,
     if constexpr (Star::DEBUG_ENABLED)
         Star::star_assert_failed((kind_ == ObjectKind::Polyline));
     for (Vec2I point : polyline_) {
-        auto result = emit_offset({static_cast<std::int64_t>(rect_.x_min()) + point.x(),
-                                   height - 1 - rect_.y_min() - point.y()});
+        auto result = emitOffset({static_cast<std::int64_t>(rect_.x_min()) + point.x(),
+                                  height - 1 - rect_.y_min() - point.y()});
         if (!result)
             return std::unexpected(std::move(result.error()));
         if (*result)
@@ -248,10 +248,10 @@ std::expected<bool, StarException> TmxMap::for_each_tile_at(Vec2I pos,
 std::expected<bool, StarException>
 TmxTileLayer::for_each_tile_at(Vec2I pos, TmxMap const& map, TileCallback const& callback) const {
     auto const y = static_cast<std::int64_t>(map.height()) - 1 - pos.y();
-    auto index = tile_index(pos.x(), y);
+    auto index = tile_index_(pos.x(), y);
     if (!index)
         return false;
-    auto tile = map.tilesets().get_tile(tile_data_[*index], layer_);
+    auto tile = map.tilesets().get_tile(tileData_[*index], layer_);
     if (!tile)
         return std::unexpected(std::move(tile.error()));
     if (!callback)
@@ -273,7 +273,7 @@ TmxObjectGroup::for_each_tile_at(Vec2I pos, TmxMap const& map, TileCallback cons
 
 std::expected<bool, StarException> TmxObject::for_each_tile_at(Vec2I pos, TmxMap const& map,
                                                                TileCallback const& callback) const {
-    return visit_tiles(map, pos, callback);
+    return visit_tiles_(map, pos, callback);
 }
 
 std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& layer) {
@@ -299,18 +299,18 @@ std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& laye
     auto area = static_cast<std::uint64_t>(*width) * static_cast<std::uint64_t>(*height);
     if (area > std::numeric_limits<std::size_t>::max() / sizeof(std::uint32_t))
         return std::unexpected(StarException("TMX tile layer byte size is not representable"));
-    auto byte_count = static_cast<std::size_t>(area) * sizeof(std::uint32_t);
+    auto byteCount = static_cast<std::size_t>(area) * sizeof(std::uint32_t);
     result.rect_ = RectI(Vec2I(*x, *y), Vec2I(*x + *width - 1, *y + *height - 1));
     auto name = layer.get_string("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
     result.name_ = std::move(*name);
-    if (!Tiled::layer_names)
-        return std::unexpected(Tiled::layer_names.error());
-    auto tile_layer = Tiled::layer_names->get_left(result.name_);
-    if (!tile_layer)
-        return std::unexpected(std::move(tile_layer.error()));
-    result.layer_ = tile_layer->get();
+    if (!tiled::LAYER_NAMES)
+        return std::unexpected(tiled::LAYER_NAMES.error());
+    auto tileLayer = tiled::LAYER_NAMES->get_left(result.name_);
+    if (!tileLayer)
+        return std::unexpected(std::move(tileLayer.error()));
+    result.layer_ = tileLayer->get();
     auto compressed = layer.contains("compression");
     if (!compressed)
         return std::unexpected(std::move(compressed.error()));
@@ -324,14 +324,14 @@ std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& laye
         if (data->get().size() != area)
             return std::unexpected(
                 StarException("TMX tile layer GID count does not match its dimensions"));
-        result.tile_data_.reserve(static_cast<std::size_t>(area));
+        result.tileData_.reserve(static_cast<std::size_t>(area));
         for (Json const& index : data->get()) {
             auto gid = index.to_uint();
             if (!gid)
                 return std::unexpected(std::move(gid.error()));
             if (!std::in_range<std::uint32_t>(*gid))
                 return std::unexpected(StarException("Invalid TMX layer GID"));
-            result.tile_data_.push_back(static_cast<std::uint32_t>(*gid) & ~TileFlip::AllBits);
+            result.tileData_.push_back(static_cast<std::uint32_t>(*gid) & ~TileFlip::AllBits);
         }
     } else {
         auto compression = layer.get_string("compression");
@@ -343,19 +343,19 @@ std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& laye
         auto data = json->string_ref();
         if (!data)
             return std::unexpected(std::move(data.error()));
-        auto base64_data = base64_decode(data->get().utf8());
+        auto base64Data = base64_decode(data->get().utf8());
         ByteArray bytes;
         if (*compression == "") {
-            bytes = std::move(base64_data);
+            bytes = std::move(base64Data);
         } else {
             auto decoded = [&]() -> std::expected<ByteArray, StarException> {
-                auto limit = std::min(byte_count, MAX_UNCOMPRESSED_SIZE);
+                auto limit = std::min(byteCount, MAX_UNCOMPRESSED_SIZE);
                 if (*compression == "gzip")
-                    return decompress_gzip(base64_data, limit);
+                    return decompress_gzip(base64Data, limit);
                 if (*compression == "zlib")
-                    return decompress(base64_data, limit);
+                    return decompress(base64Data, limit);
                 if (*compression == "zstd")
-                    return ZstdCompression::decompress(base64_data, limit);
+                    return ZstdCompression::decompress(base64Data, limit);
                 return std::unexpected(
                     StarException::format("TMXTileLayer does not support compression mode {}",
                                           *compression));
@@ -364,32 +364,32 @@ std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& laye
                 return std::unexpected(std::move(decoded.error()));
             bytes = std::move(*decoded);
         }
-        if (bytes.size() != byte_count)
+        if (bytes.size() != byteCount)
             return std::unexpected(
                 StarException("TMX tile layer byte count does not match its dimensions"));
-        result.tile_data_.reserve(static_cast<std::size_t>(area));
+        result.tileData_.reserve(static_cast<std::size_t>(area));
         auto const payload = std::as_bytes(std::as_const(bytes).span());
-        for (std::size_t i = 0; i < byte_count; i += sizeof(std::uint32_t)) {
+        for (std::size_t i = 0; i < byteCount; i += sizeof(std::uint32_t)) {
             auto const gid = std::to_integer<std::uint32_t>(payload[i]) |
                              (std::to_integer<std::uint32_t>(payload[i + 1]) << 8) |
                              (std::to_integer<std::uint32_t>(payload[i + 2]) << 16) |
                              (std::to_integer<std::uint32_t>(payload[i + 3]) << 24);
-            result.tile_data_.push_back(gid & ~TileFlip::AllBits);
+            result.tileData_.push_back(gid & ~TileFlip::AllBits);
         }
     }
     return result;
 }
 
 std::expected<TmxMap, StarException> TmxMap::create(Root& root, Json const& tmx) {
-    auto tile_height = tmx.get_uint("tileheight");
-    if (!tile_height)
-        return std::unexpected(std::move(tile_height.error()));
-    if (*tile_height != 8)
+    auto tileHeight = tmx.get_uint("tileheight");
+    if (!tileHeight)
+        return std::unexpected(std::move(tileHeight.error()));
+    if (*tileHeight != 8)
         return std::unexpected(StarException("Invalid tile size"));
-    auto tile_width = tmx.get_uint("tilewidth");
-    if (!tile_width)
-        return std::unexpected(std::move(tile_width.error()));
-    if (*tile_width != 8)
+    auto tileWidth = tmx.get_uint("tilewidth");
+    if (!tileWidth)
+        return std::unexpected(std::move(tileWidth.error()));
+    if (*tileWidth != 8)
         return std::unexpected(StarException("Invalid tile size"));
     auto width = tmx.get_uint("width");
     if (!width)
@@ -401,34 +401,34 @@ std::expected<TmxMap, StarException> TmxMap::create(Root& root, Json const& tmx)
         return std::unexpected(std::move(height.error()));
     if (!std::in_range<int>(*height))
         return std::unexpected(StarException("Invalid TMX map height"));
-    auto tilesets_json = tmx.get("tilesets");
-    if (!tilesets_json)
-        return std::unexpected(std::move(tilesets_json.error()));
-    auto tilesets = TmxTilesets::create(root, *tilesets_json);
+    auto tilesetsJson = tmx.get("tilesets");
+    if (!tilesetsJson)
+        return std::unexpected(std::move(tilesetsJson.error()));
+    auto tilesets = TmxTilesets::create(root, *tilesetsJson);
     if (!tilesets)
         return std::unexpected(std::move(tilesets.error()));
     TmxMap result(std::move(*tilesets), static_cast<unsigned>(*width),
                   static_cast<unsigned>(*height));
-    auto layer_value = tmx.get("layers");
-    if (!layer_value)
-        return std::unexpected(std::move(layer_value.error()));
-    auto layers = layer_value->array_ref();
+    auto layerValue = tmx.get("layers");
+    if (!layerValue)
+        return std::unexpected(std::move(layerValue.error()));
+    auto layers = layerValue->array_ref();
     if (!layers)
         return std::unexpected(std::move(layers.error()));
-    for (Json const& tmx_layer : layers->get()) {
-        auto type = tmx_layer.get_string("type");
+    for (Json const& tmxLayer : layers->get()) {
+        auto type = tmxLayer.get_string("type");
         if (!type)
             return std::unexpected(std::move(type.error()));
         if (*type == "tilelayer") {
-            auto layer = TmxTileLayer::create(tmx_layer);
+            auto layer = TmxTileLayer::create(tmxLayer);
             if (!layer)
                 return std::unexpected(std::move(layer.error()));
-            result.tile_layers_.push_back(std::move(*layer));
+            result.tileLayers_.push_back(std::move(*layer));
         } else if (*type == "objectgroup") {
-            auto group = TmxObjectGroup::create(root, tmx_layer, result.tilesets_);
+            auto group = TmxObjectGroup::create(root, tmxLayer, result.tilesets_);
             if (!group)
                 return std::unexpected(std::move(group.error()));
-            result.object_groups_.push_back(std::move(*group));
+            result.objectGroups_.push_back(std::move(*group));
         } else {
             return std::unexpected(StarException::format("Unknown layer type '{}'", *type));
         }
@@ -436,7 +436,7 @@ std::expected<TmxMap, StarException> TmxMap::create(Root& root, Json const& tmx)
     return result;
 }
 
-std::optional<std::size_t> TmxTileLayer::tile_index(int x, std::int64_t y) const {
+std::optional<std::size_t> TmxTileLayer::tile_index_(int x, std::int64_t y) const {
     if (x < rect_.x_min() || x > rect_.x_max() || y < rect_.y_min() || y > rect_.y_max())
         return std::nullopt;
     auto const dx = static_cast<std::size_t>(x - rect_.x_min());
@@ -444,27 +444,27 @@ std::optional<std::size_t> TmxTileLayer::tile_index(int x, std::int64_t y) const
     return dx + dy * width();
 }
 
-std::expected<std::reference_wrapper<Tiled::Tile const>, StarException>
+std::expected<std::reference_wrapper<tiled::Tile const>, StarException>
 TmxTileLayer::get_tile(TmxTilesets const& tilesets, Vec2I pos) const {
-    auto index = tile_index(pos.x(), pos.y());
+    auto index = tile_index_(pos.x(), pos.y());
     if (!index)
         return std::cref(tilesets.null_tile());
-    return tilesets.get_tile(tile_data_[*index], layer_);
+    return tilesets.get_tile(tileData_[*index], layer_);
 }
 
-[[nodiscard]] static std::expected<String, StarException> tileset_asset_path(String relative_path) {
+[[nodiscard]] static std::expected<String, StarException> tileset_asset_path(String relativePath) {
     // Tiled can reference another package via parent paths; retain the suffix
     // beginning at the last known /tilesets/ segment.
-    StringView path(relative_path);
+    StringView path(relativePath);
     auto i = path.rfind("/tilesets/", String::CaseInsensitive);
     if (!i)
         return std::unexpected(std::move(i.error()));
     if (*i != npos && *i != 0) {
-        auto removed = relative_path.erase(0, *i);
+        auto removed = relativePath.erase(0, *i);
         if (!removed)
             return std::unexpected(std::move(removed.error()));
     }
-    return relative_path;
+    return relativePath;
 }
 
 std::expected<TmxTilesets, StarException> TmxTilesets::create(Root& root, Json const& tmx) {
@@ -474,10 +474,10 @@ std::expected<TmxTilesets, StarException> TmxTilesets::create(Root& root, Json c
         return std::unexpected(std::move(definitions.error()));
     std::map<std::uint32_t, GidRange> ranges;
     for (Json const& definition : definitions->get()) {
-        auto has_source = definition.contains("source");
-        if (!has_source)
-            return std::unexpected(std::move(has_source.error()));
-        if (!*has_source) {
+        auto hasSource = definition.contains("source");
+        if (!hasSource)
+            return std::unexpected(std::move(hasSource.error()));
+        if (!*hasSource) {
             auto name = definition.opt_string("name");
             if (!name)
                 return std::unexpected(std::move(name.error()));
@@ -496,199 +496,200 @@ std::expected<TmxTilesets, StarException> TmxTilesets::create(Root& root, Json c
         auto tileset = (*database)->get(*path);
         if (!tileset)
             return std::unexpected(std::move(tileset.error()));
-        auto first_gid = definition.get_uint("firstgid");
-        if (!first_gid)
-            return std::unexpected(std::move(first_gid.error()));
-        constexpr std::uint32_t max_gid = ~TileFlip::AllBits;
-        if (*first_gid > max_gid)
+        auto firstGid = definition.get_uint("firstgid");
+        if (!firstGid)
+            return std::unexpected(std::move(firstGid.error()));
+        constexpr std::uint32_t MAX_GID = ~TileFlip::AllBits;
+        if (*firstGid > MAX_GID)
             return std::unexpected(StarException("TMX tileset firstgid is not representable"));
         auto const count = (*tileset)->size();
         if (count == 0)
             continue;
-        auto const first = static_cast<std::uint32_t>(*first_gid);
-        if (count - 1 > max_gid - first)
+        auto const first = static_cast<std::uint32_t>(*firstGid);
+        if (count - 1 > MAX_GID - first)
             return std::unexpected(StarException("TMX tileset GID endpoint is not representable"));
         auto const last = first + static_cast<std::uint32_t>(count - 1);
-        auto const tileset_index = result.tilesets_.size();
+        auto const tilesetIndex = result.tilesets_.size();
         result.tilesets_.push_back(std::move(*tileset));
 
         // Later definitions replace the entire range, including unpopulated tiles.
         auto next = ranges.lower_bound(first);
         if (next != ranges.begin()) {
             auto& previous = std::prev(next)->second;
-            if (previous.last_gid >= first) {
+            if (previous.lastGid >= first) {
                 auto tail = previous;
-                previous.last_gid = first - 1;
-                if (tail.last_gid > last) {
-                    tail.first_gid = last + 1;
-                    next = ranges.emplace_hint(next, tail.first_gid, tail);
+                previous.lastGid = first - 1;
+                if (tail.lastGid > last) {
+                    tail.firstGid = last + 1;
+                    next = ranges.emplace_hint(next, tail.firstGid, tail);
                 }
             }
         }
         while (next != ranges.end() && next->first <= last) {
             auto tail = next->second;
             next = ranges.erase(next);
-            if (tail.last_gid > last) {
-                tail.first_gid = last + 1;
-                next = ranges.emplace_hint(next, tail.first_gid, tail);
+            if (tail.lastGid > last) {
+                tail.firstGid = last + 1;
+                next = ranges.emplace_hint(next, tail.firstGid, tail);
                 break;
             }
         }
-        ranges.emplace_hint(next, first, GidRange{first, last, first, tileset_index});
+        ranges.emplace_hint(next, first, GidRange{first, last, first, tilesetIndex});
     }
-    auto null_tile = Tiled::Tile::create(root, Tiled::Properties(), TileLayer::Foreground);
-    if (!null_tile)
-        return std::unexpected(std::move(null_tile.error()));
-    result.null_tile_ = std::move(*null_tile);
-    JsonObject empty_back_properties;
-    empty_back_properties["clear"] = "true";
-    auto empty_back_tile =
-        Tiled::Tile::create(root, Tiled::Properties(empty_back_properties), TileLayer::Background);
-    if (!empty_back_tile)
-        return std::unexpected(std::move(empty_back_tile.error()));
-    result.empty_back_tile_ = std::move(*empty_back_tile);
+    auto nullTile = tiled::Tile::create(root, tiled::Properties(), TileLayer::Foreground);
+    if (!nullTile)
+        return std::unexpected(std::move(nullTile.error()));
+    result.nullTile_ = std::move(*nullTile);
+    JsonObject emptyBackProperties;
+    emptyBackProperties["clear"] = "true";
+    auto emptyBackTile =
+        tiled::Tile::create(root, tiled::Properties(emptyBackProperties), TileLayer::Background);
+    if (!emptyBackTile)
+        return std::unexpected(std::move(emptyBackTile.error()));
+    result.emptyBackTile_ = std::move(*emptyBackTile);
     if (ranges.empty())
         return result;
-    result.last_gid_ = ranges.rbegin()->second.last_gid;
+    result.lastGid_ = ranges.rbegin()->second.lastGid;
 
     // Index the largest compact prefix directly without allocating slots for
     // distant sparse ranges. The remaining storage is proportional to ranges.
     auto sparse = ranges.begin();
-    std::size_t sparse_count = ranges.size();
-    std::size_t dense_count = 0;
+    std::size_t sparseCount = ranges.size();
+    std::size_t denseCount = 0;
     std::uint64_t covered = 0;
     std::size_t scanned = 0;
     for (auto it = ranges.begin(); it != ranges.end(); ++it) {
         auto const& range = it->second;
-        auto const end = static_cast<std::uint64_t>(range.last_gid) + 1;
-        covered += end - range.first_gid;
+        auto const end = static_cast<std::uint64_t>(range.lastGid) + 1;
+        covered += end - range.firstGid;
         ++scanned;
-        if (end <= 2 * covered && end <= result.dense_tiles_.max_size()) {
+        if (end <= 2 * covered && end <= result.denseTiles_.max_size()) {
             sparse = std::next(it);
-            sparse_count = ranges.size() - scanned;
-            dense_count = static_cast<std::size_t>(end);
+            sparseCount = ranges.size() - scanned;
+            denseCount = static_cast<std::size_t>(end);
         }
     }
-    auto const empty = GidTiles{std::cref(*result.null_tile_), std::cref(*result.empty_back_tile_)};
-    result.dense_tiles_.reserve(dense_count);
+    auto const empty = GidTiles{std::cref(*result.nullTile_), std::cref(*result.emptyBackTile_)};
+    result.denseTiles_.reserve(denseCount);
     for (auto it = ranges.begin(); it != sparse; ++it) {
         auto const& range = it->second;
-        result.dense_tiles_.resize(range.first_gid, empty);
-        auto const& tileset = *result.tilesets_[range.tileset_index];
+        result.denseTiles_.resize(range.firstGid, empty);
+        auto const& tileset = *result.tilesets_[range.tilesetIndex];
         auto const& foreground = tileset.tiles(TileLayer::Foreground);
         auto const& background = tileset.tiles(TileLayer::Background);
-        for (auto gid = range.first_gid; gid <= range.last_gid; ++gid) {
-            auto const index = gid - range.tileset_first_gid;
+        for (auto gid = range.firstGid; gid <= range.lastGid; ++gid) {
+            auto const index = gid - range.tilesetFirstGid;
             auto const& front = foreground[index];
             auto const& back = background[index];
-            result.dense_tiles_.push_back(GidTiles{front ? std::cref(*front) : empty.foreground,
-                                                   back ? std::cref(*back) : empty.background});
+            result.denseTiles_.push_back(GidTiles{front ? std::cref(*front) : empty.foreground,
+                                                  back ? std::cref(*back) : empty.background});
         }
     }
-    result.sparse_ranges_.reserve(sparse_count);
+    result.sparseRanges_.reserve(sparseCount);
     for (; sparse != ranges.end(); ++sparse)
-        result.sparse_ranges_.push_back(sparse->second);
+        result.sparseRanges_.push_back(sparse->second);
     return result;
 }
 
-std::expected<std::reference_wrapper<Tiled::Tile const>, StarException>
+std::expected<std::reference_wrapper<tiled::Tile const>, StarException>
 TmxTilesets::get_tile(std::uint32_t gid, TileLayer layer) const {
     auto const foreground = layer == TileLayer::Foreground;
-    if (gid < dense_tiles_.size()) {
-        auto const& tiles = dense_tiles_[gid];
+    if (gid < denseTiles_.size()) {
+        auto const& tiles = denseTiles_[gid];
         return foreground ? tiles.foreground : tiles.background;
     }
-    if (!last_gid_ || gid > *last_gid_)
+    if (!lastGid_ || gid > *lastGid_)
         return std::unexpected(OutOfRangeException(Star::format("out of range list::at({})", gid)));
-    auto range = std::ranges::upper_bound(sparse_ranges_, gid, {}, &GidRange::first_gid);
-    if (range != sparse_ranges_.begin()) {
+    auto range = std::ranges::upper_bound(sparseRanges_, gid, {}, &GidRange::firstGid);
+    if (range != sparseRanges_.begin()) {
         --range;
-        if (gid <= range->last_gid) {
-            auto const& tileset = *tilesets_[range->tileset_index];
+        if (gid <= range->lastGid) {
+            auto const& tileset = *tilesets_[range->tilesetIndex];
             auto const& tiles =
                 tileset.tiles(foreground ? TileLayer::Foreground : TileLayer::Background);
-            auto const& tile = tiles[gid - range->tileset_first_gid];
+            auto const& tile = tiles[gid - range->tilesetFirstGid];
             if (tile)
                 return std::cref(*tile);
         }
     }
-    return std::cref(foreground ? *null_tile_ : *empty_back_tile_);
+    return std::cref(foreground ? *nullTile_ : *emptyBackTile_);
 }
 
 std::expected<TmxObject, StarException>
-TmxObject::create(Root& root, std::optional<Json> const& group_properties, Json const& tmx,
+TmxObject::create(Root& root, std::optional<Json> const& groupProperties, Json const& tmx,
                   TmxTilesets const& tilesets) {
     TmxObject result;
     auto id = tmx.get_uint("id");
     if (!id)
         return std::unexpected(std::move(id.error()));
-    auto object_properties = read_tmx_properties(tmx);
-    if (!object_properties)
-        return std::unexpected(std::move(object_properties.error()));
-    auto layer = get_layer(group_properties, *object_properties);
+    auto objectProperties = read_tmx_properties(tmx);
+    if (!objectProperties)
+        return std::unexpected(std::move(objectProperties.error()));
+    auto layer = get_layer_(groupProperties, *objectProperties);
     if (!layer)
         return std::unexpected(std::move(layer.error()));
-    auto info = get_tile_object_info(tmx, tilesets, *layer);
+    auto info = get_tile_object_info_(tmx, tilesets, *layer);
     if (!info)
         return std::unexpected(std::move(info.error()));
     // Start at the highest-priority nonempty source; add lower-priority defaults.
     auto properties = [&] {
-        if (*object_properties)
-            return Tiled::Properties(**object_properties);
+        if (*objectProperties)
+            return tiled::Properties(**objectProperties);
         if (*info)
-            return (**info).tile_properties.get();
-        if (group_properties)
-            return Tiled::Properties(*group_properties);
-        return Tiled::Properties();
+            return (**info).tileProperties.get();
+        if (groupProperties)
+            return tiled::Properties(*groupProperties);
+        return tiled::Properties();
     }();
-    if (*object_properties && *info) {
-        auto inherited = properties.inherit((**info).tile_properties.get());
+    if (*objectProperties && *info) {
+        auto inherited = properties.inherit((**info).tileProperties.get());
         if (!inherited)
             return std::unexpected(std::move(inherited.error()));
         properties = std::move(*inherited);
     }
-    if ((*object_properties || *info) && group_properties) {
-        auto group = group_properties->object_ref();
+    if ((*objectProperties || *info) && groupProperties) {
+        auto group = groupProperties->object_ref();
         if (group && !group->get().empty()) {
-            auto inherited = properties.inherit(*group_properties);
+            auto inherited = properties.inherit(*groupProperties);
             if (!inherited)
                 return std::unexpected(std::move(inherited.error()));
             properties = std::move(*inherited);
         }
     }
-    bool flip_x = *info && (((**info).flip_bits & TileFlip::Horizontal) != 0);
-    auto kind = get_object_kind(tmx, *object_properties);
+    bool flipX = *info && (((**info).flipBits & TileFlip::Horizontal) != 0);
+    auto kind = get_object_kind_(tmx, *objectProperties);
     if (!kind)
         return std::unexpected(std::move(kind.error()));
     result.kind_ = *kind;
-    auto pos = read_position(tmx);
+    auto pos = read_position_(tmx);
     if (!pos)
         return std::unexpected(std::move(pos.error()));
-    auto image_position = read_image_position(properties);
-    if (!image_position)
-        return std::unexpected(std::move(image_position.error()));
-    auto size = read_size(tmx);
+    auto imagePosition = read_image_position_(properties);
+    if (!imagePosition)
+        return std::unexpected(std::move(imagePosition.error()));
+    auto size = read_size_(tmx);
     if (!size)
         return std::unexpected(std::move(size.error()));
-    auto const rect_min = WideTmxPosition(*pos) - WideTmxPosition(*image_position);
-    auto const rect_max = rect_min + WideTmxPosition(*size);
-    if (!tmx_position_fits(rect_min) || !tmx_position_fits(rect_max))
+    auto const rectMin = WideTmxPosition(*pos) - WideTmxPosition(*imagePosition);
+    auto const rectMax = rectMin + WideTmxPosition(*size);
+    if (!tmx_position_fits(rectMin) || !tmx_position_fits(rectMax))
         return std::unexpected(invalid_tmx_position());
-    result.rect_ = RectI(Vec2I(rect_min), Vec2I(rect_max));
-    JsonObject computed_properties;
+    result.rect_ = RectI(Vec2I(rectMin), Vec2I(rectMax));
+    JsonObject computedProperties;
     if (*kind == ObjectKind::Stagehand) {
         Vec2I center = result.rect_.center();
         auto area =
             json_from_recti(RectI(result.rect_.min() - center, result.rect_.max() - center)).repr();
         if (!area)
             return std::unexpected(std::move(area.error()));
-        computed_properties["broadcastArea"] = std::move(*area);
+        computedProperties["broadcastArea"] = std::move(*area);
     }
     auto rotation = tmx.opt_float("rotation");
     if (!rotation)
         return std::unexpected(std::move(rotation.error()));
     if (*rotation && **rotation != 0.0f)
-        return std::unexpected(tmx_object_error(*pos, "object is rotated, which is not supported"));
+        return std::unexpected(
+            tmx_object_error_(*pos, "object is rotated, which is not supported"));
     auto polyline = tmx.find("polyline");
     if (!polyline)
         return std::unexpected(std::move(polyline.error()));
@@ -698,28 +699,28 @@ TmxObject::create(Root& root, std::optional<Json> const& group_properties, Json 
             return std::unexpected(std::move(points.error()));
         result.polyline_.reserve(points->get().size());
         for (auto const& point : points->get()) {
-            auto vertex = read_position(point);
+            auto vertex = read_position_(point);
             if (!vertex)
                 return std::unexpected(std::move(vertex.error()));
             result.polyline_.push_back(*vertex);
         }
-        computed_properties["wire"] = "_polylineWire" + Star::to_string(*id);
-        computed_properties["local"] = "true";
+        computedProperties["wire"] = "_polylineWire" + Star::to_string(*id);
+        computedProperties["local"] = "true";
     }
-    if (!computed_properties.empty()) {
-        auto inherited = properties.inherit(Json(std::move(computed_properties)));
+    if (!computedProperties.empty()) {
+        auto inherited = properties.inherit(Json(std::move(computedProperties)));
         if (!inherited)
             return std::unexpected(std::move(inherited.error()));
         properties = std::move(*inherited);
     }
-    auto tile = Tiled::Tile::create(root, properties, *layer, flip_x);
+    auto tile = tiled::Tile::create(root, properties, *layer, flipX);
     if (!tile)
         return std::unexpected(std::move(tile.error()));
     result.tile_ = std::move(*tile);
     return result;
 }
 
-std::expected<Vec2I, StarException> TmxObject::read_size(Json const& tmx) {
+std::expected<Vec2I, StarException> TmxObject::read_size_(Json const& tmx) {
     auto width = tmx.contains("width");
     if (!width)
         return std::unexpected(std::move(width.error()));
@@ -734,8 +735,8 @@ std::expected<Vec2I, StarException> TmxObject::read_size(Json const& tmx) {
             auto h = tmx.get_uint("height");
             if (!h)
                 return std::unexpected(std::move(h.error()));
-            auto const x = *w / tile_pixels;
-            auto const y = *h / tile_pixels;
+            auto const x = *w / TILE_PIXELS;
+            auto const y = *h / TILE_PIXELS;
             if (!std::in_range<int>(x) || !std::in_range<int>(y))
                 return std::unexpected(invalid_tmx_position());
             return Vec2I(x, y);
@@ -745,25 +746,25 @@ std::expected<Vec2I, StarException> TmxObject::read_size(Json const& tmx) {
 }
 
 std::expected<Vec2I, StarException>
-TmxObject::read_image_position(Tiled::Properties const& properties) {
+TmxObject::read_image_position_(tiled::Properties const& properties) {
     auto x = properties.opt<float>("imagePositionX");
     if (!x)
         return std::unexpected(std::move(x.error()));
     auto y = properties.opt<float>("imagePositionY");
     if (!y)
         return std::unexpected(std::move(y.error()));
-    auto const dx = std::trunc(static_cast<double>(x->value_or(0)) / tile_pixels);
-    auto const dy = std::trunc(-static_cast<double>(y->value_or(0)) / tile_pixels);
-    constexpr double min = std::numeric_limits<int>::min(), max = std::numeric_limits<int>::max();
-    if (!is_finite(dx) || !is_finite(dy) || dx < min || dx > max || dy < min || dy > max)
+    auto const dx = std::trunc(static_cast<double>(x->value_or(0)) / TILE_PIXELS);
+    auto const dy = std::trunc(-static_cast<double>(y->value_or(0)) / TILE_PIXELS);
+    constexpr double MIN = std::numeric_limits<int>::min(), MAX = std::numeric_limits<int>::max();
+    if (!is_finite(dx) || !is_finite(dy) || dx < MIN || dx > MAX || dy < MIN || dy > MAX)
         return std::unexpected(invalid_tmx_position());
     return Vec2I(dx, dy);
 }
 
 std::expected<ObjectKind, StarException>
-TmxObject::get_object_kind(Json const& tmx, std::optional<Json> const& object_properties) {
-    if (object_properties) {
-        auto stagehand = object_properties->contains("stagehand");
+TmxObject::get_object_kind_(Json const& tmx, std::optional<Json> const& objectProperties) {
+    if (objectProperties) {
+        auto stagehand = objectProperties->contains("stagehand");
         if (!stagehand)
             return std::unexpected(std::move(stagehand.error()));
         if (*stagehand)
@@ -778,19 +779,19 @@ TmxObject::get_object_kind(Json const& tmx, std::optional<Json> const& object_pr
     if (!ellipse)
         return std::unexpected(std::move(ellipse.error()));
     if (*ellipse) {
-        auto pos = read_position(tmx);
+        auto pos = read_position_(tmx);
         if (!pos)
             return std::unexpected(std::move(pos.error()));
-        return std::unexpected(tmx_object_error(*pos, "object has unsupported ellipse shape"));
+        return std::unexpected(tmx_object_error_(*pos, "object has unsupported ellipse shape"));
     }
     auto polygon = tmx.contains("polygon");
     if (!polygon)
         return std::unexpected(std::move(polygon.error()));
     if (*polygon) {
-        auto pos = read_position(tmx);
+        auto pos = read_position_(tmx);
         if (!pos)
             return std::unexpected(std::move(pos.error()));
-        return std::unexpected(tmx_object_error(*pos, "object has unsupported polygon shape"));
+        return std::unexpected(tmx_object_error_(*pos, "object has unsupported polygon shape"));
     }
     auto polyline = tmx.contains("polyline");
     if (!polyline)
@@ -799,46 +800,47 @@ TmxObject::get_object_kind(Json const& tmx, std::optional<Json> const& object_pr
 }
 
 std::expected<std::optional<TmxObject::TileObjectInfo>, StarException>
-TmxObject::get_tile_object_info(Json const& tmx, TmxTilesets const& tilesets, TileLayer layer) {
-    auto gid_value = tmx.opt_uint("gid");
-    if (!gid_value)
-        return std::unexpected(std::move(gid_value.error()));
-    if (!*gid_value)
+TmxObject::get_tile_object_info_(Json const& tmx, TmxTilesets const& tilesets, TileLayer layer) {
+    auto gidValue = tmx.opt_uint("gid");
+    if (!gidValue)
+        return std::unexpected(std::move(gidValue.error()));
+    if (!*gidValue)
         return std::optional<TileObjectInfo>();
-    if (!std::in_range<std::uint32_t>(**gid_value))
+    if (!std::in_range<std::uint32_t>(**gidValue))
         return std::unexpected(StarException("Invalid TMX object GID"));
-    auto const encoded = static_cast<std::uint32_t>(**gid_value);
-    auto const flip_bits = encoded & TileFlip::AllBits;
+    auto const encoded = static_cast<std::uint32_t>(**gidValue);
+    auto const flipBits = encoded & TileFlip::AllBits;
     auto const gid = encoded & ~TileFlip::AllBits;
-    if (flip_bits & (TileFlip::Vertical | TileFlip::Diagonal)) {
-        auto pos = read_position(tmx);
+    if (flipBits & (TileFlip::Vertical | TileFlip::Diagonal)) {
+        auto pos = read_position_(tmx);
         if (!pos)
             return std::unexpected(std::move(pos.error()));
-        return std::unexpected(tmx_object_error(*pos, "object contains vertical or diagonal flips, "
-                                                      "which are not supported"));
+        return std::unexpected(tmx_object_error_(*pos,
+                                                 "object contains vertical or diagonal flips, "
+                                                 "which are not supported"));
     }
     auto tile = tilesets.get_tile(gid, layer);
     if (!tile)
         return std::unexpected(std::move(tile.error()));
-    return TileObjectInfo{std::cref(tile->get().properties), flip_bits};
+    return TileObjectInfo{std::cref(tile->get().properties), flipBits};
 }
 
 std::expected<TileLayer, StarException>
-TmxObject::get_layer(std::optional<Json> const& group_properties,
-                     std::optional<Json> const& object_properties) {
-    for (auto properties_ref : {std::cref(object_properties), std::cref(group_properties)}) {
-        auto const& properties = properties_ref.get();
+TmxObject::get_layer_(std::optional<Json> const& groupProperties,
+                      std::optional<Json> const& objectProperties) {
+    for (auto propertiesRef : {std::cref(objectProperties), std::cref(groupProperties)}) {
+        auto const& properties = propertiesRef.get();
         if (properties) {
-            auto has_layer = properties->contains("layer");
-            if (!has_layer)
-                return std::unexpected(std::move(has_layer.error()));
-            if (*has_layer) {
+            auto hasLayer = properties->contains("layer");
+            if (!hasLayer)
+                return std::unexpected(std::move(hasLayer.error()));
+            if (*hasLayer) {
                 auto layer = properties->get_string("layer");
                 if (!layer)
                     return std::unexpected(std::move(layer.error()));
-                if (!Tiled::layer_names)
-                    return std::unexpected(Tiled::layer_names.error());
-                auto value = Tiled::layer_names->get_left(*layer);
+                if (!tiled::LAYER_NAMES)
+                    return std::unexpected(tiled::LAYER_NAMES.error());
+                auto value = tiled::LAYER_NAMES->get_left(*layer);
                 if (!value)
                     return std::unexpected(std::move(value.error()));
                 return value->get();
@@ -848,21 +850,21 @@ TmxObject::get_layer(std::optional<Json> const& group_properties,
     return TileLayer::Foreground;
 }
 
-std::expected<Vec2I, StarException> TmxObject::read_position(Json const& tmx) {
+std::expected<Vec2I, StarException> TmxObject::read_position_(Json const& tmx) {
     auto x = tmx.get_int("x");
     if (!x)
         return std::unexpected(std::move(x.error()));
     auto y = tmx.get_int("y");
     if (!y)
         return std::unexpected(std::move(y.error()));
-    WideTmxPosition const position{*x / static_cast<std::int64_t>(tile_pixels),
-                                   *y / static_cast<std::int64_t>(tile_pixels)};
+    WideTmxPosition const position{*x / static_cast<std::int64_t>(TILE_PIXELS),
+                                   *y / static_cast<std::int64_t>(TILE_PIXELS)};
     if (!tmx_position_fits(position))
         return std::unexpected(invalid_tmx_position());
     return Vec2I(position);
 }
 
-StarException TmxObject::tmx_object_error(Vec2I pos, String const& msg) {
+StarException TmxObject::tmx_object_error_(Vec2I pos, String const& msg) {
     return StarException::format("At {},{}: {}", pos[0], pos[1], msg);
 }
 
@@ -873,18 +875,18 @@ std::expected<TmxObjectGroup, StarException> TmxObjectGroup::create(Root& root, 
     if (!name)
         return std::unexpected(std::move(name.error()));
     result.name_ = std::move(*name);
-    auto group_properties = read_tmx_properties(tmx);
-    if (!group_properties)
-        return std::unexpected(std::move(group_properties.error()));
-    auto objects_json = tmx.get("objects");
-    if (!objects_json)
-        return std::unexpected(std::move(objects_json.error()));
-    auto objects = objects_json->array_ref();
+    auto groupProperties = read_tmx_properties(tmx);
+    if (!groupProperties)
+        return std::unexpected(std::move(groupProperties.error()));
+    auto objectsJson = tmx.get("objects");
+    if (!objectsJson)
+        return std::unexpected(std::move(objectsJson.error()));
+    auto objects = objectsJson->array_ref();
     if (!objects)
         return std::unexpected(std::move(objects.error()));
     result.objects_.reserve(objects->get().size());
     for (Json const& definition : objects->get()) {
-        auto object = TmxObject::create(root, *group_properties, definition, tilesets);
+        auto object = TmxObject::create(root, *groupProperties, definition, tilesets);
         if (!object)
             return std::unexpected(std::move(object.error()));
         result.objects_.push_back(std::move(*object));
@@ -937,4 +939,4 @@ TmxPartReader::for_each_tile_at(Vec2I pos, TileCallback const& callback) const {
     return {};
 }
 
-}  // namespace Star::Dungeon
+}  // namespace Star::dungeon

@@ -58,7 +58,7 @@ struct SnapshotWorld {
         if (!created)
             return std::unexpected(std::move(created.error()));
         world = std::move(*created);
-        world->setSpawningEnabled(false);
+        world->set_spawning_enabled(false);
         auto madeLua = LuaRoot::create(root);
         if (!madeLua)
             return std::unexpected(std::move(madeLua.error()));
@@ -67,7 +67,7 @@ struct SnapshotWorld {
         if (!madeContext)
             return std::unexpected(std::move(madeContext.error()));
         context = std::move(*madeContext);
-        auto callbacks = lua_bindings::makeWorldCallbacks(root, *world);
+        auto callbacks = lua_bindings::make_world_callbacks(root, *world);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         return context->set_callbacks("world", *callbacks);
@@ -102,7 +102,7 @@ const GameTestRegistration
             return;
         auto thrown =
             ItemDrop::throw_drop(fixture.root(), *descriptor, Vec2F(1024, 1024), {}, {}, true);
-        if (!fixture.check(thrown && *thrown && bool(setup.world->addEntity(*thrown)),
+        if (!fixture.check(thrown && *thrown && bool(setup.world->add_entity(*thrown)),
                            "throw material into world"))
             return;
         auto& drop = **thrown;
@@ -116,16 +116,16 @@ const GameTestRegistration
             return;
         auto& controller = drop.movement_controller();
         MovementParameters changed;
-        changed.gravity_enabled = false;
-        changed.collision_enabled = false;
-        changed.max_movement_per_step = 2.0f;
+        changed.gravityEnabled = false;
+        changed.collisionEnabled = false;
+        changed.maxMovementPerStep = 2.0f;
         if (!fixture.check(bool(controller.apply_parameters(changed)), "change live drop physics"))
             return;
         if (!fixture.check(bool(drop.update(1.0f / 60, 2)), "advance drop after controller change"))
             return;
         auto const& current = controller.parameters();
-        fixture.check(current.gravity_enabled == true && current.collision_enabled == true &&
-                          current.max_movement_per_step == 2.0f,
+        fixture.check(current.gravityEnabled == true && current.collisionEnabled == true &&
+                          current.maxMovementPerStep == 2.0f,
                       "drop restores gravity and collision without resetting unrelated movement "
                       "settings");
     });
@@ -142,27 +142,27 @@ const GameTestRegistration persistent_snapshot(
         auto drop =
             ItemDrop::create_randomized_drop(fixture.root(), *descriptor, Vec2F(1024, 1024));
         ASSERT_TRUE(drop) << drop.error().what();
-        ASSERT_TRUE(setup.world->addEntity(*drop));
+        ASSERT_TRUE(setup.world->add_entity(*drop));
         auto lua_bounds = setup.context->eval<Json>(
-            Star::format("world.entity({}):metaBoundBox()", (*drop)->entityId()));
+            Star::format("world.entity({}):metaBoundBox()", (*drop)->entity_id()));
         if (!fixture.check(lua_bounds && *lua_bounds == json_from_rectf((*drop)->meta_bound_box()),
                            "legacy Lua metaBoundBox returns the drop's native bounds"))
             return;
         auto original = (*drop)->disk_store();
         ASSERT_TRUE(original) << original.error().what();
-        auto result = snapshot(setup, (*drop)->entityId());
+        auto result = snapshot(setup, (*drop)->entity_id());
         ASSERT_TRUE(result) << result.error().what();
         EXPECT_EQ(result->get_string("schema"), String("asterbound.entitySnapshot"));
         EXPECT_EQ(result->get_int("schemaVersion"), 1);
         EXPECT_EQ(result->get_string("type"), String("itemDrop"));
-        EXPECT_EQ(result->get_int("entityId"), (*drop)->entityId());
+        EXPECT_EQ(result->get_int("entityId"), (*drop)->entity_id());
         EXPECT_EQ(result->get("position"), json_from_vec2f((*drop)->position()));
         EXPECT_EQ(result->get_string("authority"), String("master"));
         EXPECT_EQ(result->get_bool("complete"), true);
         EXPECT_EQ(result->get_string("format"), String("disk"));
         auto data = result->get("data");
         ASSERT_TRUE(data);
-        auto versioned = VersionedJson::fromJson(*data);
+        auto versioned = VersionedJson::from_json(*data);
         ASSERT_TRUE(versioned) << versioned.error().what();
         EXPECT_EQ(versioned->identifier, String("ItemDropEntity"));
         EXPECT_EQ(versioned->content, *original);
@@ -175,7 +175,7 @@ const GameTestRegistration persistent_snapshot(
         EXPECT_EQ(restored_drop->item()->descriptor(), *descriptor);
         EXPECT_EQ(restored_drop->position(), (*drop)->position());
         EXPECT_EQ((*drop)->disk_store(), *original);
-        EXPECT_EQ(snapshot(setup, (*drop)->entityId()), *result);
+        EXPECT_EQ(snapshot(setup, (*drop)->entity_id()), *result);
     });
 
 const GameTestRegistration replicaPlayerSnapshot(
@@ -199,22 +199,22 @@ const GameTestRegistration replicaPlayerSnapshot(
         auto state = (*player)->write_net_state(0, rules);
         ASSERT_TRUE(state) << state.error().what();
         auto joined =
-            setup.world->addClient(min_client_connection_id, SpawnTargetPosition(Vec2F(1024, 1024)),
-                                   true, false, rules);
+            setup.world->add_client(MIN_CLIENT_CONNECTION_ID,
+                                    SpawnTargetPosition(Vec2F(1024, 1024)), true, false, rules);
         ASSERT_TRUE(joined) << joined.error().what();
         ASSERT_TRUE(*joined);
-        auto space = connection_entity_space(min_client_connection_id);
+        auto space = connection_entity_space(MIN_CLIENT_CONNECTION_ID);
         ASSERT_TRUE(space) << space.error().what();
         EntityId id = space->first;
         auto packet =
             std::make_shared<EntityCreatePacket>(EntityType::Player, *store, state->first, id);
         ASSERT_TRUE(
-            setup.world->handleIncomingPackets(min_client_connection_id,
-                                               {std::make_shared<WorldStartAcknowledgePacket>(),
-                                                packet}));
+            setup.world->handle_incoming_packets(MIN_CLIENT_CONNECTION_ID,
+                                                 {std::make_shared<WorldStartAcknowledgePacket>(),
+                                                  packet}));
         auto remote = as<Player>(setup.world->entity(id));
         ASSERT_TRUE(remote) << "real EntityCreate must publish a slave player";
-        ASSERT_TRUE(remote->isSlave());
+        ASSERT_TRUE(remote->is_slave());
         EXPECT_EQ(remote->get_generic_property("snapshotUnsentSecret"), Json());
         // Locally present replica-only data must still use the full disk dispatcher.
         remote->set_generic_property("snapshotLocalReplicaMarker", Json("retained"));
@@ -228,7 +228,7 @@ const GameTestRegistration replicaPlayerSnapshot(
         EXPECT_EQ(result->get_string("format"), String("disk"));
         auto data = result->get("data");
         ASSERT_TRUE(data);
-        auto versioned = VersionedJson::fromJson(*data);
+        auto versioned = VersionedJson::from_json(*data);
         ASSERT_TRUE(versioned) << versioned.error().what();
         EXPECT_EQ(versioned->identifier, String("PlayerEntity"));
         EXPECT_EQ(versioned->content, *localDisk);
@@ -278,13 +278,13 @@ const GameTestRegistration tracked_origin(
                 return std::unexpected(std::move(projectile.error()));
             (*projectile)->set_initial_position({x, 1024});
             (*projectile)->set_initial_velocity({});
-            if (track != null_entity_id)
+            if (track != NULL_ENTITY_ID)
                 (*projectile)->set_source_entity(track, true);
-            if (auto added = setup.world->addEntity(*projectile, id); !added)
+            if (auto added = setup.world->add_entity(*projectile, id); !added)
                 return std::unexpected(std::move(added.error()));
             return projectile;
         };
-        auto origin = spawn(2047.75f, 4242, null_entity_id);
+        auto origin = spawn(2047.75f, 4242, NULL_ENTITY_ID);
         auto follower = spawn(20, 4243, 4242);
         if (!fixture.check(origin && follower, "add source and tracking projectile"))
             return;
@@ -293,9 +293,9 @@ const GameTestRegistration tracked_origin(
                                (*follower)->position() == Vec2F(20.5f, 1024),
                            "crossing a seam carries the follower by half a tile"))
             return;
-        if (!fixture.check(bool(setup.world->removeEntity(4242, false)), "retire original source"))
+        if (!fixture.check(bool(setup.world->remove_entity(4242, false)), "retire original source"))
             return;
-        auto replacement = spawn(600, 4242, null_entity_id);
+        auto replacement = spawn(600, 4242, NULL_ENTITY_ID);
         if (!fixture.check(replacement && (*follower)->update(1.0f / 60, 2) &&
                                (*follower)->position() == Vec2F(20.5f, 1024),
                            "an unrelated entity reusing the ID does not carry the projectile"))
@@ -319,7 +319,7 @@ const GameTestRegistration transient_snapshots(
         auto source =
             ItemDrop::create_randomized_drop(fixture.root(), *source_descriptor, Vec2F(1024, 1024));
         ASSERT_TRUE(source) << source.error().what();
-        ASSERT_TRUE(setup.world->addEntity(*source, 4242));
+        ASSERT_TRUE(setup.world->add_entity(*source, 4242));
         auto database = fixture.root().projectile_database();
         ASSERT_TRUE(database) << database.error().what();
         auto projectile =
@@ -332,7 +332,7 @@ const GameTestRegistration transient_snapshots(
         Plant::PlantPiece piece;
         piece.image = "/items/materials/dirt.png";
         piece.spaces.add(Vec2I(0, 0));
-        piece.structural_segment = true;
+        piece.structuralSegment = true;
         piece.kind = Plant::PlantPieceKind::Stem;
         auto plantDrop = PlantDrop::create(fixture.root(), {piece}, Vec2F(1028, 1024), Vec2F(1, 0),
                                            "Snapshot plant piece", false, JsonObject{},
@@ -346,12 +346,12 @@ const GameTestRegistration transient_snapshots(
         for (std::shared_ptr<Entity> const& entity :
              {std::shared_ptr<Entity>(*projectile), std::shared_ptr<Entity>(*plantDrop)}) {
             SCOPED_TRACE(static_cast<unsigned>(entity->entity_type()));
-            ASSERT_TRUE(setup.world->addEntity(entity));
+            ASSERT_TRUE(setup.world->add_entity(entity));
             EXPECT_FALSE((*factory)->disk_store_entity(entity));
             EXPECT_FALSE((*factory)->disk_load_entity(entity->entity_type(), JsonObject{}));
             auto baseline = entity->write_net_state(0, rules);
             ASSERT_TRUE(baseline) << baseline.error().what();
-            auto result = snapshot(setup, entity->entityId());
+            auto result = snapshot(setup, entity->entity_id());
             ASSERT_TRUE(result) << result.error().what();
             EXPECT_EQ(result->get_string("format"), String("net"));
             EXPECT_EQ(result->get_string("authority"), String("master"));
@@ -378,7 +378,7 @@ const GameTestRegistration transient_snapshots(
                 EXPECT_EQ(restoredProjectile->source_entity(), 4242);
             else
                 EXPECT_EQ((*restored)->description(), String("Snapshot plant piece"));
-            EXPECT_EQ(snapshot(setup, entity->entityId()), *result);
+            EXPECT_EQ(snapshot(setup, entity->entity_id()), *result);
             auto noChange = entity->write_net_state(baseline->second, rules);
             ASSERT_TRUE(noChange) << noChange.error().what();
             EXPECT_TRUE(noChange->first.empty());
@@ -387,7 +387,7 @@ const GameTestRegistration transient_snapshots(
             auto mobile = as<MobileEntity>(entity);
             ASSERT_TRUE(mobile);
             mobile->movement_controller().set_position(Vec2F(1035, 1041));
-            auto movedSnapshot = snapshot(setup, entity->entityId());
+            auto movedSnapshot = snapshot(setup, entity->entity_id());
             ASSERT_TRUE(movedSnapshot) << movedSnapshot.error().what();
             auto movedData = movedSnapshot->get("data");
             ASSERT_TRUE(movedData);

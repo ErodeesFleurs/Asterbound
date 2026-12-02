@@ -18,7 +18,7 @@ import star.lexical_cast;
 
 namespace Star {
 
-extern std::expected<EnumMap<WarpMode>, StarException> const WarpModeNames =
+extern std::expected<EnumMap<WarpMode>, StarException> const WARP_MODE_NAMES =
     EnumMap<WarpMode>::create({{WarpMode::None, "None"},
                                {WarpMode::BeamOnly, "BeamOnly"},
                                {WarpMode::DeployOnly, "DeployOnly"},
@@ -168,7 +168,7 @@ std::expected<String, StarException> print_world_id(WorldId const& worldId) {
     return String(std::move(output).str());
 }
 
-std::expected<WorldId, StarException> parseWorldId(String const& printedId) {
+std::expected<WorldId, StarException> parse_world_id(String const& printedId) {
     if (printedId.empty())
         return WorldId();
     auto parts = printedId.split(':', 1);
@@ -177,11 +177,11 @@ std::expected<WorldId, StarException> parseWorldId(String const& printedId) {
     auto const& type = (*parts)[0];
     enum class Kind { Instance, Celestial, Ship, Custom, ClientCustom, Nowhere };
     auto kind = [&]() -> std::expected<Kind, StarException> {
-        constexpr std::pair<std::string_view, Kind> names[] =
+        constexpr std::pair<std::string_view, Kind> NAMES[] =
             {{"InstanceWorld", Kind::Instance},         {"CelestialWorld", Kind::Celestial},
              {"ClientShipWorld", Kind::Ship},           {"CustomWorld", Kind::Custom},
              {"ClientCustomWorld", Kind::ClientCustom}, {"Nowhere", Kind::Nowhere}};
-        for (auto const& [name, value] : names) {
+        for (auto const& [name, value] : NAMES) {
             auto matches = type.equals_ignore_case(name);
             if (!matches)
                 return std::unexpected(std::move(matches.error()));
@@ -266,13 +266,13 @@ void write_text(TextBuffer& output, ClientCustomWorldId const& worldId) {
     append_text(output, worldId.name);
 }
 
-Json spawn_target_to_json(SpawnTarget const& spawn_target) {
-    if (std::holds_alternative<SpawnTargetUniqueEntity>(spawn_target))
-        return std::get<SpawnTargetUniqueEntity>(spawn_target);
-    else if (std::holds_alternative<SpawnTargetPosition>(spawn_target))
-        return json_from_vec2f(std::get<SpawnTargetPosition>(spawn_target));
-    else if (std::holds_alternative<SpawnTargetX>(spawn_target))
-        return Json(std::get<SpawnTargetX>(spawn_target).value);
+Json spawn_target_to_json(SpawnTarget const& spawnTarget) {
+    if (std::holds_alternative<SpawnTargetUniqueEntity>(spawnTarget))
+        return std::get<SpawnTargetUniqueEntity>(spawnTarget);
+    else if (std::holds_alternative<SpawnTargetPosition>(spawnTarget))
+        return json_from_vec2f(std::get<SpawnTargetPosition>(spawnTarget));
+    else if (std::holds_alternative<SpawnTargetX>(spawnTarget))
+        return Json(std::get<SpawnTargetX>(spawnTarget).value);
     else
         return Json();
 }
@@ -298,14 +298,14 @@ std::expected<SpawnTarget, StarException> spawn_target_from_json(Json const& v) 
     }
 }
 
-String print_spawn_target(SpawnTarget const& spawn_target) {
-    if (std::holds_alternative<SpawnTargetUniqueEntity>(spawn_target))
-        return std::get<SpawnTargetUniqueEntity>(spawn_target);
-    else if (std::holds_alternative<SpawnTargetPosition>(spawn_target)) {
-        auto const& pos = std::get<SpawnTargetPosition>(spawn_target);
+String print_spawn_target(SpawnTarget const& spawnTarget) {
+    if (std::holds_alternative<SpawnTargetUniqueEntity>(spawnTarget))
+        return std::get<SpawnTargetUniqueEntity>(spawnTarget);
+    else if (std::holds_alternative<SpawnTargetPosition>(spawnTarget)) {
+        auto const& pos = std::get<SpawnTargetPosition>(spawnTarget);
         return Star::format("{}.{}", pos[0], pos[1]);
-    } else if (std::holds_alternative<SpawnTargetX>(spawn_target))
-        return Star::to_string(std::get<SpawnTargetX>(spawn_target).value);
+    } else if (std::holds_alternative<SpawnTargetX>(spawnTarget))
+        return Star::to_string(std::get<SpawnTargetX>(spawnTarget).value);
     else
         return "";
 }
@@ -322,7 +322,7 @@ std::expected<WarpToWorld, StarException> WarpToWorld::create(Json v) {
         auto worldText = v.get_string("world");
         if (!worldText)
             return std::unexpected(std::move(worldText.error()));
-        auto world = parseWorldId(*worldText);
+        auto world = parse_world_id(*worldText);
         if (!world)
             return std::unexpected(std::move(world.error()));
         auto targetJson = v.get("target");
@@ -345,14 +345,14 @@ WarpToWorld::operator bool() const {
     return !std::holds_alternative<std::monostate>(world);
 }
 
-std::expected<Json, StarException> WarpToWorld::toJson() const {
+std::expected<Json, StarException> WarpToWorld::to_json() const {
     auto printed = print_world_id(world);
     if (!printed)
         return std::unexpected(std::move(printed.error()));
     return JsonObject{{"world", std::move(*printed)}, {"target", spawn_target_to_json(target)}};
 }
 
-std::expected<WarpAction, StarException> parseWarpAction(String const& warpString) {
+std::expected<WarpAction, StarException> parse_warp_action(String const& warpString) {
     auto isReturn = warpString.equals_ignore_case("Return");
     if (!isReturn)
         return std::unexpected(std::move(isReturn.error()));
@@ -385,7 +385,7 @@ std::expected<WarpAction, StarException> parseWarpAction(String const& warpStrin
     auto parts = warpString.split('=', 1);
     if (!parts)
         return std::unexpected(std::move(parts.error()));
-    auto world = parseWorldId((*parts)[0]);
+    auto world = parse_world_id((*parts)[0]);
     if (!world)
         return std::unexpected(std::move(world.error()));
     SpawnTarget target;
@@ -448,7 +448,7 @@ std::expected<String, StarException> print_warp_action(WarpAction const& warpAct
     return "UnknownWarpAction";
 }
 
-std::expected<JsonObject, StarException> warpActionToJson(WarpAction const& warpAction) {
+std::expected<JsonObject, StarException> warp_action_to_json(WarpAction const& warpAction) {
     if (std::holds_alternative<WarpAlias>(warpAction)) {
         auto warpAlias = std::get<WarpAlias>(warpAction);
         auto out = JsonObject{{"actionKind", "Alias"}};

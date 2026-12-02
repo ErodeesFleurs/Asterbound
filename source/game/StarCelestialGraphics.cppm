@@ -24,19 +24,19 @@ public:
     // active CelestialDatabase to draw.
 
     [[nodiscard]] static std::expected<List<std::pair<String, float>>, StarException>
-    draw_system_planetary_object(CelestialParameters const& celestial_parameters);
+    draw_system_planetary_object(CelestialParameters const& celestialParameters);
     [[nodiscard]] static std::expected<List<std::pair<String, float>>, StarException>
-    draw_system_central_body(CelestialParameters const& celestial_parameters);
+    draw_system_central_body(CelestialParameters const& celestialParameters);
 
     // A shadow override is borrowed only for this call. Without one the world
     // uses its own shadow parameters.
     [[nodiscard]] static std::expected<List<std::pair<String, float>>, StarException> draw_world(
-        Root& root, CelestialParameters const& celestial_parameters,
-        std::optional<std::reference_wrapper<CelestialParameters const>> shadowing_parameters);
+        Root& root, CelestialParameters const& celestialParameters,
+        std::optional<std::reference_wrapper<CelestialParameters const>> shadowingParameters);
     [[nodiscard]] static std::expected<List<std::pair<String, String>>, StarException>
-    world_horizon_images(Root& root, CelestialParameters const& celestial_parameters);
+    world_horizon_images(Root& root, CelestialParameters const& celestialParameters);
     [[nodiscard]] static std::expected<int, StarException>
-    world_radial_position(Root& root, CelestialParameters const& celestial_parameters);
+    world_radial_position(Root& root, CelestialParameters const& celestialParameters);
 
     // Each orbiting body will occupy a unique orbital slot, but to give
     // graphical diversity, will also fit into exactly one radial slot for
@@ -45,33 +45,33 @@ public:
     [[nodiscard]] static std::expected<int, StarException> satellite_radial_positions(Root& root);
 
     [[nodiscard]] static std::expected<List<std::pair<String, float>>, StarException>
-    draw_system_twinkle(Root& root, CelestialDatabase& celestial_database,
-                        CelestialCoordinate const& system, double twinkle_time);
+    draw_system_twinkle(Root& root, CelestialDatabase& celestialDatabase,
+                        CelestialCoordinate const& system, double twinkleTime);
 
     // Returns the small graphic for the given planetary object appropriate for a
     // system-level view.
     [[nodiscard]] static std::expected<List<std::pair<String, float>>, StarException>
-    draw_system_planetary_object(CelestialDatabase& celestial_database,
+    draw_system_planetary_object(CelestialDatabase& celestialDatabase,
                                  CelestialCoordinate const& coordinate);
     [[nodiscard]] static std::expected<List<std::pair<String, float>>, StarException>
-    draw_system_central_body(CelestialDatabase& celestial_database,
+    draw_system_central_body(CelestialDatabase& celestialDatabase,
                              CelestialCoordinate const& coordinate);
 
     // Returns the graphics appropriate to draw an entire world (planetary object
     // or satellite object) in a map view.  Shadows the satellite the same as
     // its parent planetary object.
     [[nodiscard]] static std::expected<List<std::pair<String, float>>, StarException>
-    draw_world(Root& root, CelestialDatabase& celestial_database,
+    draw_world(Root& root, CelestialDatabase& celestialDatabase,
                CelestialCoordinate const& coordinate);
 
     // Draw all of the left and right image pairs for all the layers for the
     // world horizon.
     [[nodiscard]] static std::expected<List<std::pair<String, String>>, StarException>
-    world_horizon_images(Root& root, CelestialDatabase& celestial_database,
+    world_horizon_images(Root& root, CelestialDatabase& celestialDatabase,
                          CelestialCoordinate const& coordinate);
 
     [[nodiscard]] static std::expected<int, StarException>
-    world_radial_position(Root& root, CelestialDatabase& celestial_database,
+    world_radial_position(Root& root, CelestialDatabase& celestialDatabase,
                           CelestialCoordinate const& coordinate);
 };
 

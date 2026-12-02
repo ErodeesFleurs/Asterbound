@@ -103,7 +103,7 @@ public:
 
     Object(ConstructionKey, Root& root);
     [[nodiscard]] static std::expected<std::shared_ptr<Object>, StarException>
-    create(Root& root_context, std::shared_ptr<ObjectConfig const> config,
+    create(Root& rootContext, std::shared_ptr<ObjectConfig const> config,
            Json const& parameters = JsonObject());
     ~Object() override;
 
@@ -114,7 +114,7 @@ public:
     EntityType entity_type() const override;
     ClientEntityMode client_entity_mode() const override;
 
-    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entity_id,
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId,
                                                           EntityMode mode) override;
     [[nodiscard]] std::expected<void, StarException> uninit() override;
 
@@ -122,9 +122,9 @@ public:
     RectF meta_bound_box() const override;
 
     [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
-    write_net_state(std::uint64_t from_version = 0, NetCompatibilityRules rules = {}) override;
+    write_net_state(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {}) override;
     [[nodiscard]] std::expected<void, StarException>
-    read_net_state(ByteArray const& data, float interpolation_time = 0.0f,
+    read_net_state(ByteArray const& data, float interpolationTime = 0.0f,
                    NetCompatibilityRules rules = {}) override;
 
     [[nodiscard]] std::expected<String, StarException> name() const override;
@@ -140,19 +140,19 @@ public:
 
     [[nodiscard]] std::expected<bool, StarException> should_destroy() const override;
     [[nodiscard]] std::expected<void, StarException>
-    destroy(std::optional<std::reference_wrapper<RenderCallback>> render_callback) override;
+    destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCallback) override;
 
     [[nodiscard]] std::expected<void, StarException> update(float dt,
-                                                            std::uint64_t current_step) override;
+                                                            std::uint64_t currentStep) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    collect_render_events(RenderCallback& render_callback) override;
+    collect_render_events(RenderCallback& renderCallback) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    render(RenderCallback& render_callback) override;
+    render(RenderCallback& renderCallback) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    render_light_sources(RenderCallback& render_callback) override;
+    render_light_sources(RenderCallback& renderCallback) override;
 
     [[nodiscard]] std::expected<bool, StarException> check_broken() override;
 
@@ -194,8 +194,8 @@ public:
     apply_damage(DamageRequest const& damage) override;
 
     [[nodiscard]] std::expected<bool, StarException>
-    damage_tiles(List<Vec2I> const& position, Vec2F const& source_position,
-                 TileDamage const& tile_damage) override;
+    damage_tiles(List<Vec2I> const& position, Vec2F const& sourcePosition,
+                 TileDamage const& tileDamage) override;
     [[nodiscard]] std::expected<bool, StarException> can_be_damaged() const override;
 
     RectF interactive_bound_box() const override;
@@ -212,25 +212,25 @@ public:
 
     [[nodiscard]] std::expected<Vec2F, StarException> mouth_position() const override;
     [[nodiscard]] std::expected<Vec2F, StarException>
-    mouth_position(bool ignore_adjustments) const override;
+    mouth_position(bool ignoreAdjustments) const override;
     List<ChatAction> pull_pending_chat_actions() override;
 
     [[nodiscard]] std::expected<void, StarException> break_object(bool smash = true);
 
     std::size_t node_count(WireDirection direction) const override;
     [[nodiscard]] std::expected<Vec2I, StarException>
-    node_position(WireNode wire_node) const override;
+    node_position(WireNode wireNode) const override;
     [[nodiscard]] std::expected<List<WireConnection>, StarException>
-    connections_for_node(WireNode wire_node) const override;
-    [[nodiscard]] std::expected<bool, StarException> node_state(WireNode wire_node) const override;
+    connections_for_node(WireNode wireNode) const override;
+    [[nodiscard]] std::expected<bool, StarException> node_state(WireNode wireNode) const override;
 
-    [[nodiscard]] std::expected<String, StarException> node_icon(WireNode wire_node) const override;
-    [[nodiscard]] std::expected<Color, StarException> node_color(WireNode wire_node) const override;
+    [[nodiscard]] std::expected<String, StarException> node_icon(WireNode wireNode) const override;
+    [[nodiscard]] std::expected<Color, StarException> node_color(WireNode wireNode) const override;
 
     [[nodiscard]] std::expected<void, StarException>
-    add_node_connection(WireNode wire_node, WireConnection node_connection) override;
+    add_node_connection(WireNode wireNode, WireConnection nodeConnection) override;
     [[nodiscard]] std::expected<void, StarException>
-    remove_node_connection(WireNode wire_node, WireConnection node_connection) override;
+    remove_node_connection(WireNode wireNode, WireConnection nodeConnection) override;
 
     [[nodiscard]] std::expected<void, StarException>
     evaluate(WireCoordinator& coordinator) override;
@@ -239,7 +239,7 @@ public:
     [[nodiscard]] std::expected<StringSet, StarException> turn_in_quests() const override;
     [[nodiscard]] std::expected<Vec2F, StarException> quest_indicator_position() const override;
 
-    [[nodiscard]] MessageResponseResult receive_message(ConnectionId sending_connection,
+    [[nodiscard]] MessageResponseResult receive_message(ConnectionId sendingConnection,
                                                         String const& message,
                                                         JsonArray const& args = {}) override;
 
@@ -258,7 +258,7 @@ public:
     using Entity::set_unique_id;
 protected:
     friend class ObjectDatabase;
-    explicit Object(Root& root_context);
+    explicit Object(Root& rootContext);
     [[nodiscard]] std::expected<void, StarException>
     initialize(std::shared_ptr<ObjectConfig const> config, Json const& parameters);
 
@@ -268,142 +268,142 @@ protected:
     [[nodiscard]] virtual std::expected<void, StarException> set_net_states();
 
     [[nodiscard]] virtual std::expected<void, StarException>
-    read_stored_data(Json const& disk_store);
+    read_stored_data(Json const& diskStore);
     [[nodiscard]] virtual std::expected<Json, StarException> write_stored_data() const;
 
     void set_image_key(String const& name, String const& value);
 
     std::size_t orientation_index() const;
     [[nodiscard]] virtual std::expected<void, StarException>
-    set_orientation_index(std::size_t orientation_index);
+    set_orientation_index(std::size_t orientationIndex);
 
     PolyF volume() const;
 
-    LuaStoredEntityScript m_script_component;
-    mutable LuaAnimationScript m_scripted_animator;
+    LuaStoredEntityScript scriptComponent;
+    mutable LuaAnimationScript scriptedAnimator;
 
-    NetElementTopGroup m_net_group;
-    NetElementBool m_interactive;
-    NetElementData<List<MaterialSpace>> m_material_spaces;
+    NetElementTopGroup netGroup;
+    NetElementBool interactive;
+    NetElementData<List<MaterialSpace>> materialSpaces;
 private:
     struct Node {
         [[nodiscard]] static std::expected<Node, StarException>
-        create(Json const& position_config, Json const& config, WireDirection direction);
+        create(Json const& positionConfig, Json const& config, WireDirection direction);
         Vec2I position;
         NetElementData<List<WireConnection>> connections;
         NetElementBool state;
         Color color;
         String icon;
     };
-    List<Node>& nodes(WireDirection direction);
-    List<Node> const& nodes(WireDirection direction) const;
+    List<Node>& nodes_(WireDirection direction);
+    List<Node> const& nodes_(WireDirection direction) const;
     [[nodiscard]] std::expected<std::reference_wrapper<Node>, StarException>
-    node(WireNode wire_node);
+    node_(WireNode wireNode);
     [[nodiscard]] std::expected<std::reference_wrapper<Node const>, StarException>
-    node(WireNode wire_node) const;
-    [[nodiscard]] std::expected<bool, StarException> node_connected(WireNode wire_node) const;
-    [[nodiscard]] std::expected<LuaTable, StarException> node_ids(LuaEngine& engine,
-                                                                  WireNode wire_node) const;
+    node_(WireNode wireNode) const;
+    [[nodiscard]] std::expected<bool, StarException> node_connected_(WireNode wireNode) const;
+    [[nodiscard]] std::expected<LuaTable, StarException> node_ids_(LuaEngine& engine,
+                                                                   WireNode wireNode) const;
 
-    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_object_callbacks();
-    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_animator_object_callbacks();
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_object_callbacks_();
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_animator_object_callbacks_();
 
     using DrawableLayers = SmallList<Drawable, 1>;
     [[nodiscard]] std::expected<List<Drawable>, StarException>
-    orientation_drawables(std::size_t orientation_index) const;
+    orientation_drawables_(std::size_t orientationIndex) const;
     [[nodiscard]] std::expected<std::shared_ptr<DrawableLayers const>, StarException>
-    orientation_layers(std::size_t orientation_index) const;
+    orientation_layers_(std::size_t orientationIndex) const;
 
     [[nodiscard]] std::expected<void, StarException>
-    add_chat_message(String const& message, Json const& config, String const& portrait = "");
+    add_chat_message_(String const& message, Json const& config, String const& portrait = "");
 
-    EntityRenderLayer render_layer() const;
+    EntityRenderLayer render_layer_() const;
 
     // Lights are sampled for display; emissions are collected once per logic tick.
-    void append_configured_light_source(List<LightSource>& lights) const;
+    void append_configured_light_source_(List<LightSource>& lights) const;
     struct RenderEventCollection;
     [[nodiscard]] std::expected<void, StarException>
-    collect_particles(RenderCallback& render_callback, RenderEventCollection& events);
-    [[nodiscard]] std::expected<void, StarException> collect_sounds(RenderCallback& render_callback,
-                                                                    RenderEventCollection& events);
-    std::unique_ptr<RenderEventCollection> m_render_event_collection;
+    collect_particles_(RenderCallback& renderCallback, RenderEventCollection& events);
+    [[nodiscard]] std::expected<void, StarException> collect_sounds_(RenderCallback& renderCallback,
+                                                                     RenderEventCollection& events);
+    std::unique_ptr<RenderEventCollection> renderEventCollection_;
 
-    List<std::shared_ptr<ObjectOrientation>> const& get_orientations() const;
+    List<std::shared_ptr<ObjectOrientation>> const& get_orientations_() const;
 
-    [[nodiscard]] std::expected<Vec2F, StarException> damage_shake() const;
-    [[nodiscard]] std::expected<Vec2F, StarException> compute_damage_shake() const;
-    Vec2F m_presentation_damage_shake;
+    [[nodiscard]] std::expected<Vec2F, StarException> damage_shake_() const;
+    [[nodiscard]] std::expected<Vec2F, StarException> compute_damage_shake_() const;
+    Vec2F presentationDamageShake_;
 
-    [[nodiscard]] std::expected<void, StarException> check_liquid_broken();
-    GameTimer m_liquid_check_timer;
+    [[nodiscard]] std::expected<void, StarException> check_liquid_broken_();
+    GameTimer liquidCheckTimer_;
 
-    std::shared_ptr<ObjectConfig const> m_config;
-    std::optional<List<std::shared_ptr<ObjectOrientation>>> m_orientations;
-    NetElementHashMap<String, Json> m_parameters;
+    std::shared_ptr<ObjectConfig const> config_;
+    std::optional<List<std::shared_ptr<ObjectOrientation>>> orientations_;
+    NetElementHashMap<String, Json> parameters_;
 
-    NetElementData<std::optional<String>> m_unique_id_net_state;
+    NetElementData<std::optional<String>> uniqueIdNetState_;
 
-    NetElementInt m_x_tile_position;
-    NetElementInt m_y_tile_position;
-    NetElementEnum<Direction> m_direction;
-    float m_animation_timer;
-    int m_current_frame;
+    NetElementInt xTilePosition_;
+    NetElementInt yTilePosition_;
+    NetElementEnum<Direction> direction_;
+    float animationTimer_;
+    int currentFrame_;
 
-    Directives m_directives;
-    Directives m_color_directives;
-    String m_color_suffix;
+    Directives directives_;
+    Directives colorDirectives_;
+    String colorSuffix_;
 
-    std::optional<PeriodicFunction<float>> m_light_flickering;
+    std::optional<PeriodicFunction<float>> lightFlickering_;
 
-    std::shared_ptr<EntityTileDamageStatus> m_tile_damage_status;
+    std::shared_ptr<EntityTileDamageStatus> tileDamageStatus_;
 
-    bool m_broken;
-    bool m_unbreakable;
-    NetElementFloat m_health;
+    bool broken_;
+    bool unbreakable_;
+    NetElementFloat health_;
 
-    std::size_t m_orientation_index;
-    NetElementSize m_orientation_index_net_state;
-    NetElementHashMap<String, String> m_net_image_keys;
-    StringMap<String> m_image_keys;
+    std::size_t orientationIndex_;
+    NetElementSize orientationIndexNetState_;
+    NetElementHashMap<String, String> netImageKeys_;
+    StringMap<String> imageKeys_;
 
-    void reset_emission_timers();
+    void reset_emission_timers_();
     // An unrepresentable reciprocal (including an exactly zero sampled rate)
     // retains the legacy infinite cooldown until the orientation resets it.
-    List<std::optional<GameTimer>> m_emission_timers;
-    std::size_t m_emission_timer_revision = 0;
+    List<std::optional<GameTimer>> emissionTimers_;
+    std::size_t emissionTimerRevision_ = 0;
 
-    NetElementBool m_sound_effect_enabled;
-    std::shared_ptr<AudioInstance> m_sound_effect;
+    NetElementBool soundEffectEnabled_;
+    std::shared_ptr<AudioInstance> soundEffect_;
 
-    NetElementData<Color> m_light_source_color;
+    NetElementData<Color> lightSourceColor_;
 
-    Vec2F m_animation_position;
-    float m_animation_center_line;
-    std::shared_ptr<NetworkedAnimator> m_networked_animator;
-    NetworkedAnimator::DynamicTarget m_networked_animator_dynamic_target;
+    Vec2F animationPosition_;
+    float animationCenterLine_;
+    std::shared_ptr<NetworkedAnimator> networkedAnimator_;
+    NetworkedAnimator::DynamicTarget networkedAnimatorDynamicTarget_;
 
-    List<ChatAction> m_pending_chat_actions;
-    NetElementEvent m_new_chat_message_event;
-    NetElementString m_chat_message;
-    NetElementString m_chat_portrait;
-    NetElementData<Json> m_chat_config;
+    List<ChatAction> pendingChatActions_;
+    NetElementEvent newChatMessageEvent_;
+    NetElementString chatMessage_;
+    NetElementString chatPortrait_;
+    NetElementData<Json> chatConfig_;
 
     mutable std::optional<std::pair<std::size_t, std::shared_ptr<DrawableLayers const>>>
-        m_orientation_drawables_cache;
+        orientationDrawablesCache_;
 
-    List<Node> m_input_nodes;
-    List<Node> m_output_nodes;
+    List<Node> inputNodes_;
+    List<Node> outputNodes_;
 
-    QuestOfferField m_offered_quests;
-    NetElementData<StringSet> m_turn_in_quests;
+    QuestOfferField offeredQuests_;
+    NetElementData<StringSet> turnInQuests_;
 
-    NetElementHashMap<String, Json> m_scripted_animation_parameters;
+    NetElementHashMap<String, Json> scriptedAnimationParameters_;
 
-    NetElementData<List<DamageSource>> m_damage_sources;
+    NetElementData<List<DamageSource>> damageSources_;
     // Only successfully parsed templates are cached, by effective orientation index.
-    mutable HashMap<std::size_t, DamageSource> m_touch_damage_templates;
+    mutable HashMap<std::size_t, DamageSource> touchDamageTemplates_;
 
-    ClientEntityMode m_client_entity_mode;
+    ClientEntityMode clientEntityMode_;
 };
 
 }  // namespace Star

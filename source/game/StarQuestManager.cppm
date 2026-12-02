@@ -31,8 +31,8 @@ class UniverseClient;
 class Entity;
 
 struct QuestIndicator {
-    String indicator_image;
-    Vec2F world_position;
+    String indicatorImage;
+    Vec2F worldPosition;
 };
 
 class QuestManager {
@@ -101,7 +101,7 @@ public:
     // Handled at this level to allow multiple active quests to specify interestingObjects
     [[nodiscard]] std::expected<StringSet, StarException> interesting_objects();
 
-    [[nodiscard]] MessageResponseResult receive_message(String const& message, bool local_message,
+    [[nodiscard]] MessageResponseResult receive_message(String const& message, bool localMessage,
                                                         JsonArray const& args = {});
     [[nodiscard]] std::expected<void, StarException> update(float dt);
 private:
@@ -111,53 +111,53 @@ private:
         bool retryable;
     };
     [[nodiscard]] std::expected<void, OfferFailure>
-    publish_offer(std::shared_ptr<Quest> const& quest,
-                  std::optional<std::reference_wrapper<Quest const>> completing = {});
+    publish_offer_(std::shared_ptr<Quest> const& quest,
+                   std::optional<std::reference_wrapper<Quest const>> completing = {});
     [[nodiscard]] static std::expected<StringMap<std::shared_ptr<Quest>>, StarException>
-    read_quests(Root& root, Json const& json);
+    read_quests_(Root& root, Json const& json);
     using TemplateRef = std::optional<std::reference_wrapper<QuestTemplate const>>;
     [[nodiscard]] std::expected<TemplateRef, StarException>
-    first_template_if_startable(QuestArcDescriptor const& arc,
-                                QuestTemplateDatabase const& database) const;
-    Root& m_root;
-    [[nodiscard]] std::expected<void, StarException> start_initial_quests();
-    bool quest_valid_on_server(Quest const& quest) const;
+    first_template_if_startable_(QuestArcDescriptor const& arc,
+                                 QuestTemplateDatabase const& database) const;
+    Root& root_;
+    [[nodiscard]] std::expected<void, StarException> start_initial_quests_();
+    bool quest_valid_on_server_(Quest const& quest) const;
     using QuestRef = std::optional<std::reference_wrapper<std::shared_ptr<Quest> const>>;
-    QuestRef find_active_quest(String const& id) const;
-    QuestRef find_turn_in_quest(String const& id) const;
-    std::shared_ptr<Quest> visible_active_quest(std::optional<String> const& id) const;
-    std::optional<String> const& effective_quest_id() const;
-    List<std::shared_ptr<Quest>> list_log_quests(QuestState state) const;
-    void select_on_world_quest(WorldId const& world);
+    QuestRef find_active_quest_(String const& id) const;
+    QuestRef find_turn_in_quest_(String const& id) const;
+    std::shared_ptr<Quest> visible_active_quest_(std::optional<String> const& id) const;
+    std::optional<String> const& effective_quest_id_() const;
+    List<std::shared_ptr<Quest>> list_log_quests_(QuestState state) const;
+    void select_on_world_quest_(WorldId const& world);
 
-    std::optional<std::reference_wrapper<Player>> m_player;
-    std::optional<std::reference_wrapper<World>> m_world;
-    std::optional<std::reference_wrapper<UniverseClient>> m_client;
-    bool m_publishing_followup = false;
+    std::optional<std::reference_wrapper<Player>> player_;
+    std::optional<std::reference_wrapper<World>> world_;
+    std::optional<std::reference_wrapper<UniverseClient>> client_;
+    bool publishingFollowup_ = false;
 
-    StringMap<std::shared_ptr<Quest>> m_quests;
+    StringMap<std::shared_ptr<Quest>> quests_;
     using QuestList = List<std::shared_ptr<Quest>>;
-    std::shared_ptr<QuestList const> quest_snapshot();
-    std::shared_ptr<QuestList const> m_snapshot;
+    std::shared_ptr<QuestList const> quest_snapshot_();
+    std::shared_ptr<QuestList const> snapshot_;
     enum class DialogKind { Preview, Failed, Complete, Offer };
-    static constexpr std::array<std::string_view, 4> dialog_kind_names{"preview", "failed",
+    static constexpr std::array<std::string_view, 4> DIALOG_KIND_NAMES{"preview", "failed",
                                                                        "complete", "offer"};
-    static std::optional<DialogKind> parse_dialog_kind(std::string_view kind);
+    static std::optional<DialogKind> parse_dialog_kind_(std::string_view kind);
     struct DialogLease {
         std::shared_ptr<Quest> quest;
         DialogKind kind;
-        std::uint64_t state_revision;
+        std::uint64_t stateRevision;
         bool preview;
         bool acknowledged = false;
     };
-    [[nodiscard]] std::expected<Json, StarException> dialog_view(std::uint64_t token,
-                                                                 DialogLease const& lease) const;
-    bool dialog_lease_valid(DialogLease const& lease) const;
-    std::map<std::uint64_t, DialogLease> m_dialogs;
+    [[nodiscard]] std::expected<Json, StarException> dialog_view_(std::uint64_t token,
+                                                                  DialogLease const& lease) const;
+    bool dialog_lease_valid_(DialogLease const& lease) const;
+    std::map<std::uint64_t, DialogLease> dialogs_;
 
-    std::optional<String> m_tracked_quest_id;
-    bool m_track_on_world_quests = false;
-    std::optional<String> m_on_world_quest_id;
+    std::optional<String> trackedQuestId_;
+    bool trackOnWorldQuests_ = false;
+    std::optional<String> onWorldQuestId_;
 };
 
 }  // namespace Star

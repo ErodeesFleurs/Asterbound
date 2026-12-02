@@ -21,10 +21,10 @@ struct TerrainSelectorParameters {
     [[nodiscard]] static std::expected<TerrainSelectorParameters, StarException>
     create(Json const& v);
 
-    Json toJson() const;
+    Json to_json() const;
 
-    TerrainSelectorParameters withSeed(std::uint64_t seed) const;
-    TerrainSelectorParameters withCommonality(float commonality) const;
+    TerrainSelectorParameters with_seed(std::uint64_t seed) const;
+    TerrainSelectorParameters with_commonality(float commonality) const;
 
     unsigned worldWidth;
     float baseHeight;
@@ -50,8 +50,8 @@ struct TerrainSelector {
 class TerrainDatabase {
 public:
     [[nodiscard]] std::expected<std::shared_ptr<TerrainSelector const>, StarException>
-    createSelectorType(String const& type, Json const& config,
-                       TerrainSelectorParameters const& parameters) const;
+    create_selector_type(String const& type, Json const& config,
+                         TerrainSelectorParameters const& parameters) const;
 
     [[nodiscard]] static std::expected<std::shared_ptr<TerrainDatabase>, StarException>
     create(std::shared_ptr<Assets const> const& assets, RandomService& random);
@@ -63,21 +63,21 @@ public:
     TerrainDatabase(ConstructionKey, RandomService& random);
 
     [[nodiscard]] std::expected<std::shared_ptr<TerrainSelector const>, StarException>
-    createNamedSelector(String const& name, TerrainSelectorParameters const& parameters) const;
+    create_named_selector(String const& name, TerrainSelectorParameters const& parameters) const;
     [[nodiscard]] std::expected<std::shared_ptr<TerrainSelector const>, StarException>
-    constantSelector(float value);
+    constant_selector(float value);
 
-    Json storeSelector(std::shared_ptr<TerrainSelector const> const& selector) const;
+    Json store_selector(std::shared_ptr<TerrainSelector const> const& selector) const;
     [[nodiscard]] std::expected<std::shared_ptr<TerrainSelector const>, StarException>
-    loadSelector(Json const& store) const;
+    load_selector(Json const& store) const;
 private:
     struct Config {
         String type;
         Json parameters;
     };
 
-    RandomService& m_random;
-    StringMap<Config> m_terrainSelectors;
+    RandomService& random_;
+    StringMap<Config> terrainSelectors_;
 };
 
 }  // namespace Star

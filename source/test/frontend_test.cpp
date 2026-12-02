@@ -540,16 +540,16 @@ void exercise_sail(GameTest& fixture, Application const& application) {
     auto universe = TestUniverse::create(root, {800, 600});
     ASSERT_TRUE(universe) << universe.error().what();
     auto const& client = (*universe)->client();
-    auto player = client->mainPlayer();
+    auto player = client->main_player();
     auto uuid = player->uuid();
     ASSERT_TRUE(uuid) << uuid.error().what();
     ASSERT_TRUE((*universe)->warpPlayer(ClientShipWorldId(*uuid)));
-    ASSERT_TRUE(client->playerOnOwnShip());
+    ASSERT_TRUE(client->player_on_own_ship());
     auto& state = player->ai_state();
-    state.available_missions.clear();
-    state.completed_missions.clear();
-    state.available_missions.add("sail-reveal");
-    state.completed_missions.add("sail-empty");
+    state.availableMissions.clear();
+    state.completedMissions.clear();
+    state.availableMissions.add("sail-reveal");
+    state.completedMissions.add("sail-empty");
 
     auto pane = AiInterface::create(**context, client);
     ASSERT_TRUE(pane) << pane.error().what();
@@ -607,7 +607,7 @@ void exercise_sail(GameTest& fixture, Application const& application) {
 
     ASSERT_TRUE(press("backButton"));
     ASSERT_TRUE(press("backButton"));
-    state.available_missions.add("missing-sail-regression-mission");
+    state.availableMissions.add("missing-sail-regression-mission");
     ASSERT_TRUE(press("showCrew"));  // An unrelated missing mission must not block the crew page.
     ASSERT_TRUE((*pane)->update(0.0f));
     EXPECT_EQ((*missions)->itemAt(0), row);
@@ -623,8 +623,8 @@ void exercise_sail(GameTest& fixture, Application const& application) {
     EXPECT_TRUE((*empty_crew_page)->visibility());
 
     auto crew_message = [&](String const& name, JsonArray const& args = {}) {
-        return client->worldClient()
-            ->send_entity_message(player->entityId(), name, args)
+        return client->world_client()
+            ->send_entity_message(player->entity_id(), name, args)
             .and_then([](RpcPromise<Json> const& promise) { return promise.result(); });
     };
     auto publish_crew = [&](JsonArray const& recruits) {
@@ -735,8 +735,8 @@ void exercise_sail(GameTest& fixture, Application const& application) {
 
     ASSERT_TRUE(press("backButton"));
     EXPECT_FALSE(press("showMissions"));  // The same mission error belongs on its own page.
-    state.available_missions.clear();
-    state.completed_missions.clear();
+    state.availableMissions.clear();
+    state.completedMissions.clear();
     ASSERT_TRUE(press("showMissions"));
     EXPECT_EQ((*missions)->listSize(), 0u);
     auto empty = (*pane)->findChild<LabelWidget>("noMissionsText");
@@ -1260,7 +1260,7 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
     EXPECT_FALSE(cinema.muteMusic());
     EXPECT_FALSE(cinema.muteSfx());
     ASSERT_TRUE(application.renderer()->setScissorRect({}));
-    auto database = root.itemDatabase();
+    auto database = root.item_database();
     ASSERT_TRUE(database);
     auto item =
         (*database)->from_json(JsonObject{{"name", "perfectlygenericitem"},
@@ -1360,25 +1360,25 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
     ASSERT_TRUE((*context)->renderInit(application.renderer()));
     auto painter = WorldPainter::create(root);
     ASSERT_TRUE(painter) << painter.error().what();
-    (*painter)->camera().setScreenSize(application.renderer()->screenSize());
+    (*painter)->camera().set_screen_size(application.renderer()->screenSize());
     auto universe = TestUniverse::create(root, {800, 600});
     ASSERT_TRUE(universe) << universe.error().what();
     auto client = (*universe)->client();
-    auto player = client->mainPlayer();
+    auto player = client->main_player();
     player->log().set_intro_complete(true);
     ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
-    auto allowed = client->canTeleport();
+    auto allowed = client->can_teleport();
     ASSERT_TRUE(allowed) << allowed.error().what();
     ASSERT_TRUE(*allowed);
-    auto camera = lua_bindings::makeCameraCallbacks(root, (*painter)->camera());
+    auto camera = lua_bindings::make_camera_callbacks(root, (*painter)->camera());
     ASSERT_TRUE(camera) << camera.error().what();
-    ASSERT_TRUE(client->setLuaCallbacks("camera", *camera));
+    ASSERT_TRUE(client->set_lua_callbacks("camera", *camera));
     auto cinema = Cinematic::create(**context);
     ASSERT_TRUE(cinema) << cinema.error().what();
     auto interface = MainInterface::create(**context, client, *painter, *cinema);
     ASSERT_TRUE(interface) << interface.error().what();
     auto open = [&](Json data) {
-        return InteractAction(InteractActionType::OpenTeleportDialog, player->entityId(),
+        return InteractAction(InteractActionType::OpenTeleportDialog, player->entity_id(),
                               std::move(data));
     };
     Json destination = JsonObject{{"warpAction", "OwnShip"}, {"name", "Ship"}};
@@ -1462,16 +1462,16 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     ASSERT_TRUE(universe) << universe.error().what();
     auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
     auto client = (*universe)->client();
-    auto primary = client->mainPlayer();
+    auto primary = client->main_player();
     primary->log().set_intro_complete(true);
     auto primaryId = primary->uuid();
     ASSERT_TRUE(primaryId) << primaryId.error().what();
     auto warped = (*universe)->warpPlayer(ClientShipWorldId(*primaryId));
     ASSERT_TRUE(warped) << warped.error().what();
-    auto world = client->worldClient();
-    ASSERT_TRUE(world && world->inWorld());
+    auto world = client->world_client();
+    ASSERT_TRUE(world && world->in_world());
 
-    auto items = root.itemDatabase();
+    auto items = root.item_database();
     auto objects = root.object_database();
     auto factory = root.player_factory();
     auto assets = root.assets();
@@ -1499,17 +1499,17 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     ASSERT_EQ(client->secondary_players().size(), 1u);
     auto secondary = client->secondary_players().front();
     ASSERT_NE(primary, secondary);
-    ASSERT_TRUE(secondary->inWorld());
+    ASSERT_TRUE(secondary->in_world());
     ASSERT_TRUE(secondary->inventory()->select_action_bar_location(std::monostate{}));
     auto oldSelection = primary->inventory()->selected_action_bar_location();
 
     auto painter = WorldPainter::create(root);
     auto cinema = Cinematic::create(**context);
     ASSERT_TRUE(painter && cinema);
-    (*painter)->camera().setScreenSize(application.renderer()->screenSize());
-    auto camera = lua_bindings::makeCameraCallbacks(root, (*painter)->camera());
+    (*painter)->camera().set_screen_size(application.renderer()->screenSize());
+    auto camera = lua_bindings::make_camera_callbacks(root, (*painter)->camera());
     ASSERT_TRUE(camera) << camera.error().what();
-    ASSERT_TRUE(client->setLuaCallbacks("camera", *camera));
+    ASSERT_TRUE(client->set_lua_callbacks("camera", *camera));
     auto interface = MainInterface::create(**context, client, *painter, *cinema);
     ASSERT_TRUE(interface) << interface.error().what();
     auto& ui = **interface;
@@ -1517,22 +1517,22 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     // Use the real UniverseClient request and MainInterface reset hooks. The
     // SDL fixture owns the surface, not ClientApplication's input/camera caches.
     auto uiPlayer = primary;
-    client->playerReloadPreCallback() = [&](bool reset) {
+    client->player_reload_pre_callback() = [&](bool reset) {
         return reset ? ui.prepare_player_reload() : std::expected<void, StarException>{};
     };
-    client->playerReloadCallback() = [&](bool reset) {
-        auto player = client->mainPlayer();
+    client->player_reload_callback() = [&](bool reset) {
+        auto player = client->main_player();
         bool replaced = player != uiPlayer;
         uiPlayer = std::move(player);
         return ui.finish_player_reload(reset, replaced);
     };
     auto clearCallbacks = make_scope_exit([&] {
-        client->playerReloadPreCallback() = {};
-        client->playerReloadCallback() = {};
+        client->player_reload_pre_callback() = {};
+        client->player_reload_callback() = {};
     });
 
     ASSERT_TRUE(ui.handle_interact_action(
-        {InteractActionType::ShowPopup, primary->entityId(),
+        {InteractActionType::ShowPopup, primary->entity_id(),
          JsonObject{{"message", "Only the first pilot should see this"}, {"sound", ""}}}));
     ASSERT_TRUE(ui.update(1.0f / 60));
     auto popup = ui.findRegisteredPane("popup");
@@ -1575,14 +1575,14 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     auto chest = as<ContainerObject>(*object);
     ASSERT_TRUE(chest);
     ASSERT_TRUE(chest->set_tile_position(Vec2I::floor(primary->position()) + Vec2I(1, 0)));
-    ASSERT_TRUE(world->addEntity(chest));
-    ASSERT_TRUE(chest->isMaster());
+    ASSERT_TRUE(world->add_entity(chest));
+    ASSERT_TRUE(chest->is_master());
     auto chestStock = (*items)->item(drag->with_count(2));
     ASSERT_TRUE(chestStock) << chestStock.error().what();
-    auto stocked = chest->putItems(0, *chestStock);
+    auto stocked = chest->put_items(0, *chestStock);
     ASSERT_TRUE(stocked) << stocked.error().what();
     ASSERT_TRUE(
-        ui.handle_interact_action({InteractActionType::OpenContainer, chest->entityId(), Json()}));
+        ui.handle_interact_action({InteractActionType::OpenContainer, chest->entity_id(), Json()}));
     auto chestPane = as<ContainerPane>(panes.topPane({PaneLayer::Window}));
     ASSERT_TRUE(chestPane);
     auto chestGrid = chestPane->requireChild<ItemGridWidget>("itemGrid");
@@ -1613,7 +1613,7 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     auto reason = early.error();
     ASSERT_TRUE(reason && *reason);
     EXPECT_NE((**reason).utf8().find("container transaction is pending"), std::string_view::npos);
-    EXPECT_EQ(client->mainPlayer(), primary);
+    EXPECT_EQ(client->main_player(), primary);
     EXPECT_TRUE(panes.isDisplayed(chestPane));
     EXPECT_TRUE(panes.isDisplayed(*popup));
 
@@ -1659,7 +1659,7 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     auto fullReason = full.error();
     ASSERT_TRUE(fullReason && *fullReason);
     EXPECT_NE((**fullReason).utf8().find("item held by the cursor"), std::string_view::npos);
-    EXPECT_EQ(client->mainPlayer(), primary);
+    EXPECT_EQ(client->main_player(), primary);
     ASSERT_TRUE(primaryInventory->swap_slot_item());
     EXPECT_EQ(primaryInventory->swap_slot_item()->count(), 4u);
     EXPECT_TRUE(panes.isDisplayed(*oldInventory));
@@ -1676,8 +1676,8 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     auto controlFinished = finishControl(control);
     ASSERT_TRUE(controlFinished) << controlFinished.error().what();
     ASSERT_EQ(control.status(), RpcPromiseStatus::Succeeded);
-    EXPECT_EQ(client->mainPlayer(), secondary);
-    EXPECT_TRUE(primary->inWorld());
+    EXPECT_EQ(client->main_player(), secondary);
+    EXPECT_TRUE(primary->in_world());
     EXPECT_FALSE(primary->inventory()->swap_slot_item());
     EXPECT_EQ(primary->inventory()->has_count_of_item(*drag, true), 4u);
     EXPECT_FALSE(secondary->inventory()->swap_slot_item());
@@ -1754,19 +1754,19 @@ void exercise_inventory_pet_panel(GameTest& fixture, Application const& applicat
 
     auto painter = WorldPainter::create(root);
     ASSERT_TRUE(painter) << painter.error().what();
-    (*painter)->camera().setScreenSize(application.renderer()->screenSize());
+    (*painter)->camera().set_screen_size(application.renderer()->screenSize());
     auto universe = TestUniverse::create(root, {800, 600});
     ASSERT_TRUE(universe) << universe.error().what();
     auto const& client = (*universe)->client();
-    auto player = client->mainPlayer();
+    auto player = client->main_player();
     player->log().set_intro_complete(true);
     auto player_id = player->uuid();
     ASSERT_TRUE(player_id);
     auto warped = (*universe)->warpPlayer(ClientShipWorldId(*player_id));
     ASSERT_TRUE(warped) << warped.error().what();
-    auto camera = lua_bindings::makeCameraCallbacks(root, (*painter)->camera());
+    auto camera = lua_bindings::make_camera_callbacks(root, (*painter)->camera());
     ASSERT_TRUE(camera) << camera.error().what();
-    ASSERT_TRUE(client->setLuaCallbacks("camera", *camera));
+    ASSERT_TRUE(client->set_lua_callbacks("camera", *camera));
     auto cinema = Cinematic::create(**context);
     ASSERT_TRUE(cinema) << cinema.error().what();
     auto interface = MainInterface::create(**context, client, *painter, *cinema);
@@ -2017,18 +2017,18 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
         make_scope_exit([&] { succeeded((*universe)->close(), "close the test universe"); });
     if (!succeeded(painter, "create the world painter"))
         return;
-    (*painter)->camera().setScreenSize(application.renderer()->screenSize());
+    (*painter)->camera().set_screen_size(application.renderer()->screenSize());
     auto const& client = (*universe)->client();
-    auto player = client->mainPlayer();
+    auto player = client->main_player();
     player->log().set_intro_complete(true);
     auto player_id = player->uuid();
-    auto camera = lua_bindings::makeCameraCallbacks(root, (*painter)->camera());
+    auto camera = lua_bindings::make_camera_callbacks(root, (*painter)->camera());
     auto cinema = Cinematic::create(**context);
     if (!succeeded(player_id, "read the character ID") ||
         !succeeded((*universe)->warpPlayer(ClientShipWorldId(*player_id)),
                    "enter the character's ship") ||
         !succeeded(camera, "create camera callbacks") ||
-        !succeeded(client->setLuaCallbacks("camera", *camera), "install camera callbacks") ||
+        !succeeded(client->set_lua_callbacks("camera", *camera), "install camera callbacks") ||
         !succeeded(cinema, "create cinematics"))
         return;
     auto interface = MainInterface::create(**context, client, *painter, *cinema);
@@ -2312,7 +2312,7 @@ void exercise_crafting(GameTest& fixture, Application const& application) {
     auto universe = TestUniverse::create(root, {800, 600});
     ASSERT_TRUE(universe) << universe.error().what();
     auto const& client = (*universe)->client();
-    auto player = client->mainPlayer();
+    auto player = client->main_player();
     // This test player has no starter outfit for the tutorial to reclaim on exit.
     player->log().set_intro_complete(true);
     ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
@@ -2331,7 +2331,7 @@ void exercise_crafting(GameTest& fixture, Application const& application) {
                                    {"craftCount", 2},
                                    {"disableTimer", disable_timer},
                                    {"requiresBlueprint", false}};
-        auto created = CraftingPane::create(**context, client->worldClient(), player, settings);
+        auto created = CraftingPane::create(**context, client->world_client(), player, settings);
         ASSERT_TRUE(created) << created.error().what();
         Pane& pane = **created;
         ASSERT_TRUE(pane.displayed());
@@ -2407,14 +2407,14 @@ void exercise_crafting_inventory_refresh(GameTest& fixture, Application const& a
         return;
     auto close = make_scope_exit([&] { succeeded((*universe)->close(), "close test universe"); });
     auto const& client = (*universe)->client();
-    auto player = client->mainPlayer();
+    auto player = client->main_player();
     player->log().set_intro_complete(true);
     if (!succeeded((*universe)->warpPlayer(InstanceWorldId("outpost")), "enter test world"))
         return;
     player->set_admin(false);
 
     auto inventory = player->inventory();
-    auto database = root.itemDatabase();
+    auto database = root.item_database();
     auto wrong_material = ItemDescriptor::create("plantfibre", 4, JsonObject{{"grade", "wrong"}});
     auto material = ItemDescriptor::create("plantfibre", 4, JsonObject{{"grade", "right"}});
     auto output = ItemDescriptor::create("torch");
@@ -2450,7 +2450,7 @@ void exercise_crafting_inventory_refresh(GameTest& fixture, Application const& a
         JsonObject{{"recipes", JsonArray{std::move(recipe)}},
                    {"requiresBlueprint", false},
                    {"paneLayoutOverride", JsonObject{{"scrollArea", std::move(scroll_area)}}}};
-    auto created = CraftingPane::create(**context, client->worldClient(), player, settings);
+    auto created = CraftingPane::create(**context, client->world_client(), player, settings);
     if (!succeeded(created, "construct native crafting pane"))
         return;
     Pane& pane = **created;
@@ -2566,7 +2566,7 @@ void exercise_crafting_blueprint_reload(GameTest& fixture, Application const& ap
         return;
     auto close = make_scope_exit([&] { succeeded((*universe)->close(), "close test universe"); });
     auto const& client = (*universe)->client();
-    auto player = client->mainPlayer();
+    auto player = client->main_player();
     player->log().set_intro_complete(true);
     if (!succeeded((*universe)->warpPlayer(InstanceWorldId("outpost")), "enter test world"))
         return;
@@ -2596,7 +2596,7 @@ void exercise_crafting_blueprint_reload(GameTest& fixture, Application const& ap
     Json settings =
         JsonObject{{"recipes", JsonArray{recipe(*shared), recipe(*retired), recipe(*incoming)}},
                    {"requiresBlueprint", true}};
-    auto created = CraftingPane::create(**context, client->worldClient(), player, settings);
+    auto created = CraftingPane::create(**context, client->world_client(), player, settings);
     if (!succeeded(created, "construct native crafting pane"))
         return;
     Pane& pane = **created;
@@ -2947,7 +2947,7 @@ void exercise_merchant_purchase(GameTest& fixture, Application const& applicatio
     auto universe = TestUniverse::create(root, {800, 600});
     ASSERT_TRUE(universe) << universe.error().what();
     auto const& client = (*universe)->client();
-    auto player = client->mainPlayer();
+    auto player = client->main_player();
     player->log().set_intro_complete(true);
     ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
     auto inventory = player->inventory();
@@ -2955,8 +2955,8 @@ void exercise_merchant_purchase(GameTest& fixture, Application const& applicatio
     auto before = inventory->currency("money");
     ASSERT_EQ(before, std::numeric_limits<std::uint64_t>::max());
     auto report = [&] {
-        return client->worldClient()
-            ->send_entity_message(player->entityId(), "merchantProbe")
+        return client->world_client()
+            ->send_entity_message(player->entity_id(), "merchantProbe")
             .and_then([](RpcPromise<Json> const& promise) { return promise.result(); });
     };
     auto initial = report();
@@ -2982,8 +2982,8 @@ void exercise_merchant_purchase(GameTest& fixture, Application const& applicatio
                                  {"price", 1}},
                       JsonObject{{"item", item->to_json()}, {"price", huge_bundle}},
                   }}};
-    auto created = MerchantPane::create(**context, client->worldClient(), player, settings,
-                                        player->entityId());
+    auto created = MerchantPane::create(**context, client->world_client(), player, settings,
+                                        player->entity_id());
     ASSERT_TRUE(created) << created.error().what();
     Pane& pane = **created;
     ASSERT_TRUE(pane.displayed());
@@ -3230,7 +3230,7 @@ const GameTestRegistration item_slot_indicator(
         ASSERT_TRUE((*configuration)->set("bindings", JsonObject{}));
         auto context = GuiContext::create(**root, {}, {});
         ASSERT_TRUE(context) << context.error().what();
-        auto items = (*root)->itemDatabase();
+        auto items = (*root)->item_database();
         ASSERT_TRUE(items) << items.error().what();
         auto item = (*items)->from_json(
             JsonObject{{"name", "dirtmaterial"}, {"count", 1}, {"parameters", JsonObject{}}});
@@ -3527,7 +3527,7 @@ void exercise_character_preview_revisions(GameTest& fixture, Application const& 
                        "a replacement for a failed preview can be displayed") ||
         !filter("bravo") ||
         !succeeded((*name)->setText(unchanged), "mark the pre-reload binding") ||
-        !succeeded(root.hotReload(), "reload native assets") ||
+        !succeeded(root.hot_reload(), "reload native assets") ||
         !succeeded((*pane)->update(0.0f), "update the selection pane after resource reload") ||
         !fixture.check((*name)->text() == updated_bravo,
                        "root reload invalidates an unchanged saved revision") ||
@@ -3673,7 +3673,7 @@ const GameTestRegistration client_command_routing(
         auto universe = TestUniverse::create(root, {800, 600});
         ASSERT_TRUE(universe) << universe.error().what();
         auto const& client = (*universe)->client();
-        auto uuid = client->mainPlayer()->uuid();
+        auto uuid = client->main_player()->uuid();
         ASSERT_TRUE(uuid);
         ASSERT_TRUE((*universe)->warpPlayer(ClientShipWorldId(*uuid)));
         MainInterfacePaneManager panes(**context);
@@ -4290,7 +4290,7 @@ void exercise_chat_history(GameTest& fixture, Application const& application) {
     auto lua_root = LuaRoot::create(root);
     ASSERT_TRUE(lua_root);
     ASSERT_TRUE((*pane)->set_lua_root(*lua_root));
-    auto root_bindings = lua_bindings::makeRootCallbacks(root);
+    auto root_bindings = lua_bindings::make_root_callbacks(root);
     ASSERT_TRUE(root_bindings);
     ASSERT_TRUE((*pane)->add_callbacks("root", std::move(*root_bindings)));
     auto metadata = PlayerStorage::create(root, File::relative_to(*directory, "player"));
@@ -6001,7 +6001,7 @@ const GameTestRegistration bookmarkEditor(
         auto saved = model->teleport_bookmarks();
         ASSERT_TRUE(saved) << saved.error().what();
         ASSERT_EQ(saved->size(), 1u);
-        EXPECT_EQ((*saved)[0].bookmark_name, String("Saved"));
+        EXPECT_EQ((*saved)[0].bookmarkName, String("Saved"));
         ASSERT_TRUE(open(second));
         ASSERT_TRUE(editor->call("ok", {}));
         ASSERT_TRUE(open(first));  // The stored name wins over the caller's stale name.
@@ -6018,7 +6018,7 @@ const GameTestRegistration bookmarkEditor(
         ASSERT_TRUE(first_target);
         ASSERT_TRUE(second_target);
         for (auto const& bookmark : *saved) {
-            EXPECT_EQ(bookmark.bookmark_name,
+            EXPECT_EQ(bookmark.bookmarkName,
                       bookmark == *first_target ? String("Remote Planet") : String("Duplicate"));
         }
         ASSERT_TRUE(open(first));
@@ -6035,7 +6035,7 @@ const GameTestRegistration bookmarkEditor(
         ASSERT_TRUE(persisted);
         ASSERT_EQ(persisted->size(), 2u);
         for (auto const& bookmark : *persisted)
-            EXPECT_NE(bookmark.bookmark_name, String("Cancelled"));
+            EXPECT_NE(bookmark.bookmarkName, String("Cancelled"));
         ASSERT_TRUE(open(first));
         session = JsonObject{{"hasPlayer", true},
                              {"inWorld", true},
@@ -6398,7 +6398,7 @@ const GameTestRegistration uiRetainedWindow(
         ASSERT_TRUE(luaRoot) << luaRoot.error().what();
         auto script = (*luaRoot)->create_context("/interface/asterbound/ui/manager.lua");
         ASSERT_TRUE(script) << script.error().what();
-        auto rootCallbacks = lua_bindings::makeRootCallbacks(fixture.root());
+        auto rootCallbacks = lua_bindings::make_root_callbacks(fixture.root());
         ASSERT_TRUE(rootCallbacks) << rootCallbacks.error().what();
         ASSERT_TRUE(script->set_callbacks("root", *rootCallbacks));
         PaneManager panes(**context);
@@ -6818,7 +6818,7 @@ const GameTestRegistration uiGlobalActions(
         // A remapped opener need not also be GuiClose. Its local action must close
         // its own modal while unrelated modal barriers still block global opening.
         modalMenu = true;
-        auto rootCallbacks = lua_bindings::makeRootCallbacks(fixture.root());
+        auto rootCallbacks = lua_bindings::make_root_callbacks(fixture.root());
         ASSERT_TRUE(rootCallbacks);
         ASSERT_TRUE(script->set_callbacks("root", *rootCallbacks));
         ASSERT_TRUE(script->eval<LuaValue>(R"LUA(
@@ -7065,7 +7065,7 @@ const GameTestRegistration codexPresentation(
         ASSERT_TRUE(scroll->addChild("bookList", *list));
         ASSERT_TRUE(pane->addChild("scrollArea", scroll));
         PaneManager panes(**context);
-        auto rootCallbacks = lua_bindings::makeRootCallbacks(root);
+        auto rootCallbacks = lua_bindings::make_root_callbacks(root);
         ASSERT_TRUE(rootCallbacks) << rootCallbacks.error().what();
         ASSERT_TRUE(controller->set_callbacks("root", *rootCallbacks));
         auto list_contracts = controller->eval<Json>(R"LUA(
@@ -7355,7 +7355,7 @@ const GameTestRegistration questTrackerPresentation(
         ASSERT_TRUE(factory) << factory.error().what();
         auto player = (*factory)->create();
         ASSERT_TRUE(player) << player.error().what();
-        auto versions = root.versioningDatabase();
+        auto versions = root.versioning_database();
         ASSERT_TRUE(versions) << versions.error().what();
         JsonObject quests;
         for (auto const& templateId : {String("zztracker"), String("zztracker-hidden")}) {
@@ -7371,16 +7371,16 @@ const GameTestRegistration questTrackerPresentation(
             auto storedArc = arc->disk_store(root);
             ASSERT_TRUE(storedArc) << storedArc.error().what();
             auto storedQuest =
-                (*versions)->makeCurrentVersionedJson("Quest",
-                                                      JsonObject{{"state", "Active"},
-                                                                 {"arc", *storedArc},
-                                                                 {"arcPos", 0},
-                                                                 {"parameters", JsonObject{}},
-                                                                 {"money", 0},
-                                                                 {"rewards", JsonArray{}},
-                                                                 {"lastUpdatedOn", 0}});
+                (*versions)->make_current_versioned_json("Quest",
+                                                         JsonObject{{"state", "Active"},
+                                                                    {"arc", *storedArc},
+                                                                    {"arcPos", 0},
+                                                                    {"parameters", JsonObject{}},
+                                                                    {"money", 0},
+                                                                    {"rewards", JsonArray{}},
+                                                                    {"lastUpdatedOn", 0}});
             ASSERT_TRUE(storedQuest) << storedQuest.error().what();
-            quests.set(templateId, storedQuest->toJson());
+            quests.set(templateId, storedQuest->to_json());
         }
         auto manager = (*player)->quest_manager();
         ASSERT_TRUE(
@@ -7769,9 +7769,9 @@ const GameTestRegistration questLogPresentation(
         ASSERT_TRUE(factory) << factory.error().what();
         auto player = (*factory)->create();
         ASSERT_TRUE(player) << player.error().what();
-        auto versions = root.versioningDatabase();
+        auto versions = root.versioning_database();
         ASSERT_TRUE(versions) << versions.error().what();
-        auto items = root.itemDatabase();
+        auto items = root.item_database();
         ASSERT_TRUE(items) << items.error().what();
         auto reward = (*items)->from_json(
             JsonObject{{"name", "dirtmaterial"}, {"count", 2003}, {"parameters", JsonObject{}}});
@@ -7796,26 +7796,26 @@ const GameTestRegistration questLogPresentation(
             ASSERT_TRUE(storedArc) << storedArc.error().what();
             auto stored =
                 (*versions)
-                    ->makeCurrentVersionedJson("Quest",
-                                               JsonObject{{"state", id == "zzlog-complete"
-                                                                        ? Json("Complete")
-                                                                        : Json("Active")},
-                                                          {"arc", *storedArc},
-                                                          {"arcPos", 0},
-                                                          {"parameters", JsonObject{}},
-                                                          {"money", 0},
-                                                          {"lastUpdatedOn", ++updated},
-                                                          {"rewards",
-                                                           JsonArray{*rewardStore, *rewardStore}},
-                                                          {"portraits",
-                                                           JsonObject{{"Objective",
-                                                                       JsonArray{portrait}},
-                                                                      {"QuestStarted",
-                                                                       JsonArray{portrait}}}},
-                                                          {"portraitTitles",
-                                                           JsonObject{{"Objective", id}}}});
+                    ->make_current_versioned_json("Quest",
+                                                  JsonObject{{"state", id == "zzlog-complete"
+                                                                           ? Json("Complete")
+                                                                           : Json("Active")},
+                                                             {"arc", *storedArc},
+                                                             {"arcPos", 0},
+                                                             {"parameters", JsonObject{}},
+                                                             {"money", 0},
+                                                             {"lastUpdatedOn", ++updated},
+                                                             {"rewards", JsonArray{*rewardStore,
+                                                                                   *rewardStore}},
+                                                             {"portraits",
+                                                              JsonObject{{"Objective",
+                                                                          JsonArray{portrait}},
+                                                                         {"QuestStarted",
+                                                                          JsonArray{portrait}}}},
+                                                             {"portraitTitles",
+                                                              JsonObject{{"Objective", id}}}});
             ASSERT_TRUE(stored) << stored.error().what();
-            storedQuests.set(id, stored->toJson());
+            storedQuests.set(id, stored->to_json());
         }
         auto domain = (*player)->quest_manager();
         ASSERT_TRUE(
@@ -8027,7 +8027,7 @@ const GameTestRegistration questLogPresentation(
 
         // Stable identity, not title, survives reordered native rows. Replacing a
         // Quest allocation with the same ID must also invalidate revision caches.
-        auto storedA = VersionedJson::fromJson(storedQuests["zzlog-a"]);
+        auto storedA = VersionedJson::from_json(storedQuests["zzlog-a"]);
         ASSERT_TRUE(storedA) << storedA.error().what();
         auto aData = storedA->content.to_object();
         ASSERT_TRUE(aData);
@@ -8035,9 +8035,9 @@ const GameTestRegistration questLogPresentation(
         aData->set("portraitTitles", JsonObject{{"Objective", "Replacement portrait"}});
         aData->set("lastUpdatedOn", 100);
         aData->set("rewards", JsonArray{});
-        auto replacementA = (*versions)->makeCurrentVersionedJson("Quest", *aData);
+        auto replacementA = (*versions)->make_current_versioned_json("Quest", *aData);
         ASSERT_TRUE(replacementA);
-        storedQuests.set("zzlog-a", replacementA->toJson());
+        storedQuests.set("zzlog-a", replacementA->to_json());
         domain->set_as_tracked("zzlog-b");
         auto oldRevision = (*lockedQuest)->presentation_revision();
         ASSERT_TRUE(
@@ -8127,7 +8127,7 @@ const GameTestRegistration questLogPresentation(
                                             return panes.displayPane(PaneLayer::Window, pane, {});
                                         }));
         ASSERT_TRUE(controller->set_callbacks("interface", interface));
-        auto rootCallbacks = lua_bindings::makeRootCallbacks(root);
+        auto rootCallbacks = lua_bindings::make_root_callbacks(root);
         ASSERT_TRUE(rootCallbacks);
         ASSERT_TRUE(controller->set_callbacks("root", *rootCallbacks));
         ASSERT_TRUE(controller->eval<LuaValue>(R"LUA(
@@ -8261,7 +8261,7 @@ const GameTestRegistration questDialogs(
         ASSERT_TRUE(factory);
         auto player = (*factory)->create();
         ASSERT_TRUE(player);
-        auto versions = root.versioningDatabase();
+        auto versions = root.versioning_database();
         ASSERT_TRUE(versions);
         auto storedQuest = [&](String const& id, String const& templateId, String const& state,
                                bool portrait) -> std::expected<Json, StarException> {
@@ -8288,10 +8288,10 @@ const GameTestRegistration questDialogs(
                                       JsonArray{JsonObject{{"line", JsonArray{JsonArray{2, 3},
                                                                               JsonArray{7, 11}}},
                                                            {"width", 1}}}}});
-            auto stored = (*versions)->makeCurrentVersionedJson("Quest", value);
+            auto stored = (*versions)->make_current_versioned_json("Quest", value);
             if (!stored)
                 return std::unexpected(std::move(stored.error()));
-            return stored->toJson();
+            return stored->to_json();
         };
         JsonObject initial;
         for (auto const& entry : {std::pair{String("zzdialog-failed"), String("Failed")},
@@ -8333,7 +8333,7 @@ const GameTestRegistration questDialogs(
         ASSERT_TRUE(luaRoot);
         auto player_callbacks = lua_bindings::make_player_callbacks(root, **player);
         ASSERT_TRUE(player_callbacks);
-        auto rootCallbacks = lua_bindings::makeRootCallbacks(root);
+        auto rootCallbacks = lua_bindings::make_root_callbacks(root);
         ASSERT_TRUE(rootCallbacks);
         auto cinematic = Cinematic::create(**context);
         ASSERT_TRUE(cinematic);
@@ -8786,7 +8786,7 @@ const GameTestRegistration planetTextPresentation(
         auto player_callbacks = lua_bindings::make_player_callbacks(root, **player);
         ASSERT_TRUE(player_callbacks);
         ASSERT_TRUE(pane->add_callbacks("player", *player_callbacks));
-        auto rootCallbacks = lua_bindings::makeRootCallbacks(root);
+        auto rootCallbacks = lua_bindings::make_root_callbacks(root);
         ASSERT_TRUE(rootCallbacks);
         ASSERT_TRUE(pane->add_callbacks("root", *rootCallbacks));
         auto cinematic = Cinematic::create(**context);
@@ -8850,14 +8850,14 @@ const GameTestRegistration planetTextPresentation(
         auto emptyWorld = makeWorld(*blankTemplate);
         ASSERT_TRUE(worldA && worldB && emptyWorld);
         auto closeWorlds = make_scope_exit([&] {
-            if ((*player)->inWorld())
+            if ((*player)->in_world())
                 EXPECT_TRUE((*player)->uninit());
             EXPECT_TRUE((*worldA)->close());
             EXPECT_TRUE((*worldB)->close());
             EXPECT_TRUE((*emptyWorld)->close());
         });
         auto bindWorld = [&](WorldServer& world) -> std::expected<void, StarException> {
-            auto callbacks = lua_bindings::makeWorldCallbacks(root, world);
+            auto callbacks = lua_bindings::make_world_callbacks(root, world);
             if (!callbacks)
                 return std::unexpected(std::move(callbacks.error()));
             auto removed = pane->remove_callbacks("world");
@@ -8886,7 +8886,7 @@ const GameTestRegistration planetTextPresentation(
             bool ready = false;
             if ((*cinematic)->completed())
                 ready = expected.tick(dt);
-            else if (!hasPlayer || !activePlayer->inWorld())
+            else if (!hasPlayer || !activePlayer->in_world())
                 expected.reset();
             auto ticked = subject.tick(dt);
             if (!ticked)
@@ -9052,12 +9052,12 @@ const GameTestRegistration notificationPresentation(
         ASSERT_TRUE(created);
         auto pane = *created;
         ASSERT_TRUE(pane->set_lua_root(*luaRoot));
-        auto rootCallbacks = lua_bindings::makeRootCallbacks(fixture.root());
+        auto rootCallbacks = lua_bindings::make_root_callbacks(fixture.root());
         ASSERT_TRUE(rootCallbacks);
         ASSERT_TRUE(pane->add_callbacks("root", *rootCallbacks));
         WorldCamera camera;
-        camera.setScreenSize({800, 600});
-        auto cameraCallbacks = lua_bindings::makeCameraCallbacks(fixture.root(), camera);
+        camera.set_screen_size({800, 600});
+        auto cameraCallbacks = lua_bindings::make_camera_callbacks(fixture.root(), camera);
         ASSERT_TRUE(cameraCallbacks);
         ASSERT_TRUE(pane->add_callbacks("camera", *cameraCallbacks));
         // Queue/storage behavior only: real Canvas commands, no renderer or drawing claims.
@@ -9146,7 +9146,7 @@ const GameTestRegistration mainbarGeometry(
         ASSERT_TRUE(luaRoot);
         auto script = (*luaRoot)->create_context("/interface/asterbound/mainbar/geometry.lua");
         ASSERT_TRUE(script);
-        auto callbacks = lua_bindings::makeRootCallbacks(fixture.root());
+        auto callbacks = lua_bindings::make_root_callbacks(fixture.root());
         ASSERT_TRUE(callbacks);
         ASSERT_TRUE(script->set_callbacks("root", *callbacks));
         for (Vec2U screen : {Vec2U{800, 600}, Vec2U{801, 601}}) {

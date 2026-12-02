@@ -360,9 +360,9 @@ const GameTestRegistration
         fixture.check(light_source.position == Vec2F(), "default position is the origin");
         fixture.check(light_source.color == Vec3F(), "default color is black");
         fixture.check(light_source.type == LightType::Spread, "default light type is Spread");
-        fixture.check(light_source.point_beam == 0.0f, "default beam strength is zero");
-        fixture.check(light_source.beam_angle == 0.0f, "default beam angle is zero");
-        fixture.check(light_source.beam_ambience == 0.0f, "default beam ambience is zero");
+        fixture.check(light_source.pointBeam == 0.0f, "default beam strength is zero");
+        fixture.check(light_source.beamAngle == 0.0f, "default beam angle is zero");
+        fixture.check(light_source.beamAmbience == 0.0f, "default beam ambience is zero");
     });
 
 const GameTestRegistration
@@ -371,9 +371,9 @@ const GameTestRegistration
 
         auto same_light_source = [](LightSource const& actual, LightSource const& expected) {
             return actual.position == expected.position && actual.color == expected.color &&
-                   actual.type == expected.type && actual.point_beam == expected.point_beam &&
-                   actual.beam_angle == expected.beam_angle &&
-                   actual.beam_ambience == expected.beam_ambience;
+                   actual.type == expected.type && actual.pointBeam == expected.pointBeam &&
+                   actual.beamAngle == expected.beamAngle &&
+                   actual.beamAmbience == expected.beamAmbience;
         };
 
         // Two position floats, three color floats, one type byte, then three beam floats.
@@ -507,21 +507,21 @@ TEST(InventorySlotTest, NamesIndicesAndLegacyWire) {
     EXPECT_LT((BagSlot{"a", 255}), (BagSlot{"b", 0}));
     EXPECT_LT((BagSlot{"a", 0}), (BagSlot{"a", 1}));
 
-    for (auto const& [value, name] : equipment_slot_names) {
+    for (auto const& [value, name] : EQUIPMENT_SLOT_NAMES) {
         Json encoded = JsonObject{{"type", "equipment"}, {"location", name}};
         EXPECT_EQ(json_to_inventory_slot(encoded), InventorySlot(value));
         EXPECT_EQ(json_from_inventory_slot(value), encoded);
     }
-    for (auto const& [value, name] : essential_item_names) {
+    for (auto const& [value, name] : ESSENTIAL_ITEM_NAMES) {
         EXPECT_EQ(json_to_selected_action_bar_location(Json(name)),
                   SelectedActionBarLocation(value));
         EXPECT_EQ(json_from_selected_action_bar_location(value), Json(name));
     }
-    EXPECT_EQ(enum_value<equipment_slot_names>("hEaDcOsMeTiC"), EquipmentSlot::HeadCosmetic);
-    EXPECT_EQ(enum_value<essential_item_names>("beamAxe"), EssentialItem::BeamAxe);
-    EXPECT_FALSE(enum_value<equipment_slot_names>("unknown"));
-    EXPECT_FALSE(maybe_enum_value<equipment_slot_names>("head\xff"));
-    EXPECT_FALSE(maybe_enum_value<essential_item_names>("\xff"));
+    EXPECT_EQ(enum_value<EQUIPMENT_SLOT_NAMES>("hEaDcOsMeTiC"), EquipmentSlot::HeadCosmetic);
+    EXPECT_EQ(enum_value<ESSENTIAL_ITEM_NAMES>("beamAxe"), EssentialItem::BeamAxe);
+    EXPECT_FALSE(enum_value<EQUIPMENT_SLOT_NAMES>("unknown"));
+    EXPECT_FALSE(maybe_enum_value<EQUIPMENT_SLOT_NAMES>("head\xff"));
+    EXPECT_FALSE(maybe_enum_value<ESSENTIAL_ITEM_NAMES>("\xff"));
     EXPECT_EQ(json_to_inventory_slot(JsonObject{{"type", "swap"}, {"location", false}}),
               InventorySlot(SwapSlot{}));
     EXPECT_EQ(json_to_inventory_slot(JsonObject{{"type", "trash"}}), InventorySlot(TrashSlot{}));
@@ -578,7 +578,7 @@ const GameTestRegistration dungeon_part_offsets(
             List<Vec2I> occupied;
             List<Vec2I> modified;
             auto visited = part->for_each_tile(
-                [&](Vec2I pos, Dungeon::Tile const& tile) -> std::expected<bool, StarException> {
+                [&](Vec2I pos, dungeon::Tile const& tile) -> std::expected<bool, StarException> {
                     if (tile.uses_places())
                         occupied.push_back(pos);
                     if (tile.modifies_places())
@@ -612,9 +612,9 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
         ASSERT_NO_FATAL_FAILURE(expectCatalog("player_factory", root.player_factory()));
         ASSERT_NO_FATAL_FAILURE(expectCatalog("entity_factory", root.entity_factory()));
         ASSERT_NO_FATAL_FAILURE(expectCatalog("nameGenerator", root.name_generator()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("itemDatabase", root.itemDatabase()));
+        ASSERT_NO_FATAL_FAILURE(expectCatalog("itemDatabase", root.item_database()));
         ASSERT_NO_FATAL_FAILURE(expectCatalog("materialDatabase", root.material_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("terrainDatabase", root.terrainDatabase()));
+        ASSERT_NO_FATAL_FAILURE(expectCatalog("terrainDatabase", root.terrain_database()));
         ASSERT_NO_FATAL_FAILURE(expectCatalog("biome_database", root.biome_database()));
         ASSERT_NO_FATAL_FAILURE(expectCatalog("liquids_database", root.liquids_database()));
         ASSERT_NO_FATAL_FAILURE(
@@ -624,13 +624,13 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
         ASSERT_NO_FATAL_FAILURE(
             expectCatalog("effect_source_database", root.effect_source_database()));
         ASSERT_NO_FATAL_FAILURE(expectCatalog("functionDatabase", root.function_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("treasureDatabase", root.treasureDatabase()));
+        ASSERT_NO_FATAL_FAILURE(expectCatalog("treasureDatabase", root.treasure_database()));
         ASSERT_NO_FATAL_FAILURE(expectCatalog("dungeonDefinitions", root.dungeon_definitions()));
         ASSERT_NO_FATAL_FAILURE(expectCatalog("emote_processor", root.emote_processor()));
         ASSERT_NO_FATAL_FAILURE(expectCatalog("species_database", root.species_database()));
         ASSERT_NO_FATAL_FAILURE(
             expectCatalog("image_metadata_database", root.image_metadata_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("versioningDatabase", root.versioningDatabase()));
+        ASSERT_NO_FATAL_FAILURE(expectCatalog("versioningDatabase", root.versioning_database()));
         ASSERT_NO_FATAL_FAILURE(
             expectCatalog("questTemplateDatabase", root.quest_template_database()));
         ASSERT_NO_FATAL_FAILURE(expectCatalog("aiDatabase", root.ai_database()));
@@ -638,7 +638,7 @@ const GameTestRegistration rootAll("RootTest", "All", [](GameTest& fixture) {
         ASSERT_NO_FATAL_FAILURE(expectCatalog("codexDatabase", root.codex_database()));
         ASSERT_NO_FATAL_FAILURE(expectCatalog("stagehand_database", root.stagehand_database()));
         ASSERT_NO_FATAL_FAILURE(expectCatalog("behavior_database", root.behavior_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("tenantDatabase", root.tenantDatabase()));
+        ASSERT_NO_FATAL_FAILURE(expectCatalog("tenantDatabase", root.tenant_database()));
         ASSERT_NO_FATAL_FAILURE(expectCatalog("dance_database", root.dance_database()));
         ASSERT_NO_FATAL_FAILURE(expectCatalog("spawn_type_database", root.spawn_type_database()));
     };
@@ -662,7 +662,7 @@ const GameTestRegistration codex_catalog(
         auto load_catalog = [&]() -> std::expected<std::shared_ptr<CodexDatabase>, StarException> {
             Assets::Settings settings{};
             settings.workerPoolSize = 1;
-            auto assets = Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+            auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                          settings, {*directory});
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
@@ -782,7 +782,7 @@ const GameTestRegistration stored_function_duplicate(
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
         auto load_assets = [&] {
-            return Assets::create(logger, fixture.root().random(), fixture.root().logMap(),
+            return Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
                                   settings, {*directory});
         };
         auto assets = load_assets();
@@ -1188,7 +1188,7 @@ void run_tech_recovery_test(GameTest& fixture, Body&& body) {
     if (!fixture.check(bool(parent), "create tech recovery parent"))
         return;
     (*parent)->set_position(Vec2F(10, 10));
-    if (!fixture.check(bool((*world)->addEntity(*parent)), "add tech recovery parent to world"))
+    if (!fixture.check(bool((*world)->add_entity(*parent)), "add tech recovery parent to world"))
         return;
 
     auto created = TechController::create(**root);
@@ -1201,7 +1201,7 @@ void run_tech_recovery_test(GameTest& fixture, Body&& body) {
                                             (*parent)->status_controller())),
                        "initialize tech recovery controller"))
         return;
-    auto lua_root = (*world)->luaRoot();
+    auto lua_root = (*world)->lua_root();
     if (!fixture.check(bool(lua_root), "access tech recovery world's Lua root"))
         return;
     std::invoke(std::forward<Body>(body), controller, *lua_root);
@@ -1224,7 +1224,7 @@ const GameTestRegistration tech_prepare_failure(
                 return controller.append_light_sources(lights) && lights.size() == 1;
             };
             if (!fixture.check(bool(controller.sync_equipped_tech(equipped)) &&
-                                   bool(controller.tickMaster(0.0f)) && has_light(),
+                                   bool(controller.tick_master(0.0f)) && has_light(),
                                "start equipped script and animator"))
                 return;
             if (!fixture.check(tech_recovery_replies(controller, "techRecovery", 1),
@@ -1249,7 +1249,7 @@ const GameTestRegistration tech_prepare_failure(
                 return;
 
             if (!fixture.check(bool(controller.set_override_tech({"tech-recovery-override"})) &&
-                                   bool(controller.tickMaster(0.0f)),
+                                   bool(controller.tick_master(0.0f)),
                                "activate a different valid override"))
                 return;
             if (!fixture.check(tech_recovery_replies(controller, "techRecovery", 1),
@@ -1382,13 +1382,13 @@ isolationLua(Root& root, bool utilities = false) {
     auto lua = LuaRoot::create(root);
     if (!lua)
         return std::unexpected(std::move(lua.error()));
-    auto callbacks = lua_bindings::makeRootCallbacks(root);
+    auto callbacks = lua_bindings::make_root_callbacks(root);
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     (*lua)->add_callbacks("root", *callbacks);
     if (utilities) {
         auto utilityCallbacks =
-            lua_bindings::make_utility_callbacks(root.random(), root.logger(), root.logMap());
+            lua_bindings::make_utility_callbacks(root.random(), root.logger(), root.log_map());
         if (!utilityCallbacks)
             return std::unexpected(std::move(utilityCallbacks.error()));
         (*lua)->add_callbacks("sb", *utilityCallbacks);
@@ -1617,11 +1617,11 @@ const GameTestRegistration
         auto universe = TestUniverse::create(root, {100, 100});
         ASSERT_TRUE(universe) << universe.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
-        auto player = (*universe)->client()->mainPlayer();
+        auto player = (*universe)->client()->main_player();
         auto uuid = player->uuid();
         ASSERT_TRUE(uuid) << uuid.error().what();
         ASSERT_TRUE((*universe)->warpPlayer(ClientShipWorldId(*uuid)));
-        ASSERT_TRUE((*universe)->client()->playerOnOwnShip());
+        ASSERT_TRUE((*universe)->client()->player_on_own_ship());
         auto world = (*universe)->worldClient();
         ASSERT_TRUE(world);
 
@@ -1640,7 +1640,7 @@ const GameTestRegistration
             }
             return {};
         };
-        ASSERT_TRUE(player->receive_message(server_connection_id, "playAltMusic", play_args));
+        ASSERT_TRUE(player->receive_message(SERVER_CONNECTION_ID, "playAltMusic", play_args));
         ASSERT_TRUE(world->update(1.0f / 60.0f));
         auto first = take_alt_voice();
         ASSERT_TRUE(first);
@@ -1648,7 +1648,7 @@ const GameTestRegistration
         Mixer mixer(root.logger(), 8000, 1);
         ASSERT_TRUE(mixer.play(first));
         first->set_volume(1.0f);  // Start the measured fade at full gain.
-        ASSERT_TRUE(player->receive_message(server_connection_id, "stopAltMusic", {0.25}));
+        ASSERT_TRUE(player->receive_message(SERVER_CONNECTION_ID, "stopAltMusic", {0.25}));
         ASSERT_TRUE(world->update(1.0f / 60.0f));
         EXPECT_FALSE(take_alt_voice());
         std::array<std::int16_t, 1000> samples{};
@@ -1659,7 +1659,7 @@ const GameTestRegistration
         ASSERT_TRUE(world->update(1.0f / 60.0f));
         EXPECT_FALSE(take_alt_voice()) << "The finished alternate track must not restart";
 
-        ASSERT_TRUE(player->receive_message(server_connection_id, "playAltMusic", play_args));
+        ASSERT_TRUE(player->receive_message(SERVER_CONNECTION_ID, "playAltMusic", play_args));
         ASSERT_TRUE(world->update(1.0f / 60.0f));
         auto second = take_alt_voice();
         ASSERT_TRUE(second);
@@ -1680,12 +1680,12 @@ const GameTestRegistration presentation_message_failures(
         auto universe = TestUniverse::create(fixture.root(), {100, 100});
         ASSERT_TRUE(universe) << universe.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
-        auto player = (*universe)->client()->mainPlayer();
+        auto player = (*universe)->client()->main_player();
         auto uuid = player->uuid();
         ASSERT_TRUE(uuid);
         ASSERT_TRUE((*universe)->warpPlayer(ClientShipWorldId(*uuid)));
         auto world = (*universe)->worldClient();
-        auto owner = connection_for_entity(player->entityId());
+        auto owner = connection_for_entity(player->entity_id());
         ASSERT_TRUE(owner);
 
         String const path = "/sfx/interface/voice_on.ogg";
@@ -1728,41 +1728,42 @@ const GameTestRegistration presentation_message_failures(
             auto sent =
                 (*universe)
                     ->server()
-                    ->executeForClient(*owner,
-                                       [&](WorldServer& server, std::shared_ptr<Player> remote)
-                                           -> std::expected<void, StarException> {
-                                           auto send = [&](String const& message,
-                                                           JsonArray const& args)
-                                               -> std::expected<void, StarException> {
-                                               auto result =
-                                                   server.send_entity_message(remote->entityId(),
-                                                                              message, args);
-                                               if (!result)
-                                                   return std::unexpected(
-                                                       std::move(result.error()));
-                                               from_server.push_back(std::move(*result));
-                                               return {};
-                                           };
-                                           for (auto const& [message, args] : invalid) {
-                                               if (auto result = send(message, args); !result)
-                                                   return result;
-                                           }
-                                           if (auto result =
-                                                   send("unhandled-presentation-test-message", {});
-                                               !result)
-                                               return result;
-                                           if (auto result =
-                                                   send("queueRadioMessage",
-                                                        {JsonObject{{"messageId",
-                                                                     "radio-after-errors"},
-                                                                    {"important", true},
-                                                                    {"portraitImage", ""},
-                                                                    {"text", "Received"}}});
-                                               !result)
-                                               return result;
-                                           return send("playCinematic",
-                                                       {JsonObject{{"test", true}}});
-                                       });
+                    ->execute_for_client(*owner,
+                                         [&](WorldServer& server, std::shared_ptr<Player> remote)
+                                             -> std::expected<void, StarException> {
+                                             auto send = [&](String const& message,
+                                                             JsonArray const& args)
+                                                 -> std::expected<void, StarException> {
+                                                 auto result =
+                                                     server.send_entity_message(remote->entity_id(),
+                                                                                message, args);
+                                                 if (!result)
+                                                     return std::unexpected(
+                                                         std::move(result.error()));
+                                                 from_server.push_back(std::move(*result));
+                                                 return {};
+                                             };
+                                             for (auto const& [message, args] : invalid) {
+                                                 if (auto result = send(message, args); !result)
+                                                     return result;
+                                             }
+                                             if (auto result =
+                                                     send("unhandled-presentation-test-message",
+                                                          {});
+                                                 !result)
+                                                 return result;
+                                             if (auto result =
+                                                     send("queueRadioMessage",
+                                                          {JsonObject{{"messageId",
+                                                                       "radio-after-errors"},
+                                                                      {"important", true},
+                                                                      {"portraitImage", ""},
+                                                                      {"text", "Received"}}});
+                                                 !result)
+                                                 return result;
+                                             return send("playCinematic",
+                                                         {JsonObject{{"test", true}}});
+                                         });
             ASSERT_TRUE(sent) << sent.error().what();
         }
         ASSERT_EQ(from_server.size(), std::size(invalid) + 3);
@@ -1792,17 +1793,17 @@ const GameTestRegistration presentation_message_failures(
         EXPECT_TRUE((**radio_response).is_null());
         auto queued = player->pull_pending_radio_message();
         ASSERT_TRUE(queued && *queued);
-        EXPECT_EQ((**queued).message_id, "radio-after-errors");
+        EXPECT_EQ((**queued).messageId, "radio-after-errors");
         auto accepted = from_server.back().result();
         ASSERT_TRUE(accepted && *accepted);
         EXPECT_TRUE((**accepted).is_null());
-        EXPECT_TRUE((*universe)->client()->isConnected());
+        EXPECT_TRUE((*universe)->client()->is_connected());
 
         // Rejection is transactional. A malformed replacement cannot discard a
         // previously queued request; a single string track is not an empty list.
         ASSERT_TRUE(
-            world->send_entity_message(player->entityId(), "playAltMusic", {path, 0.25, 2}));
-        auto bad = world->send_entity_message(player->entityId(), "playAltMusic",
+            world->send_entity_message(player->entity_id(), "playAltMusic", {path, 0.25, 2}));
+        auto bad = world->send_entity_message(player->entity_id(), "playAltMusic",
                                               {Json(JsonArray{path, 7})});
         ASSERT_TRUE(bad);
         EXPECT_EQ(bad->failed(), true);
@@ -1810,9 +1811,9 @@ const GameTestRegistration presentation_message_failures(
         ASSERT_TRUE(pending && pending->tracks);
         EXPECT_EQ(*pending->tracks, StringList{path});
         EXPECT_EQ(pending->loops, 2);
-        EXPECT_EQ(pending->fade_time, 0.25f);
+        EXPECT_EQ(pending->fadeTime, 0.25f);
         // Unrelated native errors are not mistaken for a rejected cosmetic RPC.
-        EXPECT_FALSE(world->send_entity_message(player->entityId(), "recordEvent", {}));
+        EXPECT_FALSE(world->send_entity_message(player->entity_id(), "recordEvent", {}));
     });
 
 const GameTestRegistration missing_death_burst(
@@ -1821,11 +1822,11 @@ const GameTestRegistration missing_death_burst(
         auto universe = TestUniverse::create(root, {100, 100});
         ASSERT_TRUE(universe);
         auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
-        auto uuid = (*universe)->client()->mainPlayer()->uuid();
+        auto uuid = (*universe)->client()->main_player()->uuid();
         ASSERT_TRUE(uuid);
         ASSERT_TRUE((*universe)->warpPlayer(ClientShipWorldId(*uuid)));
         auto world = (*universe)->worldClient();
-        ASSERT_EQ(world->disableDeathDrops(), false);
+        ASSERT_EQ(world->disable_death_drops(), false);
         auto factory = root.player_factory();
         ASSERT_TRUE(factory);
         auto created = (*factory)->create();
@@ -1837,7 +1838,7 @@ const GameTestRegistration missing_death_burst(
         player->set_universe_client(std::ref(*client));
         ASSERT_TRUE(player->finalize_creation());
         ASSERT_TRUE(player->set_mode_type(PlayerMode::Hardcore));
-        auto items = root.itemDatabase();
+        auto items = root.item_database();
         ASSERT_TRUE(items);
         auto descriptor = ItemDescriptor::create("dirtmaterial", 1);
         ASSERT_TRUE(descriptor);
@@ -1847,31 +1848,31 @@ const GameTestRegistration missing_death_burst(
         String const burst = "unconfigured-test-death-burst";
         ASSERT_TRUE(player->set_humanoid_parameter("deathParticles", Json(burst)));
         ASSERT_TRUE(player->refresh_humanoid_parameters());
-        ASSERT_TRUE(world->addEntity(player));
+        ASSERT_TRUE(world->add_entity(player));
         ASSERT_EQ(player->humanoid()->default_death_particles(), burst);
         ASSERT_FALSE(player->humanoid()->particles(burst));
 
         auto const deaths = player->log().death_count();
-        auto const id = player->entityId();
+        auto const id = player->entity_id();
         std::shared_ptr<EntityCreatePacket> birth;
-        for (auto const& packet : world->getOutgoingPackets())
-            if (auto create = as<EntityCreatePacket>(packet); create && create->entity_id == id)
+        for (auto const& packet : world->get_outgoing_packets())
+            if (auto create = as<EntityCreatePacket>(packet); create && create->entityId == id)
                 birth = std::move(create);
         ASSERT_TRUE(birth);
-        ASSERT_TRUE(world->removeEntity(id, true));
+        ASSERT_TRUE(world->remove_entity(id, true));
         EXPECT_FALSE(world->entity(id));
-        EXPECT_FALSE(player->inWorld());
+        EXPECT_FALSE(player->in_world());
         EXPECT_EQ(player->log().death_count(), deaths + 1);
         EXPECT_FALSE(player->inventory()->swap_slot_item());
         std::shared_ptr<EntityDestroyPacket> death;
         bool sent_drop = false;
-        for (auto const& packet : world->getOutgoingPackets()) {
+        for (auto const& packet : world->get_outgoing_packets()) {
             if (auto spawn = as<SpawnEntityPacket>(packet))
-                sent_drop |= spawn->entity_type == EntityType::ItemDrop;
+                sent_drop |= spawn->entityType == EntityType::ItemDrop;
             if (auto create = as<EntityCreatePacket>(packet))
-                sent_drop |= create->entity_type == EntityType::ItemDrop;
+                sent_drop |= create->entityType == EntityType::ItemDrop;
             if (auto remove = as<EntityDestroyPacket>(packet);
-                remove && remove->entity_id == id && remove->death)
+                remove && remove->entityId == id && remove->death)
                 death = std::move(remove);
         }
         EXPECT_TRUE(sent_drop);
@@ -1879,13 +1880,13 @@ const GameTestRegistration missing_death_burst(
 
         // Replay the actual master packets through the replica's immediate or
         // interpolated death path, including its final network state.
-        ASSERT_TRUE(world->handleIncomingPackets({birth}));
+        ASSERT_TRUE(world->handle_incoming_packets({birth}));
         auto replica = world->entity(id);
-        ASSERT_TRUE(replica && replica->isSlave());
-        ASSERT_TRUE(world->handleIncomingPackets({death}));
-        for (unsigned tick = 0; tick < 120 && replica->inWorld(); ++tick)
+        ASSERT_TRUE(replica && replica->is_slave());
+        ASSERT_TRUE(world->handle_incoming_packets({death}));
+        for (unsigned tick = 0; tick < 120 && replica->in_world(); ++tick)
             ASSERT_TRUE(world->update(1.0f / 60.0f));
-        EXPECT_FALSE(replica->inWorld());
+        EXPECT_FALSE(replica->in_world());
         EXPECT_FALSE(world->entity(id));
     });
 
@@ -1903,21 +1904,21 @@ const GameTestRegistration
             if (!fixture.check(bool(defaults),
                                "null or missing mode values retain legacy defaults"))
                 return;
-            fixture.check(defaults->hunger && !defaults->allow_beam_up_underground &&
-                              defaults->revive_cost_percentile == 0 && !defaults->permadeath &&
-                              !defaults->death_drop_policy.drops_all() &&
-                              defaults->death_drop_policy.selected_types() == std::nullopt,
+            fixture.check(defaults->hunger && !defaults->allowBeamUpUnderground &&
+                              defaults->reviveCostPercentile == 0 && !defaults->permadeath &&
+                              !defaults->deathDropPolicy.drops_all() &&
+                              defaults->deathDropPolicy.selected_types() == std::nullopt,
                           "defaults do not drop inventory");
         }
 
         auto all = make_mode("all");
-        fixture.check(all && all->death_drop_policy.drops_all(),
+        fixture.check(all && all->deathDropPolicy.drops_all(),
                       "only the exact scalar all drops everything");
         for (String const& spelling :
              {String("ALL"), String("material"), String("unexpected-scalar")}) {
             auto none = make_mode(spelling);
-            fixture.check(none && !none->death_drop_policy.drops_all() &&
-                              none->death_drop_policy.selected_types() == std::nullopt,
+            fixture.check(none && !none->deathDropPolicy.drops_all() &&
+                              none->deathDropPolicy.selected_types() == std::nullopt,
                           "other scalars select no drops without validating an item type name");
         }
         fixture.check(!make_mode(Json{}) && !make_mode(7) &&
@@ -1931,15 +1932,15 @@ const GameTestRegistration
         if (!fixture.check(empty && mixed && unknown,
                            "all correctly shaped lists load regardless of ItemType names"))
             return;
-        auto no_matches = empty->death_drop_policy.selected_types();
+        auto no_matches = empty->deathDropPolicy.selected_types();
         fixture.check(no_matches && *no_matches && !(**no_matches).contains(ItemType::MaterialItem),
                       "empty list stays a selection with no matching types");
-        auto types = mixed->death_drop_policy.selected_types();
+        auto types = mixed->deathDropPolicy.selected_types();
         fixture.check(types && *types && (**types).contains(ItemType::MaterialItem) &&
                           (**types).contains(ItemType::Generic) &&
                           !(**types).contains(ItemType::ActiveItem),
                       "mixed case and duplicates select exactly the named types");
-        auto deferred = unknown->death_drop_policy.selected_types();
+        auto deferred = unknown->deathDropPolicy.selected_types();
         fixture.check(!deferred && std::string_view(deferred.error().what()).find("Key 'all'") !=
                                        std::string_view::npos,
                       "selection reports the first invalid array item, including all used as an "
@@ -1983,14 +1984,14 @@ const GameTestRegistration death_drop_world(
             [&] { fixture.check(bool((*universe)->close()), "close death-drop fixture"); });
 
         auto const& client = (*universe)->client();
-        auto uuid = client->mainPlayer()->uuid();
+        auto uuid = client->main_player()->uuid();
         if (!fixture.check(uuid && (*universe)->warpPlayer(ClientShipWorldId(*uuid)),
                            "enter the enabled ship world"))
             return;
         auto world = (*universe)->worldClient();
         auto factory = (*root)->player_factory();
-        auto database = (*root)->itemDatabase();
-        if (!fixture.check(world->disableDeathDrops() == false && factory && database,
+        auto database = (*root)->item_database();
+        if (!fixture.check(world->disable_death_drops() == false && factory && database,
                            "load enabled-world player and item catalogs"))
             return;
         auto created = (*factory)->create();
@@ -2032,21 +2033,21 @@ const GameTestRegistration death_drop_world(
         auto const material_count = [&] { return inventory->has_count_of_item(*bag_material); };
         auto const generic_count = [&] { return inventory->has_count_of_item(*generic); };
         auto const count_drop_packets = [&] {
-            return std::ranges::count_if(world->getOutgoingPackets(),
+            return std::ranges::count_if(world->get_outgoing_packets(),
                                          [](std::shared_ptr<Packet> const& packet) {
                                              if (auto spawn = as<SpawnEntityPacket>(packet))
-                                                 return spawn->entity_type == EntityType::ItemDrop;
+                                                 return spawn->entityType == EntityType::ItemDrop;
                                              if (auto create = as<EntityCreatePacket>(packet))
-                                                 return create->entity_type == EntityType::ItemDrop;
+                                                 return create->entityType == EntityType::ItemDrop;
                                              return false;
                                          });
         };
 
-        (void)world->getOutgoingPackets();
-        if (!fixture.check(bool(world->addEntity(player)), "add test player to the enabled world"))
+        (void)world->get_outgoing_packets();
+        if (!fixture.check(bool(world->add_entity(player)), "add test player to the enabled world"))
             return;
-        auto id = player->entityId();
-        auto rejected = world->removeEntity(id, true);
+        auto id = player->entity_id();
+        auto rejected = world->remove_entity(id, true);
         if (!fixture.check(!rejected && std::string_view(rejected.error().what())
                                                 .find("unknown-death-drop-item-type") !=
                                             std::string_view::npos,
@@ -2057,11 +2058,11 @@ const GameTestRegistration death_drop_world(
                            "error prevents partial inventory drops and player removal"))
             return;
         if (!fixture.check(player->set_mode_type(PlayerMode::Hardcore) &&
-                               world->removeEntity(id, true),
+                               world->remove_entity(id, true),
                            "retry the death with the valid mode's case-insensitive selection"))
             return;
         fixture
-            .check(!world->entity(id) && !player->inWorld() && !inventory->swap_slot_item() &&
+            .check(!world->entity(id) && !player->in_world() && !inventory->swap_slot_item() &&
                        material_count() == 0 && generic_count() == 2 && count_drop_packets() == 2,
                    "selected bags and swap stack drop once each while other item types are kept");
 
@@ -2069,17 +2070,17 @@ const GameTestRegistration death_drop_world(
                            "enter patched outpost"))
             return;
         world = (*universe)->worldClient();
-        (void)world->getOutgoingPackets();
-        if (!fixture.check(world->disableDeathDrops() == true &&
+        (void)world->get_outgoing_packets();
+        if (!fixture.check(world->disable_death_drops() == true &&
                                player->set_mode_type(PlayerMode::Casual) && fill_material() &&
-                               world->addEntity(player),
+                               world->add_entity(player),
                            "add player with invalid mode rules to the disabled world"))
             return;
-        id = player->entityId();
-        if (!fixture.check(bool(world->removeEntity(id, true)),
+        id = player->entity_id();
+        if (!fixture.check(bool(world->remove_entity(id, true)),
                            "disabled world bypasses invalid ItemType names at death"))
             return;
-        fixture.check(!world->entity(id) && !player->inWorld() && inventory->swap_slot_item() &&
+        fixture.check(!world->entity(id) && !player->in_world() && inventory->swap_slot_item() &&
                           material_count() == 4 && generic_count() == 2 &&
                           count_drop_packets() == 0,
                       "disabled world removes the player without dropping inventory");
@@ -2134,13 +2135,13 @@ const GameTestRegistration vanished_warp_target(
         ASSERT_TRUE(universe) << universe.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
         auto client = (*universe)->client();
-        auto player = client->mainPlayer();
+        auto player = client->main_player();
         player->log().set_intro_complete(true);
         WorldId const original = InstanceWorldId("outpost");
         ASSERT_TRUE((*universe)->warpPlayer(original));
         ASSERT_EQ((*universe)->currentPlayerWorld(), original);
         auto world = (*universe)->worldClient();
-        auto owner = connection_for_entity(player->entityId());
+        auto owner = connection_for_entity(player->entity_id());
         ASSERT_TRUE(owner);
 
         // A real client-owned teleporter in the same world passes the spawn check,
@@ -2157,41 +2158,40 @@ const GameTestRegistration vanished_warp_target(
                                                  {"scripts", JsonArray{}}});
         ASSERT_TRUE(object) << object.error().what();
         ASSERT_TRUE((*object)->set_tile_position(Vec2I::floor(player->position()) + Vec2I(12, 0)));
-        ASSERT_TRUE(world->addEntity(*object));
-        ASSERT_TRUE((*object)->isMaster());
+        ASSERT_TRUE(world->add_entity(*object));
+        ASSERT_TRUE((*object)->is_master());
         bool available = false;
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (!available && std::chrono::steady_clock::now() < deadline) {
             ASSERT_TRUE((*universe)->update());
             auto observed =
-                (*universe)->server()->executeForClient(*owner,
-                                                        [&](WorldServer& server,
-                                                            std::shared_ptr<Player>)
-                                                            -> std::expected<void, StarException> {
-                                                            auto valid =
-                                                                server.spawnTargetValid(target);
-                                                            if (!valid)
-                                                                return std::unexpected(
-                                                                    std::move(valid.error()));
-                                                            available = *valid;
-                                                            return {};
-                                                        });
+                (*universe)
+                    ->server()
+                    ->execute_for_client(*owner,
+                                         [&](WorldServer& server, std::shared_ptr<Player>)
+                                             -> std::expected<void, StarException> {
+                                             auto valid = server.spawn_target_valid(target);
+                                             if (!valid)
+                                                 return std::unexpected(std::move(valid.error()));
+                                             available = *valid;
+                                             return {};
+                                         });
             ASSERT_TRUE(observed) << observed.error().what();
         }
         ASSERT_TRUE(available);
-        ASSERT_TRUE(client->warpPlayer(WarpToWorld(original, target), false));
+        ASSERT_TRUE(client->warp_player(WarpToWorld(original, target), false));
         deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-        while (((*object)->inWorld() || !world->inWorld() ||
+        while (((*object)->in_world() || !world->in_world() ||
                 (*universe)->currentPlayerWorld() != original) &&
                std::chrono::steady_clock::now() < deadline) {
             auto updated = (*universe)->update();
             ASSERT_TRUE(updated) << updated.error().what();
         }
-        EXPECT_FALSE((*object)->inWorld()) << "The original world was never left";
-        EXPECT_TRUE(world->inWorld());
+        EXPECT_FALSE((*object)->in_world()) << "The original world was never left";
+        EXPECT_TRUE(world->in_world());
         EXPECT_EQ((*universe)->currentPlayerWorld(), original)
             << "The queued return position must survive the failed join";
-        EXPECT_TRUE(client->isConnected());
+        EXPECT_TRUE(client->is_connected());
     });
 
 const GameTestRegistration prediction_liquid_update(
@@ -2200,7 +2200,7 @@ const GameTestRegistration prediction_liquid_update(
         auto universe = TestUniverse::create(root, {100, 100});
         ASSERT_TRUE(universe) << universe.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
-        (*universe)->client()->mainPlayer()->log().set_intro_complete(true);
+        (*universe)->client()->main_player()->log().set_intro_complete(true);
         ASSERT_TRUE((*universe)->warpPlayer(InstanceWorldId("outpost")));
         auto world = (*universe)->worldClient();
         ASSERT_TRUE(world);
@@ -2212,19 +2212,19 @@ const GameTestRegistration prediction_liquid_update(
         // of the outpost layout. No network tick can acknowledge our pending edit.
         NetTile air;
         air.background = *dirt;
-        air.foreground = empty_material_id;
+        air.foreground = EMPTY_MATERIAL_ID;
         air.collision = CollisionKind::None;
-        air.dungeonId = no_dungeon_id;
+        air.dungeonId = NO_DUNGEON_ID;
         auto patch = std::make_shared<TileArrayUpdatePacket>();
         patch->min = {8, 8};
         ASSERT_TRUE(patch->array.set_size({7, 7}, air));
-        ASSERT_TRUE(world->handleIncomingPackets({patch}));
+        ASSERT_TRUE(world->handle_incoming_packets({patch}));
         Vec2I const position(11, 11);
         auto change =
-            world->applyTileModifications({{position,
-                                            PlaceMaterial{TileLayer::Foreground, *dirt, 53,
-                                                          TileCollisionOverride::Block}}},
-                                          true);
+            world->apply_tile_modifications({{position,
+                                              PlaceMaterial{TileLayer::Foreground, *dirt, 53,
+                                                            TileCollisionOverride::Block}}},
+                                            true);
         ASSERT_TRUE(change) << change.error().what();
         ASSERT_TRUE(change->empty());
         auto inside = Vec2F(position) + Vec2F(0.625f, 0.625f);
@@ -2237,7 +2237,7 @@ const GameTestRegistration prediction_liquid_update(
         neighbor->position = position + Vec2I(1, 0);
         neighbor->tile = air;
         neighbor->tile.collision = CollisionKind::Platform;
-        ASSERT_TRUE(world->handleIncomingPackets({liquid, neighbor}));
+        ASSERT_TRUE(world->handle_incoming_packets({liquid, neighbor}));
         auto rebuilt = world->point_collision(inside);
         ASSERT_TRUE(rebuilt) << rebuilt.error().what();
         EXPECT_TRUE(*rebuilt)
@@ -2249,12 +2249,12 @@ const GameTestRegistration prediction_liquid_update(
         ASSERT_TRUE(cascading);
         Vec2I const falling_pos(10, 11), cascading_pos(12, 11), invalid_pos(11, 12);
         auto placements =
-            world->applyTileModifications({{falling_pos,
-                                            PlaceMaterial{TileLayer::Foreground, *falling, 63}},
-                                           {cascading_pos,
-                                            PlaceMaterial{TileLayer::Foreground, *cascading, 73}},
-                                           {invalid_pos, PlaceLiquid{1, 1.0f}}},
-                                          true);
+            world->apply_tile_modifications({{falling_pos,
+                                              PlaceMaterial{TileLayer::Foreground, *falling, 63}},
+                                             {cascading_pos,
+                                              PlaceMaterial{TileLayer::Foreground, *cascading, 73}},
+                                             {invalid_pos, PlaceLiquid{1, 1.0f}}},
+                                            true);
         ASSERT_TRUE(placements) << placements.error().what();
         ASSERT_TRUE(placements->empty());
         MaterialId missing = 0;
@@ -2262,25 +2262,25 @@ const GameTestRegistration prediction_liquid_update(
             ++missing;
         ASSERT_TRUE(is_real_material(missing));
         EXPECT_FALSE(
-            world->applyTileModifications({{invalid_pos,
-                                            PlaceMaterial{TileLayer::Foreground, missing, 83}}},
-                                          true));
+            world->apply_tile_modifications({{invalid_pos,
+                                              PlaceMaterial{TileLayer::Foreground, missing, 83}}},
+                                            true));
 
-        world->setClientWindow(RectI::with_size({8, 8}, {7, 7}));
+        world->set_client_window(RectI::with_size({8, 8}, {7, 7}));
         WorldRenderData frame;
         auto rendered = world->render(frame, 0, std::nullopt, PresentationContext());
         ASSERT_TRUE(rendered) << rendered.error().what();
         auto predicted_tile = [&](Vec2I pos) -> RenderTile const& {
-            auto index = pos - frame.tile_min_position;
+            auto index = pos - frame.tileMinPosition;
             return frame.tiles(index[0], index[1]);
         };
         EXPECT_EQ(predicted_tile(position).foreground, *dirt);
         EXPECT_EQ(predicted_tile(position).foregroundHueShift, 53);
         for (auto pos : {falling_pos, cascading_pos}) {
-            EXPECT_EQ(predicted_tile(pos).foreground, structure_material_id);
+            EXPECT_EQ(predicted_tile(pos).foreground, STRUCTURE_MATERIAL_ID);
             EXPECT_EQ(predicted_tile(pos).foregroundHueShift, air.foregroundHueShift);
         }
-        EXPECT_EQ(predicted_tile(invalid_pos).foreground, empty_material_id);
+        EXPECT_EQ(predicted_tile(invalid_pos).foreground, EMPTY_MATERIAL_ID);
         EXPECT_EQ(predicted_tile(invalid_pos).liquidId, 1);
         EXPECT_EQ(predicted_tile(invalid_pos).liquidLevel, 255);
     });
@@ -2297,9 +2297,9 @@ const GameTestRegistration signed_broadcast_lifecycle(
         auto world = (*universe)->worldClient();
         ASSERT_TRUE(world);
         std::shared_ptr<Player> player;
-        ASSERT_TRUE(world->forAllEntities(
+        ASSERT_TRUE(world->for_all_entities(
             [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
-                if (auto candidate = as<Player>(entity); candidate && candidate->isMaster())
+                if (auto candidate = as<Player>(entity); candidate && candidate->is_master())
                     player = std::move(candidate);
                 return {};
             }));
@@ -2332,22 +2332,23 @@ const GameTestRegistration signed_broadcast_lifecycle(
         ASSERT_NO_FATAL_FAILURE(expect_published());
 
         std::vector<std::string> received;
-        world->broadcastCallback() = [&](std::shared_ptr<Player> source,
-                                         StringView message) -> std::expected<bool, StarException> {
+        world->broadcast_callback() =
+            [&](std::shared_ptr<Player> source,
+                StringView message) -> std::expected<bool, StarException> {
             EXPECT_EQ(source, player);
             received.emplace_back(message.utf8());
             return true;
         };
-        auto clear_callback = make_scope_exit([&] { world->broadcastCallback() = {}; });
+        auto clear_callback = make_scope_exit([&] { world->broadcast_callback() = {}; });
         std::string_view outbound("outbound\0payload", sizeof("outbound\0payload") - 1);
-        ASSERT_TRUE(world->sendSecretBroadcast(StringView(outbound), false, false));
+        ASSERT_TRUE(world->send_secret_broadcast(StringView(outbound), false, false));
         std::size_t outbound_count = 0;
-        for (auto const& packet : world->getOutgoingPackets()) {
+        for (auto const& packet : world->get_outgoing_packets()) {
             auto damage = as<DamageNotificationPacket>(packet);
             if (!damage)
                 continue;
             auto wire =
-                damage->remote_damage_notification.damage_notification.target_material_kind.utf8();
+                damage->remoteDamageNotification.damageNotification.targetMaterialKind.utf8();
             constexpr std::string_view prefix("\0Broadcast\0", sizeof("\0Broadcast\0") - 1);
             if (!wire.starts_with(prefix))
                 continue;
@@ -2374,8 +2375,8 @@ const GameTestRegistration signed_broadcast_lifecycle(
             wire.append(signature.begin(), signature.end());
             wire.append(payload);
             auto packet = std::make_shared<DamageNotificationPacket>();
-            packet->remote_damage_notification.source_entity_id = player->entityId();
-            packet->remote_damage_notification.damage_notification.target_material_kind =
+            packet->remoteDamageNotification.sourceEntityId = player->entity_id();
+            packet->remoteDamageNotification.damageNotification.targetMaterialKind =
                 String(std::move(wire));
             return packet;
         };
@@ -2391,7 +2392,7 @@ const GameTestRegistration signed_broadcast_lifecycle(
             ASSERT_TRUE(publish(expected_key));
             auto original_packet = make_packet(root.identity(), legacy);
             auto before = received.size();
-            ASSERT_TRUE(world->handleIncomingPackets({original_packet}));
+            ASSERT_TRUE(world->handle_incoming_packets({original_packet}));
             ASSERT_EQ(received.size(), before + 1);
             EXPECT_EQ(received.back(),
                       legacy ? std::string("Voice\0signed\0payload",
@@ -2399,7 +2400,7 @@ const GameTestRegistration signed_broadcast_lifecycle(
                              : std::string("signed\0payload", sizeof("signed\0payload") - 1));
             for (std::size_t length : {0u, 1u, 31u, 33u, 32u}) {
                 ASSERT_TRUE(publish(String(std::string(length, '\0'))));
-                ASSERT_TRUE(world->handleIncomingPackets({original_packet}));
+                ASSERT_TRUE(world->handle_incoming_packets({original_packet}));
                 EXPECT_EQ(received.size(), before + 1);
             }
             if (legacy) {
@@ -2407,14 +2408,14 @@ const GameTestRegistration signed_broadcast_lifecycle(
             } else {
                 ASSERT_TRUE(player->set_secret_property(property, Json()));
             }
-            ASSERT_TRUE(world->handleIncomingPackets({original_packet}));
+            ASSERT_TRUE(world->handle_incoming_packets({original_packet}));
             EXPECT_EQ(received.size(), before + 1);
             auto const& replacement_key = replacement->public_key();
             ASSERT_TRUE(
                 publish(String(std::string(replacement_key.begin(), replacement_key.end()))));
-            ASSERT_TRUE(world->handleIncomingPackets({original_packet}));
+            ASSERT_TRUE(world->handle_incoming_packets({original_packet}));
             EXPECT_EQ(received.size(), before + 1);
-            ASSERT_TRUE(world->handleIncomingPackets({make_packet(*replacement, legacy)}));
+            ASSERT_TRUE(world->handle_incoming_packets({make_packet(*replacement, legacy)}));
             EXPECT_EQ(received.size(), before + 2);
         }
         ASSERT_TRUE(world->update(1.0f / 60.0f));
@@ -2614,7 +2615,7 @@ const GameTestRegistration mod_storage_metadata_reload(
         ASSERT_TRUE(context) << context.error().what();
         ASSERT_TRUE(context->eval<void>("root.setModStorage('value', 42, 'OriginalOwner')"));
         ASSERT_TRUE(File::write_file(String(R"({"name":"RenamedOwner"})"), metadata));
-        ASSERT_TRUE((*root)->hotReload());
+        ASSERT_TRUE((*root)->hot_reload());
         EXPECT_FALSE((*old_assets)->asset_source_path_for_name("RenamedOwner"));
         EXPECT_EQ(context->eval<int>("root.getModStorage('value', 'OriginalOwner')"), 42);
 
@@ -3075,7 +3076,7 @@ struct DungeonPartCapture final : DungeonGeneratorWorldFacade {
     }
     std::expected<DungeonId, StarException> get_dungeon_id_at(Vec2I const& pos) override {
         dungeon_checks.push_back(pos);
-        return blocked == pos ? DungeonId(91) : no_dungeon_id;
+        return blocked == pos ? DungeonId(91) : NO_DUNGEON_ID;
     }
     std::expected<void, StarException> set_dungeon_id_at(Vec2I const& pos, DungeonId id) override {
         ids[pos] = id;
@@ -3135,7 +3136,7 @@ create_dungeon_image_root(GameTest& fixture, String const& directory, String con
     auto const overlay = File::relative_to(directory, "assets");
     settings->assetDirectories.clear();
     settings->assetSources = {overlay};
-    settings->mix_random_entropy = false;
+    settings->mixRandomEntropy = false;
     if (auto written = writeIsolationModules(overlay, {{"preload.config", "[]"}}); !written)
         return std::unexpected(std::move(written.error()));
     for (auto const& asset : images) {
@@ -3250,7 +3251,7 @@ const GameTestRegistration dungeon_tmx_paint_plan(
         auto const& always = *always_entry->get();
 
         DungeonPartCapture capture;
-        Dungeon::DungeonGeneratorWriter writer(**root, capture, {}, {});
+        dungeon::DungeonGeneratorWriter writer(**root, capture, {}, {});
         Vec2I const origin{10, 20}, overlap{9, 24};
         fixture.check(ordered.placement_level_constraint() == 4,
                       "ordered part uses its brushless air rule for the placement level");
@@ -3271,9 +3272,9 @@ const GameTestRegistration dungeon_tmx_paint_plan(
         if (!check_dungeon_part_result(fixture, writer.flush(), "flush the ordered part"))
             return;
         // Clear is from the last map, but precedes the first map's Wall/Mods.
-        fixture.check(capture.foreground[overlap] == biome2_material_id,
+        fixture.check(capture.foreground[overlap] == BIOME2_MATERIAL_ID,
                       "run the first map's Wall after the last map's Clear");
-        fixture.check(capture.foreground_mods[overlap] == biome_mod_id,
+        fixture.check(capture.foreground_mods[overlap] == BIOME_MOD_ID,
                       "run Mods after the biome wall is staged");
         fixture.check(capture.ids[overlap] == 33, "the last map's DungeonId paint wins");
 
@@ -3371,14 +3372,14 @@ const GameTestRegistration dungeon_image_palette(
         auto entries = config->to_array();
         if (!check_dungeon_part_result(fixture, entries, "decode palette definition array"))
             return;
-        using Dungeon::Direction;
-        using Dungeon::Phase;
+        using dungeon::Direction;
+        using dungeon::Phase;
         constexpr std::uint64_t seed = 781;
         for (bool reversed : {false, true}) {
             if (reversed)
                 std::ranges::reverse(*entries);
             (*root)->random().seed(seed);
-            auto palette = Dungeon::ImageTileset::create(**root, Json(*entries));
+            auto palette = dungeon::ImageTileset::create(**root, Json(*entries));
             if (!check_dungeon_part_result(fixture, palette,
                                            "create palette with nonopaque aliases and duplicate "
                                            "opaque keys"))
@@ -3396,7 +3397,7 @@ const GameTestRegistration dungeon_image_palette(
                 auto tile = lookup(color);
                 fixture.check(tile && tile->get().connector &&
                                   tile->get().connector->value.utf8() == value &&
-                                  tile->get().connector->forward_only == forward_only &&
+                                  tile->get().connector->forwardOnly == forward_only &&
                                   tile->get().connector->direction == direction,
                               Star::format("resolve connector {} for palette color {}", value,
                                            color));
@@ -3419,7 +3420,7 @@ const GameTestRegistration dungeon_image_palette(
             if (!fixture.check(bool(white), "find the winning white tile"))
                 return;
             DungeonPartCapture capture;
-            Dungeon::DungeonGeneratorWriter writer(**root, capture, {}, {});
+            dungeon::DungeonGeneratorWriter writer(**root, capture, {}, {});
             List<Vec2F> starts;
             List<Vec2I> biome_items;
             for (int x = 0; x < 8; ++x) {
@@ -3444,12 +3445,12 @@ const GameTestRegistration dungeon_image_palette(
 
         for (Json const& channel : {Json(-1), Json(256), Json(std::int64_t{4294967296}), Json(0.5),
                                     Json(-0.5), Json(1e100), Json()}) {
-            fixture.check(!Dungeon::ImageTileset::create(**root,
+            fixture.check(!dungeon::ImageTileset::create(**root,
                                                          JsonArray{JsonObject{
                                                              {"value",
                                                               JsonArray{0, 0, 0, channel}}}}),
                           "validate palette alpha before narrowing or suppressing the definition");
-            fixture.check(!Dungeon::ImageTileset::create(**root,
+            fixture.check(!dungeon::ImageTileset::create(**root,
                                                          JsonArray{
                                                              JsonObject{{"value",
                                                                          JsonArray{0, 0, 0, 255}},
@@ -3465,7 +3466,7 @@ const GameTestRegistration dungeon_image_palette(
             JsonObject bad{{"value", JsonArray{1, 2, 3, 255}}, {field, Json()}};
             if (field != "connector")
                 bad["connector"] = true;
-            fixture.check(!Dungeon::ImageTileset::create(**root, JsonArray{std::move(bad)}),
+            fixture.check(!dungeon::ImageTileset::create(**root, JsonArray{std::move(bad)}),
                           Star::format("palette field {} must not treat explicit null as omission",
                                        field));
         }
@@ -3476,7 +3477,7 @@ const GameTestRegistration dungeon_image_palette(
         auto reject_in_order = [&](JsonObject bad, unsigned consumed, std::string_view error) {
             (*root)->random().seed(seed);
             auto result =
-                Dungeon::ImageTileset::create(**root,
+                dungeon::ImageTileset::create(**root,
                                               JsonArray{white_seed, std::move(bad), white_seed});
             if (error.empty())
                 fixture.check(!result,
@@ -3531,22 +3532,22 @@ const GameTestRegistration dungeon_image_layers(
   ])JSON");
         if (!check_dungeon_part_result(fixture, config, "parse reader palette"))
             return;
-        auto palette = Dungeon::ImageTileset::create(**root, *config);
+        auto palette = dungeon::ImageTileset::create(**root, *config);
         if (!check_dungeon_part_result(fixture, palette, "create reader palette"))
             return;
-        std::weak_ptr<Dungeon::ImageTileset const> palette_lifetime = *palette;
+        std::weak_ptr<dungeon::ImageTileset const> palette_lifetime = *palette;
         auto borrowed = (*palette)->find_tile(white);
         if (!fixture.check(bool(borrowed), "borrow a tile before releasing the palette owner"))
             return;
         {
-            Dungeon::ImagePartReader small_first(**root, *palette), wide_first(**root, *palette);
-            Dungeon::ImagePartReader bad_later(**root, *palette), bad_first(**root, *palette);
+            dungeon::ImagePartReader small_first(**root, *palette), wide_first(**root, *palette);
+            dungeon::ImagePartReader bad_later(**root, *palette), bad_first(**root, *palette);
             fixture.check(small_first.size() == Vec2U(0, 0), "an empty reader has no nominal size");
             check_dungeon_part_result(fixture, small_first.for_each_tile({}),
                                       "an empty reader needs no callback for a full traversal");
             check_dungeon_part_result(fixture, small_first.for_each_tile_at({0, 0}, {}),
                                       "an empty reader needs no callback for a point query");
-            auto load = [&](Dungeon::ImagePartReader& reader, std::initializer_list<String> paths) {
+            auto load = [&](dungeon::ImagePartReader& reader, std::initializer_list<String> paths) {
                 for (auto const& path : paths)
                     if (!check_dungeon_part_result(fixture, reader.read_asset(path),
                                                    Star::format("load image layer {}", path)))
@@ -3564,8 +3565,8 @@ const GameTestRegistration dungeon_image_layers(
 
             using Events = List<std::pair<Vec2I, String>>;
             Events events;
-            Dungeon::TileCallback record =
-                [&](Vec2I pos, Dungeon::Tile const& tile) -> std::expected<bool, StarException> {
+            dungeon::TileCallback record =
+                [&](Vec2I pos, dungeon::Tile const& tile) -> std::expected<bool, StarException> {
                 if (!tile.connector)
                     return std::unexpected(
                         StarException("Expected connector on the resolved image tile"));
@@ -3639,9 +3640,9 @@ const GameTestRegistration dungeon_image_layers(
             for (bool point : {false, true}) {
                 for (bool fail : {false, true}) {
                     unsigned calls = 0;
-                    Dungeon::TileCallback stop =
+                    dungeon::TileCallback stop =
                         [&](Vec2I pos,
-                            Dungeon::Tile const& tile) -> std::expected<bool, StarException> {
+                            dungeon::Tile const& tile) -> std::expected<bool, StarException> {
                         ++calls;
                         fixture.check(pos == Vec2I(0, 0) && tile.connector &&
                                           tile.connector->value == "white",
@@ -3719,7 +3720,7 @@ const GameTestRegistration dungeon_image_paint_plan(
         definition->reset();  // Keep just the parts and their readers alive.
 
         DungeonPartCapture placement;
-        Dungeon::DungeonGeneratorWriter placement_writer(**root, placement, {}, {});
+        dungeon::DungeonGeneratorWriter placement_writer(**root, placement, {}, {});
         fixture.check(ordered->can_place({10, 20}, placement_writer) == true,
                       "allow an image part with brushless tiles at a valid origin");
         fixture.check(placement.dungeon_checks ==
@@ -3735,7 +3736,7 @@ const GameTestRegistration dungeon_image_paint_plan(
         fixture.check(placement.dungeon_checks == List<Vec2I>{{10, 20}, {11, 20}},
                       "stop placement checks at the first blocked tile");
 
-        using Dungeon::Phase;
+        using dungeon::Phase;
         constexpr std::array phases{Phase::ClearPhase,      Phase::WallPhase,
                                     Phase::ModsPhase,       Phase::ObjectPhase,
                                     Phase::BiomeTreesPhase, Phase::BiomeItemsPhase,
@@ -3743,15 +3744,15 @@ const GameTestRegistration dungeon_image_paint_plan(
                                     Phase::NpcPhase,        Phase::DungeonIdPhase};
         for (Vec2I pos : {Vec2I(7, 9), Vec2I(18, 24), Vec2I(29, 35)}) {
             DungeonPartCapture planned, reference;
-            Dungeon::DungeonGeneratorWriter writer(**root, planned, {}, {});
-            Dungeon::DungeonGeneratorWriter reader_writer(**root, reference, {}, {});
+            dungeon::DungeonGeneratorWriter writer(**root, planned, {}, {});
+            dungeon::DungeonGeneratorWriter reader_writer(**root, reference, {}, {});
             if (!check_dungeon_part_result(fixture, ordered->place(pos, {}, writer),
                                            "paint all ten phases through the plan"))
                 return;
             for (auto phase : phases) {
                 auto replayed = ordered->for_each_tile(
                     [&](Vec2I offset,
-                        Dungeon::Tile const& tile) -> std::expected<bool, StarException> {
+                        dungeon::Tile const& tile) -> std::expected<bool, StarException> {
                         auto result = tile.place(pos + offset, phase, reader_writer);
                         if (!result)
                             return std::unexpected(std::move(result.error()));
@@ -3775,7 +3776,7 @@ const GameTestRegistration dungeon_image_paint_plan(
                           "exactly two nonempty image events are painted");
         }
         DungeonPartCapture capture;
-        Dungeon::DungeonGeneratorWriter writer(**root, capture, {}, {});
+        dungeon::DungeonGeneratorWriter writer(**root, capture, {}, {});
         for (auto x : {10, std::numeric_limits<int>::max()}) {
             // The first brush still fails before translating the second tile at x=max.
             auto error = empty_random->place({x, 20}, {}, writer);
@@ -4162,7 +4163,7 @@ const GameTestRegistration statistics_catalog_snapshot(
 
         if (!check_statistics_result(write_generation(2),
                                      "write replacement statistics generation") ||
-            !check_statistics_result((*root)->hotReload(), "hot reload statistics assets"))
+            !check_statistics_result((*root)->hot_reload(), "hot reload statistics assets"))
             return;
         auto hot_catalog = (*root)->statistics_database();
         if (!check_statistics_result(hot_catalog, "retrieve catalog after hot reload"))
@@ -4729,7 +4730,7 @@ const GameTestRegistration status_catalog_delta(
                       std::pair{String("max"), maximum}}) {
                     auto effect = (*catalog)->unique_effect_config(name);
                     if (check_status_catalog_result(effect, "look up valid script delta"))
-                        fixture.check(effect->get().script_delta == expected_delta,
+                        fixture.check(effect->get().scriptDelta == expected_delta,
                                       Star::format("Expected scriptDelta {} for {}", expected_delta,
                                                    name));
                 }
@@ -4781,13 +4782,12 @@ const GameTestRegistration status_catalog_export(
                     !check_status_catalog_result(absolute, "look up absolute definition"))
                     return;
                 auto const& default_config = defaults->get();
-                fixture.check(!default_config.blocking_stat &&
-                                  default_config.effect_config == Json(JsonObject{}) &&
-                                  default_config.default_duration == 0.0f &&
+                fixture.check(!default_config.blockingStat &&
+                                  default_config.effectConfig == Json(JsonObject{}) &&
+                                  default_config.defaultDuration == 0.0f &&
                                   default_config.scripts.empty() &&
-                                  default_config.script_delta == 1u &&
-                                  !default_config.animation_config &&
-                                  default_config.label.empty() &&
+                                  default_config.scriptDelta == 1u &&
+                                  !default_config.animationConfig && default_config.label.empty() &&
                                   default_config.description.empty() && !default_config.icon,
                               "omitted fields get their native defaults");
                 auto const& relative_config = relative->get();
@@ -4795,15 +4795,15 @@ const GameTestRegistration status_catalog_export(
                                   StringList{"/effects/logic.lua", "/shared/logic.lua",
                                              "/effects/logic.lua", "/effects/other.lua"},
                               "resolve scripts in order, retaining duplicates and absolute paths");
-                fixture.check(relative_config.animation_config ==
+                fixture.check(relative_config.animationConfig ==
                                       String("/effects/art/effect.animation") &&
                                   relative_config.icon == String("/effects/art/icon.png"),
                               "resolve relative animation and icon paths");
                 auto const& absolute_config = absolute->get();
                 auto const exported_absolute = Json(absolute_config.to_json());
-                fixture.check(absolute_config.effect_config.is_null() &&
+                fixture.check(absolute_config.effectConfig.is_null() &&
                                   exported_absolute.get("effectConfig") == Json{} &&
-                                  absolute_config.animation_config ==
+                                  absolute_config.animationConfig ==
                                       String("/shared/effect.animation") &&
                                   absolute_config.icon == String("/shared/icon.png"),
                               "keep explicit config null and absolute metadata paths");
@@ -5135,15 +5135,15 @@ const GameTestRegistration status_lifecycle(
         auto npc = (*npcs)->create_npc(std::move(*variant));
         ASSERT_TRUE(npc) << npc.error().what();
         (*npc)->set_position(Vec2F(100, 100));
-        ASSERT_TRUE((*world)->addEntity(*npc));
+        ASSERT_TRUE((*world)->add_entity(*npc));
         auto installed = (*npc)->eval_script(R"(
     status.addEphemeralEffect("reply-fallback")
     message.setHandler("handledNil", function() return nil end)
   )");
         if (!fixture.check(bool(installed), "install NPC and status handlers"))
             return;
-        auto handled = (*world)->send_entity_message((*npc)->entityId(), "handledNil");
-        auto fallback = (*world)->send_entity_message((*npc)->entityId(), "onlyFallback");
+        auto handled = (*world)->send_entity_message((*npc)->entity_id(), "handledNil");
+        auto fallback = (*world)->send_entity_message((*npc)->entity_id(), "onlyFallback");
         if (!fixture.check(handled && fallback, "dispatch both local NPC messages"))
             return;
         auto first = handled->result();
@@ -5299,7 +5299,7 @@ const GameTestRegistration status_lifecycle(
         auto sample_names = [&](StringList names) -> std::expected<void, StarException> {
             auto parameters = std::make_shared<FloatingDungeonWorldParameters>();
             parameters->environmentStatusEffects = std::move(names);
-            auto changed = (*world)->worldTemplate()->set_world_parameters(std::move(parameters));
+            auto changed = (*world)->world_template()->set_world_parameters(std::move(parameters));
             if (!changed)
                 return changed;
             return controller.tick_master(0.0f);
@@ -5343,7 +5343,7 @@ const GameTestRegistration status_lifecycle(
             return;
         if (!fixture.check(File::write_file(String("{}"),
                                             File::relative_to(overlay, "sample-retry.animation")) &&
-                               (*root)->hotReload(),
+                               (*root)->hot_reload(),
                            "repair animation for identical next sample"))
             return;
         fixture.check(controller.tick_master(0.0f) &&
@@ -5546,33 +5546,33 @@ const GameTestRegistration versioning_migrations(
         ASSERT_TRUE(written) << written.error().what();
         auto root = Root::create(std::move(*settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto database = (*root)->versioningDatabase();
+        auto database = (*root)->versioning_database();
         ASSERT_TRUE(database) << database.error().what();
         auto const& versions = **database;
         VersionedJson old{"Chain", 0, "", {{"removed-mod", 17}}};
-        auto updated = versions.updateVersionedJson(old);
+        auto updated = versions.update_versioned_json(old);
         ASSERT_TRUE(updated) << updated.error().what();
         EXPECT_EQ(updated->content, Json("abcde"));
         EXPECT_EQ(updated->version, 2u);
         EXPECT_EQ(updated->subVersions.value("steps"), 3u);
         EXPECT_EQ(updated->subVersions.value("removed-mod"), 17u);
-        EXPECT_EQ(versions.versionedJsonCurrent(*updated), true);
+        EXPECT_EQ(versions.versioned_json_current(*updated), true);
 
         VersionedJson only_sub{"OnlySub", 4, "", {}};
-        EXPECT_EQ(versions.versionedJsonCurrent(only_sub), false);
-        EXPECT_EQ(versions.loadVersionedJson(only_sub, "OnlySub"), Json("only"));
+        EXPECT_EQ(versions.versioned_json_current(only_sub), false);
+        EXPECT_EQ(versions.load_versioned_json(only_sub, "OnlySub"), Json("only"));
         only_sub.subVersions["steps"] = 5;
-        EXPECT_FALSE(versions.updateVersionedJson(
+        EXPECT_FALSE(versions.update_versioned_json(
             only_sub));  // Do not silently downgrade a known sub-version.
         VersionedJson gap{"Gap", 2, "", {}};
-        auto broken = versions.updateVersionedJson(gap);
+        auto broken = versions.update_versioned_json(gap);
         ASSERT_FALSE(broken);
         EXPECT_NE(std::string_view(broken.error().what())
                       .find("requires sub identifier 'steps' version 3, reached 1"),
                   std::string_view::npos);
-        EXPECT_FALSE(versions.loadVersionedJson(gap, "Gap"));
-        EXPECT_FALSE(versions.updateVersionedJson({"MainGap", 0, "", {}}));
-        auto celestial = versions.loadVersionedJson({"Celestial", 0, "", {}}, "Celestial");
+        EXPECT_FALSE(versions.load_versioned_json(gap, "Gap"));
+        EXPECT_FALSE(versions.update_versioned_json({"MainGap", 0, "", {}}));
+        auto celestial = versions.load_versioned_json({"Celestial", 0, "", {}}, "Celestial");
         ASSERT_TRUE(celestial) << celestial.error().what();
         auto message = celestial->to_string();
         ASSERT_TRUE(message) << message.error().what();
@@ -5593,11 +5593,11 @@ const GameTestRegistration
             if (!test.check(quest.has_value(), "accept omitted and nullable fields"))
                 return;
             auto const& entry = **quest;
-            test.check(entry.rewards.empty() && entry.required_items.empty() &&
-                           entry.parameter_examples.empty() && entry.money_range == Vec2U(0, 0) &&
-                           entry.reward_parameters.empty() && entry.prerequisite_quests.empty() &&
-                           entry.script_config == Json(JsonObject{}) &&
-                           !entry.required_ship_level && entry.update_delta == 10u,
+            test.check(entry.rewards.empty() && entry.requiredItems.empty() &&
+                           entry.parameterExamples.empty() && entry.moneyRange == Vec2U(0, 0) &&
+                           entry.rewardParameters.empty() && entry.prerequisiteQuests.empty() &&
+                           entry.scriptConfig == Json(JsonObject{}) && !entry.requiredShipLevel &&
+                           entry.updateDelta == 10u,
                        "legacy template defaults");
         }
         auto config = Json::parse_json(R"JSON({
@@ -5622,7 +5622,7 @@ const GameTestRegistration
         if (!test.check(quest.has_value(), "load item-bearing template"))
             return;
         auto const& entry = **quest;
-        auto const& examples = entry.parameter_examples;
+        auto const& examples = entry.parameterExamples;
         auto null_example = examples.find_ref("null");
         auto value_example = examples.find_ref("value");
         test.check(!examples.contains("absent") && null_example &&
@@ -5631,20 +5631,20 @@ const GameTestRegistration
         test.check(value_example && value_example->get().type == "item" &&
                        value_example->get().example.get_uint("count") == 3u,
                    "retain typed item example");
-        test.check(entry.script_config.query("probe.source") == Json("shared"),
+        test.check(entry.scriptConfig.query("probe.source") == Json("shared"),
                    "script config keeps nested fields");
-        test.check(entry.money_range == Vec2U(3, 8) &&
-                       entry.reward_parameters == List<String>{"reward"} &&
-                       entry.prerequisite_quests == List<String>{"prerequisite"} &&
-                       entry.required_ship_level == 0u && entry.update_delta == 0u,
+        test.check(entry.moneyRange == Vec2U(3, 8) &&
+                       entry.rewardParameters == List<String>{"reward"} &&
+                       entry.prerequisiteQuests == List<String>{"prerequisite"} &&
+                       entry.requiredShipLevel == 0u && entry.updateDelta == 0u,
                    "accept explicit zero and nonempty requirements");
         test.check(entry.rewards.size() == 2 && entry.rewards[0].empty() &&
                        entry.rewards[1].size() == 2 && entry.rewards[1][0].name() == "money" &&
                        entry.rewards[1][1].name() == "torch" && entry.rewards[1][1].count() == 2 &&
                        entry.rewards[1][1].parameters().get_int("colorIndex") == 4,
                    "preserve empty option, item order, counts and item parameters");
-        test.check(entry.required_items.size() == 2 && entry.required_items[0].is_null() &&
-                       entry.required_items[1].count() == 5,
+        test.check(entry.requiredItems.size() == 2 && entry.requiredItems[0].is_null() &&
+                       entry.requiredItems[1].count() == 5,
                    "retain null and nonempty required items");
         for (auto const& fields :
              {JsonObject{{"rewards", false}}, JsonObject{{"rewards", JsonArray{Json()}}},
@@ -5671,8 +5671,8 @@ const GameTestRegistration
         auto bounded = QuestTemplate::create(JsonObject{{"id", "borrowed-quest"},
                                                         {"requiredShipLevel", maximum},
                                                         {"updateDelta", maximum}});
-        test.check(bounded && (*bounded)->required_ship_level == maximum &&
-                       (*bounded)->update_delta == maximum,
+        test.check(bounded && (*bounded)->requiredShipLevel == maximum &&
+                       (*bounded)->updateDelta == maximum,
                    "accept largest representable level and delta");
         for (String const& key : {String("requiredShipLevel"), String("updateDelta")}) {
             for (auto const& value : {Json(-1), Json(std::uint64_t(maximum) + 1)}) {
@@ -5763,12 +5763,12 @@ const GameTestRegistration quest_template_catalog_boundaries(
             return;
         auto current = (*reloaded)->find_quest_template("catalog-probe");
         fixture.check(current && *current &&
-                          current->value().get().script_config.get_uint("value") == 2u &&
-                          borrowed->value().get().script_config.get_uint("value") == 1u,
+                          current->value().get().scriptConfig.get_uint("value") == 2u &&
+                          borrowed->value().get().scriptConfig.get_uint("value") == 1u,
                       "each live catalog exposes its own template generation");
         borrowed->reset();
         catalog->reset();
-        fixture.check((*owned)->script_config.get_uint("value") == 1u,
+        fixture.check((*owned)->scriptConfig.get_uint("value") == 1u,
                       "owned template outlives released catalog");
 
         auto overflow = static_cast<std::uint64_t>(std::numeric_limits<unsigned>::max()) + 1;
@@ -5824,8 +5824,8 @@ const GameTestRegistration bushShapeBoundaries("RootTest", "BushShapeBoundaries"
         ASSERT_EQ(variant->shapes.size(), 1u);
         EXPECT_EQ(variant->shapes[0].image, "base.png");
         EXPECT_TRUE(variant->shapes[0].mods.empty());
-        EXPECT_EQ(variant->base_hue_shift, 12.0f);
-        EXPECT_EQ(variant->mod_hue_shift, 24.0f);
+        EXPECT_EQ(variant->baseHueShift, 12.0f);
+        EXPECT_EQ(variant->modHueShift, 24.0f);
         EXPECT_FALSE(
             (*database)->build_bush_variant(String(std::string_view(name)), 0.0f, "flower", 0.0f));
     }
@@ -5884,9 +5884,9 @@ const GameTestRegistration plant_catalog_variants(
       "name":"catalog-grass","images":["first.png","second.png"],"description":"Catalog grass","ephemeral":false
     })JSON"},
                                                    }));
-        Image image(tile_pixels, tile_pixels, PixelFormat::RGBA32);
-        for (unsigned y = 0; y < tile_pixels; ++y)
-            for (unsigned x = 0; x < tile_pixels; ++x)
+        Image image(TILE_PIXELS, TILE_PIXELS, PixelFormat::RGBA32);
+        for (unsigned y = 0; y < TILE_PIXELS; ++y)
+            for (unsigned x = 0; x < TILE_PIXELS; ++x)
                 ASSERT_TRUE(image.set(x, y, Vec4B(120, 80, 40, 255)));
         Buffer png;
         ASSERT_TRUE(image.write_png(fixture.root().logger(), png));
@@ -5928,24 +5928,24 @@ const GameTestRegistration plant_catalog_variants(
         ASSERT_TRUE(leafless) << leafless.error().what();
         auto leafy = catalog.build_tree_variant("catalog-probe", 12.0f, "catalog-leaf", -6.0f);
         ASSERT_TRUE(leafy) << leafy.error().what();
-        EXPECT_EQ(leafless->stem_name, "catalog-probe");
-        EXPECT_EQ(leafless->stem_directory, winning_directory);
-        EXPECT_EQ(leafless->stem_settings.object_ptr(), *first_object);
+        EXPECT_EQ(leafless->stemName, "catalog-probe");
+        EXPECT_EQ(leafless->stemDirectory, winning_directory);
+        EXPECT_EQ(leafless->stemSettings.object_ptr(), *first_object);
         auto avian = first_settings->get("avianDescription");
         ASSERT_TRUE(avian) << avian.error().what();
         EXPECT_EQ(leafless->descriptions.get("avianDescription"), *avian);
         EXPECT_EQ(leafless->descriptions.get_string("description"), String("catalog-probe"));
-        EXPECT_EQ(leafless->stem_drop_config.get_string("catalogKind"), String("stem"));
+        EXPECT_EQ(leafless->stemDropConfig.get_string("catalogKind"), String("stem"));
         EXPECT_TRUE(leafless->ephemeral);
-        EXPECT_TRUE(leafless->foliage_name.empty());
-        EXPECT_EQ(leafless->foliage_settings, Json(JsonObject{}));
-        EXPECT_EQ(leafless->foliage_drop_config, Json(JsonObject{}));
-        EXPECT_EQ(leafy->stem_settings.object_ptr(), *first_object);
-        EXPECT_EQ(leafy->foliage_name, "catalog-leaf");
-        EXPECT_EQ(leafy->foliage_hue_shift, -6.0f);
+        EXPECT_TRUE(leafless->foliageName.empty());
+        EXPECT_EQ(leafless->foliageSettings, Json(JsonObject{}));
+        EXPECT_EQ(leafless->foliageDropConfig, Json(JsonObject{}));
+        EXPECT_EQ(leafy->stemSettings.object_ptr(), *first_object);
+        EXPECT_EQ(leafy->foliageName, "catalog-leaf");
+        EXPECT_EQ(leafy->foliageHueShift, -6.0f);
         EXPECT_EQ(leafy->descriptions.get_string("description"),
                   String("catalog-probe with catalog-leaf"));
-        EXPECT_EQ(leafy->foliage_drop_config.get_string("catalogKind"), String("foliage"));
+        EXPECT_EQ(leafy->foliageDropConfig.get_string("catalogKind"), String("foliage"));
         EXPECT_FALSE(leafy->ephemeral);
 
         auto reverse_leafless = catalog.build_tree_variant("catalog-reverse", 0.0f);
@@ -6035,8 +6035,8 @@ const GameTestRegistration gender_name_rules(
             auto npc =
                 generate_npc(male ? male_seed : female_seed, JsonObject{{"nameGen", full_rules}});
             ASSERT_TRUE(npc) << npc.error().what();
-            EXPECT_EQ(npc->humanoid_identity.gender, gender);
-            EXPECT_EQ(npc->humanoid_identity.name,
+            EXPECT_EQ(npc->humanoidIdentity.gender, gender);
+            EXPECT_EQ(npc->humanoidIdentity.name,
                       std::string_view(male ? "NpcMaleFixture" : "NpcFemaleFixture"));
         }
 
@@ -6045,8 +6045,8 @@ const GameTestRegistration gender_name_rules(
             generate_npc(male_seed, JsonObject{{"nameGen", male_only},
                                                {"identity", JsonObject{{"gender", "female"}}}});
         ASSERT_TRUE(male_npc) << male_npc.error().what();
-        EXPECT_EQ(male_npc->humanoid_identity.gender, Gender::Female);
-        EXPECT_EQ(male_npc->humanoid_identity.name, "NpcMaleFixture");
+        EXPECT_EQ(male_npc->humanoidIdentity.gender, Gender::Female);
+        EXPECT_EQ(male_npc->humanoidIdentity.name, "NpcMaleFixture");
 
         auto missing_female = generate_npc(female_seed, JsonObject{{"nameGen", male_only}});
         ASSERT_FALSE(missing_female);
@@ -6062,7 +6062,7 @@ const GameTestRegistration gender_name_rules(
         auto literal = generate_npc(female_seed, JsonObject{{"npcname", "LiteralFixture"},
                                                             {"nameGen", JsonArray{}}});
         ASSERT_TRUE(literal) << literal.error().what();
-        EXPECT_EQ(literal->humanoid_identity.name, "LiteralFixture");
+        EXPECT_EQ(literal->humanoidIdentity.name, "LiteralFixture");
     });
 
 const GameTestRegistration
@@ -6192,11 +6192,11 @@ const GameTestRegistration npc_inheritance_and_legacy_variant(
             catalog.generate_npc_variant("human", "npc-fixture-child", 1.0f, 1234, overrides);
         ASSERT_TRUE(generated) << generated.error().what();
         generated->description = "encoded description";
-        generated->humanoid_parameters = JsonObject{{"fixtureEncoded", true}};
-        generated->initial_script_delta = 42;
+        generated->humanoidParameters = JsonObject{{"fixtureEncoded", true}};
+        generated->initialScriptDelta = 42;
         generated->persistent = true;
-        generated->keep_alive = true;
-        generated->damage_team = 7;
+        generated->keepAlive = true;
+        generated->damageTeam = 7;
         for (unsigned version : {10u, 11u}) {
             SCOPED_TRACE(version);
             NetCompatibilityRules rules(version);
@@ -6208,12 +6208,12 @@ const GameTestRegistration npc_inheritance_and_legacy_variant(
                 version == 10 ? String("configured description") : String("encoded description");
             auto parameter = version == 10 ? String("fixtureConfigured") : String("fixtureEncoded");
             EXPECT_EQ(result->description, std::optional<String>(std::move(description)));
-            EXPECT_EQ(result->humanoid_parameters, (JsonObject{{std::move(parameter), true}}));
-            EXPECT_EQ(result->initial_script_delta, 42u);
+            EXPECT_EQ(result->humanoidParameters, (JsonObject{{std::move(parameter), true}}));
+            EXPECT_EQ(result->initialScriptDelta, 42u);
             EXPECT_TRUE(result->persistent);
-            EXPECT_TRUE(result->keep_alive);
-            EXPECT_EQ(result->damage_team, 7u);
-            EXPECT_EQ(result->damage_team_type, generated->damage_team_type);
+            EXPECT_TRUE(result->keepAlive);
+            EXPECT_EQ(result->damageTeam, 7u);
+            EXPECT_EQ(result->damageTeamType, generated->damageTeamType);
             EXPECT_EQ(catalog.write_npc_variant(*result, rules), *bytes);
         }
         auto store = catalog.write_npc_variant_to_json(*generated);
@@ -6225,7 +6225,7 @@ const GameTestRegistration npc_inheritance_and_legacy_variant(
         auto disk = catalog.read_npc_variant_from_json(*old_store);
         ASSERT_TRUE(disk) << disk.error().what();
         EXPECT_FALSE(disk->description);
-        EXPECT_TRUE(disk->humanoid_parameters.empty());
+        EXPECT_TRUE(disk->humanoidParameters.empty());
     });
 
 const GameTestRegistration
@@ -6239,7 +6239,7 @@ const GameTestRegistration
         };
         auto team = variant("damageTeam", 255.0);
         auto delta = variant("initialScriptDelta", 0);
-        fixture.check(team && team->damage_team == 255 && delta && delta->initial_script_delta == 0,
+        fixture.check(team && team->damageTeam == 255 && delta && delta->initialScriptDelta == 0,
                       "accept exact team and script interval boundaries");
         for (auto value : std::array<Json, 3>{-1, 1.5, 256})
             fixture.check(!variant("damageTeam", value), "reject team alias before narrowing");
@@ -6261,7 +6261,7 @@ const GameTestRegistration
             auto expected = config.is_type(Json::Type::Array)
                                 ? (config == Json(JsonArray{}) ? Json() : pool)
                                 : config;
-            EXPECT_EQ(variant->drop_pool_config, expected);
+            EXPECT_EQ(variant->dropPoolConfig, expected);
         }
     });
 
@@ -6440,23 +6440,23 @@ const GameTestRegistration
         auto generated = monsters.random_monster("generation-probe", parameters);
         ASSERT_TRUE(generated) << generated.error().what();
         EXPECT_EQ(generated->seed, seed);
-        EXPECT_EQ(generated->animator_part_tags.value("body"), "/body-b.png");
-        EXPECT_EQ(generated->animator_part_tags.value("tail"), "/tail-y.png");
-        EXPECT_EQ(generated->animator_part_tags.value("shared"), "/tail-y.png");
+        EXPECT_EQ(generated->animatorPartTags.value("body"), "/body-b.png");
+        EXPECT_EQ(generated->animatorPartTags.value("tail"), "/tail-y.png");
+        EXPECT_EQ(generated->animatorPartTags.value("shared"), "/tail-y.png");
         auto generated_skills = generated->parameters.get("skills");
         ASSERT_TRUE(generated_skills) << generated_skills.error().what();
         EXPECT_EQ(*generated_skills,
                   Json(JsonArray{"generation-d", "generation-b", "generation-a"}));
         EXPECT_EQ(generated->parameters.get("generationMarker"), Json("a"));
-        EXPECT_EQ(generated->animator_config.get("generationAnimation"), Json("a"));
-        EXPECT_EQ(generated->drop_pool_config, Json("pool1"));
+        EXPECT_EQ(generated->animatorConfig.get("generationAnimation"), Json("a"));
+        EXPECT_EQ(generated->dropPoolConfig, Json("pool1"));
 
         auto numeric_seed = parameters.set("seed", seed);
         ASSERT_TRUE(numeric_seed) << numeric_seed.error().what();
         auto numeric = monsters.random_monster("generation-probe", *numeric_seed);
         ASSERT_TRUE(numeric) << numeric.error().what();
         EXPECT_EQ(numeric->seed, seed);
-        EXPECT_EQ(numeric->animator_part_tags, generated->animator_part_tags);
+        EXPECT_EQ(numeric->animatorPartTags, generated->animatorPartTags);
         EXPECT_EQ(numeric->parameters.get("skills"), *generated_skills);
 
         auto selected_parts =
@@ -6464,11 +6464,11 @@ const GameTestRegistration
         ASSERT_TRUE(selected_parts) << selected_parts.error().what();
         auto selected = monsters.random_monster("generation-probe", *selected_parts);
         ASSERT_TRUE(selected) << selected.error().what();
-        EXPECT_EQ(selected->animator_part_tags.value("body"), "/body-a.png");
-        EXPECT_EQ(selected->animator_part_tags.value("tail"), "/tail-x.png");
-        EXPECT_EQ(selected->animator_part_tags.value("shared"), "/tail-x.png");
+        EXPECT_EQ(selected->animatorPartTags.value("body"), "/body-a.png");
+        EXPECT_EQ(selected->animatorPartTags.value("tail"), "/tail-x.png");
+        EXPECT_EQ(selected->animatorPartTags.value("shared"), "/tail-x.png");
         EXPECT_EQ(selected->parameters.get("skills"), *generated_skills);
-        EXPECT_EQ(selected->drop_pool_config, generated->drop_pool_config);
+        EXPECT_EQ(selected->dropPoolConfig, generated->dropPoolConfig);
 
         // A binary lookup must reject a non-equal successor as well as the end of the pool.
         for (String const& name : {String("B"), String("z")}) {
@@ -6492,7 +6492,7 @@ const GameTestRegistration
         ASSERT_TRUE(split) << split.error().what();
         EXPECT_EQ(split->parameters.get("skills"), Json(JsonArray{"base1", "base0", "generation-a",
                                                                   "generation-c", "generation-b"}));
-        EXPECT_EQ(split->drop_pool_config, Json("pool0"));
+        EXPECT_EQ(split->dropPoolConfig, Json("pool0"));
 
         // A malformed frame is parsed only if its part survives selection. Even a
         // category with no parts must not inspect selectedParts.
@@ -6504,7 +6504,7 @@ const GameTestRegistration
         auto empty =
             monsters.monster_variant("generation-empty", seed, JsonObject{{"selectedParts", 7}});
         ASSERT_TRUE(empty) << empty.error().what();
-        EXPECT_TRUE(empty->animator_part_tags.empty());
+        EXPECT_TRUE(empty->animatorPartTags.empty());
 
         auto stored = monsters.write_monster_variant_to_json(*selected);
         ASSERT_TRUE(stored) << stored.error().what();
@@ -6512,16 +6512,16 @@ const GameTestRegistration
         auto from_disk = monsters.read_monster_variant_from_json(*stored);
         ASSERT_TRUE(from_disk) << from_disk.error().what();
         EXPECT_EQ(from_disk->seed, seed);
-        EXPECT_EQ(from_disk->unique_parameters, *selected_parts);
-        EXPECT_EQ(from_disk->animator_part_tags, selected->animator_part_tags);
+        EXPECT_EQ(from_disk->uniqueParameters, *selected_parts);
+        EXPECT_EQ(from_disk->animatorPartTags, selected->animatorPartTags);
 
         auto wire = monsters.write_monster_variant(*selected);
         ASSERT_TRUE(wire) << wire.error().what();
         auto from_wire = monsters.read_monster_variant(*wire);
         ASSERT_TRUE(from_wire) << from_wire.error().what();
         EXPECT_EQ(from_wire->seed, seed);
-        EXPECT_EQ(from_wire->unique_parameters, *selected_parts);
-        EXPECT_EQ(from_wire->animator_part_tags, selected->animator_part_tags);
+        EXPECT_EQ(from_wire->uniqueParameters, *selected_parts);
+        EXPECT_EQ(from_wire->animatorPartTags, selected->animatorPartTags);
         auto created = monsters.create_monster(std::move(*from_wire), 1.0f);
         ASSERT_TRUE(created) << created.error().what();
         EXPECT_EQ((*created)->net_store(), *wire);
@@ -6881,7 +6881,7 @@ const GameTestRegistration luaModulesRejectReentrantInvalidation(
                                                     [&]() -> std::expected<void, StarException> {
                                                         ++invalidations;
                                                         return restart ? (*lua)->restart()
-                                                                       : (*root)->hotReload();
+                                                                       : (*root)->hot_reload();
                                                     }));
             auto context = (*lua)->create_context(StringList{});
             ASSERT_TRUE(context) << context.error().what();
@@ -6949,8 +6949,8 @@ const GameTestRegistration
         rootA->logger().add_sink(*sinkA);
         rootB->logger().add_sink(*sinkB);
 
-        EXPECT_NE(rootA->toStoragePath("root-isolation.config"),
-                  rootB->toStoragePath("root-isolation.config"));
+        EXPECT_NE(rootA->to_storage_path("root-isolation.config"),
+                  rootB->to_storage_path("root-isolation.config"));
         {
             auto createdLuaA = isolationLua(*rootA, true);
             ASSERT_TRUE(createdLuaA) << createdLuaA.error().what();
@@ -6975,11 +6975,11 @@ const GameTestRegistration
                 "sb.logInfo('root-isolation-log-A'); sb.setLogMap('root-isolation', 'A')"));
             ASSERT_TRUE(contextB->eval(
                 "sb.logInfo('root-isolation-log-B'); sb.setLogMap('root-isolation', 'B')"));
-            EXPECT_EQ(rootA->logMap().get_value("root-isolation"), "A");
-            EXPECT_EQ(rootB->logMap().get_value("root-isolation"), "B");
-            EXPECT_EQ(rootA->logMap().drain().value("root-isolation"), "A");
-            EXPECT_TRUE(rootA->logMap().snapshot().empty());
-            EXPECT_EQ(rootB->logMap().get_value("root-isolation"), "B");
+            EXPECT_EQ(rootA->log_map().get_value("root-isolation"), "A");
+            EXPECT_EQ(rootB->log_map().get_value("root-isolation"), "B");
+            EXPECT_EQ(rootA->log_map().drain().value("root-isolation"), "A");
+            EXPECT_TRUE(rootA->log_map().snapshot().empty());
+            EXPECT_EQ(rootB->log_map().get_value("root-isolation"), "B");
             EXPECT_EQ(isolationLogContains(logPathA, "root-isolation-log-A"), true);
             EXPECT_EQ(isolationLogContains(logPathA, "root-isolation-log-B"), false);
             EXPECT_EQ(isolationLogContains(logPathB, "root-isolation-log-B"), true);
@@ -7070,10 +7070,10 @@ const GameTestRegistration
             ASSERT_TRUE(
                 contextB->eval("root.setConfiguration('rootIsolationOwner', 'B-survives')"));
             ASSERT_TRUE(expectIsolationConsumers(*rootB, *contextB, "B", "B", "B-survives"));
-            EXPECT_EQ(rootB->logMap().get_value("root-isolation"), "B");
+            EXPECT_EQ(rootB->log_map().get_value("root-isolation"), "B");
             ASSERT_TRUE(contextB->eval("sb.logInfo('root-isolation-log-B-survives'); "
                                        "sb.setLogMap('root-isolation', 'B-survives')"));
-            EXPECT_EQ(rootB->logMap().get_value("root-isolation"), "B-survives");
+            EXPECT_EQ(rootB->log_map().get_value("root-isolation"), "B-survives");
             EXPECT_EQ(isolationLogContains(logPathB, "root-isolation-log-B-survives"), true);
             EXPECT_EQ(isolationLogContains(logPathA, "root-isolation-log-B-survives"), false);
 
@@ -7110,33 +7110,34 @@ writeIsolationMaterial(String const& overlay, MaterialId material, String const&
                                                                         Vec2I const& position,
                                                                         MaterialId material,
                                                                         bool collides) {
-    auto generated = world.generateRegion(RectI::with_size(position - Vec2I(4, 4), Vec2I(9, 9)));
+    auto generated = world.generate_region(RectI::with_size(position - Vec2I(4, 4), Vec2I(9, 9)));
     if (!generated)
         return std::unexpected(std::move(generated.error()));
     world.set_tile_protection_enabled(false);
-    auto tile = world.modifyServerTile(position, true);
+    auto tile = world.modify_server_tile(position, true);
     if (!tile)
         return std::unexpected(std::move(tile.error()));
     if (!*tile)
         return std::unexpected(StarException("Isolation material tile is unavailable"));
-    EXPECT_EQ((*tile)->get().foreground, empty_material_id);
-    if ((*tile)->get().foreground != empty_material_id)
+    EXPECT_EQ((*tile)->get().foreground, EMPTY_MATERIAL_ID);
+    if ((*tile)->get().foreground != EMPTY_MATERIAL_ID)
         return std::unexpected(StarException("Isolation material tile is not empty"));
     auto center = Vec2F(position) + Vec2F(0.5f, 0.5f);
-    EXPECT_EQ(world.pointTileCollision(center), false);
+    EXPECT_EQ(world.point_tile_collision(center), false);
     // Supply a legitimate attachment surface, then let WorldServer perform the
     // placement and derive its collision from this world's MaterialDatabase.
-    (*tile)->get().background = structure_material_id;
+    (*tile)->get().background = STRUCTURE_MATERIAL_ID;
     auto placed =
-        world.forceModifyTile(position,
-                              PlaceMaterial{TileLayer::Foreground, material, MaterialHue(0)}, true);
+        world.force_modify_tile(position,
+                                PlaceMaterial{TileLayer::Foreground, material, MaterialHue(0)},
+                                true);
     if (!placed)
         return std::unexpected(std::move(placed.error()));
     if (!*placed)
         return std::unexpected(StarException("Isolation material placement was rejected"));
     EXPECT_EQ(world.material(position, TileLayer::Foreground), material);
-    EXPECT_EQ(world.pointTileCollision(center), collides);
-    EXPECT_EQ(world.lineTileCollision(center - Vec2F(0.25f, 0), center + Vec2F(0.25f, 0)),
+    EXPECT_EQ(world.point_tile_collision(center), collides);
+    EXPECT_EQ(world.line_tile_collision(center - Vec2F(0.25f, 0), center + Vec2F(0.25f, 0)),
               collides);
     return {};
 }
@@ -7151,7 +7152,7 @@ const GameTestRegistration
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
         Vec2I origin(1024, 1024);
         ASSERT_TRUE(
-            (*world)->generateRegion(RectI::with_size(origin - Vec2I(24, 5), Vec2I(48, 10))));
+            (*world)->generate_region(RectI::with_size(origin - Vec2I(24, 5), Vec2I(48, 10))));
 
         auto database = root.monster_database();
         ASSERT_TRUE(database) << database.error().what();
@@ -7163,8 +7164,8 @@ const GameTestRegistration
     "animatedParts":{"parts":{"body":{"properties":{"transformationGroups":["probe"]}}}}
   })JSON");
         ASSERT_TRUE(animation) << animation.error().what();
-        variant->animator_config = std::move(*animation);
-        variant->animator_part_tags.clear();
+        variant->animatorConfig = std::move(*animation);
+        variant->animatorPartTags.clear();
         variant->scale = 1;
         auto parts = Json::parse_json(R"JSON({
     "omitted":{"anchorPart":"body","damageSource":{"damage":4,"line":[[0,0],[18,0]],"damageSourceKind":"omitted"}},
@@ -7180,26 +7181,26 @@ const GameTestRegistration
         ASSERT_TRUE(parts) << parts.error().what();
         auto part_map = parts->to_object();
         ASSERT_TRUE(part_map) << part_map.error().what();
-        variant->animation_damage_parts = std::move(*part_map);
+        variant->animationDamageParts = std::move(*part_map);
         StringList part_order;
-        for (auto const& [name, config] : variant->animation_damage_parts) {
+        for (auto const& [name, config] : variant->animationDamageParts) {
             if (name == "ray" || name == "poly" || name == "shapeless")
                 part_order.push_back(name);
         }
-        variant->touch_damage_config =
+        variant->touchDamageConfig =
             JsonObject{{"damage", 7},
                        {"poly", JsonArray{JsonArray{0, 0}, JsonArray{1, 0}, JsonArray{0, 1}}},
                        {"sourceEntityId", 62},
                        {"teamType", "enemy"},
                        {"teamNumber", 8},
                        {"damageSourceKind", "touch"}};
-        variant->touch_damage_multiplier = 2;
-        variant->damage_team_type = TeamType::Enemy;
-        variant->damage_team = 4;
+        variant->touchDamageMultiplier = 2;
+        variant->damageTeamType = TeamType::Enemy;
+        variant->damageTeam = 4;
 
         auto functions = root.function_database();
         ASSERT_TRUE(functions) << functions.error().what();
-        auto power = (*functions)->function(variant->power_level_function);
+        auto power = (*functions)->function(variant->powerLevelFunction);
         ASSERT_TRUE(power) << power.error().what();
         constexpr float level = 2.5f;
         auto level_power = (*power)->evaluate(level);
@@ -7216,7 +7217,7 @@ const GameTestRegistration
         auto monster = Monster::create(root, MonsterVariant(*variant), level);
         ASSERT_TRUE(monster) << monster.error().what();
         (*monster)->movement_controller().set_position(Vec2F(origin) + Vec2F(0.5f, 0.5f));
-        ASSERT_TRUE((*world)->addEntity(*monster, 17));
+        ASSERT_TRUE((*world)->add_entity(*monster, 17));
 
         auto script = [&](String const& code) {
             auto result = (*monster)->eval_script(code + "\nreturn true");
@@ -7265,22 +7266,22 @@ const GameTestRegistration
                                  bool changed) {
             ASSERT_EQ(damage.size(), 4 + segments.size());
             auto const& script_source = damage[0];
-            EXPECT_EQ(script_source.damage_source_kind,
+            EXPECT_EQ(script_source.damageSourceKind,
                       std::string_view(changed ? "scriptChanged" : "script"));
             EXPECT_EQ(script_source.damage, changed ? 11 : 9);
-            EXPECT_EQ(script_source.source_entity_id, changed ? 63 : 60);
+            EXPECT_EQ(script_source.sourceEntityId, changed ? 63 : 60);
             EXPECT_EQ(script_source.team, changed ? EntityDamageTeam(TeamType::Passive)
                                                   : EntityDamageTeam(TeamType::Enemy, 6));
 
             auto const& touch = damage[1];
-            EXPECT_EQ(touch.damage_source_kind, "touch");
+            EXPECT_EQ(touch.damageSourceKind, "touch");
             EXPECT_FLOAT_EQ(touch.damage,
                             7.0f * (2.0f * static_cast<float>(*level_power) * status_power));
-            EXPECT_EQ(touch.source_entity_id, 17);
+            EXPECT_EQ(touch.sourceEntityId, 17);
             EXPECT_EQ(touch.team, changed ? EntityDamageTeam(TeamType::Friendly, 9)
                                           : EntityDamageTeam(TeamType::Enemy, 4));
-            ASSERT_TRUE(std::holds_alternative<PolyF>(touch.damage_area));
-            auto const& touch_poly = std::get<PolyF>(touch.damage_area);
+            ASSERT_TRUE(std::holds_alternative<PolyF>(touch.damageArea));
+            auto const& touch_poly = std::get<PolyF>(touch.damageArea);
             EXPECT_TRUE(touch_poly.contains(changed ? Vec2F(-0.25f, 0.25f) : Vec2F(0.25f, 0.25f)));
             EXPECT_FALSE(touch_poly.contains(changed ? Vec2F(0.25f, 0.25f) : Vec2F(-0.25f, 0.25f)));
 
@@ -7289,14 +7290,14 @@ const GameTestRegistration
                 if (part == "ray") {
                     for (auto const& segment : segments) {
                         auto const& ray = damage[next++];
-                        EXPECT_EQ(ray.damage_source_kind, part);
+                        EXPECT_EQ(ray.damageSourceKind, part);
                         EXPECT_FLOAT_EQ(ray.damage,
                                         4.0f * (static_cast<float>(*level_power) * status_power));
-                        EXPECT_EQ(ray.source_entity_id, 61);
+                        EXPECT_EQ(ray.sourceEntityId, 61);
                         EXPECT_EQ(ray.team, EntityDamageTeam(TeamType::Enemy, 7));
-                        ASSERT_TRUE(std::holds_alternative<Line2F>(ray.damage_area));
+                        ASSERT_TRUE(std::holds_alternative<Line2F>(ray.damageArea));
                         ASSERT_TRUE(std::holds_alternative<Vec2F>(ray.knockback));
-                        auto const& line = std::get<Line2F>(ray.damage_area);
+                        auto const& line = std::get<Line2F>(ray.damageArea);
                         auto const& knockback = std::get<Vec2F>(ray.knockback);
                         EXPECT_NEAR(line.min()[0], segment.line.min()[0], 0.0002f);
                         EXPECT_NEAR(line.min()[1], segment.line.min()[1], 0.0002f);
@@ -7307,19 +7308,19 @@ const GameTestRegistration
                     }
                 } else {
                     auto const& source = damage[next++];
-                    EXPECT_EQ(source.damage_source_kind, part);
+                    EXPECT_EQ(source.damageSourceKind, part);
                     EXPECT_FLOAT_EQ(source.damage,
                                     (part == "poly" ? 3.0f : 5.0f) *
                                         (static_cast<float>(*level_power) * status_power));
-                    EXPECT_EQ(source.source_entity_id, null_entity_id);
+                    EXPECT_EQ(source.sourceEntityId, NULL_ENTITY_ID);
                     EXPECT_EQ(source.team, EntityDamageTeam(TeamType::Passive));
                     if (part == "poly") {
-                        ASSERT_TRUE(std::holds_alternative<PolyF>(source.damage_area));
+                        ASSERT_TRUE(std::holds_alternative<PolyF>(source.damageArea));
                         EXPECT_TRUE(
-                            std::get<PolyF>(source.damage_area)
+                            std::get<PolyF>(source.damageArea)
                                 .contains(changed ? Vec2F(1.75f, 2.25f) : Vec2F(0.25f, 0.25f)));
                     } else {
-                        EXPECT_TRUE(std::holds_alternative<std::monostate>(source.damage_area));
+                        EXPECT_TRUE(std::holds_alternative<std::monostate>(source.damageArea));
                     }
                 }
             }
@@ -7338,14 +7339,14 @@ const GameTestRegistration
         (*world)->set_tile_protection_enabled(false);
         for (int wall_x : {-4, 4}) {
             auto position = origin + Vec2I(wall_x, 0);
-            auto tile = (*world)->modifyServerTile(position, true);
+            auto tile = (*world)->modify_server_tile(position, true);
             ASSERT_TRUE(tile && *tile);
-            (*tile)->get().background = structure_material_id;
-            auto placed = (*world)->forceModifyTile(position,
-                                                    PlaceMaterial{TileLayer::Foreground, *dirt,
-                                                                  MaterialHue(0),
-                                                                  TileCollisionOverride::Block},
-                                                    true);
+            (*tile)->get().background = STRUCTURE_MATERIAL_ID;
+            auto placed = (*world)->force_modify_tile(position,
+                                                      PlaceMaterial{TileLayer::Foreground, *dirt,
+                                                                    MaterialHue(0),
+                                                                    TileCollisionOverride::Block},
+                                                      true);
             ASSERT_TRUE(placed && *placed);
         }
         sources = query();
@@ -7385,10 +7386,10 @@ const GameTestRegistration
         auto new_level_power = (*power)->evaluate(new_level);
         ASSERT_TRUE(new_level_power) << new_level_power.error().what();
         ASSERT_NE(*new_level_power, *level_power);
-        variant->touch_damage_config = JsonObject{{"damage", "invalid"}, {"damageArea", Json()}};
+        variant->touchDamageConfig = JsonObject{{"damage", "invalid"}, {"damageArea", Json()}};
         auto donor = Monster::create(root, std::move(*variant), new_level);
         ASSERT_TRUE(donor) << donor.error().what();
-        ASSERT_TRUE((*world)->addEntity(*donor, 18));
+        ASSERT_TRUE((*world)->add_entity(*donor, 18));
         auto inactive = (*donor)->damage_sources();
         ASSERT_TRUE(inactive) << inactive.error().what();
         EXPECT_TRUE(inactive->empty());
@@ -7402,7 +7403,7 @@ const GameTestRegistration
         sources = query();
         ASSERT_TRUE(sources) << sources.error().what();
         ASSERT_EQ(sources->size(), 1u);
-        EXPECT_EQ(sources->front().damage_source_kind, "touch");
+        EXPECT_EQ(sources->front().damageSourceKind, "touch");
         EXPECT_FLOAT_EQ(sources->front().damage,
                         7.0f * (2.0f * static_cast<float>(*new_level_power) * status_power));
     });
@@ -7524,7 +7525,7 @@ const GameTestRegistration
 
         auto cached = (*database)->monster_variant("appearance-probe", 53);
         ASSERT_TRUE(cached) << cached.error().what();
-        EXPECT_FALSE(cached->color_swap);
+        EXPECT_FALSE(cached->colorSwap);
         auto cached_entity = (*database)->create_monster(*cached, 1.0f);
         ASSERT_TRUE(cached_entity) << cached_entity.error().what();
         EXPECT_EQ((*cached_entity)->collision_area(), RectF(-1, -2, 1, 2));
@@ -7606,9 +7607,9 @@ const GameTestRegistration
         auto materials = fixture.root().material_database();
         ASSERT_TRUE(materials) << materials.error().what();
         MaterialId material = 0;
-        while (material < first_meta_material_id && (*materials)->is_valid_material_id(material))
+        while (material < FIRST_META_MATERIAL_ID && (*materials)->is_valid_material_id(material))
             ++material;
-        ASSERT_LT(material, first_meta_material_id);
+        ASSERT_LT(material, FIRST_META_MATERIAL_ID);
 
         auto directoryA = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directoryA) << directoryA.error().what();
@@ -7715,7 +7716,7 @@ const GameTestRegistration item_shared_builder_seeds(
         if (!GameTest::check(configuration && (*configuration)->set("itemSeedProbeBuilds", 0),
                              "initializing the Lua build counter"))
             return;
-        auto database = (*root)->itemDatabase();
+        auto database = (*root)->item_database();
         if (!GameTest::check(database.has_value(), "loading the builder fixture item database"))
             return;
         auto valid_item = [](std::expected<std::shared_ptr<Item>, StarException> const& result) {
@@ -7925,7 +7926,7 @@ std::expected<BagSlot, StarException> hudItemBagSlot(Root& root, PlayerInventory
 const GameTestRegistration hudInventoryLinks(
     "HudDomainTest", "InventoryLinksPreserveCursorOwnership", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto database = root.itemDatabase();
+        auto database = root.item_database();
         ASSERT_TRUE(database) << database.error().what();
         auto created = PlayerInventory::create(root);
         ASSERT_TRUE(created) << created.error().what();
@@ -8040,7 +8041,7 @@ const GameTestRegistration inventory_disk_retry(
     "PlayerInventoryTest", "LateDiskFailureKeepsLiveBagsAndOverflow", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto inventory = inventory_transaction_probe(root);
-        auto versioning = root.versioningDatabase();
+        auto versioning = root.versioning_database();
         auto item = ItemDescriptor::create("perfectlygenericitem", 1);
         if (!GameTest::check(inventory && versioning && item,
                              "create a live inventory and versioned item descriptor"))
@@ -8175,7 +8176,7 @@ const GameTestRegistration inventory_network_retry(
         if (!GameTest::check(root.has_value(), "create the isolated root"))
             return;
         auto config = (*root)->configuration();
-        auto database = (*root)->itemDatabase();
+        auto database = (*root)->item_database();
         auto sender = inventory_transaction_probe(**root);
         auto receiver = inventory_transaction_probe(**root);
         if (!GameTest::check(config && database && sender && receiver &&
@@ -8308,7 +8309,7 @@ const GameTestRegistration pending_interaction_completion(
         auto completed = player.pull_interact_actions();
         ASSERT_TRUE(completed) << completed.error().what();
         ASSERT_EQ(completed->size(), 1u);
-        EXPECT_EQ(completed->front().entity_id, 17);
+        EXPECT_EQ(completed->front().entityId, 17);
         EXPECT_EQ(completed->front().data, Json("ready"));
         auto drained = player.pull_interact_actions();
         ASSERT_TRUE(drained) << drained.error().what();
@@ -8357,9 +8358,9 @@ const GameTestRegistration retry_interaction_batch(
         auto delivered = player.pull_interact_actions();
         ASSERT_TRUE(delivered) << delivered.error().what();
         ASSERT_EQ(delivered->size(), 3u);
-        EXPECT_EQ((*delivered)[0].entity_id, 2);
-        EXPECT_EQ((*delivered)[1].entity_id, 4);
-        EXPECT_EQ((*delivered)[2].entity_id, 7);
+        EXPECT_EQ((*delivered)[0].entityId, 2);
+        EXPECT_EQ((*delivered)[1].entityId, 4);
+        EXPECT_EQ((*delivered)[2].entityId, 7);
         EXPECT_EQ(attempts, 2u);
         auto sibling = shared.result();
         ASSERT_TRUE(sibling && *sibling);
@@ -8370,8 +8371,8 @@ const GameTestRegistration retry_interaction_batch(
         auto remaining = player.pull_interact_actions();
         ASSERT_TRUE(remaining) << remaining.error().what();
         ASSERT_EQ(remaining->size(), 2u);
-        EXPECT_EQ((*remaining)[0].entity_id, 1);
-        EXPECT_EQ((*remaining)[1].entity_id, 5);
+        EXPECT_EQ((*remaining)[0].entityId, 1);
+        EXPECT_EQ((*remaining)[1].entityId, 5);
         auto drained = player.pull_interact_actions();
         ASSERT_TRUE(drained) << drained.error().what();
         EXPECT_TRUE(drained->empty());
@@ -8407,7 +8408,7 @@ const GameTestRegistration hud_radio_dequeue(
             auto next = player.pull_pending_radio_message();
             ASSERT_TRUE(next) << next.error().what();
             ASSERT_TRUE(*next);
-            EXPECT_EQ((**next).message_id, id);
+            EXPECT_EQ((**next).messageId, id);
             EXPECT_EQ(player.log().has_radio_message(id), id != "hud-domain-normal");
         }
         auto empty = player.pull_pending_radio_message();
@@ -8421,7 +8422,7 @@ const GameTestRegistration hud_radio_dequeue(
             ASSERT_TRUE(player.queue_radio_message(message("hud-domain-normal", false)));
             auto next = player.pull_pending_radio_message();
             ASSERT_TRUE(next && *next);
-            EXPECT_EQ((**next).message_id, String("hud-domain-normal"));
+            EXPECT_EQ((**next).messageId, String("hud-domain-normal"));
             EXPECT_FALSE(player.log().has_radio_message("hud-domain-normal"));
         }
         // The consumed unique set is player-owned, not a shared queue/database cache.
@@ -8430,7 +8431,7 @@ const GameTestRegistration hud_radio_dequeue(
         ASSERT_TRUE((*other)->queue_radio_message(unique));
         auto next = (*other)->pull_pending_radio_message();
         ASSERT_TRUE(next && *next);
-        EXPECT_EQ((**next).message_id, String("hud-domain-unique"));
+        EXPECT_EQ((**next).messageId, String("hud-domain-unique"));
     });
 
 const GameTestRegistration hud_radio_delayed(
@@ -8438,7 +8439,7 @@ const GameTestRegistration hud_radio_delayed(
         auto universe = TestUniverse::create(fixture.root(), {100, 100});
         ASSERT_TRUE(universe) << universe.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
-        auto player = (*universe)->client()->mainPlayer();
+        auto player = (*universe)->client()->main_player();
         auto uuid = player->uuid();
         ASSERT_TRUE(uuid) << uuid.error().what();
         ASSERT_TRUE((*universe)->warpPlayer(ClientShipWorldId(*uuid)));
@@ -8459,7 +8460,7 @@ const GameTestRegistration hud_radio_delayed(
                 auto next = player->pull_pending_radio_message();
                 ASSERT_TRUE(next) << next.error().what();
                 ASSERT_TRUE(*next) << id.utf8();
-                EXPECT_EQ((**next).message_id, id);
+                EXPECT_EQ((**next).messageId, id);
                 EXPECT_EQ((**next).text, id);  // Re-requests must not replace the original payload.
             }
             auto empty = player->pull_pending_radio_message();
@@ -8482,7 +8483,7 @@ const GameTestRegistration hud_radio_delayed(
         ASSERT_TRUE(
             player->queue_radio_message(message("radio-survivor-a"),
                                         dt));  // A positive duplicate leaves the deadline alone.
-        ASSERT_TRUE(player->receive_message(server_connection_id, "queueRadioMessage",
+        ASSERT_TRUE(player->receive_message(SERVER_CONNECTION_ID, "queueRadioMessage",
                                             {JsonObject{{"messageId", "radio-rushed"},
                                                         {"type", "generic"},
                                                         {"important", true},
@@ -8539,15 +8540,15 @@ const GameTestRegistration hud_radio_species(
         ASSERT_TRUE(player.queue_radio_message(config));
         auto next = player.pull_pending_radio_message();
         ASSERT_TRUE(next && *next);
-        EXPECT_EQ((**next).message_id, "radio-override");
+        EXPECT_EQ((**next).messageId, "radio-override");
         EXPECT_EQ((**next).text, "nested");
-        EXPECT_EQ((**next).sender_name, "nested sender");
+        EXPECT_EQ((**next).senderName, "nested sender");
 
         player.set_ship_species(player_species);
         ASSERT_TRUE(player.queue_radio_message(config));
         next = player.pull_pending_radio_message();
         ASSERT_TRUE(next && *next);
-        EXPECT_EQ((**next).message_id, "radio-override");
+        EXPECT_EQ((**next).messageId, "radio-override");
         EXPECT_EQ((**next).text, "player");
     });
 
@@ -8604,12 +8605,12 @@ const GameTestRegistration hud_radio_default_variants(
             auto resolved = (*catalog)->resolve_radio_message(config, ship, player);
             if (!fixture.check(bool(resolved), resolved ? "" : resolved.error().what()))
                 return;
-            fixture.check(resolved->message_id == "radio-target" &&
-                              resolved->sender_name == "named sender" && resolved->text == text,
+            fixture.check(resolved->messageId == "radio-target" &&
+                              resolved->senderName == "named sender" && resolved->text == text,
                           Star::format("resolve ship={}, player={} to radio-target with text '{}'; "
                                        "got id='{}', sender='{}', text='{}'",
-                                       ship, player, text, resolved->message_id,
-                                       resolved->sender_name, resolved->text));
+                                       ship, player, text, resolved->messageId,
+                                       resolved->senderName, resolved->text));
         };
         Json const named("radio-target");
         fixture.check(bool((*catalog)->validate_radio_message(named)),
@@ -8632,7 +8633,7 @@ const GameTestRegistration hud_radio_default_variants(
         check_selection(alias, "avian", "floran", "nested player");
         check_selection(alias, "avian", "apex", "default ship");
         auto fallback = (*catalog)->resolve_radio_message(alias, "human", "apex");
-        fixture.check(fallback && fallback->message_id == "radio-alias-parent" &&
+        fixture.check(fallback && fallback->messageId == "radio-alias-parent" &&
                           fallback->text == "alias parent player",
                       "leave the parent ID and its own player branch intact when the alias does "
                       "not match");
@@ -8707,8 +8708,8 @@ const GameTestRegistration
         fixture.check(bool((*catalog)->validate_radio_message(immediate)),
                       "immediate text permits zero portrait speed and persistence");
         auto shown = (*catalog)->resolve_radio_message(immediate, "avian", "floran");
-        fixture.check(shown && shown->portrait_frames == max_frames && shown->portrait_speed == 0 &&
-                          shown->text_speed == 0 && shown->persist_time == 0,
+        fixture.check(shown && shown->portraitFrames == max_frames && shown->portraitSpeed == 0 &&
+                          shown->textSpeed == 0 && shown->persistTime == 0,
                       "immediate text preserves boundary values through species resolution");
 
         Json const scrolling = JsonObject{{"messageId", "radio-scrolling"},
@@ -8719,9 +8720,9 @@ const GameTestRegistration
         fixture.check(bool((*catalog)->validate_radio_message(scrolling)),
                       "scrolling accepts a positive portrait speed");
         auto scrolled = (*catalog)->resolve_radio_message(scrolling, "avian", "floran");
-        fixture.check(scrolled && scrolled->portrait_frames == 1 &&
-                          scrolled->portrait_speed == 0.5f && scrolled->text_speed == 2 &&
-                          scrolled->persist_time == 0,
+        fixture.check(scrolled && scrolled->portraitFrames == 1 &&
+                          scrolled->portraitSpeed == 0.5f && scrolled->textSpeed == 2 &&
+                          scrolled->persistTime == 0,
                       "scrolling preserves animation and text rates");
 
         auto reject = [&](Json const& base, String const& field, Json value,
@@ -8788,17 +8789,17 @@ const GameTestRegistration hudWorldViews(
         ASSERT_TRUE(second) << second.error().what();
         (*first)->set_position(Vec2F(2046, 1024));
         (*second)->set_position(Vec2F(100, 1024));
-        ASSERT_TRUE((*world)->addEntity(*first));
-        ASSERT_TRUE((*world)->addEntity(*second));
+        ASSERT_TRUE((*world)->add_entity(*first));
+        ASSERT_TRUE((*world)->add_entity(*second));
         auto luaRoot = LuaRoot::create(root);
         ASSERT_TRUE(luaRoot) << luaRoot.error().what();
         auto context = (*luaRoot)->create_context(StringList{});
         ASSERT_TRUE(context) << context.error().what();
-        auto callbacks = lua_bindings::makeWorldCallbacks(root, **world);
+        auto callbacks = lua_bindings::make_world_callbacks(root, **world);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(context->set_callbacks("world", *callbacks));
-        ASSERT_TRUE(context->set("firstId", (*first)->entityId()));
-        ASSERT_TRUE(context->set("secondId", (*second)->entityId()));
+        ASSERT_TRUE(context->set("firstId", (*first)->entity_id()));
+        ASSERT_TRUE(context->set("secondId", (*second)->entity_id()));
         auto discovery = context->eval<bool>(R"LUA(
     local all = world.damageBarEntities()
     local ids = {}
@@ -8844,8 +8845,8 @@ const GameTestRegistration hudWorldViews(
   )LUA");
         ASSERT_TRUE(changed) << changed.error().what();
         EXPECT_TRUE(*changed);
-        auto firstId = (*first)->entityId();
-        ASSERT_TRUE((*world)->removeEntity(firstId, false));
+        auto firstId = (*first)->entity_id();
+        ASSERT_TRUE((*world)->remove_entity(firstId, false));
         auto missing = context->eval<bool>("return world.entityDamageBar(firstId) == nil and "
                                            "world.entityPortraitView(firstId, 'full') == nil");
         ASSERT_TRUE(missing) << missing.error().what();
@@ -8853,7 +8854,7 @@ const GameTestRegistration hudWorldViews(
         auto replacement = (*database)->create_npc(std::move(*variant));
         ASSERT_TRUE(replacement) << replacement.error().what();
         (*replacement)->set_position(Vec2F(2046, 1024));
-        ASSERT_TRUE((*world)->addEntity(*replacement, firstId));
+        ASSERT_TRUE((*world)->add_entity(*replacement, firstId));
         // The two allocations have identical authored portraits; switching providers
         // must still invalidate the token, including a reused entity ID.
         auto replaced = context->eval<bool>(R"LUA(

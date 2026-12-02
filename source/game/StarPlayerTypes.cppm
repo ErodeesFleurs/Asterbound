@@ -11,13 +11,13 @@ import star.item_database;
 namespace Star {
 
 enum class PlayerMode { Casual, Survival, Hardcore };
-inline constexpr auto player_mode_names = sorted_enum_names(
+inline constexpr auto PLAYER_MODE_NAMES = sorted_enum_names(
     std::to_array<std::pair<PlayerMode, std::string_view>>({{PlayerMode::Casual, "casual"},
                                                             {PlayerMode::Survival, "survival"},
                                                             {PlayerMode::Hardcore, "hardcore"}}));
 
 enum class PlayerBusyState { None, Chatting, Menu };
-inline constexpr auto player_busy_state_names =
+inline constexpr auto PLAYER_BUSY_STATE_NAMES =
     sorted_enum_names(std::to_array<std::pair<PlayerBusyState, std::string_view>>(
         {{PlayerBusyState::None, "none"},
          {PlayerBusyState::Chatting, "chatting"},
@@ -35,23 +35,23 @@ public:
     public:
         bool contains(ItemType type) const {
             auto index = static_cast<std::size_t>(type);
-            return index < type_count && m_types[index];
+            return index < TYPE_COUNT && types_[index];
         }
     private:
         friend struct PlayerModeConfig;
-        static constexpr auto type_count =
-            static_cast<std::size_t>(item_type_names.back().first) + 1;
-        std::bitset<type_count> m_types;
+        static constexpr auto TYPE_COUNT =
+            static_cast<std::size_t>(ITEM_TYPE_NAMES.back().first) + 1;
+        std::bitset<TYPE_COUNT> types_;
     };
 
     bool drops_all() const {
-        return std::holds_alternative<All>(m_selection);
+        return std::holds_alternative<All>(selection_);
     }
     [[nodiscard]] std::expected<std::optional<ItemTypes>, StarException> selected_types() const;
 private:
     friend struct PlayerModeConfig;
     struct All {};
-    std::variant<std::monostate, All, ItemTypes, StarException> m_selection;
+    std::variant<std::monostate, All, ItemTypes, StarException> selection_;
 };
 
 struct PlayerModeConfig {
@@ -59,9 +59,9 @@ struct PlayerModeConfig {
     [[nodiscard]] static std::expected<PlayerModeConfig, StarException> create(Json const& config);
 
     bool hunger = true;
-    bool allow_beam_up_underground = false;
-    float revive_cost_percentile = 0.0f;
-    DeathDropPolicy death_drop_policy;
+    bool allowBeamUpUnderground = false;
+    float reviveCostPercentile = 0.0f;
+    DeathDropPolicy deathDropPolicy;
     bool permadeath = false;
 };
 
@@ -75,11 +75,11 @@ struct ShipUpgrades {
 
     bool operator==(ShipUpgrades const&) const = default;
 
-    unsigned ship_level = 0;
-    unsigned max_fuel = 0;
-    unsigned crew_size = 0;
-    float fuel_efficiency = 1.0f;
-    float ship_speed = 0;
+    unsigned shipLevel = 0;
+    unsigned maxFuel = 0;
+    unsigned crewSize = 0;
+    float fuelEfficiency = 1.0f;
+    float shipSpeed = 0;
     StringSet capabilities;
 };
 
@@ -94,9 +94,9 @@ export module star.player_types;
 
 export namespace Star {
 using ::Star::PlayerMode;
-using ::Star::player_mode_names;
+using ::Star::PLAYER_MODE_NAMES;
 using ::Star::PlayerBusyState;
-using ::Star::player_busy_state_names;
+using ::Star::PLAYER_BUSY_STATE_NAMES;
 using ::Star::PlayerWarpRequest;
 using ::Star::DeathDropPolicy;
 using ::Star::PlayerModeConfig;

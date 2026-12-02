@@ -39,7 +39,7 @@ using LuaAnimationComponentException =
 // Local animation output is a value owned by its script host, not a context base.
 class LuaScriptAnimation {
 public:
-    explicit LuaScriptAnimation(LuaBaseComponent& host) : m_host(host) {}
+    explicit LuaScriptAnimation(LuaBaseComponent& host) : host_(host) {}
     LuaScriptAnimation(LuaScriptAnimation const&) = delete;
     LuaScriptAnimation& operator=(LuaScriptAnimation const&) = delete;
     List<std::pair<Drawable, std::optional<EntityRenderLayer>>> const& drawables();
@@ -50,18 +50,18 @@ public:
     void context_shutdown();
 private:
     friend class LuaDeploymentScript;
-    void prune_finished_audio();
+    void prune_finished_audio_();
 
-    LuaBaseComponent& m_host;
-    List<Particle> m_pending_particles;
-    List<std::shared_ptr<AudioInstance>> m_pending_audios;
-    List<std::shared_ptr<AudioInstance>> m_active_audio;
-    List<std::pair<Drawable, std::optional<EntityRenderLayer>>> m_drawables;
-    List<LightSource> m_light_sources;
+    LuaBaseComponent& host_;
+    List<Particle> pendingParticles_;
+    List<std::shared_ptr<AudioInstance>> pendingAudios_;
+    List<std::shared_ptr<AudioInstance>> activeAudio_;
+    List<std::pair<Drawable, std::optional<EntityRenderLayer>>> drawables_;
+    List<LightSource> lightSources_;
 };
 
 [[nodiscard]] inline std::expected<void, StarException> LuaScriptAnimation::context_setup() {
-    if (m_host.has_callbacks("localAnimator"))
+    if (host_.has_callbacks("localAnimator"))
         return {};
     LuaCallbacks callbacks;
     if (auto result =
@@ -71,7 +71,7 @@ private:
                                                         std::optional<float> volume)
                                             -> std::expected<std::shared_ptr<AudioInstance>,
                                                              StarException> {
-                                            auto assets = self.m_host.root().assets();
+                                            auto assets = self.host_.root().assets();
                                             if (!assets)
                                                 return std::unexpected(std::move(assets.error()));
                                             auto source = (*assets)->audio(sound);
@@ -82,8 +82,8 @@ private:
                                                 return std::unexpected(std::move(audio.error()));
                                             (*audio)->set_loops(loops.value_or(0));
                                             (*audio)->set_volume(volume.value_or(1.0f));
-                                            self.m_pending_audios.push_back(*audio);
-                                            self.m_active_audio.push_back(*audio);
+                                            self.pendingAudios_.push_back(*audio);
+                                            self.activeAudio_.push_back(*audio);
                                             return audio;
                                         });
         !result)
@@ -93,31 +93,30 @@ private:
                                         [&self = *this](Json const& config,
                                                         std::optional<Vec2F> const& position)
                                             -> std::expected<void, StarException> {
-                                            auto database = self.m_host.root().particle_database();
+                                            auto database = self.host_.root().particle_database();
                                             if (!database)
                                                 return std::unexpected(std::move(database.error()));
                                             auto particle = (*database)->particle(config);
                                             if (!particle)
                                                 return std::unexpected(std::move(particle.error()));
                                             particle->translate(position.value_or(Vec2F{}));
-                                            self.m_pending_particles.push_back(
-                                                std::move(*particle));
+                                            self.pendingParticles_.push_back(std::move(*particle));
                                             return {};
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("clearDrawables",
-                                                  [&self = *this]() { self.m_drawables.clear(); });
+                                                  [&self = *this]() { self.drawables_.clear(); });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback("addDrawable",
                                         [&self = *this](Drawable drawable,
-                                                        std::optional<String> layer_name)
+                                                        std::optional<String> layerName)
                                             -> std::expected<void, StarException> {
                                             std::optional<EntityRenderLayer> layer;
-                                            if (layer_name) {
-                                                auto parsed = parse_render_layer(*layer_name);
+                                            if (layerName) {
+                                                auto parsed = parse_render_layer(*layerName);
                                                 if (!parsed)
                                                     return std::unexpected(
                                                         std::move(parsed.error()));
@@ -127,8 +126,7 @@ private:
                                                     drawable.part))
                                                 std::get<Drawable::ImagePart>(drawable.part)
                                                     .transformation.scale(0.125f);
-                                            self.m_drawables.push_back(
-                                                {std::move(drawable), layer});
+                                            self.drawables_.push_back({std::move(drawable), layer});
                                             return {};
                                         });
         !result)
@@ -136,17 +134,17 @@ private:
     if (auto result =
             callbacks
                 .register_callback("addJsonDrawable",
-                                   [&self = *this](Json config, std::optional<String> layer_name)
+                                   [&self = *this](Json config, std::optional<String> layerName)
                                        -> std::expected<void, StarException> {
-                                       auto metadata = self.m_host.root().image_metadata_database();
+                                       auto metadata = self.host_.root().image_metadata_database();
                                        if (!metadata)
                                            return std::unexpected(std::move(metadata.error()));
                                        auto drawable = Drawable::create(**metadata, config);
                                        if (!drawable)
                                            return std::unexpected(std::move(drawable.error()));
                                        std::optional<EntityRenderLayer> layer;
-                                       if (layer_name) {
-                                           auto parsed = parse_render_layer(*layer_name);
+                                       if (layerName) {
+                                           auto parsed = parse_render_layer(*layerName);
                                            if (!parsed)
                                                return std::unexpected(std::move(parsed.error()));
                                            layer = *parsed;
@@ -155,14 +153,14 @@ private:
                                                drawable->part))
                                            std::get<Drawable::ImagePart>(drawable->part)
                                                .transformation.scale(0.125f);
-                                       self.m_drawables.push_back({std::move(*drawable), layer});
+                                       self.drawables_.push_back({std::move(*drawable), layer});
                                        return {};
                                    });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback("clearLightSources",
-                                        [&self = *this]() { self.m_light_sources.clear(); });
+                                        [&self = *this]() { self.lightSources_.clear(); });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
@@ -191,52 +189,52 @@ private:
                                                 table.get<std::optional<float>>("beamAmbience");
                                             if (!ambience)
                                                 return std::unexpected(std::move(ambience.error()));
-                                            self.m_light_sources.push_back(
+                                            self.lightSources_.push_back(
                                                 {.position = *position,
                                                  .color = color->to_rgb_f(),
                                                  .type = point->value_or(false) ? LightType::Point
                                                                                 : LightType::Spread,
-                                                 .point_beam = beam->value_or(float{}),
-                                                 .beam_angle = angle->value_or(float{}),
-                                                 .beam_ambience = ambience->value_or(float{})});
+                                                 .pointBeam = beam->value_or(float{}),
+                                                 .beamAngle = angle->value_or(float{}),
+                                                 .beamAmbience = ambience->value_or(float{})});
                                             return {};
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
-    return m_host.add_callbacks("localAnimator", std::move(callbacks));
+    return host_.add_callbacks("localAnimator", std::move(callbacks));
 }
 
 inline List<std::pair<Drawable, std::optional<EntityRenderLayer>>> const&
 LuaScriptAnimation::drawables() {
-    return m_drawables;
+    return drawables_;
 }
 
 inline List<LightSource> const& LuaScriptAnimation::light_sources() {
-    return m_light_sources;
+    return lightSources_;
 }
 
 inline List<Particle> LuaScriptAnimation::pull_new_particles() {
-    return std::exchange(m_pending_particles, {});
+    return std::exchange(pendingParticles_, {});
 }
 
 inline List<std::shared_ptr<AudioInstance>> LuaScriptAnimation::pull_new_audios() {
-    prune_finished_audio();
-    return std::exchange(m_pending_audios, {});
+    prune_finished_audio_();
+    return std::exchange(pendingAudios_, {});
 }
 
-inline void LuaScriptAnimation::prune_finished_audio() {
-    m_active_audio.filter(
+inline void LuaScriptAnimation::prune_finished_audio_() {
+    activeAudio_.filter(
         [](std::shared_ptr<AudioInstance> const& audio) { return !audio->finished(); });
 }
 
 inline void LuaScriptAnimation::context_shutdown() {
-    for (auto const& audio : m_active_audio)
+    for (auto const& audio : activeAudio_)
         audio->set_loops(0);
-    m_active_audio.clear();
-    m_pending_particles.clear();
-    m_pending_audios.clear();
-    m_drawables.clear();
-    m_light_sources.clear();
+    activeAudio_.clear();
+    pendingParticles_.clear();
+    pendingAudios_.clear();
+    drawables_.clear();
+    lightSources_.clear();
 }
 
 // Animation-only contexts do not carry message handlers or persistent storage.
@@ -244,67 +242,67 @@ class LuaAnimationScript final : public LuaBaseComponent {
 public:
     explicit LuaAnimationScript(Root& root)
         : LuaBaseComponent(root),
-          m_world(*this),
-          m_update(*this),
-          m_animation(*this) {}
+          world_(*this),
+          update_(*this),
+          animation_(*this) {}
     ~LuaAnimationScript() override {
-        m_update.destroy();
+        update_.destroy();
     }
     [[nodiscard]] std::expected<void, StarException> init(World& world) {
-        return m_world.init(world);
+        return world_.init(world);
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
-        return m_world.uninit();
+        return world_.uninit();
     }
     unsigned update_delta() const {
-        return m_update.update_delta();
+        return update_.update_delta();
     }
     float update_dt(float dt) const {
-        return m_update.update_dt(dt);
+        return update_.update_dt(dt);
     }
     float update_dt() const {
-        return m_update.update_dt();
+        return update_.update_dt();
     }
     void set_update_delta(unsigned delta) {
-        m_update.set_update_delta(delta);
+        update_.set_update_delta(delta);
     }
     bool update_ready() const {
-        return m_update.update_ready();
+        return update_.update_ready();
     }
     template <typename Ret = LuaValue, typename... V>
     [[nodiscard]] std::expected<std::optional<Ret>, StarException> update(V&&... args) {
-        return m_update.template update<Ret>(std::forward<V>(args)...);
+        return update_.template update<Ret>(std::forward<V>(args)...);
     }
     RpcPromise<Json> thread_pass_message(String const& thread, String const& message,
                                          JsonArray const& args) override {
-        return m_update.thread_pass_message(thread, message, args);
+        return update_.thread_pass_message(thread, message, args);
     }
     List<std::pair<Drawable, std::optional<EntityRenderLayer>>> const& drawables() {
-        return m_animation.drawables();
+        return animation_.drawables();
     }
     List<LightSource> const& light_sources() {
-        return m_animation.light_sources();
+        return animation_.light_sources();
     }
     List<Particle> pull_new_particles() {
-        return m_animation.pull_new_particles();
+        return animation_.pull_new_particles();
     }
     List<std::shared_ptr<AudioInstance>> pull_new_audios() {
-        return m_animation.pull_new_audios();
+        return animation_.pull_new_audios();
     }
 protected:
     using LuaBaseComponent::set_lua_root;
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
         if (auto result = LuaBaseComponent::context_setup(); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = m_update.context_setup(); !result)
+        if (auto result = update_.context_setup(); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = m_animation.context_setup(); !result)
+        if (auto result = animation_.context_setup(); !result)
             return std::unexpected(std::move(result.error()));
         return {};
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
-        m_animation.context_shutdown();
-        auto stopped = m_update.context_shutdown();
+        animation_.context_shutdown();
+        auto stopped = update_.context_shutdown();
         return LuaScriptUpdate::finish_shutdown(std::move(stopped),
                                                 LuaBaseComponent::context_shutdown());
     }
@@ -312,14 +310,14 @@ protected:
         auto callbacks = LuaBaseComponent::make_threads_callbacks();
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
-        if (auto result = m_update.add_threads_callbacks(*callbacks); !result)
+        if (auto result = update_.add_threads_callbacks(*callbacks); !result)
             return std::unexpected(std::move(result.error()));
         return callbacks;
     }
 private:
-    LuaScriptWorld m_world;
-    LuaScriptUpdate m_update;
-    LuaScriptAnimation m_animation;
+    LuaScriptWorld world_;
+    LuaScriptUpdate update_;
+    LuaScriptAnimation animation_;
 };
 
 // Deployment scripts combine persistent entity behavior with local animation.
@@ -327,81 +325,81 @@ class LuaDeploymentScript final : public LuaBaseComponent {
 public:
     explicit LuaDeploymentScript(Root& root)
         : LuaBaseComponent(root),
-          m_world(*this),
-          m_update(*this),
-          m_storage(*this),
-          m_messages(*this),
-          m_animation(*this) {}
+          world_(*this),
+          update_(*this),
+          storage_(*this),
+          messages_(*this),
+          animation_(*this) {}
     ~LuaDeploymentScript() override {
-        m_update.destroy();
+        update_.destroy();
     }
     [[nodiscard]] std::expected<void, StarException> init(World& world) {
-        return m_world.init(world);
+        return world_.init(world);
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
-        return m_world.uninit();
+        return world_.uninit();
     }
     void set_update_delta(unsigned delta) {
-        m_update.set_update_delta(delta);
+        update_.set_update_delta(delta);
     }
     [[nodiscard]] std::expected<std::optional<LuaValue>, StarException> update(float dt) {
-        return m_update.update(m_update.update_dt(dt));
+        return update_.update(update_.update_dt(dt));
     }
     RpcPromise<Json> thread_pass_message(String const& thread, String const& message,
                                          JsonArray const& args) override {
-        return m_update.thread_pass_message(thread, message, args);
+        return update_.thread_pass_message(thread, message, args);
     }
     [[nodiscard]] std::expected<JsonObject, StarException> get_script_storage() const {
-        return m_storage.get_script_storage();
+        return storage_.get_script_storage();
     }
     [[nodiscard]] std::expected<void, StarException> set_script_storage(JsonObject storage) {
-        return m_storage.set_script_storage(std::move(storage));
+        return storage_.set_script_storage(std::move(storage));
     }
-    [[nodiscard]] MessageResponseResult handle_message(String const& message, bool local_message,
+    [[nodiscard]] MessageResponseResult handle_message(String const& message, bool localMessage,
                                                        JsonArray const& args = {}) {
-        return m_messages.handle_message(message, local_message, args);
+        return messages_.handle_message(message, localMessage, args);
     }
     List<std::pair<Drawable, std::optional<EntityRenderLayer>>> const& drawables() {
-        return m_animation.drawables();
+        return animation_.drawables();
     }
     List<LightSource> const& light_sources() {
-        return m_animation.light_sources();
+        return animation_.light_sources();
     }
     [[nodiscard]] std::expected<void, StarException>
-    collect_render_events(RenderCallback& render_callback, Vec2F const& position);
+    collect_render_events(RenderCallback& renderCallback, Vec2F const& position);
 protected:
     using LuaBaseComponent::set_lua_root;
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
         if (auto result = LuaBaseComponent::context_setup(); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = m_update.context_setup(); !result)
+        if (auto result = update_.context_setup(); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = m_storage.context_setup(); !result)
+        if (auto result = storage_.context_setup(); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = m_messages.context_setup(); !result)
+        if (auto result = messages_.context_setup(); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = m_animation.context_setup(); !result)
+        if (auto result = animation_.context_setup(); !result)
             return std::unexpected(std::move(result.error()));
         return {};
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
-        if (m_dispatch == Dispatch::Idle)
-            m_render_events = {};
+        if (dispatch_ == Dispatch::Idle)
+            renderEvents_ = {};
         else
-            m_dispatch = Dispatch::Retired;
-        m_animation.context_shutdown();
-        m_messages.context_shutdown();
-        auto storage = m_storage.read_storage();
-        auto stopped = m_update.context_shutdown();
+            dispatch_ = Dispatch::Retired;
+        animation_.context_shutdown();
+        messages_.context_shutdown();
+        auto storage = storage_.read_storage();
+        auto stopped = update_.context_shutdown();
         auto shutdown = LuaScriptUpdate::finish_shutdown(std::move(stopped),
                                                          LuaBaseComponent::context_shutdown());
-        return m_storage.finish_shutdown(std::move(storage), std::move(shutdown));
+        return storage_.finish_shutdown(std::move(storage), std::move(shutdown));
     }
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
         auto callbacks = LuaBaseComponent::make_threads_callbacks();
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
-        if (auto result = m_update.add_threads_callbacks(*callbacks); !result)
+        if (auto result = update_.add_threads_callbacks(*callbacks); !result)
             return std::unexpected(std::move(result.error()));
         return callbacks;
     }
@@ -409,78 +407,78 @@ private:
     struct RenderEvents {
         List<Particle> particles;
         List<std::shared_ptr<AudioInstance>> audios;
-        std::size_t next_particle = 0;
-        std::size_t next_audio = 0;
+        std::size_t nextParticle = 0;
+        std::size_t nextAudio = 0;
 
         bool empty() const {
             return particles.empty() && audios.empty();
         }
     };
 
-    LuaScriptWorld m_world;
-    LuaScriptUpdate m_update;
-    LuaScriptStorage m_storage;
-    LuaScriptMessages m_messages;
-    LuaScriptAnimation m_animation;
-    RenderEvents m_render_events;
+    LuaScriptWorld world_;
+    LuaScriptUpdate update_;
+    LuaScriptStorage storage_;
+    LuaScriptMessages messages_;
+    LuaScriptAnimation animation_;
+    RenderEvents renderEvents_;
     enum class Dispatch { Idle, Collecting, Retired };
-    Dispatch m_dispatch = Dispatch::Idle;
+    Dispatch dispatch_ = Dispatch::Idle;
 };
 
 inline std::expected<void, StarException>
-LuaDeploymentScript::collect_render_events(RenderCallback& render_callback, Vec2F const& position) {
-    if (m_dispatch != Dispatch::Idle)
+LuaDeploymentScript::collect_render_events(RenderCallback& renderCallback, Vec2F const& position) {
+    if (dispatch_ != Dispatch::Idle)
         return {};
 
-    auto particle_count = m_animation.m_pending_particles.size();
-    auto audio_count = m_animation.m_pending_audios.size();
-    if (!m_animation.m_active_audio.empty())
-        m_animation.prune_finished_audio();
-    if (m_render_events.empty() && particle_count == 0 && audio_count == 0) {
+    auto particleCount = animation_.pendingParticles_.size();
+    auto audioCount = animation_.pendingAudios_.size();
+    if (!animation_.activeAudio_.empty())
+        animation_.prune_finished_audio_();
+    if (renderEvents_.empty() && particleCount == 0 && audioCount == 0) {
         return {};
     }
 
     // A reentrant shutdown defers destruction until the sink releases its particle.
-    m_dispatch = Dispatch::Collecting;
-    auto& batch = m_render_events;
+    dispatch_ = Dispatch::Collecting;
+    auto& batch = renderEvents_;
     auto finish = make_scope_exit([&] {
-        if (m_dispatch == Dispatch::Retired)
+        if (dispatch_ == Dispatch::Retired)
             batch = {};
-        m_dispatch = Dispatch::Idle;
+        dispatch_ = Dispatch::Idle;
     });
 
     auto submit = [&]() -> std::expected<void, StarException> {
-        for (; batch.next_particle < batch.particles.size(); ++batch.next_particle) {
+        for (; batch.nextParticle < batch.particles.size(); ++batch.nextParticle) {
             // The sink leaves a rejected particle intact for the next attempt.
             auto result =
-                render_callback.add_particle(std::move(batch.particles[batch.next_particle]));
-            if (!result || m_dispatch == Dispatch::Retired)
+                renderCallback.add_particle(std::move(batch.particles[batch.nextParticle]));
+            if (!result || dispatch_ == Dispatch::Retired)
                 return result;
         }
         batch.particles.clear();
-        batch.next_particle = 0;
+        batch.nextParticle = 0;
 
-        while (batch.next_audio < batch.audios.size()) {
+        while (batch.nextAudio < batch.audios.size()) {
             // Audio is passed by value and may already be playing on failure.
-            auto& audio = batch.audios[batch.next_audio++];
+            auto& audio = batch.audios[batch.nextAudio++];
             audio->set_position(position);
-            auto result = render_callback.add_audio(std::move(audio));
-            if (!result || m_dispatch == Dispatch::Retired)
+            auto result = renderCallback.add_audio(std::move(audio));
+            if (!result || dispatch_ == Dispatch::Retired)
                 return result;
         }
         batch.audios.clear();
-        batch.next_audio = 0;
+        batch.nextAudio = 0;
         return {};
     };
 
     // A failed batch precedes all newer work, even across event types.
     if (!batch.empty()) {
-        if (auto result = submit(); !result || m_dispatch == Dispatch::Retired)
+        if (auto result = submit(); !result || dispatch_ == Dispatch::Retired)
             return result;
     }
 
-    auto take_at_entry = []<std::movable Event>(List<Event>& active, List<Event>& pending,
-                                                std::size_t count) {
+    auto takeAtEntry = []<std::movable Event>(List<Event>& active, List<Event>& pending,
+                                              std::size_t count) {
         if (count == 0)
             return;
         active.swap(pending);
@@ -492,8 +490,8 @@ LuaDeploymentScript::collect_render_events(RenderCallback& render_callback, Vec2
             active.erase(tail, active.end());
         }
     };
-    take_at_entry(batch.particles, m_animation.m_pending_particles, particle_count);
-    take_at_entry(batch.audios, m_animation.m_pending_audios, audio_count);
+    takeAtEntry(batch.particles, animation_.pendingParticles_, particleCount);
+    takeAtEntry(batch.audios, animation_.pendingAudios_, audioCount);
     return submit();
 }
 
