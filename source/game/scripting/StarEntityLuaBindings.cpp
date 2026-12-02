@@ -33,7 +33,6 @@ import star.lru_cache;
 import star.time;
 import star.ttl_cache;
 
-
 import star.damage_types;
 import star.world_geometry;
 import star.status_types;
@@ -99,120 +98,157 @@ import star.world;
 module star.entity_lua_bindings;
 
 namespace Star::LuaBindings::EntityCallbacks {
-  EntityId id(Entity const& entity);
-  [[nodiscard]] std::expected<LuaTable, StarException> damageTeam(Entity const& entity, LuaEngine& engine);
-  [[nodiscard]] std::expected<bool, StarException> isValidTarget(Entity const& entity, EntityId entityId);
-  [[nodiscard]] std::expected<Vec2F, StarException> distanceToEntity(Entity const& entity, EntityId entityId);
-  [[nodiscard]] std::expected<bool, StarException> entityInSight(Entity const& entity, EntityId entityId);
-}
+EntityId id(Entity const& entity);
+[[nodiscard]] std::expected<LuaTable, StarException> damageTeam(Entity const& entity,
+                                                                LuaEngine& engine);
+[[nodiscard]] std::expected<bool, StarException> isValidTarget(Entity const& entity,
+                                                               EntityId entityId);
+[[nodiscard]] std::expected<Vec2F, StarException> distanceToEntity(Entity const& entity,
+                                                                   EntityId entityId);
+[[nodiscard]] std::expected<bool, StarException> entityInSight(Entity const& entity,
+                                                               EntityId entityId);
+}  // namespace Star::LuaBindings::EntityCallbacks
 
 namespace Star {
 
 std::expected<LuaCallbacks, StarException> LuaBindings::makeEntityCallbacks(Entity const& entity) {
-  LuaCallbacks callbacks;
+    LuaCallbacks callbacks;
 
-  if (auto registration =
-        callbacks.register_callback_with_signature<EntityId>("id", [&entity]() { return EntityCallbacks::id(entity); });
-      !registration)
-    return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback_with_signature<LuaTable, LuaEngine&>(
-        "damageTeam", [&entity](LuaEngine& engine) { return EntityCallbacks::damageTeam(entity, engine); });
-      !registration)
-    return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback_with_signature<bool, EntityId>(
-        "isValidTarget", [&entity](EntityId entityId) { return EntityCallbacks::isValidTarget(entity, entityId); });
-      !registration)
-    return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback_with_signature<Vec2F, EntityId>(
-        "distanceToEntity",
-        [&entity](EntityId entityId) { return EntityCallbacks::distanceToEntity(entity, entityId); });
-      !registration)
-    return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback_with_signature<bool, EntityId>(
-        "entityInSight", [&entity](EntityId entityId) { return EntityCallbacks::entityInSight(entity, entityId); });
-      !registration)
-    return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback_with_signature<EntityId>("id",
+                                                                 [&entity]() {
+                                                                     return EntityCallbacks::id(
+                                                                         entity);
+                                                                 });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration = callbacks.register_callback_with_signature<
+                            LuaTable, LuaEngine&>("damageTeam",
+                                                  [&entity](LuaEngine& engine) {
+                                                      return EntityCallbacks::damageTeam(entity,
+                                                                                         engine);
+                                                  });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration = callbacks.register_callback_with_signature<
+                            bool, EntityId>("isValidTarget",
+                                            [&entity](EntityId entityId) {
+                                                return EntityCallbacks::isValidTarget(entity,
+                                                                                      entityId);
+                                            });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration = callbacks.register_callback_with_signature<
+                            Vec2F, EntityId>("distanceToEntity",
+                                             [&entity](EntityId entityId) {
+                                                 return EntityCallbacks::distanceToEntity(entity,
+                                                                                          entityId);
+                                             });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration = callbacks.register_callback_with_signature<
+                            bool, EntityId>("entityInSight",
+                                            [&entity](EntityId entityId) {
+                                                return EntityCallbacks::entityInSight(entity,
+                                                                                      entityId);
+                                            });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
 
-  if (auto registration = callbacks.register_callback("position", [&entity]() { return entity.position(); }); !registration)
-    return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("entityType", [&entity]() -> std::expected<String, StarException> {
-    if (!EntityTypeNames)
-      return std::unexpected(EntityTypeNames.error());
-    auto name = EntityTypeNames->get_right(entity.entity_type());
-    if (!name)
-      return std::unexpected(std::move(name.error()));
-    return name->get();
-  }); !registration)
-    return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("uniqueId", [&entity]() { return entity.uniqueId(); }); !registration)
-    return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("persistent", [&entity]() { return entity.persistent(); }); !registration)
-    return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("position", [&entity]() { return entity.position(); });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("entityType",
+                                        [&entity]() -> std::expected<String, StarException> {
+                                            if (!EntityTypeNames)
+                                                return std::unexpected(EntityTypeNames.error());
+                                            auto name =
+                                                EntityTypeNames->get_right(entity.entity_type());
+                                            if (!name)
+                                                return std::unexpected(std::move(name.error()));
+                                            return name->get();
+                                        });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("uniqueId", [&entity]() { return entity.uniqueId(); });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("persistent", [&entity]() { return entity.persistent(); });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
 
-  return callbacks;
+    return callbacks;
 }
 
 EntityId LuaBindings::EntityCallbacks::id(Entity const& entity) {
-  return entity.entityId();
+    return entity.entityId();
 }
 
-std::expected<LuaTable, StarException> LuaBindings::EntityCallbacks::damageTeam(Entity const& entity, LuaEngine& engine) {
-  auto table = engine.create_table();
-  if (!table)
-    return std::unexpected(std::move(table.error()));
-  auto team = entity.getTeam();
-  auto type = enum_name<TeamTypeNames>(team.type);
-  if (!type)
-    return std::unexpected(std::move(type.error()));
-  if (auto result = table->set("type", *type); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = table->set("team", team.team); !result)
-    return std::unexpected(std::move(result.error()));
-  return table;
+std::expected<LuaTable, StarException>
+LuaBindings::EntityCallbacks::damageTeam(Entity const& entity, LuaEngine& engine) {
+    auto table = engine.create_table();
+    if (!table)
+        return std::unexpected(std::move(table.error()));
+    auto team = entity.getTeam();
+    auto type = enum_name<TeamTypeNames>(team.type);
+    if (!type)
+        return std::unexpected(std::move(type.error()));
+    if (auto result = table->set("type", *type); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = table->set("team", team.team); !result)
+        return std::unexpected(std::move(result.error()));
+    return table;
 }
 
-std::expected<bool, StarException> LuaBindings::EntityCallbacks::isValidTarget(Entity const& entity, EntityId entityId) {
-  auto world = entity.world();
-  if (!world)
-    return std::unexpected(std::move(world.error()));
-  auto target = world->get().entity(entityId);
+std::expected<bool, StarException> LuaBindings::EntityCallbacks::isValidTarget(Entity const& entity,
+                                                                               EntityId entityId) {
+    auto world = entity.world();
+    if (!world)
+        return std::unexpected(std::move(world.error()));
+    auto target = world->get().entity(entityId);
 
-  if (!target || !entity.getTeam().can_damage(target->getTeam(), false))
+    if (!target || !entity.getTeam().can_damage(target->getTeam(), false))
+        return false;
+
+    if (auto monster = as<Monster>(target))
+        return monster->aggressive();
+
+    if (auto npc = as<Npc>(target)) {
+        if (auto attackerNpc = as_ref<Npc>(entity))
+            return npc->aggressive() || attackerNpc->get().aggressive();
+        return true;
+    }
+
+    return is<Player>(target);
+}
+
+std::expected<Vec2F, StarException>
+LuaBindings::EntityCallbacks::distanceToEntity(Entity const& entity, EntityId entityId) {
+    auto world = entity.world();
+    if (!world)
+        return std::unexpected(std::move(world.error()));
+    Vec2F dist;
+    if (auto target = world->get().entity(entityId))
+        dist = world->get().geometry().diff(target->position(), entity.position());
+    return dist;
+}
+
+std::expected<bool, StarException> LuaBindings::EntityCallbacks::entityInSight(Entity const& entity,
+                                                                               EntityId entityId) {
+    auto world = entity.world();
+    if (!world)
+        return std::unexpected(std::move(world.error()));
+    if (auto target = world->get().entity(entityId)) {
+        auto collision = world->get().lineTileCollision(target->position(), entity.position());
+        if (!collision)
+            return std::unexpected(std::move(collision.error()));
+        return !*collision;
+    }
     return false;
-
-  if (auto monster = as<Monster>(target))
-    return monster->aggressive();
-
-  if (auto npc = as<Npc>(target)) {
-    if (auto attackerNpc = as_ref<Npc>(entity))
-      return npc->aggressive() || attackerNpc->get().aggressive();
-    return true;
-  }
-
-  return is<Player>(target);
 }
 
-std::expected<Vec2F, StarException> LuaBindings::EntityCallbacks::distanceToEntity(Entity const& entity, EntityId entityId) {
-  auto world = entity.world();
-  if (!world)
-    return std::unexpected(std::move(world.error()));
-  Vec2F dist;
-  if (auto target = world->get().entity(entityId))
-    dist = world->get().geometry().diff(target->position(), entity.position());
-  return dist;
-}
-
-std::expected<bool, StarException> LuaBindings::EntityCallbacks::entityInSight(Entity const& entity, EntityId entityId) {
-  auto world = entity.world();
-  if (!world)
-    return std::unexpected(std::move(world.error()));
-  if (auto target = world->get().entity(entityId)) {
-    auto collision = world->get().lineTileCollision(target->position(), entity.position());
-    if (!collision)
-      return std::unexpected(std::move(collision.error()));
-    return !*collision;
-  }
-  return false;
-}
-
-}
+}  // namespace Star

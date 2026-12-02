@@ -50,8 +50,6 @@ import star.btree_database;
 import star.rpc_promise;
 import star.image;
 
-
-
 import star.application;
 import star.statistics_service;
 import star.p2p_networking_service;
@@ -79,7 +77,6 @@ import star.widget;
 import star.pane;
 import star.widget_parsing;
 import star.gui_reader;
-
 
 import star.base_script_pane;
 import star.host_address;
@@ -153,33 +150,35 @@ import star.universe;
 // TODO: make this more thread safe
 import star.universe_client;
 
-
 import star.shaders_menu;
 
 namespace Star {
 
 ShadersMenu::ShadersMenu(GuiContext& guiContext, std::shared_ptr<UniverseClient> client)
-  : BaseScriptPane(guiContext), m_client(std::move(client)) {}
+    : BaseScriptPane(guiContext),
+      m_client(std::move(client)) {}
 
-std::expected<std::shared_ptr<ShadersMenu>, StarException> ShadersMenu::create(GuiContext& guiContext, Json const& config, std::shared_ptr<UniverseClient> client) {
-  auto menu = std::shared_ptr<ShadersMenu>(new ShadersMenu(guiContext, std::move(client)));
-  if (auto result = menu->init(config); !result)
-    return std::unexpected(std::move(result.error()));
-  return menu;
+std::expected<std::shared_ptr<ShadersMenu>, StarException>
+ShadersMenu::create(GuiContext& guiContext, Json const& config,
+                    std::shared_ptr<UniverseClient> client) {
+    auto menu = std::shared_ptr<ShadersMenu>(new ShadersMenu(guiContext, std::move(client)));
+    if (auto result = menu->init(config); !result)
+        return std::unexpected(std::move(result.error()));
+    return menu;
 }
 
 std::expected<void, StarException> ShadersMenu::show() {
-  return BaseScriptPane::show();
+    return BaseScriptPane::show();
 }
 
 std::expected<void, StarException> ShadersMenu::displayed() {
-  if (auto result = m_script.set_lua_root(m_client->luaRoot()); !result)
-    return std::unexpected(std::move(result.error()));
-  return BaseScriptPane::displayed();
+    if (auto result = m_script.set_lua_root(m_client->luaRoot()); !result)
+        return std::unexpected(std::move(result.error()));
+    return BaseScriptPane::displayed();
 }
 
 std::expected<void, StarException> ShadersMenu::dismissed() {
-  return BaseScriptPane::dismissed();
+    return BaseScriptPane::dismissed();
 }
 
-}
+}  // namespace Star

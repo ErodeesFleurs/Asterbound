@@ -55,58 +55,65 @@ namespace Star {
 ToolUserItem::ToolUserItem() = default;
 
 std::expected<void, StarException> ToolUserItem::init(ToolUserEntity& owner, ToolHand hand) {
-  m_owner = std::ref(owner);
-  m_hand = hand;
-  return {};
+    m_owner = std::ref(owner);
+    m_hand = hand;
+    return {};
 }
 
 std::expected<void, StarException> ToolUserItem::uninit() {
-  m_owner.reset();
-  m_hand = {};
-  return {};
+    m_owner.reset();
+    m_hand = {};
+    return {};
 }
 
-std::expected<void, StarException> ToolUserItem::update(float, FireMode, bool, HashSet<MoveControlType> const&) { return {}; }
+std::expected<void, StarException> ToolUserItem::update(float, FireMode, bool,
+                                                        HashSet<MoveControlType> const&) {
+    return {};
+}
 
-bool ToolUserItem::initialized() const { return static_cast<bool>(m_owner); }
+bool ToolUserItem::initialized() const {
+    return static_cast<bool>(m_owner);
+}
 
 std::expected<std::reference_wrapper<ToolUserEntity>, StarException> ToolUserItem::owner() const {
-  if (!m_owner)
-    return std::unexpected(ToolUserItemException("Not initialized in ToolUserItem::owner"));
-  return *m_owner;
+    if (!m_owner)
+        return std::unexpected(ToolUserItemException("Not initialized in ToolUserItem::owner"));
+    return *m_owner;
 }
 
 std::expected<EntityMode, StarException> ToolUserItem::entityMode() const {
-  if (!m_owner)
-    return std::unexpected(ToolUserItemException("Not initialized in ToolUserItem::entityMode"));
-  auto mode = m_owner->get().entityMode();
-  if (!mode)
-    return std::unexpected(ToolUserItemException("Owner is uninitialized in ToolUserItem::entityMode"));
-  return *mode;
+    if (!m_owner)
+        return std::unexpected(
+            ToolUserItemException("Not initialized in ToolUserItem::entityMode"));
+    auto mode = m_owner->get().entityMode();
+    if (!mode)
+        return std::unexpected(
+            ToolUserItemException("Owner is uninitialized in ToolUserItem::entityMode"));
+    return *mode;
 }
 
 std::expected<ToolHand, StarException> ToolUserItem::hand() const {
-  if (!m_owner || !m_hand)
-    return std::unexpected(ToolUserItemException("Not initialized in ToolUserItem::hand"));
-  return *m_hand;
+    if (!m_owner || !m_hand)
+        return std::unexpected(ToolUserItemException("Not initialized in ToolUserItem::hand"));
+    return *m_hand;
 }
 
 std::expected<std::reference_wrapper<World>, StarException> ToolUserItem::world() const {
-  if (!m_owner)
-    return std::unexpected(ToolUserItemException("Not initialized in ToolUserItem::world"));
-  return m_owner->get().world();
+    if (!m_owner)
+        return std::unexpected(ToolUserItemException("Not initialized in ToolUserItem::world"));
+    return m_owner->get().world();
 }
 
 std::expected<List<DamageSource>, StarException> ToolUserItem::damageSources() const {
-  return List<DamageSource>{};
+    return List<DamageSource>{};
 }
 
 std::expected<List<PolyF>, StarException> ToolUserItem::shieldPolys() const {
-  return List<PolyF>{};
+    return List<PolyF>{};
 }
 
 std::expected<List<PhysicsForceRegion>, StarException> ToolUserItem::force_regions() const {
-  return List<PhysicsForceRegion>{};
+    return List<PhysicsForceRegion>{};
 }
 
-}
+}  // namespace Star

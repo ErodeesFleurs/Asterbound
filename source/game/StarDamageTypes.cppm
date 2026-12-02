@@ -9,96 +9,105 @@ import star.game_types;
 namespace Star {
 
 enum DamageType : std::uint8_t { NoDamage, Damage, IgnoresDef, Knockback, Environment, Status };
-inline constexpr auto DamageTypeNames = sorted_enum_names(std::to_array<std::pair<DamageType, std::string_view>>({
-  {DamageType::NoDamage, "NoDamage"},
-  {DamageType::Damage, "Damage"},
-  {DamageType::IgnoresDef, "IgnoresDef"},
-  {DamageType::Knockback, "Knockback"},
-  {DamageType::Environment, "Environment"},
-  {DamageType::Status, "Status"},
-}));
+inline constexpr auto DamageTypeNames =
+    sorted_enum_names(std::to_array<std::pair<DamageType, std::string_view>>({
+        {DamageType::NoDamage, "NoDamage"},
+        {DamageType::Damage, "Damage"},
+        {DamageType::IgnoresDef, "IgnoresDef"},
+        {DamageType::Knockback, "Knockback"},
+        {DamageType::Environment, "Environment"},
+        {DamageType::Status, "Status"},
+    }));
 
 enum class HitType { Hit, StrongHit, WeakHit, ShieldHit, Kill };
-inline constexpr auto HitTypeNames = sorted_enum_names(std::to_array<std::pair<HitType, std::string_view>>({
-  {HitType::Hit, "Hit"},
-  {HitType::StrongHit, "StrongHit"},
-  {HitType::WeakHit, "WeakHit"},
-  {HitType::ShieldHit, "ShieldHit"},
-  {HitType::Kill, "Kill"},
-}));
+inline constexpr auto HitTypeNames =
+    sorted_enum_names(std::to_array<std::pair<HitType, std::string_view>>({
+        {HitType::Hit, "Hit"},
+        {HitType::StrongHit, "StrongHit"},
+        {HitType::WeakHit, "WeakHit"},
+        {HitType::ShieldHit, "ShieldHit"},
+        {HitType::Kill, "Kill"},
+    }));
 
 enum class TeamType : std::uint8_t {
-  Null,
-  // non-PvP-enabled players and player allied NPCs
-  Friendly,
-  // hostile and neutral NPCs and monsters
-  Enemy,
-  // PvP-enabled players
-  PVP,
-  // cannot damage anything, can be damaged by Friendly/PVP/Assistant
-  Passive,
-  // cannot damage or be damaged
-  Ghostly,
-  // cannot damage enemies, can be damaged by anything except enemy
-  Environment,
-  // damages anything except ghostly, damaged by anything except ghostly/passive
-  // used for self damage
-  Indiscriminate,
-  // cannot damage friendlies and cannot be damaged by anything
-  Assistant
+    Null,
+    // non-PvP-enabled players and player allied NPCs
+    Friendly,
+    // hostile and neutral NPCs and monsters
+    Enemy,
+    // PvP-enabled players
+    PVP,
+    // cannot damage anything, can be damaged by Friendly/PVP/Assistant
+    Passive,
+    // cannot damage or be damaged
+    Ghostly,
+    // cannot damage enemies, can be damaged by anything except enemy
+    Environment,
+    // damages anything except ghostly, damaged by anything except ghostly/passive
+    // used for self damage
+    Indiscriminate,
+    // cannot damage friendlies and cannot be damaged by anything
+    Assistant
 };
-inline constexpr auto TeamTypeNames = sorted_enum_names(std::to_array<std::pair<TeamType, std::string_view>>({
-  {TeamType::Null, "null"},
-  {TeamType::Friendly, "friendly"},
-  {TeamType::Enemy, "enemy"},
-  {TeamType::PVP, "pvp"},
-  {TeamType::Passive, "passive"},
-  {TeamType::Ghostly, "ghostly"},
-  {TeamType::Environment, "environment"},
-  {TeamType::Indiscriminate, "indiscriminate"},
-  {TeamType::Assistant, "assistant"},
-}));
+inline constexpr auto TeamTypeNames =
+    sorted_enum_names(std::to_array<std::pair<TeamType, std::string_view>>({
+        {TeamType::Null, "null"},
+        {TeamType::Friendly, "friendly"},
+        {TeamType::Enemy, "enemy"},
+        {TeamType::PVP, "pvp"},
+        {TeamType::Passive, "passive"},
+        {TeamType::Ghostly, "ghostly"},
+        {TeamType::Environment, "environment"},
+        {TeamType::Indiscriminate, "indiscriminate"},
+        {TeamType::Assistant, "assistant"},
+    }));
 
 using TeamNumber = std::uint16_t;
 
 struct EntityDamageTeam {
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, EntityDamageTeam& value);
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, EntityDamageTeam const& value);
-  EntityDamageTeam() = default;
-  explicit EntityDamageTeam(TeamType type, TeamNumber team = 0);
-  [[nodiscard]] static std::expected<EntityDamageTeam, StarException> create(Json const& json);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator>>(DataStream& ds, EntityDamageTeam& value);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator<<(DataStream& ds, EntityDamageTeam const& value);
+    EntityDamageTeam() = default;
+    explicit EntityDamageTeam(TeamType type, TeamNumber team = 0);
+    [[nodiscard]] static std::expected<EntityDamageTeam, StarException> create(Json const& json);
 
-  [[nodiscard]] std::expected<Json, StarException> to_json() const;
+    [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
-  [[nodiscard]] bool can_damage(EntityDamageTeam victim, bool victim_is_self) const;
+    [[nodiscard]] bool can_damage(EntityDamageTeam victim, bool victim_is_self) const;
 
-  bool operator==(EntityDamageTeam const&) const = default;
+    bool operator==(EntityDamageTeam const&) const = default;
 
-  TeamType type = TeamType::Null;
-  TeamNumber team = 0;
+    TeamType type = TeamType::Null;
+    TeamNumber team = 0;
 };
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, EntityDamageTeam const& team);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, EntityDamageTeam& team);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, EntityDamageTeam const& team);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, EntityDamageTeam& team);
 
-constexpr TeamNumber solo_pvp_team(ConnectionId client_id) { return client_id; }
+constexpr TeamNumber solo_pvp_team(ConnectionId client_id) {
+    return client_id;
 }
+}  // namespace Star
 
 export module star.damage_types;
 
 export namespace Star {
-  using ::Star::DamageType;
-  using ::Star::NoDamage;
-  using ::Star::Damage;
-  using ::Star::IgnoresDef;
-  using ::Star::Knockback;
-  using ::Star::Environment;
-  using ::Star::Status;
-  using ::Star::DamageTypeNames;
-  using ::Star::HitType;
-  using ::Star::HitTypeNames;
-  using ::Star::TeamType;
-  using ::Star::TeamTypeNames;
-  using ::Star::TeamNumber;
-  using ::Star::EntityDamageTeam;
-  using ::Star::solo_pvp_team;
-}
+using ::Star::DamageType;
+using ::Star::NoDamage;
+using ::Star::Damage;
+using ::Star::IgnoresDef;
+using ::Star::Knockback;
+using ::Star::Environment;
+using ::Star::Status;
+using ::Star::DamageTypeNames;
+using ::Star::HitType;
+using ::Star::HitTypeNames;
+using ::Star::TeamType;
+using ::Star::TeamTypeNames;
+using ::Star::TeamNumber;
+using ::Star::EntityDamageTeam;
+using ::Star::solo_pvp_team;
+}  // namespace Star

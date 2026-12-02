@@ -32,221 +32,232 @@ namespace Star {
 class Root;
 
 enum class WorldParametersType : std::uint8_t {
-  TerrestrialWorldParameters,
-  AsteroidsWorldParameters,
-  FloatingDungeonWorldParameters
+    TerrestrialWorldParameters,
+    AsteroidsWorldParameters,
+    FloatingDungeonWorldParameters
 };
 extern std::expected<EnumMap<WorldParametersType>, StarException> const WorldParametersTypeNames;
 
-enum class BeamUpRule : std::uint8_t {
-  Nowhere,
-  Surface,
-  Anywhere,
-  AnywhereWithWarning
-};
+enum class BeamUpRule : std::uint8_t { Nowhere, Surface, Anywhere, AnywhereWithWarning };
 extern std::expected<EnumMap<BeamUpRule>, StarException> const BeamUpRuleNames;
 
-enum class WorldEdgeForceRegionType : std::uint8_t {
-  None,
-  Top,
-  Bottom,
-  TopAndBottom
-};
+enum class WorldEdgeForceRegionType : std::uint8_t { None, Top, Bottom, TopAndBottom };
 
 struct VisitableWorldParameters {
-  virtual void query_type(TypeQuery& query) const noexcept {
-    query_type_of<VisitableWorldParameters>(*this, query);
-  }
-  virtual std::string_view dynamic_type_name() const noexcept { return Star::type_name<VisitableWorldParameters>(); }
+    virtual void query_type(TypeQuery& query) const noexcept {
+        query_type_of<VisitableWorldParameters>(*this, query);
+    }
+    virtual std::string_view dynamic_type_name() const noexcept {
+        return Star::type_name<VisitableWorldParameters>();
+    }
 
-  VisitableWorldParameters() = default;
-  VisitableWorldParameters(VisitableWorldParameters const& visitableWorldParameters) = default;
-  [[nodiscard]] std::expected<void, StarException> load(Json const& store);
-  [[nodiscard]] std::expected<void, StarException> append_edge_force_regions(List<PhysicsForceRegion>& regions,
-      Json const& config, Vec2F const& size, PhysicsCategoryFilter filter) const;
+    VisitableWorldParameters() = default;
+    VisitableWorldParameters(VisitableWorldParameters const& visitableWorldParameters) = default;
+    [[nodiscard]] std::expected<void, StarException> load(Json const& store);
+    [[nodiscard]] std::expected<void, StarException>
+    append_edge_force_regions(List<PhysicsForceRegion>& regions, Json const& config,
+                              Vec2F const& size, PhysicsCategoryFilter filter) const;
 
-  virtual ~VisitableWorldParameters() = default;
+    virtual ~VisitableWorldParameters() = default;
 
-  virtual WorldParametersType type() const = 0;
+    virtual WorldParametersType type() const = 0;
 
-  [[nodiscard]] virtual std::expected<Json, StarException> store() const;
+    [[nodiscard]] virtual std::expected<Json, StarException> store() const;
 
-  [[nodiscard]] virtual std::expected<void, StarException> read(DataStream& ds);
-  [[nodiscard]] virtual std::expected<void, StarException> write(DataStream& ds) const;
+    [[nodiscard]] virtual std::expected<void, StarException> read(DataStream& ds);
+    [[nodiscard]] virtual std::expected<void, StarException> write(DataStream& ds) const;
 
-  String typeName;
-  float threatLevel{};
-  Vec2U worldSize;
-  float gravity{};
-  bool airless{false};
-  WeatherPool weatherPool;
-  StringList environmentStatusEffects;
-  std::optional<StringList> overrideTech;
-  std::optional<List<Directives>> globalDirectives;
-  BeamUpRule beamUpRule;
-  bool disableDeathDrops{false};
-  bool terraformed{false};
-  WorldEdgeForceRegionType world_edge_force_regions{WorldEdgeForceRegionType::None};
+    String typeName;
+    float threatLevel{};
+    Vec2U worldSize;
+    float gravity{};
+    bool airless{false};
+    WeatherPool weatherPool;
+    StringList environmentStatusEffects;
+    std::optional<StringList> overrideTech;
+    std::optional<List<Directives>> globalDirectives;
+    BeamUpRule beamUpRule;
+    bool disableDeathDrops{false};
+    bool terraformed{false};
+    WorldEdgeForceRegionType world_edge_force_regions{WorldEdgeForceRegionType::None};
 };
 
 struct TerrestrialWorldParameters : VisitableWorldParameters {
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<TerrestrialWorldParameters, VisitableWorldParameters>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<TerrestrialWorldParameters>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<TerrestrialWorldParameters, VisitableWorldParameters>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<TerrestrialWorldParameters>();
+    }
 
-  struct TerrestrialRegion {
-    String biome;
+    struct TerrestrialRegion {
+        String biome;
 
-    String blockSelector;
-    String fgCaveSelector;
-    String bgCaveSelector;
-    String fgOreSelector;
-    String bgOreSelector;
-    String subBlockSelector;
+        String blockSelector;
+        String fgCaveSelector;
+        String bgCaveSelector;
+        String fgOreSelector;
+        String bgOreSelector;
+        String subBlockSelector;
 
-    LiquidId caveLiquid{};
-    float caveLiquidSeedDensity{};
+        LiquidId caveLiquid{};
+        float caveLiquidSeedDensity{};
 
-    LiquidId oceanLiquid{};
-    int oceanLiquidLevel{};
+        LiquidId oceanLiquid{};
+        int oceanLiquidLevel{};
 
-    bool encloseLiquids{false};
-    bool fillMicrodungeons{false};
-  };
+        bool encloseLiquids{false};
+        bool fillMicrodungeons{false};
+    };
 
-  struct TerrestrialLayer {
-    int layerMinHeight;
-    int layerBaseHeight;
+    struct TerrestrialLayer {
+        int layerMinHeight;
+        int layerBaseHeight;
 
-    StringList dungeons;
-    int dungeon_x_variance;
+        StringList dungeons;
+        int dungeon_x_variance;
 
-    TerrestrialRegion primaryRegion;
-    TerrestrialRegion primarySubRegion;
+        TerrestrialRegion primaryRegion;
+        TerrestrialRegion primarySubRegion;
 
-    List<TerrestrialRegion> secondaryRegions;
-    List<TerrestrialRegion> secondarySubRegions;
+        List<TerrestrialRegion> secondaryRegions;
+        List<TerrestrialRegion> secondarySubRegions;
 
-    Vec2F secondaryRegionSizeRange;
-    Vec2F subRegionSizeRange;
-  };
+        Vec2F secondaryRegionSizeRange;
+        Vec2F subRegionSizeRange;
+    };
 
-  TerrestrialWorldParameters() = default;
-  TerrestrialWorldParameters(TerrestrialWorldParameters const& terrestrialWorldParameters) = default;
-  [[nodiscard]] static std::expected<std::shared_ptr<TerrestrialWorldParameters>, StarException> create(Json const& store);
+    TerrestrialWorldParameters() = default;
+    TerrestrialWorldParameters(TerrestrialWorldParameters const& terrestrialWorldParameters) =
+        default;
+    [[nodiscard]] static std::expected<std::shared_ptr<TerrestrialWorldParameters>, StarException>
+    create(Json const& store);
 
-  TerrestrialWorldParameters &operator=(TerrestrialWorldParameters const& terrestrialWorldParameters);
+    TerrestrialWorldParameters&
+    operator=(TerrestrialWorldParameters const& terrestrialWorldParameters);
 
-  WorldParametersType type() const override;
+    WorldParametersType type() const override;
 
-  [[nodiscard]] std::expected<Json, StarException> store() const override;
+    [[nodiscard]] std::expected<Json, StarException> store() const override;
 
-  [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
-  [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
+    [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
+    [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-  String primaryBiome;
-  LiquidId primarySurfaceLiquid{};
-  String sizeName;
-  float hueShift{};
+    String primaryBiome;
+    LiquidId primarySurfaceLiquid{};
+    String sizeName;
+    float hueShift{};
 
-  SkyColoring skyColoring;
-  float dayLength{};
+    SkyColoring skyColoring;
+    float dayLength{};
 
-  Json blockNoiseConfig;
-  Json blendNoiseConfig;
-  float blendSize{};
+    Json blockNoiseConfig;
+    Json blendNoiseConfig;
+    float blendSize{};
 
-  TerrestrialLayer spaceLayer{};
-  TerrestrialLayer atmosphereLayer{};
-  TerrestrialLayer surfaceLayer{};
-  TerrestrialLayer subsurfaceLayer{};
-  List<TerrestrialLayer> undergroundLayers;
-  TerrestrialLayer coreLayer{};
+    TerrestrialLayer spaceLayer{};
+    TerrestrialLayer atmosphereLayer{};
+    TerrestrialLayer surfaceLayer{};
+    TerrestrialLayer subsurfaceLayer{};
+    List<TerrestrialLayer> undergroundLayers;
+    TerrestrialLayer coreLayer{};
 };
 
 struct AsteroidsWorldParameters : VisitableWorldParameters {
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<AsteroidsWorldParameters, VisitableWorldParameters>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<AsteroidsWorldParameters>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<AsteroidsWorldParameters, VisitableWorldParameters>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<AsteroidsWorldParameters>();
+    }
 
-  AsteroidsWorldParameters();
-  [[nodiscard]] static std::expected<std::shared_ptr<AsteroidsWorldParameters>, StarException> create(Json const& store);
+    AsteroidsWorldParameters();
+    [[nodiscard]] static std::expected<std::shared_ptr<AsteroidsWorldParameters>, StarException>
+    create(Json const& store);
 
-  WorldParametersType type() const override;
+    WorldParametersType type() const override;
 
-  [[nodiscard]] std::expected<Json, StarException> store() const override;
+    [[nodiscard]] std::expected<Json, StarException> store() const override;
 
-  [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
-  [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
+    [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
+    [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-  int asteroidTopLevel{};
-  int asteroidBottomLevel{};
-  float blendSize{};
-  String asteroidBiome;
-  Color ambientLightLevel;
+    int asteroidTopLevel{};
+    int asteroidBottomLevel{};
+    float blendSize{};
+    String asteroidBiome;
+    Color ambientLightLevel;
 };
 
 struct FloatingDungeonWorldParameters : VisitableWorldParameters {
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<FloatingDungeonWorldParameters, VisitableWorldParameters>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override {
-    return Star::type_name<FloatingDungeonWorldParameters>();
-  }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<FloatingDungeonWorldParameters, VisitableWorldParameters>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<FloatingDungeonWorldParameters>();
+    }
 
-  FloatingDungeonWorldParameters() = default;
-  [[nodiscard]] static std::expected<std::shared_ptr<FloatingDungeonWorldParameters>, StarException> create(Json const& store);
+    FloatingDungeonWorldParameters() = default;
+    [[nodiscard]] static std::expected<std::shared_ptr<FloatingDungeonWorldParameters>,
+                                       StarException>
+    create(Json const& store);
 
-  WorldParametersType type() const override;
+    WorldParametersType type() const override;
 
-  [[nodiscard]] std::expected<Json, StarException> store() const override;
+    [[nodiscard]] std::expected<Json, StarException> store() const override;
 
-  [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
-  [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
+    [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
+    [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-  int dungeon_base_height;
-  int dungeon_surface_height;
-  int dungeon_underground_level;
-  String primary_dungeon;
-  Color ambient_light_level;
-  std::optional<String> biome;
-  std::optional<String> day_music_track;
-  std::optional<String> night_music_track;
-  std::optional<String> day_ambient_noises;
-  std::optional<String> night_ambient_noises;
+    int dungeon_base_height;
+    int dungeon_surface_height;
+    int dungeon_underground_level;
+    String primary_dungeon;
+    Color ambient_light_level;
+    std::optional<String> biome;
+    std::optional<String> day_music_track;
+    std::optional<String> night_music_track;
+    std::optional<String> day_ambient_noises;
+    std::optional<String> night_ambient_noises;
 };
 
-[[nodiscard]] std::expected<Json, StarException> diskStoreVisitableWorldParameters(std::shared_ptr<VisitableWorldParameters const> const& parameters);
-[[nodiscard]] std::expected<std::shared_ptr<VisitableWorldParameters>, StarException> diskLoadVisitableWorldParameters(Json const& store);
+[[nodiscard]] std::expected<Json, StarException> diskStoreVisitableWorldParameters(
+    std::shared_ptr<VisitableWorldParameters const> const& parameters);
+[[nodiscard]] std::expected<std::shared_ptr<VisitableWorldParameters>, StarException>
+diskLoadVisitableWorldParameters(Json const& store);
 
-[[nodiscard]] std::expected<ByteArray, StarException> net_store_visitable_world_parameters(std::shared_ptr<VisitableWorldParameters const> const& parameters);
-[[nodiscard]] std::expected<std::shared_ptr<VisitableWorldParameters>, StarException> net_load_visitable_world_parameters(ByteArray data);
+[[nodiscard]] std::expected<ByteArray, StarException> net_store_visitable_world_parameters(
+    std::shared_ptr<VisitableWorldParameters const> const& parameters);
+[[nodiscard]] std::expected<std::shared_ptr<VisitableWorldParameters>, StarException>
+net_load_visitable_world_parameters(ByteArray data);
 
-[[nodiscard]] std::expected<std::shared_ptr<TerrestrialWorldParameters>, StarException> generateTerrestrialWorldParameters(Root& root, String const& typeName, String const& sizeName, std::uint64_t seed);
-[[nodiscard]] std::expected<std::shared_ptr<AsteroidsWorldParameters>, StarException> generateAsteroidsWorldParameters(Root& root, std::uint64_t seed);
-[[nodiscard]] std::expected<std::shared_ptr<FloatingDungeonWorldParameters>, StarException> generate_floating_dungeon_world_parameters(Root& root, String const& dungeon_world_name);
+[[nodiscard]] std::expected<std::shared_ptr<TerrestrialWorldParameters>, StarException>
+generateTerrestrialWorldParameters(Root& root, String const& typeName, String const& sizeName,
+                                   std::uint64_t seed);
+[[nodiscard]] std::expected<std::shared_ptr<AsteroidsWorldParameters>, StarException>
+generateAsteroidsWorldParameters(Root& root, std::uint64_t seed);
+[[nodiscard]] std::expected<std::shared_ptr<FloatingDungeonWorldParameters>, StarException>
+generate_floating_dungeon_world_parameters(Root& root, String const& dungeon_world_name);
 
-}
+}  // namespace Star
 
 export module star.world_parameters;
 
 export namespace Star {
-  using ::Star::WorldParametersType;
-  using ::Star::WorldParametersTypeNames;
-  using ::Star::BeamUpRule;
-  using ::Star::BeamUpRuleNames;
-  using ::Star::WorldEdgeForceRegionType;
-  using ::Star::diskStoreVisitableWorldParameters;
-  using ::Star::diskLoadVisitableWorldParameters;
-  using ::Star::net_store_visitable_world_parameters;
-  using ::Star::net_load_visitable_world_parameters;
-  using ::Star::generateTerrestrialWorldParameters;
-  using ::Star::generateAsteroidsWorldParameters;
-  using ::Star::generate_floating_dungeon_world_parameters;
-  using ::Star::VisitableWorldParameters;
-  using ::Star::TerrestrialWorldParameters;
-  using ::Star::AsteroidsWorldParameters;
-  using ::Star::FloatingDungeonWorldParameters;
-}
+using ::Star::WorldParametersType;
+using ::Star::WorldParametersTypeNames;
+using ::Star::BeamUpRule;
+using ::Star::BeamUpRuleNames;
+using ::Star::WorldEdgeForceRegionType;
+using ::Star::diskStoreVisitableWorldParameters;
+using ::Star::diskLoadVisitableWorldParameters;
+using ::Star::net_store_visitable_world_parameters;
+using ::Star::net_load_visitable_world_parameters;
+using ::Star::generateTerrestrialWorldParameters;
+using ::Star::generateAsteroidsWorldParameters;
+using ::Star::generate_floating_dungeon_world_parameters;
+using ::Star::VisitableWorldParameters;
+using ::Star::TerrestrialWorldParameters;
+using ::Star::AsteroidsWorldParameters;
+using ::Star::FloatingDungeonWorldParameters;
+}  // namespace Star

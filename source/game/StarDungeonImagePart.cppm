@@ -19,243 +19,250 @@ export namespace Star::Dungeon {
 class ImageTileset;
 
 class ImagePartReader : public PartReader {
-  struct ImageLayer {
-    String path;
-    std::shared_ptr<Image const> image;
-  };
-
+    struct ImageLayer {
+        String path;
+        std::shared_ptr<Image const> image;
+    };
 public:
-  ImagePartReader(Root& root, std::shared_ptr<ImageTileset const> tileset)
-      : root_(root), tileset_(std::move(tileset)) {}
+    ImagePartReader(Root& root, std::shared_ptr<ImageTileset const> tileset)
+        : root_(root),
+          tileset_(std::move(tileset)) {}
 
-  [[nodiscard]] std::expected<void, StarException> read_asset(String const& asset) override;
-  Vec2U size() const override;
+    [[nodiscard]] std::expected<void, StarException> read_asset(String const& asset) override;
+    Vec2U size() const override;
 
-  [[nodiscard]] std::expected<void, StarException> for_each_tile(TileCallback const& callback) const override;
-  [[nodiscard]] std::expected<void, StarException> for_each_tile_at(Vec2I pos,
-                                                                    TileCallback const& callback) const override;
-
+    [[nodiscard]] std::expected<void, StarException>
+    for_each_tile(TileCallback const& callback) const override;
+    [[nodiscard]] std::expected<void, StarException>
+    for_each_tile_at(Vec2I pos, TileCallback const& callback) const override;
 private:
-  Root& root_;
-  List<ImageLayer> images_;
-  std::shared_ptr<ImageTileset const> tileset_;
+    Root& root_;
+    List<ImageLayer> images_;
+    std::shared_ptr<ImageTileset const> tileset_;
 };
 
 class ImageTileset {
-  struct ConstructionKey {
-    explicit ConstructionKey() = default;
-  };
-
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  explicit ImageTileset(ConstructionKey) {}
-  [[nodiscard]] static std::expected<std::shared_ptr<ImageTileset>, StarException> create(Root& root,
-                                                                                          Json const& tileset);
+    explicit ImageTileset(ConstructionKey) {}
+    [[nodiscard]] static std::expected<std::shared_ptr<ImageTileset>, StarException>
+    create(Root& root, Json const& tileset);
 
-  [[nodiscard]] std::optional<std::reference_wrapper<Tile const>> find_tile(Vec4B color) const;
-
+    [[nodiscard]] std::optional<std::reference_wrapper<Tile const>> find_tile(Vec4B color) const;
 private:
-  Map<std::uint32_t, Tile> tiles_;
+    Map<std::uint32_t, Tile> tiles_;
 };
 
-}// namespace Star::Dungeon
+}  // namespace Star::Dungeon
 
 namespace Star::Dungeon {
 
 namespace {
 
 struct TileLookup {
-  Vec4B color{};
-  std::optional<std::reference_wrapper<Tile const>> tile;
+    Vec4B color{};
+    std::optional<std::reference_wrapper<Tile const>> tile;
 };
 
 std::uint32_t rgb_key(Vec4B color) {
-  return (std::uint32_t{color[2]} << 16) | (std::uint32_t{color[1]} << 8) | color[0];
+    return (std::uint32_t{color[2]} << 16) | (std::uint32_t{color[1]} << 8) | color[0];
 }
 
 // Both callers check against this layer's dimensions. Match Image::get's
 // raw channel order rather than converting BGR to RGB.
-std::expected<bool, StarException> visit_pixel(String const& path, Image const& image, ImageTileset const& tileset,
-                                               Vec2I pos, TileLookup& last, TileCallback const& callback) {
-  auto const x = static_cast<unsigned>(pos.x());
-  auto const y = static_cast<unsigned>(pos.y());
-  auto const channels = image.bytes_per_pixel();
-  auto const color = channels == 4 ? image.get32(x, y) : channels == 3 ? Vec4B(image.get24(x, y), 255) : Vec4B{};
-  if (!last.tile || color != last.color) {
-    last.tile = tileset.find_tile(color);
-    if (!last.tile)
-      return std::unexpected(
-        DungeonException::format("Dungeon image {} uses unknown tile color #{:02x}{:02x}{:02x}{:02x} at {}", path,
-                                 color[0], color[1], color[2], color[3], pos));
-    last.color = color;
-  }
-  if (!callback)
-    return std::unexpected(DungeonException("Empty dungeon tile callback"));
-  return callback(pos, last.tile->get());
+std::expected<bool, StarException> visit_pixel(String const& path, Image const& image,
+                                               ImageTileset const& tileset, Vec2I pos,
+                                               TileLookup& last, TileCallback const& callback) {
+    auto const x = static_cast<unsigned>(pos.x());
+    auto const y = static_cast<unsigned>(pos.y());
+    auto const channels = image.bytes_per_pixel();
+    auto const color = channels == 4   ? image.get32(x, y)
+                       : channels == 3 ? Vec4B(image.get24(x, y), 255)
+                                       : Vec4B{};
+    if (!last.tile || color != last.color) {
+        last.tile = tileset.find_tile(color);
+        if (!last.tile)
+            return std::unexpected(DungeonException::format("Dungeon image {} uses unknown tile "
+                                                            "color #{:02x}{:02x}{:02x}{:02x} at {}",
+                                                            path, color[0], color[1], color[2],
+                                                            color[3], pos));
+        last.color = color;
+    }
+    if (!callback)
+        return std::unexpected(DungeonException("Empty dungeon tile callback"));
+    return callback(pos, last.tile->get());
 }
 
-}// namespace
+}  // namespace
 
 [[nodiscard]] std::expected<void, StarException> ImagePartReader::read_asset(String const& asset) {
-  auto assets = root_.assets();
-  if (!assets)
-    return std::unexpected(std::move(assets.error()));
-  auto image = (*assets)->image(asset);
-  if (!image)
-    return std::unexpected(std::move(image.error()));
-  constexpr auto max_size = static_cast<std::size_t>(std::numeric_limits<int>::max()) + 1;
-  if ((*image)->width() > max_size || (*image)->height() > max_size)
-    return std::unexpected(DungeonException("Dungeon image tiles are outside the coordinate range"));
-  images_.emplace_back(asset, std::move(*image));
-  return {};
+    auto assets = root_.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto image = (*assets)->image(asset);
+    if (!image)
+        return std::unexpected(std::move(image.error()));
+    constexpr auto max_size = static_cast<std::size_t>(std::numeric_limits<int>::max()) + 1;
+    if ((*image)->width() > max_size || (*image)->height() > max_size)
+        return std::unexpected(
+            DungeonException("Dungeon image tiles are outside the coordinate range"));
+    images_.emplace_back(asset, std::move(*image));
+    return {};
 }
 
 Vec2U ImagePartReader::size() const {
-  if (images_.empty())
-    return Vec2U{0, 0};
-  return images_[0].image->size();
+    if (images_.empty())
+        return Vec2U{0, 0};
+    return images_[0].image->size();
 }
 
-[[nodiscard]] std::expected<void, StarException> ImagePartReader::for_each_tile(TileCallback const& callback) const {
-  TileLookup last;
-  for (auto const& [path, image] : images_) {
-    for (unsigned y = 0; y < image->height(); ++y) {
-      for (unsigned x = 0; x < image->width(); ++x) {
-        auto result = visit_pixel(path, *image, *tileset_, Vec2I(x, y), last, callback);
-        if (!result)
-          return std::unexpected(std::move(result.error()));
-        if (*result)
-          return {};
-      }
+[[nodiscard]] std::expected<void, StarException>
+ImagePartReader::for_each_tile(TileCallback const& callback) const {
+    TileLookup last;
+    for (auto const& [path, image] : images_) {
+        for (unsigned y = 0; y < image->height(); ++y) {
+            for (unsigned x = 0; x < image->width(); ++x) {
+                auto result = visit_pixel(path, *image, *tileset_, Vec2I(x, y), last, callback);
+                if (!result)
+                    return std::unexpected(std::move(result.error()));
+                if (*result)
+                    return {};
+            }
+        }
     }
-  }
-  return {};
+    return {};
 }
 
-[[nodiscard]] std::expected<void, StarException> ImagePartReader::for_each_tile_at(Vec2I pos,
-                                                                                   TileCallback const& callback) const {
-  if (pos.x() < 0 || pos.y() < 0)
+[[nodiscard]] std::expected<void, StarException>
+ImagePartReader::for_each_tile_at(Vec2I pos, TileCallback const& callback) const {
+    if (pos.x() < 0 || pos.y() < 0)
+        return {};
+    TileLookup last;
+    for (auto const& [path, image] : images_) {
+        if (static_cast<unsigned>(pos.x()) >= image->width() ||
+            static_cast<unsigned>(pos.y()) >= image->height())
+            continue;
+        auto result = visit_pixel(path, *image, *tileset_, pos, last, callback);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        if (*result)
+            return {};
+    }
     return {};
-  TileLookup last;
-  for (auto const& [path, image] : images_) {
-    if (static_cast<unsigned>(pos.x()) >= image->width() || static_cast<unsigned>(pos.y()) >= image->height())
-      continue;
-    auto result = visit_pixel(path, *image, *tileset_, pos, last, callback);
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    if (*result)
-      return {};
-  }
-  return {};
 }
 
 namespace {
 
 std::expected<Vec4B, StarException> read_color(Json const& value, std::string_view field) {
-  auto array = value.array_ref();
-  if (!array || array->get().size() != 4)
-    return std::unexpected(DungeonException::format("Dungeon image '{}' requires four RGBA channels", field));
-  Vec4B color;
-  for (unsigned i = 0; i < 4; ++i) {
-    auto channel = array->get()[i].exact_int();
-    if (!channel || !std::in_range<std::uint8_t>(*channel))
-      return std::unexpected(
-        DungeonException::format("Dungeon image '{}' channel {} must be an integer in 0..255", field, i));
-    color[i] = static_cast<std::uint8_t>(*channel);
-  }
-  return color;
+    auto array = value.array_ref();
+    if (!array || array->get().size() != 4)
+        return std::unexpected(
+            DungeonException::format("Dungeon image '{}' requires four RGBA channels", field));
+    Vec4B color;
+    for (unsigned i = 0; i < 4; ++i) {
+        auto channel = array->get()[i].exact_int();
+        if (!channel || !std::in_range<std::uint8_t>(*channel))
+            return std::unexpected(
+                DungeonException::
+                    format("Dungeon image '{}' channel {} must be an integer in 0..255", field, i));
+        color[i] = static_cast<std::uint8_t>(*channel);
+    }
+    return color;
 }
 
 String connector_color_value(Vec4B const& color) {
-  return Star::format("{},{},{},{}", color[0], color[1], color[2], color[3]);
+    return Star::format("{},{},{},{}", color[0], color[1], color[2], color[3]);
 }
 
 std::expected<Tile, StarException> read_tile(Root& root, JsonObject const& tile, Vec4B color) {
-  Tile result;
-  if (auto brush = tile.find_ref("brush")) {
-    auto brushes = Brush::read_brushes(root, brush->get());
-    if (!brushes)
-      return std::unexpected(std::move(brushes.error()));
-    result.brushes = std::move(*brushes);
-  }
-  if (auto rule = tile.find_ref("rules")) {
-    auto rules = Rule::read_rules(root, rule->get());
-    if (!rules)
-      return std::unexpected(std::move(rules.error()));
-    result.rules = std::move(*rules);
-  }
-  if (auto connector_def = tile.find_ref("connector")) {
-    auto enabled = connector_def->get().to_bool();
-    if (!enabled)
-      return std::unexpected(std::move(enabled.error()));
-    if (*enabled) {
-      TileConnector connector;
-      connector.forward_only = false;
-      if (auto forward = tile.find_ref("connectForwardOnly")) {
-        auto value = forward->get().to_bool();
-        if (!value)
-          return std::unexpected(std::move(value.error()));
-        connector.forward_only = *value;
-      }
-      if (auto custom = tile.find_ref("connector-value")) {
-        if (custom->get().is_type(Json::Type::String)) {
-          auto text = custom->get().to_string();
-          if (!text)
-            return std::unexpected(std::move(text.error()));
-          connector.value = std::move(*text);
-        } else {
-          auto custom_color = read_color(custom->get(), "connector-value");
-          if (!custom_color)
-            return std::unexpected(std::move(custom_color.error()));
-          connector.value = connector_color_value(*custom_color);
-        }
-      } else {
-        connector.value = connector_color_value(color);
-      }
-      if (auto direction = tile.find_ref("direction")) {
-        auto text = direction->get().string_ref();
-        if (!text)
-          return std::unexpected(std::move(text.error()));
-        auto parsed = enum_value<dungeon_direction_names>(text->get());
-        if (!parsed)
-          return std::unexpected(std::move(parsed.error()));
-        connector.direction = *parsed;
-      }
-      result.connector = std::move(connector);
+    Tile result;
+    if (auto brush = tile.find_ref("brush")) {
+        auto brushes = Brush::read_brushes(root, brush->get());
+        if (!brushes)
+            return std::unexpected(std::move(brushes.error()));
+        result.brushes = std::move(*brushes);
     }
-  }
-  return result;
+    if (auto rule = tile.find_ref("rules")) {
+        auto rules = Rule::read_rules(root, rule->get());
+        if (!rules)
+            return std::unexpected(std::move(rules.error()));
+        result.rules = std::move(*rules);
+    }
+    if (auto connector_def = tile.find_ref("connector")) {
+        auto enabled = connector_def->get().to_bool();
+        if (!enabled)
+            return std::unexpected(std::move(enabled.error()));
+        if (*enabled) {
+            TileConnector connector;
+            connector.forward_only = false;
+            if (auto forward = tile.find_ref("connectForwardOnly")) {
+                auto value = forward->get().to_bool();
+                if (!value)
+                    return std::unexpected(std::move(value.error()));
+                connector.forward_only = *value;
+            }
+            if (auto custom = tile.find_ref("connector-value")) {
+                if (custom->get().is_type(Json::Type::String)) {
+                    auto text = custom->get().to_string();
+                    if (!text)
+                        return std::unexpected(std::move(text.error()));
+                    connector.value = std::move(*text);
+                } else {
+                    auto custom_color = read_color(custom->get(), "connector-value");
+                    if (!custom_color)
+                        return std::unexpected(std::move(custom_color.error()));
+                    connector.value = connector_color_value(*custom_color);
+                }
+            } else {
+                connector.value = connector_color_value(color);
+            }
+            if (auto direction = tile.find_ref("direction")) {
+                auto text = direction->get().string_ref();
+                if (!text)
+                    return std::unexpected(std::move(text.error()));
+                auto parsed = enum_value<dungeon_direction_names>(text->get());
+                if (!parsed)
+                    return std::unexpected(std::move(parsed.error()));
+                connector.direction = *parsed;
+            }
+            result.connector = std::move(connector);
+        }
+    }
+    return result;
 }
 
-}// namespace
+}  // namespace
 
-[[nodiscard]] std::expected<std::shared_ptr<ImageTileset>, StarException> ImageTileset::create(Root& root,
-                                                                                               Json const& tileset) {
-  auto definitions = tileset.array_ref();
-  if (!definitions)
-    return std::unexpected(std::move(definitions.error()));
-  auto result = std::make_shared<ImageTileset>(ConstructionKey{});
-  for (Json const& definition : definitions->get()) {
-    auto object = definition.object_ref();
-    if (!object)
-      return std::unexpected(std::move(object.error()));
-    auto value = object->get().get("value");
-    if (!value)
-      return std::unexpected(std::move(value.error()));
-    auto color = read_color(value->get(), "value");
-    if (!color)
-      return std::unexpected(std::move(color.error()));
-    auto tile = read_tile(root, object->get(), *color);
-    if (!tile)
-      return std::unexpected(std::move(tile.error()));
-    // Even unused and duplicate definitions parse their brushes in order.
-    // Only opaque keys can be referenced by a pixel; first definition wins.
-    if ((*color)[3] == 255)
-      result->tiles_.insert(rgb_key(*color), std::move(*tile));
-  }
-  return result;
+[[nodiscard]] std::expected<std::shared_ptr<ImageTileset>, StarException>
+ImageTileset::create(Root& root, Json const& tileset) {
+    auto definitions = tileset.array_ref();
+    if (!definitions)
+        return std::unexpected(std::move(definitions.error()));
+    auto result = std::make_shared<ImageTileset>(ConstructionKey{});
+    for (Json const& definition : definitions->get()) {
+        auto object = definition.object_ref();
+        if (!object)
+            return std::unexpected(std::move(object.error()));
+        auto value = object->get().get("value");
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        auto color = read_color(value->get(), "value");
+        if (!color)
+            return std::unexpected(std::move(color.error()));
+        auto tile = read_tile(root, object->get(), *color);
+        if (!tile)
+            return std::unexpected(std::move(tile.error()));
+        // Even unused and duplicate definitions parse their brushes in order.
+        // Only opaque keys can be referenced by a pixel; first definition wins.
+        if ((*color)[3] == 255)
+            result->tiles_.insert(rgb_key(*color), std::move(*tile));
+    }
+    return result;
 }
 
 std::optional<std::reference_wrapper<Tile const>> ImageTileset::find_tile(Vec4B color) const {
-  return color[3] == 255 ? tiles_.find_ref(rgb_key(color)) : std::nullopt;
+    return color[3] == 255 ? tiles_.find_ref(rgb_key(color)) : std::nullopt;
 }
-}// namespace Star::Dungeon
+}  // namespace Star::Dungeon

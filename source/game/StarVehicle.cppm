@@ -76,198 +76,225 @@ namespace Star {
 class Root;
 
 struct VehicleExceptionTag {
-  static constexpr std::string_view name() { return "VehicleException"; }
+    static constexpr std::string_view name() {
+        return "VehicleException";
+    }
 };
 using VehicleException = StarError<VehicleExceptionTag, StarException>;
 
-class Vehicle : 
-  public virtual MobileEntity,
-  public virtual LoungeableEntity, 
-  public virtual InteractiveEntity, 
-  public virtual PhysicsEntity, 
-  public virtual ScriptedEntity {
+class Vehicle : public virtual MobileEntity,
+                public virtual LoungeableEntity,
+                public virtual InteractiveEntity,
+                public virtual PhysicsEntity,
+                public virtual ScriptedEntity {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<Vehicle, MobileEntity, LoungeableEntity, InteractiveEntity, PhysicsEntity, ScriptedEntity>(
-      *this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<Vehicle>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<Vehicle, MobileEntity, LoungeableEntity, InteractiveEntity, PhysicsEntity,
+                      ScriptedEntity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<Vehicle>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<Vehicle>, StarException> create(Root& rootContext, Json baseConfig, String path, Json dynamicConfig);
+    [[nodiscard]] static std::expected<std::shared_ptr<Vehicle>, StarException>
+    create(Root& rootContext, Json baseConfig, String path, Json dynamicConfig);
 
-  [[nodiscard]] std::expected<String, StarException> name() const override;
+    [[nodiscard]] std::expected<String, StarException> name() const override;
 
-  Json const& base_config() const &;
-  Json const& base_config() const && = delete;
-  Json const& dynamic_config() const &;
-  Json const& dynamic_config() const && = delete;
+    Json const& base_config() const&;
+    Json const& base_config() const&& = delete;
+    Json const& dynamic_config() const&;
+    Json const& dynamic_config() const&& = delete;
 
-  [[nodiscard]] std::expected<Json, StarException> disk_store() const;
-  [[nodiscard]] std::expected<void, StarException> disk_load(Json const& disk_store);
+    [[nodiscard]] std::expected<Json, StarException> disk_store() const;
+    [[nodiscard]] std::expected<void, StarException> disk_load(Json const& disk_store);
 
-  EntityType entity_type() const override;
-  ClientEntityMode client_entity_mode() const override;
+    EntityType entity_type() const override;
+    ClientEntityMode client_entity_mode() const override;
 
-  [[nodiscard]] std::expected<List<DamageSource>, StarException> damage_sources() const override;
-  [[nodiscard]] std::expected<std::optional<HitType>, StarException> query_hit(DamageSource const& source) const override;
-  [[nodiscard]] std::expected<std::optional<PolyF>, StarException> hit_poly() const override;
+    [[nodiscard]] std::expected<List<DamageSource>, StarException> damage_sources() const override;
+    [[nodiscard]] std::expected<std::optional<HitType>, StarException>
+    query_hit(DamageSource const& source) const override;
+    [[nodiscard]] std::expected<std::optional<PolyF>, StarException> hit_poly() const override;
 
-  [[nodiscard]] std::expected<List<DamageNotification>, StarException> apply_damage(DamageRequest const& damage) override;
-  [[nodiscard]] std::expected<List<DamageNotification>, StarException> self_damage_notifications() override;
+    [[nodiscard]] std::expected<List<DamageNotification>, StarException>
+    apply_damage(DamageRequest const& damage) override;
+    [[nodiscard]] std::expected<List<DamageNotification>, StarException>
+    self_damage_notifications() override;
 
-  [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId, EntityMode mode) override;
-  [[nodiscard]] std::expected<void, StarException> uninit() override;
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId,
+                                                          EntityMode mode) override;
+    [[nodiscard]] std::expected<void, StarException> uninit() override;
 
-  Vec2F position() const override;
-  RectF meta_bound_box() const override;
-  RectF collision_area() const override;
-  Vec2F velocity() const;
+    Vec2F position() const override;
+    RectF meta_bound_box() const override;
+    RectF collision_area() const override;
+    Vec2F velocity() const;
 
-  [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException> write_net_state(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {}) override;
-  [[nodiscard]] std::expected<void, StarException> read_net_state(ByteArray const& data, float interpolation_time = 0.0f, NetCompatibilityRules rules = {}) override;
+    [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
+    write_net_state(std::uint64_t fromVersion = 0, NetCompatibilityRules rules = {}) override;
+    [[nodiscard]] std::expected<void, StarException>
+    read_net_state(ByteArray const& data, float interpolation_time = 0.0f,
+                   NetCompatibilityRules rules = {}) override;
 
-  [[nodiscard]] std::expected<void, StarException> enable_interpolation(float extrapolation_hint) override;
-  [[nodiscard]] std::expected<void, StarException> disable_interpolation() override;
+    [[nodiscard]] std::expected<void, StarException>
+    enable_interpolation(float extrapolation_hint) override;
+    [[nodiscard]] std::expected<void, StarException> disable_interpolation() override;
 
-  [[nodiscard]] std::expected<void, StarException> update(float dt, std::uint64_t currentStep) override;
+    [[nodiscard]] std::expected<void, StarException> update(float dt,
+                                                            std::uint64_t currentStep) override;
 
-  std::uint64_t presentation_epoch() const override;
+    std::uint64_t presentation_epoch() const override;
 
-  [[nodiscard]] std::expected<void, StarException> collect_render_events(RenderCallback& renderer) override;
+    [[nodiscard]] std::expected<void, StarException>
+    collect_render_events(RenderCallback& renderer) override;
 
-  [[nodiscard]] std::expected<void, StarException> render(RenderCallback& renderer) override;
+    [[nodiscard]] std::expected<void, StarException> render(RenderCallback& renderer) override;
 
-  [[nodiscard]] std::expected<void, StarException> render_light_sources(RenderCallback& renderer) override;
+    [[nodiscard]] std::expected<void, StarException>
+    render_light_sources(RenderCallback& renderer) override;
 
-  [[nodiscard]] std::expected<List<LightSource>, StarException> light_sources() const override;
+    [[nodiscard]] std::expected<List<LightSource>, StarException> light_sources() const override;
 
-  [[nodiscard]] std::expected<bool, StarException> should_destroy() const override;
-  [[nodiscard]] std::expected<void, StarException> destroy(std::optional<std::reference_wrapper<RenderCallback>> render_callback) override;
+    [[nodiscard]] std::expected<bool, StarException> should_destroy() const override;
+    [[nodiscard]] std::expected<void, StarException>
+    destroy(std::optional<std::reference_wrapper<RenderCallback>> render_callback) override;
 
-  [[nodiscard]] MessageResponseResult receive_message(ConnectionId sending_connection, String const& message, JsonArray const& args) override;
+    [[nodiscard]] MessageResponseResult receive_message(ConnectionId sending_connection,
+                                                        String const& message,
+                                                        JsonArray const& args) override;
 
-  RectF interactive_bound_box() const override;
-  bool is_interactive() const override;
-  [[nodiscard]] std::expected<InteractAction, StarException> interact(InteractRequest const& request) override;
+    RectF interactive_bound_box() const override;
+    bool is_interactive() const override;
+    [[nodiscard]] std::expected<InteractAction, StarException>
+    interact(InteractRequest const& request) override;
 
-  std::size_t anchorCount() const override;
-  [[nodiscard]] std::expected<std::shared_ptr<LoungeAnchor const>, StarException> loungeAnchor(std::size_t positionIndex) const override;
-  [[nodiscard]] std::expected<void, StarException> loungeControl(std::size_t positionIndex, LoungeControl loungeControl) override;
-  [[nodiscard]] std::expected<void, StarException> loungeAim(std::size_t positionIndex, Vec2F const& aimPosition) override;
+    std::size_t anchorCount() const override;
+    [[nodiscard]] std::expected<std::shared_ptr<LoungeAnchor const>, StarException>
+    loungeAnchor(std::size_t positionIndex) const override;
+    [[nodiscard]] std::expected<void, StarException>
+    loungeControl(std::size_t positionIndex, LoungeControl loungeControl) override;
+    [[nodiscard]] std::expected<void, StarException> loungeAim(std::size_t positionIndex,
+                                                               Vec2F const& aimPosition) override;
 
-  [[nodiscard]] std::expected<List<PhysicsForceRegion>, StarException> force_regions() const override;
-  std::size_t moving_collision_count() const override;
-  [[nodiscard]] std::expected<std::optional<PhysicsMovingCollision>, StarException> moving_collision(std::size_t positionIndex) const override;
+    [[nodiscard]] std::expected<List<PhysicsForceRegion>, StarException>
+    force_regions() const override;
+    std::size_t moving_collision_count() const override;
+    [[nodiscard]] std::expected<std::optional<PhysicsMovingCollision>, StarException>
+    moving_collision(std::size_t positionIndex) const override;
 
-  [[nodiscard]] std::expected<std::optional<LuaValue>, StarException> call_script(String const& func, LuaVariadic<LuaValue> const& args) override;
-  [[nodiscard]] std::expected<std::optional<LuaValue>, StarException> eval_script(String const& code) override;
-  
-  MovementController& movement_controller() override;
+    [[nodiscard]] std::expected<std::optional<LuaValue>, StarException>
+    call_script(String const& func, LuaVariadic<LuaValue> const& args) override;
+    [[nodiscard]] std::expected<std::optional<LuaValue>, StarException>
+    eval_script(String const& code) override;
 
-  void setPosition(Vec2F const& position);
+    MovementController& movement_controller() override;
 
+    void setPosition(Vec2F const& position);
 private:
-  [[nodiscard]] std::expected<std::size_t, StarException> loungeIndex(String const& name) const;
-  Vehicle(Root& rootContext);
-  [[nodiscard]] std::expected<void, StarException> initialize(Root& rootContext, Json baseConfig, String path, Json dynamicConfig);
+    [[nodiscard]] std::expected<std::size_t, StarException> loungeIndex(String const& name) const;
+    Vehicle(Root& rootContext);
+    [[nodiscard]] std::expected<void, StarException> initialize(Root& rootContext, Json baseConfig,
+                                                                String path, Json dynamicConfig);
 
-  struct MasterControlState {
-    Set<ConnectionId> slavesHeld;
-    bool masterHeld;
-  };
+    struct MasterControlState {
+        Set<ConnectionId> slavesHeld;
+        bool masterHeld;
+    };
 
-  struct LoungePositionConfig {
-    // The NetworkedAnimator part and part property which should control the
-    // lounge position.
-    String part;
-    String partAnchor;
-    std::optional<Vec2F> exitBottomOffset;
-    JsonObject armor_cosmetic_overrides;
-    std::optional<String> cursorOverride;
-    std::optional<bool> suppressTools;
-    bool cameraFocus;
+    struct LoungePositionConfig {
+        // The NetworkedAnimator part and part property which should control the
+        // lounge position.
+        String part;
+        String partAnchor;
+        std::optional<Vec2F> exitBottomOffset;
+        JsonObject armor_cosmetic_overrides;
+        std::optional<String> cursorOverride;
+        std::optional<bool> suppressTools;
+        bool cameraFocus;
 
-    NetElementBool enabled;
-    NetElementEnum<LoungeOrientation> orientation;
-    NetElementData<std::optional<String>> emote;
-    NetElementData<std::optional<String>> dance;
-    NetElementData<std::optional<String>> directives;
-    NetElementData<List<PersistentStatusEffect>> status_effects;
+        NetElementBool enabled;
+        NetElementEnum<LoungeOrientation> orientation;
+        NetElementData<std::optional<String>> emote;
+        NetElementData<std::optional<String>> dance;
+        NetElementData<std::optional<String>> directives;
+        NetElementData<List<PersistentStatusEffect>> status_effects;
 
-    Map<LoungeControl, MasterControlState> masterControlState;
-    Vec2F masterAimPosition;
+        Map<LoungeControl, MasterControlState> masterControlState;
+        Vec2F masterAimPosition;
 
-    Set<LoungeControl> slaveOldControls;
-    Vec2F slaveOldAimPosition;
-    Set<LoungeControl> slaveNewControls;
-    Vec2F slaveNewAimPosition;
-  };
+        Set<LoungeControl> slaveOldControls;
+        Vec2F slaveOldAimPosition;
+        Set<LoungeControl> slaveNewControls;
+        Vec2F slaveNewAimPosition;
+    };
 
-  struct MovingCollisionConfig {
-    PhysicsMovingCollision movingCollision;
-    std::optional<String> attachToPart;
-    NetElementBool enabled;
-  };
+    struct MovingCollisionConfig {
+        PhysicsMovingCollision movingCollision;
+        std::optional<String> attachToPart;
+        NetElementBool enabled;
+    };
 
-  struct ForceRegionConfig {
-    PhysicsForceRegion force_region;
-    std::optional<String> attach_to_part;
-    NetElementBool enabled;
-  };
+    struct ForceRegionConfig {
+        PhysicsForceRegion force_region;
+        std::optional<String> attach_to_part;
+        NetElementBool enabled;
+    };
 
-  struct DamageSourceConfig {
-    DamageSource damageSource;
-    std::optional<String> attachToPart;
-    NetElementBool enabled;
-  };
+    struct DamageSourceConfig {
+        DamageSource damageSource;
+        std::optional<String> attachToPart;
+        NetElementBool enabled;
+    };
 
-  enum class VehicleLayer { Back, Passenger, Front };
+    enum class VehicleLayer { Back, Passenger, Front };
 
-  EntityRenderLayer render_layer(VehicleLayer vehicle_layer) const;
+    EntityRenderLayer render_layer(VehicleLayer vehicle_layer) const;
 
-  [[nodiscard]] std::expected<LuaCallbacks, StarException> makeVehicleCallbacks();
-  [[nodiscard]] std::expected<Json, StarException> configValue(String const& name, Json def = {}) const;
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> makeVehicleCallbacks();
+    [[nodiscard]] std::expected<Json, StarException> configValue(String const& name,
+                                                                 Json def = {}) const;
 
-  String m_typeName;
-  Json m_baseConfig;
-  String m_path;
-  Json m_dynamicConfig;
-  RectF m_boundBox;
-  float m_slave_control_timeout = 0.0f;
-  bool m_receiveExtraControls;
-  OrderedHashMap<String, LoungePositionConfig> m_loungePositions;
-  OrderedHashMap<String, MovingCollisionConfig> m_movingCollisions;
-  OrderedHashMap<String, ForceRegionConfig> m_force_regions;
+    String m_typeName;
+    Json m_baseConfig;
+    String m_path;
+    Json m_dynamicConfig;
+    RectF m_boundBox;
+    float m_slave_control_timeout = 0.0f;
+    bool m_receiveExtraControls;
+    OrderedHashMap<String, LoungePositionConfig> m_loungePositions;
+    OrderedHashMap<String, MovingCollisionConfig> m_movingCollisions;
+    OrderedHashMap<String, ForceRegionConfig> m_force_regions;
 
-  ClientEntityMode m_client_entity_mode;
+    ClientEntityMode m_client_entity_mode;
 
-  NetElementTopGroup m_netGroup;
-  NetElementBool m_interactive;
-  std::shared_ptr<MovementController> m_movement_controller;
-  std::shared_ptr<NetworkedAnimator> m_networkedAnimator;
-  NetworkedAnimator::DynamicTarget m_networkedAnimatorDynamicTarget;
-  LuaStoredEntityScript m_scriptComponent;
-  
-  LuaAnimationScript m_scriptedAnimator;
-  NetElementHashMap<String, Json> m_scriptedAnimationParameters;
+    NetElementTopGroup m_netGroup;
+    NetElementBool m_interactive;
+    std::shared_ptr<MovementController> m_movement_controller;
+    std::shared_ptr<NetworkedAnimator> m_networkedAnimator;
+    NetworkedAnimator::DynamicTarget m_networkedAnimatorDynamicTarget;
+    LuaStoredEntityScript m_scriptComponent;
 
-  Map<ConnectionId, GameTimer> m_alive_master_connections;
-  bool m_shouldDestroy = false;
-  NetElementData<EntityDamageTeam> m_damageTeam;
-  OrderedHashMap<String, DamageSourceConfig> m_damageSources;
+    LuaAnimationScript m_scriptedAnimator;
+    NetElementHashMap<String, Json> m_scriptedAnimationParameters;
 
-  EntityRenderLayer m_base_render_layer;
-  std::optional<EntityRenderLayer> m_override_render_layer;
-  
-  GameTimer m_slave_heartbeat_timer;
+    Map<ConnectionId, GameTimer> m_alive_master_connections;
+    bool m_shouldDestroy = false;
+    NetElementData<EntityDamageTeam> m_damageTeam;
+    OrderedHashMap<String, DamageSourceConfig> m_damageSources;
+
+    EntityRenderLayer m_base_render_layer;
+    std::optional<EntityRenderLayer> m_override_render_layer;
+
+    GameTimer m_slave_heartbeat_timer;
 };
 
-}
+}  // namespace Star
 
 export module star.vehicle;
 
 export namespace Star {
-  using ::Star::VehicleExceptionTag;
-  using ::Star::VehicleException;
-  using ::Star::Vehicle;
-}
+using ::Star::VehicleExceptionTag;
+using ::Star::VehicleException;
+using ::Star::Vehicle;
+}  // namespace Star

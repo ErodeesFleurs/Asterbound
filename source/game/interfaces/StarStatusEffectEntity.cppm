@@ -25,19 +25,22 @@ namespace Star {
 
 class StatusEffectEntity : public virtual Entity {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<StatusEffectEntity, Entity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<StatusEffectEntity>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<StatusEffectEntity, Entity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<StatusEffectEntity>();
+    }
 
-  [[nodiscard]] virtual std::expected<List<PersistentStatusEffect>, StarException> status_effects() const = 0;
-  virtual PolyF status_effect_area() const = 0;
+    [[nodiscard]] virtual std::expected<List<PersistentStatusEffect>, StarException>
+    status_effects() const = 0;
+    virtual PolyF status_effect_area() const = 0;
 };
 
-}
+}  // namespace Star
 
 export module star.status_effect_entity;
 
 export namespace Star {
-  using ::Star::StatusEffectEntity;
+using ::Star::StatusEffectEntity;
 }

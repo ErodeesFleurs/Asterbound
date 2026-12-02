@@ -39,40 +39,43 @@ import star.root;
 import star.config_lua_bindings;
 import star.item_database;
 
-
 namespace Star {
 
-std::expected<std::shared_ptr<AugmentItem>, StarException> AugmentItem::create(Root& root, Json const& config, String const& directory, Json const& parameters) {
-  auto item = std::shared_ptr<AugmentItem>(new AugmentItem(root));
-  auto initialized = item->initialize(config, directory, parameters);
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  return item;
+std::expected<std::shared_ptr<AugmentItem>, StarException>
+AugmentItem::create(Root& root, Json const& config, String const& directory,
+                    Json const& parameters) {
+    auto item = std::shared_ptr<AugmentItem>(new AugmentItem(root));
+    auto initialized = item->initialize(config, directory, parameters);
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    return item;
 }
 
 std::expected<std::shared_ptr<Item>, StarException> AugmentItem::clone() const {
-  return create(root(), config(), directory(), parameters()).transform([](std::shared_ptr<AugmentItem> item) -> std::shared_ptr<Item> { return item; });
+    return create(root(), config(), directory(), parameters())
+        .transform([](std::shared_ptr<AugmentItem> item) -> std::shared_ptr<Item> { return item; });
 }
 
 std::expected<StringList, StarException> AugmentItem::augmentScripts() const {
-  auto scriptsValue = instance_value("scripts");
-  if (!scriptsValue)
-    return std::unexpected(std::move(scriptsValue.error()));
-  auto scripts = json_to_string_list(*scriptsValue);
-  if (!scripts)
-    return std::unexpected(std::move(scripts.error()));
-  StringList result;
-  for (auto const& script : *scripts) {
-    result.push_back(AssetPath::relative_to(directory(), script));
-  }
-  return result;
+    auto scriptsValue = instance_value("scripts");
+    if (!scriptsValue)
+        return std::unexpected(std::move(scriptsValue.error()));
+    auto scripts = json_to_string_list(*scriptsValue);
+    if (!scripts)
+        return std::unexpected(std::move(scripts.error()));
+    StringList result;
+    for (auto const& script : *scripts) {
+        result.push_back(AssetPath::relative_to(directory(), script));
+    }
+    return result;
 }
 
-std::expected<std::shared_ptr<Item>, StarException> AugmentItem::applyTo(std::shared_ptr<Item> const item) {
-  auto database = root().itemDatabase();
-  if (!database)
-    return std::unexpected(std::move(database.error()));
-  return (*database)->apply_augment(item, *this);
+std::expected<std::shared_ptr<Item>, StarException>
+AugmentItem::applyTo(std::shared_ptr<Item> const item) {
+    auto database = root().itemDatabase();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    return (*database)->apply_augment(item, *this);
 }
 
-}
+}  // namespace Star

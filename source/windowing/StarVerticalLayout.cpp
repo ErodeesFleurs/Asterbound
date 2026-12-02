@@ -58,107 +58,110 @@ import star.vertical_layout;
 import star.algorithm;
 namespace Star {
 
-VerticalLayout::VerticalLayout(GuiContext& context) : VerticalLayout(context, VerticalAnchor::TopAnchor, 0) {}
+VerticalLayout::VerticalLayout(GuiContext& context)
+    : VerticalLayout(context, VerticalAnchor::TopAnchor, 0) {}
 
-VerticalLayout::VerticalLayout(GuiContext& context, VerticalAnchor verticalAnchor, int verticalSpacing) : Layout(context) {
-  setVerticalAnchor(verticalAnchor);
-  setVerticalSpacing(verticalSpacing);
+VerticalLayout::VerticalLayout(GuiContext& context, VerticalAnchor verticalAnchor,
+                               int verticalSpacing)
+    : Layout(context) {
+    setVerticalAnchor(verticalAnchor);
+    setVerticalSpacing(verticalSpacing);
 
-  disableScissoring();
+    disableScissoring();
 }
 
 std::expected<void, StarException> VerticalLayout::update(float) {
-  updateLayout();
-  return {};
+    updateLayout();
+    return {};
 }
 
 void VerticalLayout::updateLayout() {
-  m_size = Vec2I(0, 0);
+    m_size = Vec2I(0, 0);
 
-  if (m_members.empty())
-    return;
+    if (m_members.empty())
+        return;
 
-  for (auto const& child : m_members) {
-    auto childSize = child->size();
-    m_size[1] += childSize[1];
-    m_size[0] = std::max(m_size[0], childSize[0]);
-  }
-  m_size[1] += (m_members.size() - 1) * m_verticalSpacing;
-
-  auto bounds = contentBoundRect();
-
-  int verticalPos = m_fillDown ? bounds.y_max() : bounds.y_min();
-  for (auto const& child : std::views::reverse(m_members)) {
-    auto childSize = child->size();
-
-    Vec2I targetPosition;
-
-    if (m_horizontalAnchor == HorizontalAnchor::LeftAnchor)
-      targetPosition[0] = bounds.x_min();
-    else if (m_horizontalAnchor == HorizontalAnchor::RightAnchor)
-      targetPosition[0] = bounds.x_max() - childSize[0];
-    else if (m_horizontalAnchor == HorizontalAnchor::HMidAnchor)
-      targetPosition[0] = -childSize[0] / 2;
-
-    if (m_fillDown) {
-      verticalPos -= childSize[1];
-      targetPosition[1] = verticalPos;
-      verticalPos -= m_verticalSpacing;
-    } else {
-      targetPosition[1] = verticalPos;
-      verticalPos -= childSize[1];
-      verticalPos -= m_verticalSpacing;
+    for (auto const& child : m_members) {
+        auto childSize = child->size();
+        m_size[1] += childSize[1];
+        m_size[0] = std::max(m_size[0], childSize[0]);
     }
+    m_size[1] += (m_members.size() - 1) * m_verticalSpacing;
 
-    // needed because position is included in relativeBoundRect
-    child->setPosition(Vec2I(0, 0));
+    auto bounds = contentBoundRect();
 
-    child->setPosition(targetPosition - child->relativeBoundRect().min());
-  }
+    int verticalPos = m_fillDown ? bounds.y_max() : bounds.y_min();
+    for (auto const& child : std::views::reverse(m_members)) {
+        auto childSize = child->size();
+
+        Vec2I targetPosition;
+
+        if (m_horizontalAnchor == HorizontalAnchor::LeftAnchor)
+            targetPosition[0] = bounds.x_min();
+        else if (m_horizontalAnchor == HorizontalAnchor::RightAnchor)
+            targetPosition[0] = bounds.x_max() - childSize[0];
+        else if (m_horizontalAnchor == HorizontalAnchor::HMidAnchor)
+            targetPosition[0] = -childSize[0] / 2;
+
+        if (m_fillDown) {
+            verticalPos -= childSize[1];
+            targetPosition[1] = verticalPos;
+            verticalPos -= m_verticalSpacing;
+        } else {
+            targetPosition[1] = verticalPos;
+            verticalPos -= childSize[1];
+            verticalPos -= m_verticalSpacing;
+        }
+
+        // needed because position is included in relativeBoundRect
+        child->setPosition(Vec2I(0, 0));
+
+        child->setPosition(targetPosition - child->relativeBoundRect().min());
+    }
 }
 
 Vec2I VerticalLayout::size() const {
-  return m_size;
+    return m_size;
 }
 
 RectI VerticalLayout::relativeBoundRect() const {
-  return contentBoundRect().translated(relativePosition());
+    return contentBoundRect().translated(relativePosition());
 }
 
 void VerticalLayout::setHorizontalAnchor(HorizontalAnchor horizontalAnchor) {
-  m_horizontalAnchor = horizontalAnchor;
-  updateLayout();
+    m_horizontalAnchor = horizontalAnchor;
+    updateLayout();
 }
 
 void VerticalLayout::setVerticalAnchor(VerticalAnchor verticalAnchor) {
-  m_verticalAnchor = verticalAnchor;
-  updateLayout();
+    m_verticalAnchor = verticalAnchor;
+    updateLayout();
 }
 
 void VerticalLayout::setVerticalSpacing(int verticalSpacing) {
-  m_verticalSpacing = verticalSpacing;
-  updateLayout();
+    m_verticalSpacing = verticalSpacing;
+    updateLayout();
 }
 
 void VerticalLayout::setFillDown(bool fillDown) {
-  m_fillDown = fillDown;
-  updateLayout();
+    m_fillDown = fillDown;
+    updateLayout();
 }
 
 RectI VerticalLayout::contentBoundRect() const {
-  auto min = Vec2I(0, 0);
+    auto min = Vec2I(0, 0);
 
-  if (m_horizontalAnchor == HorizontalAnchor::RightAnchor)
-    min[0] -= m_size[0];
-  else if (m_horizontalAnchor == HorizontalAnchor::HMidAnchor)
-    min[0] -= m_size[0] / 2;
+    if (m_horizontalAnchor == HorizontalAnchor::RightAnchor)
+        min[0] -= m_size[0];
+    else if (m_horizontalAnchor == HorizontalAnchor::HMidAnchor)
+        min[0] -= m_size[0] / 2;
 
-  if (m_verticalAnchor == VerticalAnchor::TopAnchor)
-    min[1] -= m_size[1];
-  else if (m_verticalAnchor == VerticalAnchor::VMidAnchor)
-    min[1] -= m_size[1] / 2;
+    if (m_verticalAnchor == VerticalAnchor::TopAnchor)
+        min[1] -= m_size[1];
+    else if (m_verticalAnchor == VerticalAnchor::VMidAnchor)
+        min[1] -= m_size[1] / 2;
 
-  return RectI::with_size(min, m_size);
+    return RectI::with_size(min, m_size);
 }
 
-}
+}  // namespace Star

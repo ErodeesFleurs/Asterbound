@@ -10,11 +10,11 @@ import star.lua;
 namespace Star {
 class Root;
 class BehaviorState;
-}
+}  // namespace Star
 
 export module star.behavior_lua_bindings;
 
 export namespace Star::LuaBindings {
-  [[nodiscard]] std::expected<LuaCallbacks, StarException> make_behavior_callbacks(Root& root, List<std::shared_ptr<BehaviorState>>& list);
+[[nodiscard]] std::expected<LuaCallbacks, StarException>
+make_behavior_callbacks(Root& root, List<std::shared_ptr<BehaviorState>>& list);
 }
-

@@ -32,7 +32,9 @@ class Player;
 class Root;
 
 struct InventoryExceptionTag {
-  static constexpr std::string_view name() { return "InventoryException"; }
+    static constexpr std::string_view name() {
+        return "InventoryException";
+    }
 };
 using InventoryException = StarError<InventoryExceptionTag, StarException>;
 
@@ -55,254 +57,297 @@ using InventoryException = StarError<InventoryExceptionTag, StarException>;
 // Currency items that enter the inventory are immediately put in the common currencies
 // pool, and are also not manageable items.
 class PlayerInventory : public NetElementSyncGroup {
-  struct ConstructionKey { explicit ConstructionKey() = default; };
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  // Whether the given item is allowed to go in the given slot type
-  [[nodiscard]] std::expected<bool, StarException> item_allowed_in_bag(std::shared_ptr<Item> const& item, String const& bag_type) const;
-  static bool item_allowed_as_equipment(std::shared_ptr<Item> const& item, EquipmentSlot equipment_slot);
+    // Whether the given item is allowed to go in the given slot type
+    [[nodiscard]] std::expected<bool, StarException>
+    item_allowed_in_bag(std::shared_ptr<Item> const& item, String const& bag_type) const;
+    static bool item_allowed_as_equipment(std::shared_ptr<Item> const& item,
+                                          EquipmentSlot equipment_slot);
 
-  [[nodiscard]] static std::expected<std::shared_ptr<PlayerInventory>, StarException> create(Root& root);
-  PlayerInventory(ConstructionKey, Root& root, Json inventory_config, Json currencies_config);
+    [[nodiscard]] static std::expected<std::shared_ptr<PlayerInventory>, StarException>
+    create(Root& root);
+    PlayerInventory(ConstructionKey, Root& root, Json inventory_config, Json currencies_config);
 
-  // Items may be consumed through shared aliases. Queries observe exhausted
-  // stacks as empty without releasing the inventory's ownership.
-  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> items_at(InventorySlot const& slot) const;
+    // Items may be consumed through shared aliases. Queries observe exhausted
+    // stacks as empty without releasing the inventory's ownership.
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
+    items_at(InventorySlot const& slot) const;
 
-  // Attempts to combine the items with the given slot, and returns the items
-  // left over (if any).
-  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> stack_with(InventorySlot const& slot, std::shared_ptr<Item> const& items);
+    // Attempts to combine the items with the given slot, and returns the items
+    // left over (if any).
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
+    stack_with(InventorySlot const& slot, std::shared_ptr<Item> const& items);
 
-  // Empty the slot and take what it contains, if any.
-  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> take_slot(InventorySlot const& slot);
+    // Empty the slot and take what it contains, if any.
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
+    take_slot(InventorySlot const& slot);
 
-  // Try to exchange items between any two slots, returns true on success.
-  [[nodiscard]] std::expected<bool, StarException> exchange_items(InventorySlot const& first, InventorySlot const& second);
+    // Try to exchange items between any two slots, returns true on success.
+    [[nodiscard]] std::expected<bool, StarException> exchange_items(InventorySlot const& first,
+                                                                    InventorySlot const& second);
 
-  // Forces the given item into the given slot, overriding what was already
-  // there.  If the item is not allowed in the given location, does nothing and
-  // returns false.
-  [[nodiscard]] std::expected<bool, StarException> set_item(InventorySlot const& slot, std::shared_ptr<Item> const& item);
+    // Forces the given item into the given slot, overriding what was already
+    // there.  If the item is not allowed in the given location, does nothing and
+    // returns false.
+    [[nodiscard]] std::expected<bool, StarException> set_item(InventorySlot const& slot,
+                                                              std::shared_ptr<Item> const& item);
 
-  [[nodiscard]] std::expected<bool, StarException> consume_slot(InventorySlot const& slot, std::uint64_t count = 1);
+    [[nodiscard]] std::expected<bool, StarException> consume_slot(InventorySlot const& slot,
+                                                                  std::uint64_t count = 1);
 
-  bool slot_valid(InventorySlot const& slot) const;
+    bool slot_valid(InventorySlot const& slot) const;
 
-  // Adds items to any slot except the trash or swap slots, returns stack left
-  // over.
-  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> add_items(std::shared_ptr<Item> items);
+    // Adds items to any slot except the trash or swap slots, returns stack left
+    // over.
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
+    add_items(std::shared_ptr<Item> items);
 
-  // Adds items to the first matching item bag, avoiding the equipment, swap,
-  // or trash slots
-  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> add_to_bags(std::shared_ptr<Item> items);
+    // Adds items to the first matching item bag, avoiding the equipment, swap,
+    // or trash slots
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
+    add_to_bags(std::shared_ptr<Item> items);
 
-  // Returns number of items in the given set that can fit anywhere in any item
-  // slot except the trash slot (the number of items that would be added by a
-  // call to add_items).
-  [[nodiscard]] std::expected<std::uint64_t, StarException> items_can_fit(std::shared_ptr<Item> const& items) const;
+    // Returns number of items in the given set that can fit anywhere in any item
+    // slot except the trash slot (the number of items that would be added by a
+    // call to add_items).
+    [[nodiscard]] std::expected<std::uint64_t, StarException>
+    items_can_fit(std::shared_ptr<Item> const& items) const;
 
-  bool has_item(ItemDescriptor const& descriptor, bool exact_match = false) const;
-  std::uint64_t has_count_of_item(ItemDescriptor const& descriptor, bool exact_match = false) const;
+    bool has_item(ItemDescriptor const& descriptor, bool exact_match = false) const;
+    std::uint64_t has_count_of_item(ItemDescriptor const& descriptor,
+                                    bool exact_match = false) const;
 
-  // Consume items based on ItemDescriptor. Can take from any manageable item slot.
-  [[nodiscard]] std::expected<bool, StarException> consume_recipe(ItemRecipe const& recipe, std::uint64_t batches);
-  bool consume_items(ItemDescriptor const& descriptor, bool exact_match = false);
-  [[nodiscard]] std::expected<ItemDescriptor, StarException> take_items(ItemDescriptor const& descriptor, bool take_partial = false, bool exact_match = false);
-  // Return a summary of every item that can be consumed by ItemDescriptor.
-  [[nodiscard]] std::expected<RecipeStock, StarException> available_items() const;
+    // Consume items based on ItemDescriptor. Can take from any manageable item slot.
+    [[nodiscard]] std::expected<bool, StarException> consume_recipe(ItemRecipe const& recipe,
+                                                                    std::uint64_t batches);
+    bool consume_items(ItemDescriptor const& descriptor, bool exact_match = false);
+    [[nodiscard]] std::expected<ItemDescriptor, StarException>
+    take_items(ItemDescriptor const& descriptor, bool take_partial = false,
+               bool exact_match = false);
+    // Return a summary of every item that can be consumed by ItemDescriptor.
+    [[nodiscard]] std::expected<RecipeStock, StarException> available_items() const;
 
-  std::shared_ptr<HeadArmor> head_armor() const;
-  std::shared_ptr<ChestArmor> chest_armor() const;
-  std::shared_ptr<LegsArmor> legs_armor() const;
-  std::shared_ptr<BackArmor> back_armor() const;
+    std::shared_ptr<HeadArmor> head_armor() const;
+    std::shared_ptr<ChestArmor> chest_armor() const;
+    std::shared_ptr<LegsArmor> legs_armor() const;
+    std::shared_ptr<BackArmor> back_armor() const;
 
-  std::shared_ptr<HeadArmor> head_cosmetic() const;
-  std::shared_ptr<ChestArmor> chest_cosmetic() const;
-  std::shared_ptr<LegsArmor> legs_cosmetic() const;
-  std::shared_ptr<BackArmor> back_cosmetic() const;
+    std::shared_ptr<HeadArmor> head_cosmetic() const;
+    std::shared_ptr<ChestArmor> chest_cosmetic() const;
+    std::shared_ptr<LegsArmor> legs_cosmetic() const;
+    std::shared_ptr<BackArmor> back_cosmetic() const;
 
-  std::shared_ptr<ArmorItem> equipment(EquipmentSlot slot, bool test_mask = false) const;
+    std::shared_ptr<ArmorItem> equipment(EquipmentSlot slot, bool test_mask = false) const;
 
-  std::shared_ptr<ItemBag const> bag_contents(String const& bag) const;
+    std::shared_ptr<ItemBag const> bag_contents(String const& bag) const;
 
-  [[nodiscard]] std::expected<void, StarException> condense_bag_stacks(String const& bag);
+    [[nodiscard]] std::expected<void, StarException> condense_bag_stacks(String const& bag);
 
-  // Sorting a bag will not change the contents of an action bar location.  It
-  // will instead potentially change the pointed to slot of an action bar
-  // location to point to the new slot that contains the same item.
-  [[nodiscard]] std::expected<void, StarException> sort_bag(String const& bag);
+    // Sorting a bag will not change the contents of an action bar location.  It
+    // will instead potentially change the pointed to slot of an action bar
+    // location to point to the new slot that contains the same item.
+    [[nodiscard]] std::expected<void, StarException> sort_bag(String const& bag);
 
-  // Either move the contents of the given slot into the swap slot, move the
-  // contents of the swap slot into the given inventory slot, or swap the
-  // contents of the swap slot and the inventory slot, or combine them,
-  // whichever makes the most sense.
-  [[nodiscard]] std::expected<void, StarException> shift_swap(InventorySlot const& slot);
+    // Either move the contents of the given slot into the swap slot, move the
+    // contents of the swap slot into the given inventory slot, or swap the
+    // contents of the swap slot and the inventory slot, or combine them,
+    // whichever makes the most sense.
+    [[nodiscard]] std::expected<void, StarException> shift_swap(InventorySlot const& slot);
 
-  // Puts the swap slot back into the inventory, if there is room.  Returns
-  // true if this was successful, and the swap slot is now empty.
-  [[nodiscard]] std::expected<bool, StarException> clear_swap();
+    // Puts the swap slot back into the inventory, if there is room.  Returns
+    // true if this was successful, and the swap slot is now empty.
+    [[nodiscard]] std::expected<bool, StarException> clear_swap();
 
-  std::shared_ptr<Item> swap_slot_item() const;
-  [[nodiscard]] std::expected<void, StarException> set_swap_slot_item(std::shared_ptr<Item> const& items);
+    std::shared_ptr<Item> swap_slot_item() const;
+    [[nodiscard]] std::expected<void, StarException>
+    set_swap_slot_item(std::shared_ptr<Item> const& items);
 
-  // Non-manageable essential items that are always available as action bar
-  // entries.
-  std::shared_ptr<Item> essential_item(EssentialItem essential_item) const;
-  void set_essential_item(EssentialItem essential_item, std::shared_ptr<Item> item);
+    // Non-manageable essential items that are always available as action bar
+    // entries.
+    std::shared_ptr<Item> essential_item(EssentialItem essential_item) const;
+    void set_essential_item(EssentialItem essential_item, std::shared_ptr<Item> item);
 
-  // Non-manageable currencies
-  StringMap<std::uint64_t> available_currencies() const;
-  std::uint64_t currency(String const& currency_type) const;
-  [[nodiscard]] std::expected<void, StarException> add_currency(String const& currency_type, std::uint64_t amount);
-  bool consume_currency(String const& currency_type, std::uint64_t amount);
+    // Non-manageable currencies
+    StringMap<std::uint64_t> available_currencies() const;
+    std::uint64_t currency(String const& currency_type) const;
+    [[nodiscard]] std::expected<void, StarException> add_currency(String const& currency_type,
+                                                                  std::uint64_t amount);
+    bool consume_currency(String const& currency_type, std::uint64_t amount);
 
-  // A custom bar location primary and secondary cannot point to a slot that
-  // has no item, and rather than set an empty slot to that location, the slot
-  // will simply be cleared.  If a primary slot is set to a two handed item, it
-  // will clear the secondary slot.  Any secondary slot that is set must be a
-  // one handed item.
-  [[nodiscard]] std::expected<std::optional<InventorySlot>, StarException> custom_bar_primary_slot(std::size_t index) const;
-  [[nodiscard]] std::expected<std::optional<InventorySlot>, StarException> custom_bar_secondary_slot(std::size_t index) const;
-  [[nodiscard]] std::expected<void, StarException> set_custom_bar_primary_slot(std::size_t index, std::optional<InventorySlot> slot);
-  [[nodiscard]] std::expected<void, StarException> set_custom_bar_secondary_slot(std::size_t index, std::optional<InventorySlot> slot);
+    // A custom bar location primary and secondary cannot point to a slot that
+    // has no item, and rather than set an empty slot to that location, the slot
+    // will simply be cleared.  If a primary slot is set to a two handed item, it
+    // will clear the secondary slot.  Any secondary slot that is set must be a
+    // one handed item.
+    [[nodiscard]] std::expected<std::optional<InventorySlot>, StarException>
+    custom_bar_primary_slot(std::size_t index) const;
+    [[nodiscard]] std::expected<std::optional<InventorySlot>, StarException>
+    custom_bar_secondary_slot(std::size_t index) const;
+    [[nodiscard]] std::expected<void, StarException>
+    set_custom_bar_primary_slot(std::size_t index, std::optional<InventorySlot> slot);
+    [[nodiscard]] std::expected<void, StarException>
+    set_custom_bar_secondary_slot(std::size_t index, std::optional<InventorySlot> slot);
 
-  // Link the cursor's real item and return it to inventory as one operation.
-  // A two-handed cursor item always occupies the primary link.
-  [[nodiscard]] std::expected<void, StarException> link_custom_bar_swap(std::size_t index, bool primary);
-  // Clearing the displayed secondary half of a two-handed item clears primary.
-  [[nodiscard]] std::expected<void, StarException> clear_custom_bar_link(std::size_t index, bool primary);
+    // Link the cursor's real item and return it to inventory as one operation.
+    // A two-handed cursor item always occupies the primary link.
+    [[nodiscard]] std::expected<void, StarException> link_custom_bar_swap(std::size_t index,
+                                                                          bool primary);
+    // Clearing the displayed secondary half of a two-handed item clears primary.
+    [[nodiscard]] std::expected<void, StarException> clear_custom_bar_link(std::size_t index,
+                                                                           bool primary);
 
-  // Add the given slot to a free place in the custom bar if one is available.
-  [[nodiscard]] std::expected<void, StarException> add_to_custom_bar(InventorySlot slot);
+    // Add the given slot to a free place in the custom bar if one is available.
+    [[nodiscard]] std::expected<void, StarException> add_to_custom_bar(InventorySlot slot);
 
-  // The custom bar has 'CustomBarGroups' groups that can be switched between.
-  // This will not change the selected action bar location, but may change the
-  // item if the selected location points to the custom bar and the contents
-  // change.
-  std::uint8_t custom_bar_group() const;
-  [[nodiscard]] std::expected<void, StarException> set_custom_bar_group(std::uint64_t group);
-  std::size_t custom_bar_groups() const;
-  std::size_t custom_bar_indexes() const;
+    // The custom bar has 'CustomBarGroups' groups that can be switched between.
+    // This will not change the selected action bar location, but may change the
+    // item if the selected location points to the custom bar and the contents
+    // change.
+    std::uint8_t custom_bar_group() const;
+    [[nodiscard]] std::expected<void, StarException> set_custom_bar_group(std::uint64_t group);
+    std::size_t custom_bar_groups() const;
+    std::size_t custom_bar_indexes() const;
 
-  // The action bar is the combination of the custom bar and the essential
-  // items, and any of these locations can be selected.
-  SelectedActionBarLocation selected_action_bar_location() const;
-  [[nodiscard]] std::expected<void, StarException> select_action_bar_location(SelectedActionBarLocation location);
+    // The action bar is the combination of the custom bar and the essential
+    // items, and any of these locations can be selected.
+    SelectedActionBarLocation selected_action_bar_location() const;
+    [[nodiscard]] std::expected<void, StarException>
+    select_action_bar_location(SelectedActionBarLocation location);
 
-  // Held items are either the items shortcutted to in the currently selected
-  // ActionBar primary / secondary locations, or if the swap slot is non-empty
-  // then the swap slot.
-  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> primary_held_item() const;
-  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> secondary_held_item() const;
+    // Held items are either the items shortcutted to in the currently selected
+    // ActionBar primary / secondary locations, or if the swap slot is non-empty
+    // then the swap slot.
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> primary_held_item() const;
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> secondary_held_item() const;
 
-  // If the primary / secondary held items are valid manageable slots, returns
-  // them.
-  [[nodiscard]] std::expected<std::optional<InventorySlot>, StarException> primary_held_slot() const;
-  [[nodiscard]] std::expected<std::optional<InventorySlot>, StarException> secondary_held_slot() const;
+    // If the primary / secondary held items are valid manageable slots, returns
+    // them.
+    [[nodiscard]] std::expected<std::optional<InventorySlot>, StarException>
+    primary_held_slot() const;
+    [[nodiscard]] std::expected<std::optional<InventorySlot>, StarException>
+    secondary_held_slot() const;
 
-  List<std::shared_ptr<Item>> pull_overflow();
-  void set_equipment_visibility(EquipmentSlot slot, bool visible);
-  bool equipment_visibility(EquipmentSlot slot) const;
+    List<std::shared_ptr<Item>> pull_overflow();
+    void set_equipment_visibility(EquipmentSlot slot, bool visible);
+    bool equipment_visibility(EquipmentSlot slot) const;
 
-  [[nodiscard]] std::expected<void, StarException> load(Json const& store);
-  [[nodiscard]] std::expected<Json, StarException> store() const;
+    [[nodiscard]] std::expected<void, StarException> load(Json const& store);
+    [[nodiscard]] std::expected<Json, StarException> store() const;
 
-  // Mutable traversal normalizes before and after the callback, even on failure.
-  [[nodiscard]] std::expected<void, StarException> for_each_item(std::function<std::expected<void, StarException>(InventorySlot const&, std::shared_ptr<Item>&)> function);
-  [[nodiscard]] std::expected<void, StarException> for_each_item(std::function<std::expected<void, StarException>(InventorySlot const&, std::shared_ptr<Item> const&)> function) const;
-  // Return every manageable item
-  [[nodiscard]] std::expected<List<std::shared_ptr<Item>>, StarException> all_items() const;
-  // Return summary of every manageable item name and the count of that item
-  [[nodiscard]] std::expected<Map<String, std::uint64_t>, StarException> item_summary() const;
+    // Mutable traversal normalizes before and after the callback, even on failure.
+    [[nodiscard]] std::expected<void, StarException> for_each_item(
+        std::function<std::expected<void, StarException>(InventorySlot const&,
+                                                         std::shared_ptr<Item>&)> function);
+    [[nodiscard]] std::expected<void, StarException>
+    for_each_item(std::function<std::expected<void, StarException>(
+                      InventorySlot const&, std::shared_ptr<Item> const&)> function) const;
+    // Return every manageable item
+    [[nodiscard]] std::expected<List<std::shared_ptr<Item>>, StarException> all_items() const;
+    // Return summary of every manageable item name and the count of that item
+    [[nodiscard]] std::expected<Map<String, std::uint64_t>, StarException> item_summary() const;
 
-  // Clears away any empty items and sets them as null, and updates action bar
-  // slots to maintain the rules for the action bar.  Should be called every
-  // tick.
-  [[nodiscard]] std::expected<void, StarException> cleanup();
+    // Clears away any empty items and sets them as null, and updates action bar
+    // slots to maintain the rules for the action bar.  Should be called every
+    // tick.
+    [[nodiscard]] std::expected<void, StarException> cleanup();
 
-  // Nullable while unbound; the player clears this borrow before destruction.
-  void set_player(std::optional<std::reference_wrapper<Player>> player);
+    // Nullable while unbound; the player clears this borrow before destruction.
+    void set_player(std::optional<std::reference_wrapper<Player>> player);
 
-  // Empty network state with this inventory's original bag and action-bar schema.
-  [[nodiscard]] std::expected<std::reference_wrapper<PlayerInventory const>, StarException> blank_inventory() const;
+    // Empty network state with this inventory's original bag and action-bar schema.
+    [[nodiscard]] std::expected<std::reference_wrapper<PlayerInventory const>, StarException>
+    blank_inventory() const;
 
-  [[nodiscard]] std::expected<void, StarException> net_store(DataStream& ds, NetCompatibilityRules rules = {}) const override;
-  [[nodiscard]] std::expected<bool, StarException> write_net_delta(DataStream& ds, std::uint64_t from_version, NetCompatibilityRules rules = {}) const override;
-
+    [[nodiscard]] std::expected<void, StarException>
+    net_store(DataStream& ds, NetCompatibilityRules rules = {}) const override;
+    [[nodiscard]] std::expected<bool, StarException>
+    write_net_delta(DataStream& ds, std::uint64_t from_version,
+                    NetCompatibilityRules rules = {}) const override;
 private:
-  template <std::derived_from<NetElement>> friend class NetElementTop;
-  explicit PlayerInventory(Root& root);
-  PlayerInventory(Root& root, Json inventory_config, Json currencies_config)
-    : PlayerInventory(ConstructionKey{}, root, std::move(inventory_config), std::move(currencies_config)) {}
-  [[nodiscard]] static std::expected<std::shared_ptr<PlayerInventory>, StarException> create(Root& root, Json inventory_config, Json currencies_config);
-  [[nodiscard]] std::expected<void, StarException> initialize();
+    template <std::derived_from<NetElement>>
+    friend class NetElementTop;
+    explicit PlayerInventory(Root& root);
+    PlayerInventory(Root& root, Json inventory_config, Json currencies_config)
+        : PlayerInventory(ConstructionKey{}, root, std::move(inventory_config),
+                          std::move(currencies_config)) {}
+    [[nodiscard]] static std::expected<std::shared_ptr<PlayerInventory>, StarException>
+    create(Root& root, Json inventory_config, Json currencies_config);
+    [[nodiscard]] std::expected<void, StarException> initialize();
 
-  [[nodiscard]] std::expected<bool, StarException> check_inventory_filter(std::shared_ptr<Item> const& items, String const& filter_name) const;
+    [[nodiscard]] std::expected<bool, StarException>
+    check_inventory_filter(std::shared_ptr<Item> const& items, String const& filter_name) const;
 
-  struct ItemDebitPlan;
-  template <std::predicate<std::shared_ptr<Item> const&> Visit>
-  void visit_debit_slots(Visit&& visit) const;
-  std::uint64_t count_debit_items(ItemDescriptor const& descriptor, bool exact_match, std::uint64_t limit) const;
+    struct ItemDebitPlan;
+    template <std::predicate<std::shared_ptr<Item> const&> Visit>
+    void visit_debit_slots(Visit&& visit) const;
+    std::uint64_t count_debit_items(ItemDescriptor const& descriptor, bool exact_match,
+                                    std::uint64_t limit) const;
 
-  static void normalize_item(std::shared_ptr<Item>& item);
-  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> retrieve(InventorySlot const& slot) const;
-  [[nodiscard]] std::expected<std::reference_wrapper<std::shared_ptr<Item>>, StarException> retrieve_for_mutation(InventorySlot const& slot);
+    static void normalize_item(std::shared_ptr<Item>& item);
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
+    retrieve(InventorySlot const& slot) const;
+    [[nodiscard]] std::expected<std::reference_wrapper<std::shared_ptr<Item>>, StarException>
+    retrieve_for_mutation(InventorySlot const& slot);
 
-  bool action_bar_location_valid(SelectedActionBarLocation const& location) const;
-  [[nodiscard]] std::expected<std::optional<std::reference_wrapper<InventorySlot const>>, StarException> secondary_held_link() const;
-  void swap_custom_bar_links(InventorySlot const& a, InventorySlot const& b);
-  [[nodiscard]] std::expected<void, StarException> auto_add_to_custom_bar(InventorySlot slot);
+    bool action_bar_location_valid(SelectedActionBarLocation const& location) const;
+    [[nodiscard]] std::expected<std::optional<std::reference_wrapper<InventorySlot const>>,
+                                StarException>
+    secondary_held_link() const;
+    void swap_custom_bar_links(InventorySlot const& a, InventorySlot const& b);
+    [[nodiscard]] std::expected<void, StarException> auto_add_to_custom_bar(InventorySlot slot);
 
-  [[nodiscard]] std::expected<void, StarException> net_elements_need_load(bool full) override;
-  [[nodiscard]] std::expected<void, StarException> net_elements_need_store() override;
+    [[nodiscard]] std::expected<void, StarException> net_elements_need_load(bool full) override;
+    [[nodiscard]] std::expected<void, StarException> net_elements_need_store() override;
 
-  class NetItem : public NetElementData<ItemDescriptor> {
-  public:
-    std::optional<std::uint64_t> pending_update() const;
-    void acknowledge_update(std::uint64_t revision);
-    [[nodiscard]] std::expected<void, StarException> disable_net_interpolation() override;
+    class NetItem : public NetElementData<ItemDescriptor> {
+    public:
+        std::optional<std::uint64_t> pending_update() const;
+        void acknowledge_update(std::uint64_t revision);
+        [[nodiscard]] std::expected<void, StarException> disable_net_interpolation() override;
+    protected:
+        void updated() override;
+    private:
+        std::uint64_t m_revision = 0;
+    };
 
-  protected:
-    void updated() override;
+    // Borrowed for this inventory's lifetime; resource lookups remain reload-aware.
+    Root& m_root;
+    // Preserve the construction schema for the per-inventory empty network state.
+    Json m_inventory_config;
+    Json m_currencies_config;
+    mutable std::shared_ptr<PlayerInventory> m_blank_inventory;
 
-  private:
-    std::uint64_t m_revision = 0;
-  };
+    Map<EquipmentSlot, std::shared_ptr<Item>> m_equipment;
+    Map<String, std::shared_ptr<ItemBag>> m_bags;
+    std::shared_ptr<Item> m_swap_slot;
+    std::optional<InventorySlot> m_swap_return_slot;
+    std::shared_ptr<Item> m_trash_slot;
+    Map<EssentialItem, std::shared_ptr<Item>> m_essential;
+    StringMap<std::uint64_t> m_currencies;
+    std::uint8_t m_custom_bar_group;
+    MultiArray<CustomBarLink, 2> m_custom_bar;
+    SelectedActionBarLocation m_selected_action_bar;
 
-  // Borrowed for this inventory's lifetime; resource lookups remain reload-aware.
-  Root& m_root;
-  // Preserve the construction schema for the per-inventory empty network state.
-  Json m_inventory_config;
-  Json m_currencies_config;
-  mutable std::shared_ptr<PlayerInventory> m_blank_inventory;
+    Map<EquipmentSlot, NetItem> m_equipment_net_state;
+    Map<String, List<NetItem>> m_bags_net_state;
+    NetItem m_swap_slot_net_state;
+    NetItem m_trash_slot_net_state;
+    Map<EssentialItem, NetItem> m_essential_net_state;
+    NetElementData<StringMap<std::uint64_t>> m_currencies_net_state;
+    NetElementUInt m_custom_bar_group_net_state;
+    MultiArray<NetElementData<CustomBarLink>, 2> m_custom_bar_net_state;
+    NetElementData<SelectedActionBarLocation> m_selected_action_bar_net_state;
 
-  Map<EquipmentSlot, std::shared_ptr<Item>> m_equipment;
-  Map<String, std::shared_ptr<ItemBag>> m_bags;
-  std::shared_ptr<Item> m_swap_slot;
-  std::optional<InventorySlot> m_swap_return_slot;
-  std::shared_ptr<Item> m_trash_slot;
-  Map<EssentialItem, std::shared_ptr<Item>> m_essential;
-  StringMap<std::uint64_t> m_currencies;
-  std::uint8_t m_custom_bar_group;
-  MultiArray<CustomBarLink, 2> m_custom_bar;
-  SelectedActionBarLocation m_selected_action_bar;
+    List<std::shared_ptr<Item>> m_inventory_load_overflow;
+    unsigned m_equipment_visibility_mask;
 
-  Map<EquipmentSlot, NetItem> m_equipment_net_state;
-  Map<String, List<NetItem>> m_bags_net_state;
-  NetItem m_swap_slot_net_state;
-  NetItem m_trash_slot_net_state;
-  Map<EssentialItem, NetItem> m_essential_net_state;
-  NetElementData<StringMap<std::uint64_t>> m_currencies_net_state;
-  NetElementUInt m_custom_bar_group_net_state;
-  MultiArray<NetElementData<CustomBarLink>, 2> m_custom_bar_net_state;
-  NetElementData<SelectedActionBarLocation> m_selected_action_bar_net_state;
-
-  List<std::shared_ptr<Item>> m_inventory_load_overflow;
-  unsigned m_equipment_visibility_mask;
-
-  std::optional<std::reference_wrapper<Player>> m_player;
+    std::optional<std::reference_wrapper<Player>> m_player;
 };
 
-}
+}  // namespace Star
 
 export module star.player_inventory;
 
@@ -318,4 +363,4 @@ using ::Star::Player;
 using ::Star::PlayerInventory;
 using ::Star::InventoryExceptionTag;
 using ::Star::InventoryException;
-}
+}  // namespace Star

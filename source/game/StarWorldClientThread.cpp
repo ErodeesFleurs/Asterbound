@@ -147,231 +147,255 @@ import star.tick_rate_monitor;
 import star.algorithm;
 namespace Star {
 
-std::expected<std::shared_ptr<WorldClientThread>, StarException> WorldClientThread::create(
-    Root& root, ClientSubWorldId subWorldId, UniverseClient& universe) {
-  auto world = WorldClient::create(root, subWorldId, universe);
-  if (!world)
-    return std::unexpected(std::move(world.error()));
-  return std::shared_ptr<WorldClientThread>(new WorldClientThread(subWorldId, std::move(*world)));
+std::expected<std::shared_ptr<WorldClientThread>, StarException>
+WorldClientThread::create(Root& root, ClientSubWorldId subWorldId, UniverseClient& universe) {
+    auto world = WorldClient::create(root, subWorldId, universe);
+    if (!world)
+        return std::unexpected(std::move(world.error()));
+    return std::shared_ptr<WorldClientThread>(new WorldClientThread(subWorldId, std::move(*world)));
 }
 
-WorldClientThread::WorldClientThread(ClientSubWorldId subWorldId, std::shared_ptr<WorldClient> worldClient)
-  : Thread(Star::format("WorldClientThread: {}", subWorldId)),
-    m_worldClient(std::move(worldClient)),
-    m_subWorldId(subWorldId),
-    m_stopSource(std::nostopstate),
-    m_errorOccurred(false),
-    m_shouldExpire(false) {}
+WorldClientThread::WorldClientThread(ClientSubWorldId subWorldId,
+                                     std::shared_ptr<WorldClient> worldClient)
+    : Thread(Star::format("WorldClientThread: {}", subWorldId)),
+      m_worldClient(std::move(worldClient)),
+      m_subWorldId(subWorldId),
+      m_stopSource(std::nostopstate),
+      m_errorOccurred(false),
+      m_shouldExpire(false) {}
 
 WorldClientThread::~WorldClientThread() {
-  if (auto stopped = stop(); !stopped)
-    EmergencyLog::error("Error stopping client world thread during destruction: {}", stopped.error().what());
-  if (!is_joined())
-    Star::fatal_error("Cannot destroy WorldClientThread while its native thread still borrows world state", false);
-  if (auto closed = m_worldClient->close(); !closed)
-    EmergencyLog::error("Error closing client world during destruction: {}", closed.error().what());
+    if (auto stopped = stop(); !stopped)
+        EmergencyLog::error("Error stopping client world thread during destruction: {}",
+                            stopped.error().what());
+    if (!is_joined())
+        Star::fatal_error("Cannot destroy WorldClientThread while its native thread still borrows "
+                          "world state",
+                          false);
+    if (auto closed = m_worldClient->close(); !closed)
+        EmergencyLog::error("Error closing client world during destruction: {}",
+                            closed.error().what());
 }
 
 ClientSubWorldId WorldClientThread::subWorldId() const {
-  return m_subWorldId;
+    return m_subWorldId;
 }
 
 std::expected<void, StarException> WorldClientThread::start() {
-  if (!is_joined())
+    if (!is_joined())
+        return {};
+    m_stopSource = std::stop_source();
+    m_errorOccurred = false;
+    auto started = Thread::start();
+    if (!started)
+        return std::unexpected(std::move(started.error()));
     return {};
-  m_stopSource = std::stop_source();
-  m_errorOccurred = false;
-  auto started = Thread::start();
-  if (!started)
-    return std::unexpected(std::move(started.error()));
-  return {};
 }
 
 std::expected<void, StarException> WorldClientThread::stop() {
-  m_stopSource.request_stop();
-  auto joined = Thread::join();
-  auto cleared = clearMessages();
-  if (!joined) {
+    m_stopSource.request_stop();
+    auto joined = Thread::join();
+    auto cleared = clearMessages();
+    if (!joined) {
+        if (!cleared)
+            return std::unexpected(
+                joined.error().with_related(cleared.error(),
+                                            "Client world message drain also failed"));
+        return std::unexpected(std::move(joined.error()));
+    }
     if (!cleared)
-      return std::unexpected(joined.error().with_related(cleared.error(), "Client world message drain also failed"));
-    return std::unexpected(std::move(joined.error()));
-  }
-  if (!cleared)
-    return std::unexpected(std::move(cleared.error()));
-  return {};
+        return std::unexpected(std::move(cleared.error()));
+    return {};
 }
 
-void WorldClientThread::setPause(std::shared_ptr<const std::atomic<bool>> pause) { m_pause = std::move(pause); }
+void WorldClientThread::setPause(std::shared_ptr<const std::atomic<bool>> pause) {
+    m_pause = std::move(pause);
+}
 
 bool WorldClientThread::errorOccurred() {
-  return m_errorOccurred;
+    return m_errorOccurred;
 }
 
 bool WorldClientThread::shouldExpire() {
-  return m_shouldExpire;
+    return m_shouldExpire;
 }
 
 void WorldClientThread::pushIncomingPackets(List<std::shared_ptr<Packet>> packets) {
-  std::unique_lock queueLocker(m_queueMutex, std::defer_lock);
-  lock_with_diagnostics(queueLocker);
-  m_incomingPacketQueue.append_range(std::move(packets));
+    std::unique_lock queueLocker(m_queueMutex, std::defer_lock);
+    lock_with_diagnostics(queueLocker);
+    m_incomingPacketQueue.append_range(std::move(packets));
 }
 
 List<std::shared_ptr<Packet>> WorldClientThread::pullOutgoingPackets() {
-  std::unique_lock queueLocker(m_queueMutex, std::defer_lock);
-  lock_with_diagnostics(queueLocker);
-  return std::exchange(m_outgoingPacketQueue, {});
+    std::unique_lock queueLocker(m_queueMutex, std::defer_lock);
+    lock_with_diagnostics(queueLocker);
+    return std::exchange(m_outgoingPacketQueue, {});
 }
 
 std::expected<void, StarException> WorldClientThread::executeAction(WorldClientAction action) {
-  std::unique_lock locker(m_mutex, std::defer_lock);
-  lock_with_diagnostics(locker);
-  if (!action)
-    return std::unexpected(StarException("Cannot execute an empty client world action"));
-  return action(*this, *m_worldClient);
+    std::unique_lock locker(m_mutex, std::defer_lock);
+    lock_with_diagnostics(locker);
+    if (!action)
+        return std::unexpected(StarException("Cannot execute an empty client world action"));
+    return action(*this, *m_worldClient);
 }
 
 void WorldClientThread::setUpdateAction(WorldClientAction updateAction) {
-  std::unique_lock locker(m_mutex, std::defer_lock);
-  lock_with_diagnostics(locker);
-  m_updateAction = std::move(updateAction);
+    std::unique_lock locker(m_mutex, std::defer_lock);
+    lock_with_diagnostics(locker);
+    m_updateAction = std::move(updateAction);
 }
 
 void WorldClientThread::passMessage(Message&& message) {
-  std::unique_lock locker(m_messageMutex, std::defer_lock);
-  lock_with_diagnostics(locker);
-  m_messages.push_back(std::move(message));
+    std::unique_lock locker(m_messageMutex, std::defer_lock);
+    lock_with_diagnostics(locker);
+    m_messages.push_back(std::move(message));
 }
 
 std::expected<void, StarException> WorldClientThread::clearMessages() {
-  List<Message> messages;
-  {
-    std::unique_lock locker(m_messageMutex, std::defer_lock);
-    lock_with_diagnostics(locker);
-    messages = std::move(m_messages);
-  }
-  std::optional<StarException> error;
-  for (auto& message : messages) {
-    auto failed = message.promise.fail("Messages discarded");
-    if (!failed && !error)
-      error = std::move(failed.error());
-  }
-  if (error)
-    return std::unexpected(std::move(*error));
-  return {};
+    List<Message> messages;
+    {
+        std::unique_lock locker(m_messageMutex, std::defer_lock);
+        lock_with_diagnostics(locker);
+        messages = std::move(m_messages);
+    }
+    std::optional<StarException> error;
+    for (auto& message : messages) {
+        auto failed = message.promise.fail("Messages discarded");
+        if (!failed && !error)
+            error = std::move(failed.error());
+    }
+    if (error)
+        return std::unexpected(std::move(*error));
+    return {};
 }
 
 std::expected<void, StarException> WorldClientThread::run() {
-  auto result = runLoop(m_stopSource.get_token());
-  if (!result) {
-    auto logged =
-      m_worldClient->root().logger().error_exception("WorldClientThread error", ExceptionDiagnostic(result.error()));
-    if (!logged)
-      result = std::unexpected(result.error().with_related(logged.error(), "World error logging also failed"));
-    m_errorOccurred = true;
-  }
-  auto cleared = clearMessages();
-  if (!cleared) {
-    auto logged = m_worldClient->root().logger().error_exception("WorldClientThread message drain failed",
-                                                                 ExceptionDiagnostic(cleared.error()));
-    if (!logged)
-      cleared = std::unexpected(cleared.error().with_related(logged.error(), "World message drain logging also failed"));
-    m_errorOccurred = true;
-    if (result)
-      return std::unexpected(std::move(cleared.error()));
-  }
-  return result;
+    auto result = runLoop(m_stopSource.get_token());
+    if (!result) {
+        auto logged =
+            m_worldClient->root().logger().error_exception("WorldClientThread error",
+                                                           ExceptionDiagnostic(result.error()));
+        if (!logged)
+            result = std::unexpected(
+                result.error().with_related(logged.error(), "World error logging also failed"));
+        m_errorOccurred = true;
+    }
+    auto cleared = clearMessages();
+    if (!cleared) {
+        auto logged =
+            m_worldClient->root().logger().error_exception("WorldClientThread message drain failed",
+                                                           ExceptionDiagnostic(cleared.error()));
+        if (!logged)
+            cleared = std::unexpected(
+                cleared.error().with_related(logged.error(),
+                                             "World message drain logging also failed"));
+        m_errorOccurred = true;
+        if (result)
+            return std::unexpected(std::move(cleared.error()));
+    }
+    return result;
 }
 
 std::expected<void, StarException> WorldClientThread::runLoop(std::stop_token stopToken) {
-  auto& root = m_worldClient->root();
-  auto assets = root.assets();
-  if (!assets)
-    return std::unexpected(std::move(assets.error()));
-  auto measureConfig = (*assets)->json("/client.config:subWorldUpdateMeasureWindow");
-  if (!measureConfig)
-    return std::unexpected(std::move(measureConfig.error()));
-  auto updateMeasureWindow = measureConfig->to_double();
-  if (!updateMeasureWindow)
-    return std::unexpected(std::move(updateMeasureWindow.error()));
+    auto& root = m_worldClient->root();
+    auto assets = root.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto measureConfig = (*assets)->json("/client.config:subWorldUpdateMeasureWindow");
+    if (!measureConfig)
+        return std::unexpected(std::move(measureConfig.error()));
+    auto updateMeasureWindow = measureConfig->to_double();
+    if (!updateMeasureWindow)
+        return std::unexpected(std::move(updateMeasureWindow.error()));
 
-  double initial_step = root.timing().time_step;
-  if (!valid_tick_interval(initial_step) || !valid_tick_interval(*updateMeasureWindow))
-    return std::unexpected(StarException("Invalid tick interval or measurement window"));
-  TickRateApproacher tick_approacher(1.0 / initial_step, *updateMeasureWindow);
-  while (!stopToken.stop_requested() && !m_errorOccurred) {
-    root.logMap().set(Star::format("client_{}_update", m_subWorldId), Star::format("{:4.2f}Hz", tick_approacher.rate()));
-    auto updated = update();
-    if (!updated)
-      return std::unexpected(std::move(updated.error()));
-    double current_step = root.timing().time_step;
-    if (!valid_tick_interval(current_step))
-      return std::unexpected(StarException("Invalid tick interval or measurement window"));
-    tick_approacher.set_target_rate(1.0 / current_step);
-    auto sampled_rate = tick_approacher.tick();
-    std::int64_t spare_milliseconds = std::floor(tick_approacher.spare_time(sampled_rate) * 1000);
-    if (spare_milliseconds > 0)
-      Thread::sleep_precise(spare_milliseconds);
-  }
-  return {};
+    double initial_step = root.timing().time_step;
+    if (!valid_tick_interval(initial_step) || !valid_tick_interval(*updateMeasureWindow))
+        return std::unexpected(StarException("Invalid tick interval or measurement window"));
+    TickRateApproacher tick_approacher(1.0 / initial_step, *updateMeasureWindow);
+    while (!stopToken.stop_requested() && !m_errorOccurred) {
+        root.logMap().set(Star::format("client_{}_update", m_subWorldId),
+                          Star::format("{:4.2f}Hz", tick_approacher.rate()));
+        auto updated = update();
+        if (!updated)
+            return std::unexpected(std::move(updated.error()));
+        double current_step = root.timing().time_step;
+        if (!valid_tick_interval(current_step))
+            return std::unexpected(StarException("Invalid tick interval or measurement window"));
+        tick_approacher.set_target_rate(1.0 / current_step);
+        auto sampled_rate = tick_approacher.tick();
+        std::int64_t spare_milliseconds =
+            std::floor(tick_approacher.spare_time(sampled_rate) * 1000);
+        if (spare_milliseconds > 0)
+            Thread::sleep_precise(spare_milliseconds);
+    }
+    return {};
 }
 
 std::expected<void, StarException> WorldClientThread::update() {
-  std::unique_lock locker(m_mutex, std::defer_lock);
-  lock_with_diagnostics(locker);
-  std::unique_lock queueLocker(m_queueMutex, std::defer_lock);
-  lock_with_diagnostics(queueLocker);
-  auto incomingPackets = std::exchange(m_incomingPacketQueue, {});
-  queueLocker.unlock();
-  auto incoming = m_worldClient->handleIncomingPackets(std::move(incomingPackets));
-  if (!incoming) {
-    auto logged = m_worldClient->root().logger().error_exception("WorldClientThread error handling incoming packets",
-                                                                 ExceptionDiagnostic(incoming.error()));
+    std::unique_lock locker(m_mutex, std::defer_lock);
+    lock_with_diagnostics(locker);
+    std::unique_lock queueLocker(m_queueMutex, std::defer_lock);
     lock_with_diagnostics(queueLocker);
-    m_outgoingPacketQueue.push_back(std::make_shared<ClientSubWorldRequest>(m_subWorldId, WorldId()));
+    auto incomingPackets = std::exchange(m_incomingPacketQueue, {});
     queueLocker.unlock();
-    m_errorOccurred = true;
-    if (!logged)
-      return std::unexpected(incoming.error().with_related(logged.error(), "World packet error logging also failed"));
-  }
-
-  float dt = m_worldClient->root().timing().time_step * m_worldClient->root().timing().time_scale;
-  if (dt > 0.0f && (!m_pause || *m_pause == false)) {
-    auto updated = m_worldClient->update(dt);
-    if (!updated)
-      return std::unexpected(std::move(updated.error()));
-  }
-
-  if (m_worldClient->inWorld()) {
-    List<Message> messages;
-    {
-      std::unique_lock messageLocker(m_messageMutex, std::defer_lock);
-      lock_with_diagnostics(messageLocker);
-      messages = std::move(m_messages);
+    auto incoming = m_worldClient->handleIncomingPackets(std::move(incomingPackets));
+    if (!incoming) {
+        auto logged = m_worldClient->root()
+                          .logger()
+                          .error_exception("WorldClientThread error handling incoming packets",
+                                           ExceptionDiagnostic(incoming.error()));
+        lock_with_diagnostics(queueLocker);
+        m_outgoingPacketQueue.push_back(
+            std::make_shared<ClientSubWorldRequest>(m_subWorldId, WorldId()));
+        queueLocker.unlock();
+        m_errorOccurred = true;
+        if (!logged)
+            return std::unexpected(
+                incoming.error().with_related(logged.error(),
+                                              "World packet error logging also failed"));
     }
-    auto settled = settleWorldMessageBatch(messages, [&](String const& message, JsonArray const& args) {
-      return m_worldClient->receive_message(server_connection_id, message, args);
-    });
-    if (!settled)
-      return std::unexpected(std::move(settled.error()));
-  }
 
-  auto outgoingPackets = m_worldClient->getOutgoingPackets();
-  auto shouldDestroy = m_worldClient->pullRequestedDestroy();
-  lock_with_diagnostics(queueLocker);
-  m_outgoingPacketQueue.push_back(std::make_shared<ClientSubWorldPackets>(m_subWorldId, std::move(outgoingPackets)));
-  if (shouldDestroy) {
-    auto logged = m_worldClient->root().logger().info("WorldClientThread requesting destroy");
-    if (!logged)
-      return std::unexpected(std::move(logged.error()));
-    m_outgoingPacketQueue.push_back(std::make_shared<ClientSubWorldRequest>(m_subWorldId, WorldId()));
-  }
-  queueLocker.unlock();
+    float dt = m_worldClient->root().timing().time_step * m_worldClient->root().timing().time_scale;
+    if (dt > 0.0f && (!m_pause || *m_pause == false)) {
+        auto updated = m_worldClient->update(dt);
+        if (!updated)
+            return std::unexpected(std::move(updated.error()));
+    }
 
-  m_shouldExpire = m_worldClient->shouldExpire();
-  if (m_updateAction)
-    return m_updateAction(*this, *m_worldClient);
-  return {};
+    if (m_worldClient->inWorld()) {
+        List<Message> messages;
+        {
+            std::unique_lock messageLocker(m_messageMutex, std::defer_lock);
+            lock_with_diagnostics(messageLocker);
+            messages = std::move(m_messages);
+        }
+        auto settled =
+            settleWorldMessageBatch(messages, [&](String const& message, JsonArray const& args) {
+                return m_worldClient->receive_message(server_connection_id, message, args);
+            });
+        if (!settled)
+            return std::unexpected(std::move(settled.error()));
+    }
+
+    auto outgoingPackets = m_worldClient->getOutgoingPackets();
+    auto shouldDestroy = m_worldClient->pullRequestedDestroy();
+    lock_with_diagnostics(queueLocker);
+    m_outgoingPacketQueue.push_back(
+        std::make_shared<ClientSubWorldPackets>(m_subWorldId, std::move(outgoingPackets)));
+    if (shouldDestroy) {
+        auto logged = m_worldClient->root().logger().info("WorldClientThread requesting destroy");
+        if (!logged)
+            return std::unexpected(std::move(logged.error()));
+        m_outgoingPacketQueue.push_back(
+            std::make_shared<ClientSubWorldRequest>(m_subWorldId, WorldId()));
+    }
+    queueLocker.unlock();
+
+    m_shouldExpire = m_worldClient->shouldExpire();
+    if (m_updateAction)
+        return m_updateAction(*this, *m_worldClient);
+    return {};
 }
 
-}
+}  // namespace Star

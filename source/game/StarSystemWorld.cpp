@@ -49,7 +49,6 @@ import star.root;
 import star.system_world_server;
 import star.name_generator;
 
-
 import star.celestial_database;
 
 import star.data_stream_devices;
@@ -61,1052 +60,1115 @@ import star.math_common;
 namespace Star {
 
 std::expected<CelestialOrbit, StarException> CelestialOrbit::fromJson(Json const& json) {
-  auto targetData = json.get("target");
-  if (!targetData)
-    return std::unexpected(std::move(targetData.error()));
-  
-  auto target = CelestialCoordinate::create(*targetData);
-  if (!target)
-    return std::unexpected(std::move(target.error()));
-  
-  auto direction = json.get_int("direction");
-  if (!direction)
-    return std::unexpected(std::move(direction.error()));
-  
-  auto time = json.get_double("enterTime");
-  if (!time)
-    return std::unexpected(std::move(time.error()));
-  
-  auto positionData = json.get("enterPosition");
-  if (!positionData)
-    return std::unexpected(std::move(positionData.error()));
-  
-  auto position = json_to_vec2f(*positionData);
-  if (!position)
-    return std::unexpected(std::move(position.error()));
+    auto targetData = json.get("target");
+    if (!targetData)
+        return std::unexpected(std::move(targetData.error()));
 
-  return CelestialOrbit{std::move(*target), static_cast<int>(*direction), *time, *position};
+    auto target = CelestialCoordinate::create(*targetData);
+    if (!target)
+        return std::unexpected(std::move(target.error()));
+
+    auto direction = json.get_int("direction");
+    if (!direction)
+        return std::unexpected(std::move(direction.error()));
+
+    auto time = json.get_double("enterTime");
+    if (!time)
+        return std::unexpected(std::move(time.error()));
+
+    auto positionData = json.get("enterPosition");
+    if (!positionData)
+        return std::unexpected(std::move(positionData.error()));
+
+    auto position = json_to_vec2f(*positionData);
+    if (!position)
+        return std::unexpected(std::move(position.error()));
+
+    return CelestialOrbit{std::move(*target), static_cast<int>(*direction), *time, *position};
 }
 
 Json CelestialOrbit::toJson() const {
-  JsonObject json;
-  json.set("target", target.to_json());
-  json.set("direction", direction);
-  json.set("enterTime", enterTime);
-  json.set("enterPosition", json_from_vec2f(enterPosition));
-  return json;
+    JsonObject json;
+    json.set("target", target.to_json());
+    json.set("direction", direction);
+    json.set("enterTime", enterTime);
+    json.set("enterPosition", json_from_vec2f(enterPosition));
+    return json;
 }
 
 std::expected<void, StarException> CelestialOrbit::write(DataStream& ds) const {
-  auto field0 = ds.write(target);
-  if (!field0)
-    return std::unexpected(std::move(field0.error()));
-  auto field1 = ds.write(direction);
-  if (!field1)
-    return std::unexpected(std::move(field1.error()));
-  auto field2 = ds.write(enterTime);
-  if (!field2)
-    return std::unexpected(std::move(field2.error()));
-  auto field3 = ds.write(enterPosition);
-  if (!field3)
-    return std::unexpected(std::move(field3.error()));
-  return {};
+    auto field0 = ds.write(target);
+    if (!field0)
+        return std::unexpected(std::move(field0.error()));
+    auto field1 = ds.write(direction);
+    if (!field1)
+        return std::unexpected(std::move(field1.error()));
+    auto field2 = ds.write(enterTime);
+    if (!field2)
+        return std::unexpected(std::move(field2.error()));
+    auto field3 = ds.write(enterPosition);
+    if (!field3)
+        return std::unexpected(std::move(field3.error()));
+    return {};
 }
 
 std::expected<void, StarException> CelestialOrbit::read(DataStream& ds) {
-  auto field0 = ds.read(target);
-  if (!field0)
-    return std::unexpected(std::move(field0.error()));
-  auto field1 = ds.read(direction);
-  if (!field1)
-    return std::unexpected(std::move(field1.error()));
-  auto field2 = ds.read(enterTime);
-  if (!field2)
-    return std::unexpected(std::move(field2.error()));
-  auto field3 = ds.read(enterPosition);
-  if (!field3)
-    return std::unexpected(std::move(field3.error()));
-  return {};
+    auto field0 = ds.read(target);
+    if (!field0)
+        return std::unexpected(std::move(field0.error()));
+    auto field1 = ds.read(direction);
+    if (!field1)
+        return std::unexpected(std::move(field1.error()));
+    auto field2 = ds.read(enterTime);
+    if (!field2)
+        return std::unexpected(std::move(field2.error()));
+    auto field3 = ds.read(enterPosition);
+    if (!field3)
+        return std::unexpected(std::move(field3.error()));
+    return {};
 }
 
 bool CelestialOrbit::operator==(CelestialOrbit const& rhs) const {
-  return target == rhs.target
-    && direction == rhs.direction
-    && enterTime == rhs.enterTime
-    && enterPosition == rhs.enterPosition;
+    return target == rhs.target && direction == rhs.direction && enterTime == rhs.enterTime &&
+           enterPosition == rhs.enterPosition;
 }
 
-std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, CelestialOrbit& orbit) {
-  auto result = orbit.read(ds);
-  if (!result)
-    return std::unexpected(std::move(result.error()));
-  return std::ref(ds);
+std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
+                                                                            CelestialOrbit& orbit) {
+    auto result = orbit.read(ds);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return std::ref(ds);
 }
 
-std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, CelestialOrbit const& orbit) {
-  auto result = orbit.write(ds);
-  if (!result)
-    return std::unexpected(std::move(result.error()));
-  return std::ref(ds);
+std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, CelestialOrbit const& orbit) {
+    auto result = orbit.write(ds);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return std::ref(ds);
 }
 
 std::expected<SystemLocation, StarException> jsonToSystemLocation(Json const& json) {
-  auto array = json.opt_array();
-  if (!array)
-    return std::unexpected(std::move(array.error()));
-  if (!*array)
-    return SystemLocation{};
-  Json location(**array);
-  auto first = location.get(0);
-  if (!first)
-    return std::unexpected(std::move(first.error()));
-  if (first->type() == Json::Type::String) {
-    auto type = first->to_string();
-    if (!type)
-      return std::unexpected(std::move(type.error()));
-    if (*type == "coordinate" || *type == "orbit" || *type == "object") {
-      auto value = location.get(1);
-      if (!value)
-        return std::unexpected(std::move(value.error()));
-      if (*type == "coordinate") {
-        auto coordinate = CelestialCoordinate::create(*value);
-        if (!coordinate)
-          return std::unexpected(std::move(coordinate.error()));
-        return SystemLocation(std::move(*coordinate));
-      } else if (*type == "orbit") {
-        auto orbit = CelestialOrbit::fromJson(*value);
-        if (!orbit)
-          return std::unexpected(std::move(orbit.error()));
-        return SystemLocation(std::move(*orbit));
-      }
-      auto uuidString = value->to_string();
-      if (!uuidString)
-        return std::unexpected(std::move(uuidString.error()));
-      auto uuid = Uuid::from_hex((*uuidString).utf8());
-      if (!uuid)
-        return std::unexpected(std::move(uuid.error()));
-      return SystemLocation(std::move(*uuid));
+    auto array = json.opt_array();
+    if (!array)
+        return std::unexpected(std::move(array.error()));
+    if (!*array)
+        return SystemLocation{};
+    Json location(**array);
+    auto first = location.get(0);
+    if (!first)
+        return std::unexpected(std::move(first.error()));
+    if (first->type() == Json::Type::String) {
+        auto type = first->to_string();
+        if (!type)
+            return std::unexpected(std::move(type.error()));
+        if (*type == "coordinate" || *type == "orbit" || *type == "object") {
+            auto value = location.get(1);
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            if (*type == "coordinate") {
+                auto coordinate = CelestialCoordinate::create(*value);
+                if (!coordinate)
+                    return std::unexpected(std::move(coordinate.error()));
+                return SystemLocation(std::move(*coordinate));
+            } else if (*type == "orbit") {
+                auto orbit = CelestialOrbit::fromJson(*value);
+                if (!orbit)
+                    return std::unexpected(std::move(orbit.error()));
+                return SystemLocation(std::move(*orbit));
+            }
+            auto uuidString = value->to_string();
+            if (!uuidString)
+                return std::unexpected(std::move(uuidString.error()));
+            auto uuid = Uuid::from_hex((*uuidString).utf8());
+            if (!uuid)
+                return std::unexpected(std::move(uuid.error()));
+            return SystemLocation(std::move(*uuid));
+        }
+    } else {
+        auto position = json_to_optional<Vec2F>(location, json_to_vec2f);
+        if (!position)
+            return std::unexpected(std::move(position.error()));
+        if (*position)
+            return SystemLocation(**position);
     }
-  } else {
-    auto position = json_to_optional<Vec2F>(location, json_to_vec2f);
-    if (!position)
-      return std::unexpected(std::move(position.error()));
-    if (*position)
-      return SystemLocation(**position);
-  }
-  return SystemLocation{};
+    return SystemLocation{};
 }
 
 Json jsonFromSystemLocation(SystemLocation const& location) {
-  if (std::holds_alternative<CelestialCoordinate>(location))
-    return JsonArray{"coordinate", std::get<CelestialCoordinate>(location).to_json()};
-  else if (std::holds_alternative<CelestialOrbit>(location))
-    return JsonArray{"orbit", std::get<CelestialOrbit>(location).toJson()};
-  else if (std::holds_alternative<Uuid>(location))
-    return JsonArray{"object", std::get<Uuid>(location).hex()};
-  else if (std::holds_alternative<Vec2F>(location))
-    return json_from_vec2f(std::get<Vec2F>(location));
-  else
-    return {};
+    if (std::holds_alternative<CelestialCoordinate>(location))
+        return JsonArray{"coordinate", std::get<CelestialCoordinate>(location).to_json()};
+    else if (std::holds_alternative<CelestialOrbit>(location))
+        return JsonArray{"orbit", std::get<CelestialOrbit>(location).toJson()};
+    else if (std::holds_alternative<Uuid>(location))
+        return JsonArray{"object", std::get<Uuid>(location).hex()};
+    else if (std::holds_alternative<Vec2F>(location))
+        return json_from_vec2f(std::get<Vec2F>(location));
+    else
+        return {};
 }
 
 std::expected<SystemWorldConfig, StarException> SystemWorldConfig::fromJson(Json const& json) {
-  SystemWorldConfig config;
-  auto starGravitationalConstant = json.get_float("starGravitationalConstant");
-  if (!starGravitationalConstant)
-    return std::unexpected(std::move(starGravitationalConstant.error()));
-  config.starGravitationalConstant = *starGravitationalConstant;
-  auto planetGravitationalConstant = json.get_float("planetGravitationalConstant");
-  if (!planetGravitationalConstant)
-    return std::unexpected(std::move(planetGravitationalConstant.error()));
-  config.planetGravitationalConstant = *planetGravitationalConstant;
-  auto sizes = json.get_array("planetSizes");
-  if (!sizes)
-    return std::unexpected(std::move(sizes.error()));
-  for (auto const& size : *sizes) {
-    auto width = size.get_uint(0);
-    if (!width)
-      return std::unexpected(std::move(width.error()));
-    auto radius = size.get_float(1);
-    if (!radius)
-      return std::unexpected(std::move(radius.error()));
-    config.planetSizes.set(*width, *radius);
-  }
-  auto emptyOrbitSize = json.get_float("emptyOrbitSize");
-  if (!emptyOrbitSize)
-    return std::unexpected(std::move(emptyOrbitSize.error()));
-  config.emptyOrbitSize = *emptyOrbitSize;
-  auto unvisitablePlanetSize = json.get_float("unvisitablePlanetSize");
-  if (!unvisitablePlanetSize)
-    return std::unexpected(std::move(unvisitablePlanetSize.error()));
-  config.unvisitablePlanetSize = *unvisitablePlanetSize;
-  auto dungeonSizes = json.get_object("floatingDungeonWorldSizes");
-  if (!dungeonSizes)
-    return std::unexpected(std::move(dungeonSizes.error()));
-  for (auto const& entry : *dungeonSizes) {
-    auto size = entry.second.to_float();
-    if (!size)
-      return std::unexpected(std::move(size.error()));
-    config.floatingDungeonWorldSizes.set(entry.first, *size);
-  }
-  auto starSize = json.get_float("starSize");
-  if (!starSize)
-    return std::unexpected(std::move(starSize.error()));
-  config.starSize = *starSize;
-  auto planetaryOrbitPaddingData = json.get("planetaryOrbitPadding");
-  if (!planetaryOrbitPaddingData)
-    return std::unexpected(std::move(planetaryOrbitPaddingData.error()));
-  
-  auto planetaryOrbitPadding = json_to_vec2f(*planetaryOrbitPaddingData);
-  if (!planetaryOrbitPadding)
-    return std::unexpected(std::move(planetaryOrbitPadding.error()));
-  config.planetaryOrbitPadding = std::move(*planetaryOrbitPadding);
-  auto satelliteOrbitPaddingData = json.get("satelliteOrbitPadding");
-  if (!satelliteOrbitPaddingData)
-    return std::unexpected(std::move(satelliteOrbitPaddingData.error()));
-  
-  auto satelliteOrbitPadding = json_to_vec2f(*satelliteOrbitPaddingData);
-  if (!satelliteOrbitPadding)
-    return std::unexpected(std::move(satelliteOrbitPadding.error()));
-  config.satelliteOrbitPadding = std::move(*satelliteOrbitPadding);
-  auto arrivalRangeData = json.get("arrivalRange");
-  if (!arrivalRangeData)
-    return std::unexpected(std::move(arrivalRangeData.error()));
-  
-  auto arrivalRange = json_to_vec2f(*arrivalRangeData);
-  if (!arrivalRange)
-    return std::unexpected(std::move(arrivalRange.error()));
-  config.arrivalRange = std::move(*arrivalRange);
-  auto objectSpawnPadding = json.get_float("objectSpawnPadding");
-  if (!objectSpawnPadding)
-    return std::unexpected(std::move(objectSpawnPadding.error()));
-  config.objectSpawnPadding = *objectSpawnPadding;
-  auto clientObjectSpawnPadding = json.get_float("clientObjectSpawnPadding");
-  if (!clientObjectSpawnPadding)
-    return std::unexpected(std::move(clientObjectSpawnPadding.error()));
-  config.clientObjectSpawnPadding = *clientObjectSpawnPadding;
-  auto objectSpawnIntervalData = json.get("objectSpawnInterval");
-  if (!objectSpawnIntervalData)
-    return std::unexpected(std::move(objectSpawnIntervalData.error()));
-  
-  auto objectSpawnInterval = json_to_vec2f(*objectSpawnIntervalData);
-  if (!objectSpawnInterval)
-    return std::unexpected(std::move(objectSpawnInterval.error()));
-  config.objectSpawnInterval = std::move(*objectSpawnInterval);
-  auto objectSpawnCycle = json.get_double("objectSpawnCycle");
-  if (!objectSpawnCycle)
-    return std::unexpected(std::move(objectSpawnCycle.error()));
-  config.objectSpawnCycle = *objectSpawnCycle;
-  auto minObjectOrbitTime = json.get_float("minObjectOrbitTime");
-  if (!minObjectOrbitTime)
-    return std::unexpected(std::move(minObjectOrbitTime.error()));
-  config.minObjectOrbitTime = *minObjectOrbitTime;
-  auto asteroidBeamDistance = json.get_float("asteroidBeamDistance");
-  if (!asteroidBeamDistance)
-    return std::unexpected(std::move(asteroidBeamDistance.error()));
-  config.asteroidBeamDistance = *asteroidBeamDistance;
-  auto emptySkyParametersData = json.get("emptySkyParameters");
-  if (!emptySkyParametersData)
-    return std::unexpected(std::move(emptySkyParametersData.error()));
-  
-  auto emptySkyParameters = SkyParameters::create(*emptySkyParametersData);
-  if (!emptySkyParameters)
-    return std::unexpected(std::move(emptySkyParameters.error()));
-  config.emptySkyParameters = std::move(*emptySkyParameters);
-  return config;
+    SystemWorldConfig config;
+    auto starGravitationalConstant = json.get_float("starGravitationalConstant");
+    if (!starGravitationalConstant)
+        return std::unexpected(std::move(starGravitationalConstant.error()));
+    config.starGravitationalConstant = *starGravitationalConstant;
+    auto planetGravitationalConstant = json.get_float("planetGravitationalConstant");
+    if (!planetGravitationalConstant)
+        return std::unexpected(std::move(planetGravitationalConstant.error()));
+    config.planetGravitationalConstant = *planetGravitationalConstant;
+    auto sizes = json.get_array("planetSizes");
+    if (!sizes)
+        return std::unexpected(std::move(sizes.error()));
+    for (auto const& size : *sizes) {
+        auto width = size.get_uint(0);
+        if (!width)
+            return std::unexpected(std::move(width.error()));
+        auto radius = size.get_float(1);
+        if (!radius)
+            return std::unexpected(std::move(radius.error()));
+        config.planetSizes.set(*width, *radius);
+    }
+    auto emptyOrbitSize = json.get_float("emptyOrbitSize");
+    if (!emptyOrbitSize)
+        return std::unexpected(std::move(emptyOrbitSize.error()));
+    config.emptyOrbitSize = *emptyOrbitSize;
+    auto unvisitablePlanetSize = json.get_float("unvisitablePlanetSize");
+    if (!unvisitablePlanetSize)
+        return std::unexpected(std::move(unvisitablePlanetSize.error()));
+    config.unvisitablePlanetSize = *unvisitablePlanetSize;
+    auto dungeonSizes = json.get_object("floatingDungeonWorldSizes");
+    if (!dungeonSizes)
+        return std::unexpected(std::move(dungeonSizes.error()));
+    for (auto const& entry : *dungeonSizes) {
+        auto size = entry.second.to_float();
+        if (!size)
+            return std::unexpected(std::move(size.error()));
+        config.floatingDungeonWorldSizes.set(entry.first, *size);
+    }
+    auto starSize = json.get_float("starSize");
+    if (!starSize)
+        return std::unexpected(std::move(starSize.error()));
+    config.starSize = *starSize;
+    auto planetaryOrbitPaddingData = json.get("planetaryOrbitPadding");
+    if (!planetaryOrbitPaddingData)
+        return std::unexpected(std::move(planetaryOrbitPaddingData.error()));
+
+    auto planetaryOrbitPadding = json_to_vec2f(*planetaryOrbitPaddingData);
+    if (!planetaryOrbitPadding)
+        return std::unexpected(std::move(planetaryOrbitPadding.error()));
+    config.planetaryOrbitPadding = std::move(*planetaryOrbitPadding);
+    auto satelliteOrbitPaddingData = json.get("satelliteOrbitPadding");
+    if (!satelliteOrbitPaddingData)
+        return std::unexpected(std::move(satelliteOrbitPaddingData.error()));
+
+    auto satelliteOrbitPadding = json_to_vec2f(*satelliteOrbitPaddingData);
+    if (!satelliteOrbitPadding)
+        return std::unexpected(std::move(satelliteOrbitPadding.error()));
+    config.satelliteOrbitPadding = std::move(*satelliteOrbitPadding);
+    auto arrivalRangeData = json.get("arrivalRange");
+    if (!arrivalRangeData)
+        return std::unexpected(std::move(arrivalRangeData.error()));
+
+    auto arrivalRange = json_to_vec2f(*arrivalRangeData);
+    if (!arrivalRange)
+        return std::unexpected(std::move(arrivalRange.error()));
+    config.arrivalRange = std::move(*arrivalRange);
+    auto objectSpawnPadding = json.get_float("objectSpawnPadding");
+    if (!objectSpawnPadding)
+        return std::unexpected(std::move(objectSpawnPadding.error()));
+    config.objectSpawnPadding = *objectSpawnPadding;
+    auto clientObjectSpawnPadding = json.get_float("clientObjectSpawnPadding");
+    if (!clientObjectSpawnPadding)
+        return std::unexpected(std::move(clientObjectSpawnPadding.error()));
+    config.clientObjectSpawnPadding = *clientObjectSpawnPadding;
+    auto objectSpawnIntervalData = json.get("objectSpawnInterval");
+    if (!objectSpawnIntervalData)
+        return std::unexpected(std::move(objectSpawnIntervalData.error()));
+
+    auto objectSpawnInterval = json_to_vec2f(*objectSpawnIntervalData);
+    if (!objectSpawnInterval)
+        return std::unexpected(std::move(objectSpawnInterval.error()));
+    config.objectSpawnInterval = std::move(*objectSpawnInterval);
+    auto objectSpawnCycle = json.get_double("objectSpawnCycle");
+    if (!objectSpawnCycle)
+        return std::unexpected(std::move(objectSpawnCycle.error()));
+    config.objectSpawnCycle = *objectSpawnCycle;
+    auto minObjectOrbitTime = json.get_float("minObjectOrbitTime");
+    if (!minObjectOrbitTime)
+        return std::unexpected(std::move(minObjectOrbitTime.error()));
+    config.minObjectOrbitTime = *minObjectOrbitTime;
+    auto asteroidBeamDistance = json.get_float("asteroidBeamDistance");
+    if (!asteroidBeamDistance)
+        return std::unexpected(std::move(asteroidBeamDistance.error()));
+    config.asteroidBeamDistance = *asteroidBeamDistance;
+    auto emptySkyParametersData = json.get("emptySkyParameters");
+    if (!emptySkyParametersData)
+        return std::unexpected(std::move(emptySkyParametersData.error()));
+
+    auto emptySkyParameters = SkyParameters::create(*emptySkyParametersData);
+    if (!emptySkyParameters)
+        return std::unexpected(std::move(emptySkyParameters.error()));
+    config.emptySkyParameters = std::move(*emptySkyParameters);
+    return config;
 }
 
-SystemWorld::SystemWorld(Root& root, std::shared_ptr<Clock const> universeClock, std::shared_ptr<CelestialDatabase> celestial_database)
-  : m_root(root), m_celestial_database(std::move(celestial_database)), m_universeClock(std::move(universeClock)) {}
+SystemWorld::SystemWorld(Root& root, std::shared_ptr<Clock const> universeClock,
+                         std::shared_ptr<CelestialDatabase> celestial_database)
+    : m_root(root),
+      m_celestial_database(std::move(celestial_database)),
+      m_universeClock(std::move(universeClock)) {}
 
 std::expected<void, StarException> SystemWorld::initialize() {
-  auto assets = root().assets();
-  if (!assets)
-    return std::unexpected(std::move(assets.error()));
-  auto configJson = (*assets)->json("/systemworld.config");
-  if (!configJson)
-    return std::unexpected(std::move(configJson.error()));
-  auto config = SystemWorldConfig::fromJson(*configJson);
-  if (!config)
-    return std::unexpected(std::move(config.error()));
-  m_config = std::move(*config);
-  return {};
-}
-
-SystemWorldConfig const& SystemWorld::systemConfig() const {
-  return m_config;
-}
-
-double SystemWorld::time() const {
-  return m_universeClock->time();
-}
-
-Vec3I SystemWorld::location() const {
-  return m_location;
-}
-
-std::expected<List<CelestialCoordinate>, StarException> SystemWorld::planets() const {
-  return m_celestial_database->children(CelestialCoordinate(m_location));
-}
-
-std::expected<std::uint64_t, StarException> SystemWorld::coordinateSeed(CelestialCoordinate const& coordinate, String const& seedMix) const {
-  int satellite = 0;
-  int planet = 0;
-  if (coordinate.is_satellite_body()) {
-    auto satelliteOrbit = coordinate.orbit_number();
-    if (!satelliteOrbit)
-      return std::unexpected(std::move(satelliteOrbit.error()));
-    satellite = *satelliteOrbit;
-    auto parent = coordinate.parent();
-    if (!parent)
-      return std::unexpected(std::move(parent.error()));
-    auto parentOrbit = parent->orbit_number();
-    if (!parentOrbit)
-      return std::unexpected(std::move(parentOrbit.error()));
-    planet = *parentOrbit;
-  } else if (coordinate.is_planetary_body()) {
-    auto orbit = coordinate.orbit_number();
-    if (!orbit)
-      return std::unexpected(std::move(orbit.error()));
-    // Preserve the original planetary seed's boolean orbit component.
-    planet = bool(*orbit);
-  }
-  return static_random_u64(coordinate.location()[0], coordinate.location()[1], coordinate.location()[2], planet,
-                           satellite, seedMix);
-}
-
-std::expected<float, StarException> SystemWorld::planetOrbitDistance(CelestialCoordinate const& coordinate) const {
-  auto seed = coordinateSeed(coordinate, "PlanetOrbitDistance");
-  if (!seed)
-    return std::unexpected(std::move(seed.error()));
-  RandomSource random(*seed);
-  if (coordinate.is_system() || coordinate.is_null())
-    return 0;
-  auto parent = coordinate.parent();
-  if (!parent)
-    return std::unexpected(std::move(parent.error()));
-  auto parentSize = planetSize(*parent);
-  if (!parentSize)
-    return std::unexpected(std::move(parentSize.error()));
-  float distance = *parentSize / 2.0;
-  auto orbit = coordinate.orbit_number();
-  if (!orbit)
-    return std::unexpected(std::move(orbit.error()));
-  for (int i = 0; i < *orbit; ++i) {
-    if (i > 0 && i < *orbit) {
-      auto child = parent->child(i);
-      if (!child)
-        return std::unexpected(std::move(child.error()));
-      auto size = clusterSize(*child);
-      if (!size)
-        return std::unexpected(std::move(size.error()));
-      distance += *size;
-    }
-    if (coordinate.is_planetary_body()) {
-      auto padding = random.uniform_float(m_config.planetaryOrbitPadding[0], m_config.planetaryOrbitPadding[1]);
-      if (!padding)
-        return std::unexpected(std::move(padding.error()));
-      distance += *padding;
-    } else if (coordinate.is_satellite_body()) {
-      auto padding = random.uniform_float(m_config.satelliteOrbitPadding[0], m_config.satelliteOrbitPadding[1]);
-      if (!padding)
-        return std::unexpected(std::move(padding.error()));
-      distance += *padding;
-    }
-  }
-  auto size = clusterSize(coordinate);
-  if (!size)
-    return std::unexpected(std::move(size.error()));
-  return distance + *size / 2.0;
-}
-
-float SystemWorld::orbitInterval(float distance, bool isMoon) const {
-  float gravityConstant = isMoon ? m_config.planetGravitationalConstant : m_config.starGravitationalConstant;
-  float speed =  std::sqrt(gravityConstant / distance);
-  return (distance * 2 * std::numbers::pi) / speed;
-}
-
-std::expected<Vec2F, StarException> SystemWorld::orbitPosition(CelestialOrbit const& orbit) const {
-  Vec2F targetPosition(0, 0);
-  if (orbit.target.is_planetary_body() || orbit.target.is_satellite_body()) {
-    auto position = planetPosition(orbit.target);
-    if (!position)
-      return std::unexpected(std::move(position.error()));
-    targetPosition = *position;
-  }
-  float distance = orbit.enterPosition.magnitude();
-  float interval = orbitInterval(distance, false);
-  float timeOffset = std::fmod(time() - orbit.enterTime, interval) / interval;
-  float angle = (orbit.enterPosition * -1).angle() + (orbit.direction * timeOffset * (std::numbers::pi * 2));
-  return targetPosition + Vec2F::with_angle(angle, distance);
-}
-
-std::expected<float, StarException> SystemWorld::clusterSize(CelestialCoordinate const& coordinate) const {
-  if (coordinate.is_planetary_body()) {
-    auto parent = coordinate.parent();
-    if (!parent)
-      return std::unexpected(std::move(parent.error()));
-    auto orbits = m_celestial_database->child_orbits(*parent);
-    if (!orbits)
-      return std::unexpected(std::move(orbits.error()));
-    auto orbit = coordinate.orbit_number();
-    if (!orbit)
-      return std::unexpected(std::move(orbit.error()));
-    if (orbits->contains(*orbit)) {
-      auto childOrbits = m_celestial_database->child_orbits(coordinate);
-      if (!childOrbits)
-        return std::unexpected(std::move(childOrbits.error()));
-      auto outerOrbit = std::ranges::max_element(*childOrbits);
-      if (outerOrbit != childOrbits->end()) {
-        auto outer = coordinate.child(*outerOrbit);
-        if (!outer)
-          return std::unexpected(std::move(outer.error()));
-        auto distance = planetOrbitDistance(*outer);
-        if (!distance)
-          return std::unexpected(std::move(distance.error()));
-        auto size = planetSize(*outer);
-        if (!size)
-          return std::unexpected(std::move(size.error()));
-        return *distance * 2 + *size;
-      }
-    }
-  }
-  return planetSize(coordinate);
-}
-
-std::expected<float, StarException> SystemWorld::planetSize(CelestialCoordinate const& coordinate) const {
-  if (coordinate.is_null())
-    return 0;
-  if (coordinate.is_system())
-    return m_config.starSize;
-  auto parent = coordinate.parent();
-  if (!parent)
-    return std::unexpected(std::move(parent.error()));
-  auto orbits = m_celestial_database->child_orbits(*parent);
-  if (!orbits)
-    return std::unexpected(std::move(orbits.error()));
-  auto orbit = coordinate.orbit_number();
-  if (!orbit)
-    return std::unexpected(std::move(orbit.error()));
-  if (!orbits->contains(*orbit))
-    return m_config.emptyOrbitSize;
-  auto parameters = m_celestial_database->parameters(coordinate);
-  if (!parameters)
-    return std::unexpected(std::move(parameters.error()));
-  if (*parameters) {
-    if (auto visitable = (**parameters).visitable_parameters()) {
-      if (is<FloatingDungeonWorldParameters>(visitable))
-        if (auto size = m_config.floatingDungeonWorldSizes.maybe(visitable->typeName))
-          return *size;
-      float size = 0;
-      for (auto const& entry : m_config.planetSizes) {
-        if (visitable->worldSize[0] < entry.first)
-          break;
-        size = entry.second;
-      }
-      return size;
-    }
-  }
-  return m_config.unvisitablePlanetSize;
-}
-
-std::expected<Vec2F, StarException> SystemWorld::planetPosition(CelestialCoordinate const& coordinate) const {
-  if (coordinate.is_null() || coordinate.is_system())
-    return Vec2F(0, 0);
-  auto seed = coordinateSeed(coordinate, "PlanetSystemPosition");
-  if (!seed)
-    return std::unexpected(std::move(seed.error()));
-  RandomSource random(*seed);
-  auto parent = coordinate.parent();
-  if (!parent)
-    return std::unexpected(std::move(parent.error()));
-  auto parentPosition = planetPosition(*parent);
-  if (!parentPosition)
-    return std::unexpected(std::move(parentPosition.error()));
-  auto distance = planetOrbitDistance(coordinate);
-  if (!distance)
-    return std::unexpected(std::move(distance.error()));
-  float interval = orbitInterval(*distance, coordinate.is_satellite_body());
-  double start = random.uniform_float();
-  double offset = std::fmod(m_universeClock->time(), interval) / interval;
-  int direction = random.uniform_float() > 0.5 ? 1 : -1;
-  float angle = (start + direction * offset) * (std::numbers::pi * 2);
-  return *parentPosition + Vec2F(std::cos(angle), std::sin(angle)) * *distance;
-}
-
-std::expected<SystemObjectConfig, StarException> SystemWorld::systemObjectConfig(String const& name, Uuid const&) const {
-  auto config = systemObjectTypeConfig(root(), name);
-  if (!config)
-    return std::unexpected(std::move(config.error()));
-  auto orbitData = config->get("orbitRange");
-  if (!orbitData)
-    return std::unexpected(std::move(orbitData.error()));
-  auto orbitRange = json_to_vec2f(*orbitData);
-  if (!orbitRange)
-    return std::unexpected(std::move(orbitRange.error()));
-  auto lifetimeData = config->get("lifeTime");
-  if (!lifetimeData)
-    return std::unexpected(std::move(lifetimeData.error()));
-  auto lifetimeRange = json_to_vec2f(*lifetimeData);
-  if (!lifetimeRange)
-    return std::unexpected(std::move(lifetimeRange.error()));
-  SystemObjectConfig object;
-  object.name = name;
-  auto moving = config->get_bool("moving");
-  if (!moving)
-    return std::unexpected(std::move(moving.error()));
-  object.moving = *moving;
-  auto speed = config->get_float("speed");
-  if (!speed)
-    return std::unexpected(std::move(speed.error()));
-  object.speed = *speed;
-  auto orbitDistance = root().random().uniform_float((*orbitRange)[0], (*orbitRange)[1]);
-  if (!orbitDistance)
-    return std::unexpected(std::move(orbitDistance.error()));
-  object.orbitDistance = *orbitDistance;
-  auto lifeTime = root().random().uniform_float((*lifetimeRange)[0], (*lifetimeRange)[1]);
-  if (!lifeTime)
-    return std::unexpected(std::move(lifeTime.error()));
-  object.lifeTime = *lifeTime;
-  auto permanent = config->get_bool("permanent", false);
-  if (!permanent)
-    return std::unexpected(std::move(permanent.error()));
-  object.permanent = *permanent;
-  auto warpText = config->get_string("warpAction");
-  if (!warpText)
-    return std::unexpected(std::move(warpText.error()));
-  
-  auto warp = parseWarpAction(*warpText);
-  if (!warp)
-    return std::unexpected(std::move(warp.error()));
-  object.warpAction = std::move(*warp);
-  auto threat = config->opt_float("threatLevel");
-  if (!threat)
-    return std::unexpected(std::move(threat.error()));
-  object.threatLevel = *threat;
-  auto skyData = config->get("skyParameters");
-  if (!skyData)
-    return std::unexpected(std::move(skyData.error()));
-  
-  auto sky = SkyParameters::create(*skyData);
-  if (!sky)
-    return std::unexpected(std::move(sky.error()));
-  object.skyParameters = std::move(*sky);
-  auto parameters = config->get_object("parameters");
-  if (!parameters)
-    return std::unexpected(std::move(parameters.error()));
-  object.parameters = std::move(*parameters);
-  auto generated = config->contains("generatedParameters");
-  if (!generated)
-    return std::unexpected(std::move(generated.error()));
-  if (*generated) {
-    auto values = config->get_object("generatedParameters");
-    if (!values)
-      return std::unexpected(std::move(values.error()));
-    for (auto const& entry : *values) {
-      auto value = entry.second.to_string();
-      if (!value)
-        return std::unexpected(std::move(value.error()));
-      object.generatedParameters[entry.first] = std::move(*value);
-    }
-  }
-  return object;
-}
-
-std::expected<Json, StarException> SystemWorld::systemObjectTypeConfig(Root& root, String const& name) {
-  auto assets = root.assets();
-  if (!assets)
-    return std::unexpected(std::move(assets.error()));
-  return (*assets)->json(Star::format("/system_objects.config:{}", name));
-}
-
-std::expected<std::optional<Vec2F>, StarException> SystemWorld::systemLocationPosition(SystemLocation const& location) const {
-  if (std::holds_alternative<CelestialCoordinate>(location)) {
-    auto position = planetPosition(std::get<CelestialCoordinate>(location));
-    if (!position)
-      return std::unexpected(std::move(position.error()));
-    return std::optional<Vec2F>(*position);
-  } else if (std::holds_alternative<CelestialOrbit>(location)) {
-    auto position = orbitPosition(std::get<CelestialOrbit>(location));
-    if (!position)
-      return std::unexpected(std::move(position.error()));
-    return std::optional<Vec2F>(*position);
-  } else if (std::holds_alternative<Uuid>(location)) {
-    if (auto object = getObject(std::get<Uuid>(location)))
-      return std::optional<Vec2F>(object->position());
-  } else if (std::holds_alternative<Vec2F>(location)) {
-    return std::optional<Vec2F>(std::get<Vec2F>(location));
-  }
-  return std::optional<Vec2F>{};
-}
-
-Vec2F SystemWorld::randomArrivalPosition() const {
-  RandomSource rand(this->root().random().next_u64());
-  float range = m_config.arrivalRange[0] + (rand.uniform_float() * (m_config.arrivalRange[1] - m_config.arrivalRange[0]));
-  float angle = rand.uniform_float() * std::numbers::pi * 2;
-  return Vec2F::with_angle(angle, range);
-}
-
-std::expected<std::optional<WarpAction>, StarException> SystemWorld::objectWarpAction(Uuid const& uuid) const {
-  auto object = getObject(uuid);
-  if (!object)
-    return std::optional<WarpAction>{};
-  WarpAction warpAction = object->warpAction();
-  if (std::holds_alternative<WarpToWorld>(warpAction)) {
-    auto& warpToWorld = std::get<WarpToWorld>(warpAction);
-    if (std::holds_alternative<InstanceWorldId>(warpToWorld.world)) {
-      auto& instanceWorldId = std::get<InstanceWorldId>(warpToWorld.world);
-      instanceWorldId.uuid = object->uuid();
-      auto parameters = m_celestial_database->parameters(CelestialCoordinate(m_location));
-      if (!parameters)
-        return std::unexpected(std::move(parameters.error()));
-      if (!*parameters)
-        return std::optional<WarpAction>{};
-      auto threatData = (**parameters).get_parameter("spaceThreatLevel");
-      if (!threatData)
-        return std::unexpected(std::move(threatData.error()));
-      auto threat = threatData->opt_float();
-      if (!threat)
-        return std::unexpected(std::move(threat.error()));
-      auto objectThreat = object->threatLevel();
-      instanceWorldId.level = objectThreat ? objectThreat : *threat;
-    }
-  }
-  return std::optional<WarpAction>(std::move(warpAction));
-}
-
-SystemObject::SystemObject(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position, double spawnTime, JsonObject parameters)
-  : m_root(root), m_config(std::move(config)), m_uuid(std::move(uuid)), m_spawnTime(spawnTime), m_parameters(std::move(parameters)) {
-  setPosition(position);
-}
-
-std::expected<std::shared_ptr<SystemObject>, StarException> SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position, JsonObject parameters) {
-  auto object = std::shared_ptr<SystemObject>(new SystemObject(root, std::move(config), std::move(uuid), position, 0.0f, std::move(parameters)));
-  auto initialized = object->init();
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  return object;
-}
-
-std::expected<std::shared_ptr<SystemObject>, StarException> SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position, double spawnTime, JsonObject parameters) {
-  auto object = std::shared_ptr<SystemObject>(new SystemObject(root, std::move(config), std::move(uuid), position, spawnTime, std::move(parameters)));
-  for (auto const& entry : object->m_config.generatedParameters) {
-    if (!object->m_parameters.contains(entry.first)) {
-      auto generator = root.name_generator();
-      if (!generator)
-        return std::unexpected(std::move(generator.error()));
-      auto name = (*generator)->generate_name(entry.second);
-      if (!name)
-        return std::unexpected(std::move(name.error()));
-      object->m_parameters[entry.first] = std::move(*name);
-    }
-  }
-  auto initialized = object->init();
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  return object;
-}
-
-std::expected<std::shared_ptr<SystemObject>, StarException> SystemObject::create(Root& root, SystemWorld& system, Json const& diskStore) {
-  // Preserve the old disk-load constructor's random identity draw order.
-  auto object = std::shared_ptr<SystemObject>(new SystemObject(root, {}, Uuid(root.random()), {}, 0, {}));
-  auto uuidText = diskStore.get_string("uuid");
-  if (!uuidText)
-    return std::unexpected(std::move(uuidText.error()));
-  auto uuid = Uuid::from_hex((*uuidText).utf8());
-  if (!uuid)
-    return std::unexpected(std::move(uuid.error()));
-  object->m_uuid = std::move(*uuid);
-  auto name = diskStore.get_string("name");
-  if (!name)
-    return std::unexpected(std::move(name.error()));
-  auto config = system.systemObjectConfig(*name, object->m_uuid);
-  if (!config)
-    return std::unexpected(std::move(config.error()));
-  object->m_config = std::move(*config);
-  auto parameters = diskStore.get_object("parameters", {});
-  if (!parameters)
-    return std::unexpected(std::move(parameters.error()));
-  object->m_parameters = std::move(*parameters);
-  auto orbitData = diskStore.get("orbit");
-  if (!orbitData)
-    return std::unexpected(std::move(orbitData.error()));
-  auto orbit = json_to_optional<CelestialOrbit>(*orbitData, CelestialOrbit::fromJson);
-  if (!orbit)
-    return std::unexpected(std::move(orbit.error()));
-  object->m_orbit.set(std::move(*orbit));
-  auto spawnTime = diskStore.get_double("spawnTime");
-  if (!spawnTime)
-    return std::unexpected(std::move(spawnTime.error()));
-  object->m_spawnTime = *spawnTime;
-  auto positionData = diskStore.get("position");
-  if (!positionData)
-    return std::unexpected(std::move(positionData.error()));
-  auto position = json_to_vec2f(*positionData);
-  if (!position)
-    return std::unexpected(std::move(position.error()));
-  object->setPosition(*position);
-  auto initialized = object->init();
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  return object;
-}
-
-
-std::expected<void, StarException> SystemObject::init() {
-  m_shouldDestroy = false;
-  m_xPosition.set_interpolator(lerp<float, float>);
-  m_yPosition.set_interpolator(lerp<float, float>);
-  for (NetElement& element : std::initializer_list<std::reference_wrapper<NetElement>>{m_xPosition, m_yPosition, m_orbit}) {
-    auto added = m_netGroup.add_net_element(element);
-    if (!added)
-      return std::unexpected(std::move(added.error()));
-  }
-  return {};
-}
-
-Uuid SystemObject::uuid() const {
-  return m_uuid;
-}
-
-String SystemObject::name() const {
-  return m_config.name;
-}
-
-bool SystemObject::permanent() const {
-  return m_config.permanent;
-}
-
-Vec2F SystemObject::position() const {
-  return Vec2F(m_xPosition.get(), m_yPosition.get());
-}
-
-WarpAction SystemObject::warpAction() const {
-  return m_config.warpAction;
-}
-
-std::optional<float> SystemObject::threatLevel() const {
-  return m_config.threatLevel;
-}
-
-SkyParameters SystemObject::skyParameters() const {
-  return m_config.skyParameters;
-}
-
-std::expected<JsonObject, StarException> SystemObject::parameters() const {
-  if (m_mapped_parameters)
-    return *m_mapped_parameters;
-  return json_merge_object(m_config.parameters, m_parameters);
-}
-
-std::expected<std::reference_wrapper<std::shared_ptr<JsonObject const> const>, StarException> SystemObject::mapped_parameters() {
-  if (!m_mapped_parameters) {
-    // Spawn overrides and generated parameters are finalized before publication;
-    // the immutable merged value can outlive this object in the player's map.
-    auto merged = json_merge(m_config.parameters, m_parameters).object_ptr();
-    if (!merged)
-      return std::unexpected(std::move(merged.error()));
-    m_mapped_parameters = std::move(*merged);
-  }
-  return std::cref(m_mapped_parameters);
-}
-
-bool SystemObject::shouldDestroy() const {
-  return m_shouldDestroy;
-}
-
-void SystemObject::enterOrbit(CelestialCoordinate const& target, Vec2F const& targetPosition, double time) {
-  int direction = this->root().random().uniform_float() > 0.5 ? 1 : -1; // random direction
-  m_orbit.set(CelestialOrbit{target, direction, time, targetPosition - position()});
-  m_approach.reset();
-}
-
-std::optional<CelestialCoordinate> SystemObject::orbitTarget() const {
-  if (m_orbit.get())
-    return m_orbit.get()->target;
-  else
+    auto assets = root().assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto configJson = (*assets)->json("/systemworld.config");
+    if (!configJson)
+        return std::unexpected(std::move(configJson.error()));
+    auto config = SystemWorldConfig::fromJson(*configJson);
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    m_config = std::move(*config);
     return {};
 }
 
+SystemWorldConfig const& SystemWorld::systemConfig() const {
+    return m_config;
+}
+
+double SystemWorld::time() const {
+    return m_universeClock->time();
+}
+
+Vec3I SystemWorld::location() const {
+    return m_location;
+}
+
+std::expected<List<CelestialCoordinate>, StarException> SystemWorld::planets() const {
+    return m_celestial_database->children(CelestialCoordinate(m_location));
+}
+
+std::expected<std::uint64_t, StarException>
+SystemWorld::coordinateSeed(CelestialCoordinate const& coordinate, String const& seedMix) const {
+    int satellite = 0;
+    int planet = 0;
+    if (coordinate.is_satellite_body()) {
+        auto satelliteOrbit = coordinate.orbit_number();
+        if (!satelliteOrbit)
+            return std::unexpected(std::move(satelliteOrbit.error()));
+        satellite = *satelliteOrbit;
+        auto parent = coordinate.parent();
+        if (!parent)
+            return std::unexpected(std::move(parent.error()));
+        auto parentOrbit = parent->orbit_number();
+        if (!parentOrbit)
+            return std::unexpected(std::move(parentOrbit.error()));
+        planet = *parentOrbit;
+    } else if (coordinate.is_planetary_body()) {
+        auto orbit = coordinate.orbit_number();
+        if (!orbit)
+            return std::unexpected(std::move(orbit.error()));
+        // Preserve the original planetary seed's boolean orbit component.
+        planet = bool(*orbit);
+    }
+    return static_random_u64(coordinate.location()[0], coordinate.location()[1],
+                             coordinate.location()[2], planet, satellite, seedMix);
+}
+
+std::expected<float, StarException>
+SystemWorld::planetOrbitDistance(CelestialCoordinate const& coordinate) const {
+    auto seed = coordinateSeed(coordinate, "PlanetOrbitDistance");
+    if (!seed)
+        return std::unexpected(std::move(seed.error()));
+    RandomSource random(*seed);
+    if (coordinate.is_system() || coordinate.is_null())
+        return 0;
+    auto parent = coordinate.parent();
+    if (!parent)
+        return std::unexpected(std::move(parent.error()));
+    auto parentSize = planetSize(*parent);
+    if (!parentSize)
+        return std::unexpected(std::move(parentSize.error()));
+    float distance = *parentSize / 2.0;
+    auto orbit = coordinate.orbit_number();
+    if (!orbit)
+        return std::unexpected(std::move(orbit.error()));
+    for (int i = 0; i < *orbit; ++i) {
+        if (i > 0 && i < *orbit) {
+            auto child = parent->child(i);
+            if (!child)
+                return std::unexpected(std::move(child.error()));
+            auto size = clusterSize(*child);
+            if (!size)
+                return std::unexpected(std::move(size.error()));
+            distance += *size;
+        }
+        if (coordinate.is_planetary_body()) {
+            auto padding = random.uniform_float(m_config.planetaryOrbitPadding[0],
+                                                m_config.planetaryOrbitPadding[1]);
+            if (!padding)
+                return std::unexpected(std::move(padding.error()));
+            distance += *padding;
+        } else if (coordinate.is_satellite_body()) {
+            auto padding = random.uniform_float(m_config.satelliteOrbitPadding[0],
+                                                m_config.satelliteOrbitPadding[1]);
+            if (!padding)
+                return std::unexpected(std::move(padding.error()));
+            distance += *padding;
+        }
+    }
+    auto size = clusterSize(coordinate);
+    if (!size)
+        return std::unexpected(std::move(size.error()));
+    return distance + *size / 2.0;
+}
+
+float SystemWorld::orbitInterval(float distance, bool isMoon) const {
+    float gravityConstant =
+        isMoon ? m_config.planetGravitationalConstant : m_config.starGravitationalConstant;
+    float speed = std::sqrt(gravityConstant / distance);
+    return (distance * 2 * std::numbers::pi) / speed;
+}
+
+std::expected<Vec2F, StarException> SystemWorld::orbitPosition(CelestialOrbit const& orbit) const {
+    Vec2F targetPosition(0, 0);
+    if (orbit.target.is_planetary_body() || orbit.target.is_satellite_body()) {
+        auto position = planetPosition(orbit.target);
+        if (!position)
+            return std::unexpected(std::move(position.error()));
+        targetPosition = *position;
+    }
+    float distance = orbit.enterPosition.magnitude();
+    float interval = orbitInterval(distance, false);
+    float timeOffset = std::fmod(time() - orbit.enterTime, interval) / interval;
+    float angle = (orbit.enterPosition * -1).angle() +
+                  (orbit.direction * timeOffset * (std::numbers::pi * 2));
+    return targetPosition + Vec2F::with_angle(angle, distance);
+}
+
+std::expected<float, StarException>
+SystemWorld::clusterSize(CelestialCoordinate const& coordinate) const {
+    if (coordinate.is_planetary_body()) {
+        auto parent = coordinate.parent();
+        if (!parent)
+            return std::unexpected(std::move(parent.error()));
+        auto orbits = m_celestial_database->child_orbits(*parent);
+        if (!orbits)
+            return std::unexpected(std::move(orbits.error()));
+        auto orbit = coordinate.orbit_number();
+        if (!orbit)
+            return std::unexpected(std::move(orbit.error()));
+        if (orbits->contains(*orbit)) {
+            auto childOrbits = m_celestial_database->child_orbits(coordinate);
+            if (!childOrbits)
+                return std::unexpected(std::move(childOrbits.error()));
+            auto outerOrbit = std::ranges::max_element(*childOrbits);
+            if (outerOrbit != childOrbits->end()) {
+                auto outer = coordinate.child(*outerOrbit);
+                if (!outer)
+                    return std::unexpected(std::move(outer.error()));
+                auto distance = planetOrbitDistance(*outer);
+                if (!distance)
+                    return std::unexpected(std::move(distance.error()));
+                auto size = planetSize(*outer);
+                if (!size)
+                    return std::unexpected(std::move(size.error()));
+                return *distance * 2 + *size;
+            }
+        }
+    }
+    return planetSize(coordinate);
+}
+
+std::expected<float, StarException>
+SystemWorld::planetSize(CelestialCoordinate const& coordinate) const {
+    if (coordinate.is_null())
+        return 0;
+    if (coordinate.is_system())
+        return m_config.starSize;
+    auto parent = coordinate.parent();
+    if (!parent)
+        return std::unexpected(std::move(parent.error()));
+    auto orbits = m_celestial_database->child_orbits(*parent);
+    if (!orbits)
+        return std::unexpected(std::move(orbits.error()));
+    auto orbit = coordinate.orbit_number();
+    if (!orbit)
+        return std::unexpected(std::move(orbit.error()));
+    if (!orbits->contains(*orbit))
+        return m_config.emptyOrbitSize;
+    auto parameters = m_celestial_database->parameters(coordinate);
+    if (!parameters)
+        return std::unexpected(std::move(parameters.error()));
+    if (*parameters) {
+        if (auto visitable = (**parameters).visitable_parameters()) {
+            if (is<FloatingDungeonWorldParameters>(visitable))
+                if (auto size = m_config.floatingDungeonWorldSizes.maybe(visitable->typeName))
+                    return *size;
+            float size = 0;
+            for (auto const& entry : m_config.planetSizes) {
+                if (visitable->worldSize[0] < entry.first)
+                    break;
+                size = entry.second;
+            }
+            return size;
+        }
+    }
+    return m_config.unvisitablePlanetSize;
+}
+
+std::expected<Vec2F, StarException>
+SystemWorld::planetPosition(CelestialCoordinate const& coordinate) const {
+    if (coordinate.is_null() || coordinate.is_system())
+        return Vec2F(0, 0);
+    auto seed = coordinateSeed(coordinate, "PlanetSystemPosition");
+    if (!seed)
+        return std::unexpected(std::move(seed.error()));
+    RandomSource random(*seed);
+    auto parent = coordinate.parent();
+    if (!parent)
+        return std::unexpected(std::move(parent.error()));
+    auto parentPosition = planetPosition(*parent);
+    if (!parentPosition)
+        return std::unexpected(std::move(parentPosition.error()));
+    auto distance = planetOrbitDistance(coordinate);
+    if (!distance)
+        return std::unexpected(std::move(distance.error()));
+    float interval = orbitInterval(*distance, coordinate.is_satellite_body());
+    double start = random.uniform_float();
+    double offset = std::fmod(m_universeClock->time(), interval) / interval;
+    int direction = random.uniform_float() > 0.5 ? 1 : -1;
+    float angle = (start + direction * offset) * (std::numbers::pi * 2);
+    return *parentPosition + Vec2F(std::cos(angle), std::sin(angle)) * *distance;
+}
+
+std::expected<SystemObjectConfig, StarException>
+SystemWorld::systemObjectConfig(String const& name, Uuid const&) const {
+    auto config = systemObjectTypeConfig(root(), name);
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto orbitData = config->get("orbitRange");
+    if (!orbitData)
+        return std::unexpected(std::move(orbitData.error()));
+    auto orbitRange = json_to_vec2f(*orbitData);
+    if (!orbitRange)
+        return std::unexpected(std::move(orbitRange.error()));
+    auto lifetimeData = config->get("lifeTime");
+    if (!lifetimeData)
+        return std::unexpected(std::move(lifetimeData.error()));
+    auto lifetimeRange = json_to_vec2f(*lifetimeData);
+    if (!lifetimeRange)
+        return std::unexpected(std::move(lifetimeRange.error()));
+    SystemObjectConfig object;
+    object.name = name;
+    auto moving = config->get_bool("moving");
+    if (!moving)
+        return std::unexpected(std::move(moving.error()));
+    object.moving = *moving;
+    auto speed = config->get_float("speed");
+    if (!speed)
+        return std::unexpected(std::move(speed.error()));
+    object.speed = *speed;
+    auto orbitDistance = root().random().uniform_float((*orbitRange)[0], (*orbitRange)[1]);
+    if (!orbitDistance)
+        return std::unexpected(std::move(orbitDistance.error()));
+    object.orbitDistance = *orbitDistance;
+    auto lifeTime = root().random().uniform_float((*lifetimeRange)[0], (*lifetimeRange)[1]);
+    if (!lifeTime)
+        return std::unexpected(std::move(lifeTime.error()));
+    object.lifeTime = *lifeTime;
+    auto permanent = config->get_bool("permanent", false);
+    if (!permanent)
+        return std::unexpected(std::move(permanent.error()));
+    object.permanent = *permanent;
+    auto warpText = config->get_string("warpAction");
+    if (!warpText)
+        return std::unexpected(std::move(warpText.error()));
+
+    auto warp = parseWarpAction(*warpText);
+    if (!warp)
+        return std::unexpected(std::move(warp.error()));
+    object.warpAction = std::move(*warp);
+    auto threat = config->opt_float("threatLevel");
+    if (!threat)
+        return std::unexpected(std::move(threat.error()));
+    object.threatLevel = *threat;
+    auto skyData = config->get("skyParameters");
+    if (!skyData)
+        return std::unexpected(std::move(skyData.error()));
+
+    auto sky = SkyParameters::create(*skyData);
+    if (!sky)
+        return std::unexpected(std::move(sky.error()));
+    object.skyParameters = std::move(*sky);
+    auto parameters = config->get_object("parameters");
+    if (!parameters)
+        return std::unexpected(std::move(parameters.error()));
+    object.parameters = std::move(*parameters);
+    auto generated = config->contains("generatedParameters");
+    if (!generated)
+        return std::unexpected(std::move(generated.error()));
+    if (*generated) {
+        auto values = config->get_object("generatedParameters");
+        if (!values)
+            return std::unexpected(std::move(values.error()));
+        for (auto const& entry : *values) {
+            auto value = entry.second.to_string();
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            object.generatedParameters[entry.first] = std::move(*value);
+        }
+    }
+    return object;
+}
+
+std::expected<Json, StarException> SystemWorld::systemObjectTypeConfig(Root& root,
+                                                                       String const& name) {
+    auto assets = root.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    return (*assets)->json(Star::format("/system_objects.config:{}", name));
+}
+
+std::expected<std::optional<Vec2F>, StarException>
+SystemWorld::systemLocationPosition(SystemLocation const& location) const {
+    if (std::holds_alternative<CelestialCoordinate>(location)) {
+        auto position = planetPosition(std::get<CelestialCoordinate>(location));
+        if (!position)
+            return std::unexpected(std::move(position.error()));
+        return std::optional<Vec2F>(*position);
+    } else if (std::holds_alternative<CelestialOrbit>(location)) {
+        auto position = orbitPosition(std::get<CelestialOrbit>(location));
+        if (!position)
+            return std::unexpected(std::move(position.error()));
+        return std::optional<Vec2F>(*position);
+    } else if (std::holds_alternative<Uuid>(location)) {
+        if (auto object = getObject(std::get<Uuid>(location)))
+            return std::optional<Vec2F>(object->position());
+    } else if (std::holds_alternative<Vec2F>(location)) {
+        return std::optional<Vec2F>(std::get<Vec2F>(location));
+    }
+    return std::optional<Vec2F>{};
+}
+
+Vec2F SystemWorld::randomArrivalPosition() const {
+    RandomSource rand(this->root().random().next_u64());
+    float range = m_config.arrivalRange[0] +
+                  (rand.uniform_float() * (m_config.arrivalRange[1] - m_config.arrivalRange[0]));
+    float angle = rand.uniform_float() * std::numbers::pi * 2;
+    return Vec2F::with_angle(angle, range);
+}
+
+std::expected<std::optional<WarpAction>, StarException>
+SystemWorld::objectWarpAction(Uuid const& uuid) const {
+    auto object = getObject(uuid);
+    if (!object)
+        return std::optional<WarpAction>{};
+    WarpAction warpAction = object->warpAction();
+    if (std::holds_alternative<WarpToWorld>(warpAction)) {
+        auto& warpToWorld = std::get<WarpToWorld>(warpAction);
+        if (std::holds_alternative<InstanceWorldId>(warpToWorld.world)) {
+            auto& instanceWorldId = std::get<InstanceWorldId>(warpToWorld.world);
+            instanceWorldId.uuid = object->uuid();
+            auto parameters = m_celestial_database->parameters(CelestialCoordinate(m_location));
+            if (!parameters)
+                return std::unexpected(std::move(parameters.error()));
+            if (!*parameters)
+                return std::optional<WarpAction>{};
+            auto threatData = (**parameters).get_parameter("spaceThreatLevel");
+            if (!threatData)
+                return std::unexpected(std::move(threatData.error()));
+            auto threat = threatData->opt_float();
+            if (!threat)
+                return std::unexpected(std::move(threat.error()));
+            auto objectThreat = object->threatLevel();
+            instanceWorldId.level = objectThreat ? objectThreat : *threat;
+        }
+    }
+    return std::optional<WarpAction>(std::move(warpAction));
+}
+
+SystemObject::SystemObject(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position,
+                           double spawnTime, JsonObject parameters)
+    : m_root(root),
+      m_config(std::move(config)),
+      m_uuid(std::move(uuid)),
+      m_spawnTime(spawnTime),
+      m_parameters(std::move(parameters)) {
+    setPosition(position);
+}
+
+std::expected<std::shared_ptr<SystemObject>, StarException>
+SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position,
+                     JsonObject parameters) {
+    auto object =
+        std::shared_ptr<SystemObject>(new SystemObject(root, std::move(config), std::move(uuid),
+                                                       position, 0.0f, std::move(parameters)));
+    auto initialized = object->init();
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    return object;
+}
+
+std::expected<std::shared_ptr<SystemObject>, StarException>
+SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position,
+                     double spawnTime, JsonObject parameters) {
+    auto object =
+        std::shared_ptr<SystemObject>(new SystemObject(root, std::move(config), std::move(uuid),
+                                                       position, spawnTime, std::move(parameters)));
+    for (auto const& entry : object->m_config.generatedParameters) {
+        if (!object->m_parameters.contains(entry.first)) {
+            auto generator = root.name_generator();
+            if (!generator)
+                return std::unexpected(std::move(generator.error()));
+            auto name = (*generator)->generate_name(entry.second);
+            if (!name)
+                return std::unexpected(std::move(name.error()));
+            object->m_parameters[entry.first] = std::move(*name);
+        }
+    }
+    auto initialized = object->init();
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    return object;
+}
+
+std::expected<std::shared_ptr<SystemObject>, StarException>
+SystemObject::create(Root& root, SystemWorld& system, Json const& diskStore) {
+    // Preserve the old disk-load constructor's random identity draw order.
+    auto object =
+        std::shared_ptr<SystemObject>(new SystemObject(root, {}, Uuid(root.random()), {}, 0, {}));
+    auto uuidText = diskStore.get_string("uuid");
+    if (!uuidText)
+        return std::unexpected(std::move(uuidText.error()));
+    auto uuid = Uuid::from_hex((*uuidText).utf8());
+    if (!uuid)
+        return std::unexpected(std::move(uuid.error()));
+    object->m_uuid = std::move(*uuid);
+    auto name = diskStore.get_string("name");
+    if (!name)
+        return std::unexpected(std::move(name.error()));
+    auto config = system.systemObjectConfig(*name, object->m_uuid);
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    object->m_config = std::move(*config);
+    auto parameters = diskStore.get_object("parameters", {});
+    if (!parameters)
+        return std::unexpected(std::move(parameters.error()));
+    object->m_parameters = std::move(*parameters);
+    auto orbitData = diskStore.get("orbit");
+    if (!orbitData)
+        return std::unexpected(std::move(orbitData.error()));
+    auto orbit = json_to_optional<CelestialOrbit>(*orbitData, CelestialOrbit::fromJson);
+    if (!orbit)
+        return std::unexpected(std::move(orbit.error()));
+    object->m_orbit.set(std::move(*orbit));
+    auto spawnTime = diskStore.get_double("spawnTime");
+    if (!spawnTime)
+        return std::unexpected(std::move(spawnTime.error()));
+    object->m_spawnTime = *spawnTime;
+    auto positionData = diskStore.get("position");
+    if (!positionData)
+        return std::unexpected(std::move(positionData.error()));
+    auto position = json_to_vec2f(*positionData);
+    if (!position)
+        return std::unexpected(std::move(position.error()));
+    object->setPosition(*position);
+    auto initialized = object->init();
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    return object;
+}
+
+std::expected<void, StarException> SystemObject::init() {
+    m_shouldDestroy = false;
+    m_xPosition.set_interpolator(lerp<float, float>);
+    m_yPosition.set_interpolator(lerp<float, float>);
+    for (NetElement& element :
+         std::initializer_list<std::reference_wrapper<NetElement>>{m_xPosition, m_yPosition,
+                                                                   m_orbit}) {
+        auto added = m_netGroup.add_net_element(element);
+        if (!added)
+            return std::unexpected(std::move(added.error()));
+    }
+    return {};
+}
+
+Uuid SystemObject::uuid() const {
+    return m_uuid;
+}
+
+String SystemObject::name() const {
+    return m_config.name;
+}
+
+bool SystemObject::permanent() const {
+    return m_config.permanent;
+}
+
+Vec2F SystemObject::position() const {
+    return Vec2F(m_xPosition.get(), m_yPosition.get());
+}
+
+WarpAction SystemObject::warpAction() const {
+    return m_config.warpAction;
+}
+
+std::optional<float> SystemObject::threatLevel() const {
+    return m_config.threatLevel;
+}
+
+SkyParameters SystemObject::skyParameters() const {
+    return m_config.skyParameters;
+}
+
+std::expected<JsonObject, StarException> SystemObject::parameters() const {
+    if (m_mapped_parameters)
+        return *m_mapped_parameters;
+    return json_merge_object(m_config.parameters, m_parameters);
+}
+
+std::expected<std::reference_wrapper<std::shared_ptr<JsonObject const> const>, StarException>
+SystemObject::mapped_parameters() {
+    if (!m_mapped_parameters) {
+        // Spawn overrides and generated parameters are finalized before publication;
+        // the immutable merged value can outlive this object in the player's map.
+        auto merged = json_merge(m_config.parameters, m_parameters).object_ptr();
+        if (!merged)
+            return std::unexpected(std::move(merged.error()));
+        m_mapped_parameters = std::move(*merged);
+    }
+    return std::cref(m_mapped_parameters);
+}
+
+bool SystemObject::shouldDestroy() const {
+    return m_shouldDestroy;
+}
+
+void SystemObject::enterOrbit(CelestialCoordinate const& target, Vec2F const& targetPosition,
+                              double time) {
+    int direction = this->root().random().uniform_float() > 0.5 ? 1 : -1;  // random direction
+    m_orbit.set(CelestialOrbit{target, direction, time, targetPosition - position()});
+    m_approach.reset();
+}
+
+std::optional<CelestialCoordinate> SystemObject::orbitTarget() const {
+    if (m_orbit.get())
+        return m_orbit.get()->target;
+    else
+        return {};
+}
+
 std::optional<CelestialOrbit> SystemObject::orbit() const {
-  return m_orbit.get();
+    return m_orbit.get();
 }
 
 std::expected<void, StarException> SystemObject::clientUpdate(float dt) {
-  return m_netGroup.tick_net_interpolation(dt);
+    return m_netGroup.tick_net_interpolation(dt);
 }
 
 std::expected<void, StarException> SystemObject::serverUpdate(SystemWorldServer& system, float dt) {
-  if (!m_config.permanent && system.time() > m_spawnTime + m_config.lifeTime)
-    m_shouldDestroy = true;
-  if (m_orbit.get()) {
-    auto position = system.orbitPosition(*m_orbit.get());
-    if (!position)
-      return std::unexpected(std::move(position.error()));
-    setPosition(*position);
-  } else if (m_config.permanent || !m_config.moving) {
-    enterOrbit(CelestialCoordinate(system.location()), {0.0, 0.0}, system.time());
-  } else if (m_approach && !m_approach->is_null()) {
-    if (!system.shipsAtLocation(m_uuid).empty())
-      return {};
-    if (m_approach->is_planetary_body()) {
-      auto approach = system.planetPosition(*m_approach);
-      if (!approach)
-        return std::unexpected(std::move(approach.error()));
-      auto toApproach = *approach - position();
-      setPosition(position() + toApproach.normalized() * m_config.speed * dt);
-      auto size = system.planetSize(*m_approach);
-      if (!size)
-        return std::unexpected(std::move(size.error()));
-      if ((*approach - position()).magnitude() < *size + m_config.orbitDistance)
-        enterOrbit(*m_approach, *approach, system.time());
+    if (!m_config.permanent && system.time() > m_spawnTime + m_config.lifeTime)
+        m_shouldDestroy = true;
+    if (m_orbit.get()) {
+        auto position = system.orbitPosition(*m_orbit.get());
+        if (!position)
+            return std::unexpected(std::move(position.error()));
+        setPosition(*position);
+    } else if (m_config.permanent || !m_config.moving) {
+        enterOrbit(CelestialCoordinate(system.location()), {0.0, 0.0}, system.time());
+    } else if (m_approach && !m_approach->is_null()) {
+        if (!system.shipsAtLocation(m_uuid).empty())
+            return {};
+        if (m_approach->is_planetary_body()) {
+            auto approach = system.planetPosition(*m_approach);
+            if (!approach)
+                return std::unexpected(std::move(approach.error()));
+            auto toApproach = *approach - position();
+            setPosition(position() + toApproach.normalized() * m_config.speed * dt);
+            auto size = system.planetSize(*m_approach);
+            if (!size)
+                return std::unexpected(std::move(size.error()));
+            if ((*approach - position()).magnitude() < *size + m_config.orbitDistance)
+                enterOrbit(*m_approach, *approach, system.time());
+        } else {
+            enterOrbit(*m_approach, {0.0, 0.0}, system.time());
+        }
     } else {
-      enterOrbit(*m_approach, {0.0, 0.0}, system.time());
+        auto planets = system.planets();
+        if (!planets)
+            return std::unexpected(std::move(planets.error()));
+        auto available = planets->filtered([&system](CelestialCoordinate const& p) {
+            return std::ranges::none_of(system.objects(),
+                                        [&p](std::shared_ptr<SystemObject> const& o) {
+                                            return o->orbitTarget() == p;
+                                        });
+        });
+        if (!available.empty()) {
+            auto selected = root().random().sample_ref(available);
+            if (!selected)
+                return std::unexpected(std::move(selected.error()));
+            m_approach = selected->get();
+        }
     }
-  } else {
-    auto planets = system.planets();
-    if (!planets)
-      return std::unexpected(std::move(planets.error()));
-    auto available = planets->filtered([&system](CelestialCoordinate const& p) {
-      return std::ranges::none_of(system.objects(), [&p](std::shared_ptr<SystemObject> const& o) { return o->orbitTarget() == p; });
-    });
-    if (!available.empty()) {
-      auto selected = root().random().sample_ref(available);
-      if (!selected)
-        return std::unexpected(std::move(selected.error()));
-      m_approach = selected->get();
-    }
-  }
-  return {};
+    return {};
 }
 
-std::expected<std::pair<ByteArray, std::uint64_t>, StarException> SystemObject::write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules) {
-  return m_netGroup.write_net_state(fromVersion, rules);
+std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
+SystemObject::write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules) {
+    return m_netGroup.write_net_state(fromVersion, rules);
 }
 
-std::expected<void, StarException> SystemObject::read_net_state(ByteArray const& data, float interpolation_time, NetCompatibilityRules rules) {
-  return m_netGroup.read_net_state(data, interpolation_time, rules);
+std::expected<void, StarException> SystemObject::read_net_state(ByteArray const& data,
+                                                                float interpolation_time,
+                                                                NetCompatibilityRules rules) {
+    return m_netGroup.read_net_state(data, interpolation_time, rules);
 }
 
 std::expected<ByteArray, StarException> SystemObject::net_store() const {
-  DataStreamBuffer ds;
-  auto field0 = ds.write(m_uuid);
-  if (!field0)
-    return std::unexpected(std::move(field0.error()));
-  
-  auto field1 = ds.write(m_config.name);
-  if (!field1)
-    return std::unexpected(std::move(field1.error()));
-  
-  auto field2 = ds.write(position());
-  if (!field2)
-    return std::unexpected(std::move(field2.error()));
-  
-  auto field3 = ds.write(m_parameters);
-  if (!field3)
-    return std::unexpected(std::move(field3.error()));
+    DataStreamBuffer ds;
+    auto field0 = ds.write(m_uuid);
+    if (!field0)
+        return std::unexpected(std::move(field0.error()));
 
-  return ds.take_data();
+    auto field1 = ds.write(m_config.name);
+    if (!field1)
+        return std::unexpected(std::move(field1.error()));
+
+    auto field2 = ds.write(position());
+    if (!field2)
+        return std::unexpected(std::move(field2.error()));
+
+    auto field3 = ds.write(m_parameters);
+    if (!field3)
+        return std::unexpected(std::move(field3.error()));
+
+    return ds.take_data();
 }
 
 std::expected<Json, StarException> SystemObject::diskStore() const {
-  auto orbit = json_from_optional<CelestialOrbit>(m_orbit.get(), [](CelestialOrbit const& o) { return o.toJson(); });
-  if (!orbit)
-    return std::unexpected(std::move(orbit.error()));
-  return JsonObject{{"uuid", m_uuid.hex()}, {"name", m_config.name}, {"orbit", std::move(*orbit)},
-    {"spawnTime", m_spawnTime}, {"position", json_from_vec2f(position())}, {"parameters", m_parameters}};
+    auto orbit = json_from_optional<CelestialOrbit>(m_orbit.get(), [](CelestialOrbit const& o) {
+        return o.toJson();
+    });
+    if (!orbit)
+        return std::unexpected(std::move(orbit.error()));
+    return JsonObject{{"uuid", m_uuid.hex()},
+                      {"name", m_config.name},
+                      {"orbit", std::move(*orbit)},
+                      {"spawnTime", m_spawnTime},
+                      {"position", json_from_vec2f(position())},
+                      {"parameters", m_parameters}};
 }
 
 void SystemObject::setPosition(Vec2F const& position) {
-  m_xPosition.set(position[0]);
-  m_yPosition.set(position[1]);
+    m_xPosition.set(position[0]);
+    m_yPosition.set(position[1]);
 }
 
-SystemClientShip::SystemClientShip(Uuid uuid) : m_uuid(std::move(uuid)), m_departTimer(0), m_speed(0) {}
+SystemClientShip::SystemClientShip(Uuid uuid)
+    : m_uuid(std::move(uuid)),
+      m_departTimer(0),
+      m_speed(0) {}
 
-std::expected<std::shared_ptr<SystemClientShip>, StarException> SystemClientShip::create(SystemWorld& system, Uuid uuid, float speed, SystemLocation const& location) {
-  auto ship = std::shared_ptr<SystemClientShip>(new SystemClientShip(std::move(uuid)));
-  auto initialized = ship->initialize(system, speed, location);
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  return ship;
+std::expected<std::shared_ptr<SystemClientShip>, StarException>
+SystemClientShip::create(SystemWorld& system, Uuid uuid, float speed,
+                         SystemLocation const& location) {
+    auto ship = std::shared_ptr<SystemClientShip>(new SystemClientShip(std::move(uuid)));
+    auto initialized = ship->initialize(system, speed, location);
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    return ship;
 }
 
-std::expected<std::shared_ptr<SystemClientShip>, StarException> SystemClientShip::create(SystemWorld& system, Uuid uuid, SystemLocation const& location) {
-  return create(system, std::move(uuid), 0.0f, location);
+std::expected<std::shared_ptr<SystemClientShip>, StarException>
+SystemClientShip::create(SystemWorld& system, Uuid uuid, SystemLocation const& location) {
+    return create(system, std::move(uuid), 0.0f, location);
 }
 
-std::expected<void, StarException> SystemClientShip::initialize(SystemWorld& system, float speed, SystemLocation const& location) {
-  m_systemLocation.set(location);
-  auto position = system.systemLocationPosition(location);
-  if (!position)
-    return std::unexpected(std::move(position.error()));
-  setPosition(position->value_or(Vec2F{}));
-  auto assets = system.root().assets();
-  if (!assets)
-    return std::unexpected(std::move(assets.error()));
-  auto config = (*assets)->json("/systemworld.config:clientShip");
-  if (!config)
-    return std::unexpected(std::move(config.error()));
-  auto orbitDistance = config->get_float("orbitDistance");
-  if (!orbitDistance)
-    return std::unexpected(std::move(orbitDistance.error()));
-  auto departTime = config->get_float("departTime");
-  if (!departTime)
-    return std::unexpected(std::move(departTime.error()));
-  auto spaceDepartTime = config->get_float("spaceDepartTime");
-  if (!spaceDepartTime)
-    return std::unexpected(std::move(spaceDepartTime.error()));
-  m_config = ClientShipConfig{*orbitDistance, *departTime, *spaceDepartTime};
-  m_speed = speed;
-  // Do not interpolate locations: stale identities can refer to removed objects.
-  auto locationAdded = m_netGroup.add_net_element(m_systemLocation, false);
-  if (!locationAdded)
-    return std::unexpected(std::move(locationAdded.error()));
-  for (NetElement& element : std::initializer_list<std::reference_wrapper<NetElement>>{m_destination, m_xPosition, m_yPosition}) {
-    auto added = m_netGroup.add_net_element(element);
-    if (!added)
-      return std::unexpected(std::move(added.error()));
-  }
-  auto enabled = m_netGroup.enable_net_interpolation();
-  if (!enabled)
-    return std::unexpected(std::move(enabled.error()));
-  m_xPosition.set_interpolator(lerp<float, float>);
-  m_yPosition.set_interpolator(lerp<float, float>);
-  return {};
+std::expected<void, StarException> SystemClientShip::initialize(SystemWorld& system, float speed,
+                                                                SystemLocation const& location) {
+    m_systemLocation.set(location);
+    auto position = system.systemLocationPosition(location);
+    if (!position)
+        return std::unexpected(std::move(position.error()));
+    setPosition(position->value_or(Vec2F{}));
+    auto assets = system.root().assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto config = (*assets)->json("/systemworld.config:clientShip");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto orbitDistance = config->get_float("orbitDistance");
+    if (!orbitDistance)
+        return std::unexpected(std::move(orbitDistance.error()));
+    auto departTime = config->get_float("departTime");
+    if (!departTime)
+        return std::unexpected(std::move(departTime.error()));
+    auto spaceDepartTime = config->get_float("spaceDepartTime");
+    if (!spaceDepartTime)
+        return std::unexpected(std::move(spaceDepartTime.error()));
+    m_config = ClientShipConfig{*orbitDistance, *departTime, *spaceDepartTime};
+    m_speed = speed;
+    // Do not interpolate locations: stale identities can refer to removed objects.
+    auto locationAdded = m_netGroup.add_net_element(m_systemLocation, false);
+    if (!locationAdded)
+        return std::unexpected(std::move(locationAdded.error()));
+    for (NetElement& element :
+         std::initializer_list<std::reference_wrapper<NetElement>>{m_destination, m_xPosition,
+                                                                   m_yPosition}) {
+        auto added = m_netGroup.add_net_element(element);
+        if (!added)
+            return std::unexpected(std::move(added.error()));
+    }
+    auto enabled = m_netGroup.enable_net_interpolation();
+    if (!enabled)
+        return std::unexpected(std::move(enabled.error()));
+    m_xPosition.set_interpolator(lerp<float, float>);
+    m_yPosition.set_interpolator(lerp<float, float>);
+    return {};
 }
-
 
 Uuid SystemClientShip::uuid() const {
-  return m_uuid;
+    return m_uuid;
 }
 
 Vec2F SystemClientShip::position() const {
-  return {m_xPosition.get(), m_yPosition.get()};
+    return {m_xPosition.get(), m_yPosition.get()};
 }
 
 SystemLocation SystemClientShip::systemLocation() const {
-  return m_systemLocation.get();
+    return m_systemLocation.get();
 }
 
 SystemLocation SystemClientShip::destination() const {
-  return m_destination.get();
+    return m_destination.get();
 }
 
 void SystemClientShip::setDestination(SystemLocation const& destination) {
-  auto location = m_systemLocation.get();
-  if (std::holds_alternative<CelestialCoordinate>(location) || std::holds_alternative<Uuid>(location))
-    m_departTimer = m_config.departTime;
-  else if (std::holds_alternative<std::monostate>(m_destination.get()))
-    m_departTimer = m_config.spaceDepartTime;
-  m_destination.set(destination);
-  m_systemLocation.set({});
+    auto location = m_systemLocation.get();
+    if (std::holds_alternative<CelestialCoordinate>(location) ||
+        std::holds_alternative<Uuid>(location))
+        m_departTimer = m_config.departTime;
+    else if (std::holds_alternative<std::monostate>(m_destination.get()))
+        m_departTimer = m_config.spaceDepartTime;
+    m_destination.set(destination);
+    m_systemLocation.set({});
 }
 
 void SystemClientShip::setSpeed(float speed) {
-  m_speed = speed;
+    m_speed = speed;
 }
 
 bool SystemClientShip::flying() const {
-  return std::holds_alternative<std::monostate>(m_systemLocation.get());
+    return std::holds_alternative<std::monostate>(m_systemLocation.get());
 }
 
 std::expected<void, StarException> SystemClientShip::clientUpdate(float dt) {
-  return m_netGroup.tick_net_interpolation(dt);
+    return m_netGroup.tick_net_interpolation(dt);
 }
 
 std::expected<void, StarException> SystemClientShip::serverUpdate(SystemWorld& system, float dt) {
-  auto nearPlanetOrbit = [this, &system](CelestialCoordinate const& planet) -> std::expected<CelestialOrbit, StarException> {
-    auto position = system.planetPosition(planet);
+    auto nearPlanetOrbit =
+        [this, &system](
+            CelestialCoordinate const& planet) -> std::expected<CelestialOrbit, StarException> {
+        auto position = system.planetPosition(planet);
+        if (!position)
+            return std::unexpected(std::move(position.error()));
+        auto size = system.planetSize(planet);
+        if (!size)
+            return std::unexpected(std::move(size.error()));
+        Vec2F toShip = *position - this->position();
+        return CelestialOrbit{planet, 1, system.time(),
+                              Vec2F::with_angle(toShip.angle(),
+                                                *size / 2.0 + m_config.orbitDistance)};
+    };
+    if (std::holds_alternative<CelestialCoordinate>(m_systemLocation.get())) {
+        auto const& coordinate = std::get<CelestialCoordinate>(m_systemLocation.get());
+        if (!m_orbit || m_orbit->target != coordinate) {
+            auto orbit = nearPlanetOrbit(coordinate);
+            if (!orbit)
+                return std::unexpected(std::move(orbit.error()));
+            m_orbit = std::move(*orbit);
+        }
+    } else if (std::holds_alternative<std::monostate>(m_systemLocation.get())) {
+        m_departTimer = std::max(0.0f, m_departTimer - dt);
+        if (m_departTimer > 0.0f)
+            return {};
+        if (std::holds_alternative<CelestialCoordinate>(m_destination.get())) {
+            auto const& coordinate = std::get<CelestialCoordinate>(m_destination.get());
+            if (!m_orbit || m_orbit->target != coordinate) {
+                auto orbit = nearPlanetOrbit(coordinate);
+                if (!orbit)
+                    return std::unexpected(std::move(orbit.error()));
+                m_orbit = std::move(*orbit);
+            }
+        } else {
+            m_orbit.reset();
+        }
+        Vec2F pos = position();
+        Vec2F destination;
+        if (m_orbit) {
+            m_orbit->enterTime = system.time();
+            auto position = system.orbitPosition(*m_orbit);
+            if (!position)
+                return std::unexpected(std::move(position.error()));
+            destination = *position;
+        } else {
+            auto position = system.systemLocationPosition(m_destination.get());
+            if (!position)
+                return std::unexpected(std::move(position.error()));
+            destination = position->value_or(pos);
+        }
+        auto toTarget = destination - pos;
+        pos += toTarget.normalized() * (m_speed * dt);
+        if (destination == pos || (destination - pos).normalized() * toTarget.normalized() < 0) {
+            m_systemLocation.set(m_destination.get());
+            m_destination.set({});
+        } else {
+            setPosition(pos);
+            return {};
+        }
+    }
+    auto position =
+        system.systemLocationPosition(m_orbit ? SystemLocation(*m_orbit) : m_systemLocation.get());
     if (!position)
-      return std::unexpected(std::move(position.error()));
-    auto size = system.planetSize(planet);
-    if (!size)
-      return std::unexpected(std::move(size.error()));
-    Vec2F toShip = *position - this->position();
-    return CelestialOrbit{planet, 1, system.time(),
-                          Vec2F::with_angle(toShip.angle(), *size / 2.0 + m_config.orbitDistance)};
-  };
-  if (std::holds_alternative<CelestialCoordinate>(m_systemLocation.get())) {
-    auto const& coordinate = std::get<CelestialCoordinate>(m_systemLocation.get());
-    if (!m_orbit || m_orbit->target != coordinate) {
-      auto orbit = nearPlanetOrbit(coordinate);
-      if (!orbit)
-        return std::unexpected(std::move(orbit.error()));
-      m_orbit = std::move(*orbit);
-    }
-  } else if (std::holds_alternative<std::monostate>(m_systemLocation.get())) {
-    m_departTimer = std::max(0.0f, m_departTimer - dt);
-    if (m_departTimer > 0.0f)
-      return {};
-    if (std::holds_alternative<CelestialCoordinate>(m_destination.get())) {
-      auto const& coordinate = std::get<CelestialCoordinate>(m_destination.get());
-      if (!m_orbit || m_orbit->target != coordinate) {
-        auto orbit = nearPlanetOrbit(coordinate);
-        if (!orbit)
-          return std::unexpected(std::move(orbit.error()));
-        m_orbit = std::move(*orbit);
-      }
-    } else {
-      m_orbit.reset();
-    }
-    Vec2F pos = position();
-    Vec2F destination;
-    if (m_orbit) {
-      m_orbit->enterTime = system.time();
-      auto position = system.orbitPosition(*m_orbit);
-      if (!position)
         return std::unexpected(std::move(position.error()));
-      destination = *position;
-    } else {
-      auto position = system.systemLocationPosition(m_destination.get());
-      if (!position)
-        return std::unexpected(std::move(position.error()));
-      destination = position->value_or(pos);
-    }
-    auto toTarget = destination - pos;
-    pos += toTarget.normalized() * (m_speed * dt);
-    if (destination == pos || (destination - pos).normalized() * toTarget.normalized() < 0) {
-      m_systemLocation.set(m_destination.get());
-      m_destination.set({});
-    } else {
-      setPosition(pos);
-      return {};
-    }
-  }
-  auto position = system.systemLocationPosition(m_orbit ? SystemLocation(*m_orbit) : m_systemLocation.get());
-  if (!position)
-    return std::unexpected(std::move(position.error()));
-  if (!*position)
-    return std::unexpected(StarException("System client ship location has no position"));
-  setPosition(**position);
-  return {};
+    if (!*position)
+        return std::unexpected(StarException("System client ship location has no position"));
+    setPosition(**position);
+    return {};
 }
 
-std::expected<std::pair<ByteArray, std::uint64_t>, StarException> SystemClientShip::write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules) {
-  return m_netGroup.write_net_state(fromVersion, rules);
+std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
+SystemClientShip::write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules) {
+    return m_netGroup.write_net_state(fromVersion, rules);
 }
 
-std::expected<void, StarException> SystemClientShip::read_net_state(ByteArray const& data, float interpolation_time, NetCompatibilityRules rules) {
-  return m_netGroup.read_net_state(data, interpolation_time, rules);
+std::expected<void, StarException> SystemClientShip::read_net_state(ByteArray const& data,
+                                                                    float interpolation_time,
+                                                                    NetCompatibilityRules rules) {
+    return m_netGroup.read_net_state(data, interpolation_time, rules);
 }
 
 std::expected<ByteArray, StarException> SystemClientShip::net_store() const {
-  DataStreamBuffer ds;
-  auto field0 = ds.write(m_uuid);
-  if (!field0)
-    return std::unexpected(std::move(field0.error()));
-  
-  auto field1 = ds.write(m_systemLocation.get());
-  if (!field1)
-    return std::unexpected(std::move(field1.error()));
+    DataStreamBuffer ds;
+    auto field0 = ds.write(m_uuid);
+    if (!field0)
+        return std::unexpected(std::move(field0.error()));
 
-  return ds.take_data();
+    auto field1 = ds.write(m_systemLocation.get());
+    if (!field1)
+        return std::unexpected(std::move(field1.error()));
+
+    return ds.take_data();
 }
 
 void SystemClientShip::setPosition(Vec2F const& position) {
-  m_xPosition.set(position[0]);
-  m_yPosition.set(position[1]);
+    m_xPosition.set(position[0]);
+    m_yPosition.set(position[1]);
 }
 
-}
+}  // namespace Star

@@ -35,101 +35,112 @@ import star.collision_block;
 namespace Star {
 
 struct MaterialSpace {
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, MaterialSpace const& materialSpace);
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, MaterialSpace& materialSpace);
-  MaterialSpace();
-  MaterialSpace(Vec2I space, MaterialId material);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator<<(DataStream& ds, MaterialSpace const& materialSpace);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator>>(DataStream& ds, MaterialSpace& materialSpace);
+    MaterialSpace();
+    MaterialSpace(Vec2I space, MaterialId material);
 
-  bool operator==(MaterialSpace const& rhs) const;
+    bool operator==(MaterialSpace const& rhs) const;
 
-  Vec2I space;
-  MaterialId material;
+    Vec2I space;
+    MaterialId material;
 };
 
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, MaterialSpace const& materialSpace);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, MaterialSpace& materialSpace);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, MaterialSpace const& materialSpace);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, MaterialSpace& materialSpace);
 
 // Entities that derive from TileEntity are those that can be placed in the
 // tile grid, and occupy tile spaces, possibly affecting collision.
 class TileEntity : public virtual InteractiveEntity {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<TileEntity, InteractiveEntity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<TileEntity>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<TileEntity, InteractiveEntity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<TileEntity>();
+    }
 
-  TileEntity();
+    TileEntity();
 
-  // position() here is simply the tilePosition (but Vec2F)
-  Vec2F position() const override;
+    // position() here is simply the tilePosition (but Vec2F)
+    Vec2F position() const override;
 
-  // The base tile position of this object.
-  virtual Vec2I tile_position() const = 0;
-  [[nodiscard]] virtual std::expected<void, StarException> set_tile_position(Vec2I const& pos) = 0;
+    // The base tile position of this object.
+    virtual Vec2I tile_position() const = 0;
+    [[nodiscard]] virtual std::expected<void, StarException>
+    set_tile_position(Vec2I const& pos) = 0;
 
-  // TileEntities occupy the given spaces in tile space.  This is relative to
-  // the current base position, and may include negative positions.  A 1x1
-  // object would occupy just (0, 0).
-  virtual List<Vec2I> spaces() const;
+    // TileEntities occupy the given spaces in tile space.  This is relative to
+    // the current base position, and may include negative positions.  A 1x1
+    // object would occupy just (0, 0).
+    virtual List<Vec2I> spaces() const;
 
-  // Blocks that should be marked as "root", so that they are non-destroyable
-  // until this entity is destroyable.  Should be outside of spaces(), and
-  // after placement should remain static for the lifetime of the entity.
-  virtual List<Vec2I> roots() const;
+    // Blocks that should be marked as "root", so that they are non-destroyable
+    // until this entity is destroyable.  Should be outside of spaces(), and
+    // after placement should remain static for the lifetime of the entity.
+    virtual List<Vec2I> roots() const;
 
-  // TileEntities may register some of their occupied spaces with metamaterials
-  // to generate collidable regions
-  virtual List<MaterialSpace> material_spaces() const;
-  
-  // Returns whether the entity was destroyed
-  [[nodiscard]] virtual std::expected<bool, StarException> damage_tiles(List<Vec2I> const& positions, Vec2F const& sourcePosition, TileDamage const& tileDamage);
-  [[nodiscard]] virtual std::expected<bool, StarException> can_be_damaged() const;
+    // TileEntities may register some of their occupied spaces with metamaterials
+    // to generate collidable regions
+    virtual List<MaterialSpace> material_spaces() const;
 
-  // Forces the tile entity to do an immediate check if it has been invalidly
-  // placed in some way.  The tile entity may do this check on its own, but
-  // less often.
-  [[nodiscard]] virtual std::expected<bool, StarException> check_broken() = 0;
+    // Returns whether the entity was destroyed
+    [[nodiscard]] virtual std::expected<bool, StarException>
+    damage_tiles(List<Vec2I> const& positions, Vec2F const& sourcePosition,
+                 TileDamage const& tileDamage);
+    [[nodiscard]] virtual std::expected<bool, StarException> can_be_damaged() const;
 
-  // If the entity accepts interaction through right clicking, by default,
-  // returns false.
-  bool is_interactive() const override;
-  // By default, does nothing.  Will be called only on the server.
-  [[nodiscard]] std::expected<InteractAction, StarException> interact(InteractRequest const& request) override;
-  // Specific subset spaces that are interactive, by default, just returns
-  // spaces()
-  virtual List<Vec2I> interactive_spaces() const;
+    // Forces the tile entity to do an immediate check if it has been invalidly
+    // placed in some way.  The tile entity may do this check on its own, but
+    // less often.
+    [[nodiscard]] virtual std::expected<bool, StarException> check_broken() = 0;
 
-  [[nodiscard]] std::expected<StringSet, StarException> turn_in_quests() const override;
-  [[nodiscard]] std::expected<Vec2F, StarException> quest_indicator_position() const override;
+    // If the entity accepts interaction through right clicking, by default,
+    // returns false.
+    bool is_interactive() const override;
+    // By default, does nothing.  Will be called only on the server.
+    [[nodiscard]] std::expected<InteractAction, StarException>
+    interact(InteractRequest const& request) override;
+    // Specific subset spaces that are interactive, by default, just returns
+    // spaces()
+    virtual List<Vec2I> interactive_spaces() const;
 
+    [[nodiscard]] std::expected<StringSet, StarException> turn_in_quests() const override;
+    [[nodiscard]] std::expected<Vec2F, StarException> quest_indicator_position() const override;
 protected:
-  // Checks whether any of a given spaces list (relative to current tile
-  // position) is occupied by a real material.  (Does not include tile
-  // entities).
-  [[nodiscard]] std::expected<bool, StarException> anySpacesOccupied(List<Vec2I> const& relativeSpaces) const;
+    // Checks whether any of a given spaces list (relative to current tile
+    // position) is occupied by a real material.  (Does not include tile
+    // entities).
+    [[nodiscard]] std::expected<bool, StarException>
+    anySpacesOccupied(List<Vec2I> const& relativeSpaces) const;
 
-  // Checks that *all* spaces are occupied by a real material.
-  [[nodiscard]] std::expected<bool, StarException> allSpacesOccupied(List<Vec2I> const& relativeSpaces) const;
+    // Checks that *all* spaces are occupied by a real material.
+    [[nodiscard]] std::expected<bool, StarException>
+    allSpacesOccupied(List<Vec2I> const& relativeSpaces) const;
 
-  [[nodiscard]] std::expected<float, StarException> spacesLiquidFillLevel(List<Vec2I> const& relativeSpaces) const;
+    [[nodiscard]] std::expected<float, StarException>
+    spacesLiquidFillLevel(List<Vec2I> const& relativeSpaces) const;
 };
 
-inline MaterialSpace::MaterialSpace()
-  : material(null_material_id) {}
+inline MaterialSpace::MaterialSpace() : material(null_material_id) {}
 
 inline MaterialSpace::MaterialSpace(Vec2I space, MaterialId material)
-  : space(space), material(material) {}
+    : space(space),
+      material(material) {}
 
 inline bool MaterialSpace::operator==(MaterialSpace const& rhs) const {
-  return space         == rhs.space
-      && material      == rhs.material;
+    return space == rhs.space && material == rhs.material;
 }
 
-}
+}  // namespace Star
 
 export module star.tile_entity;
 
 export namespace Star {
-  using ::Star::TileEntity;
-  using ::Star::MaterialSpace;
-}
+using ::Star::TileEntity;
+using ::Star::MaterialSpace;
+}  // namespace Star

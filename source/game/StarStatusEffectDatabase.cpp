@@ -13,121 +13,147 @@ namespace Star {
 
 namespace {
 
-std::expected<std::optional<String>, StarException> optional_asset_path(
-    Json const& config, String const& key, String const& source) {
-  auto field = config.find(key);
-  if (!field) return std::unexpected(std::move(field.error()));
-  if (!*field || (**field).get().is_null()) return std::nullopt;
-  auto path = (**field).get().string_ref();
-  if (!path) return std::unexpected(std::move(path.error()));
-  return AssetPath::relative_to(source, path->get());
+std::expected<std::optional<String>, StarException>
+optional_asset_path(Json const& config, String const& key, String const& source) {
+    auto field = config.find(key);
+    if (!field)
+        return std::unexpected(std::move(field.error()));
+    if (!*field || (**field).get().is_null())
+        return std::nullopt;
+    auto path = (**field).get().string_ref();
+    if (!path)
+        return std::unexpected(std::move(path.error()));
+    return AssetPath::relative_to(source, path->get());
 }
 
-std::expected<UniqueStatusEffectConfig, StarException> parse_unique_effect(Json const& config, String const& path) {
-  UniqueStatusEffectConfig effect;
-  auto name = config.get_string("name");
-  if (!name) return std::unexpected(std::move(name.error()));
-  effect.name = std::move(*name);
-  auto blocking_stat = config.opt_string("blockingStat");
-  if (!blocking_stat) return std::unexpected(std::move(blocking_stat.error()));
-  effect.blocking_stat = std::move(*blocking_stat);
-  auto settings = config.find("effectConfig");
-  if (!settings) return std::unexpected(std::move(settings.error()));
-  if (*settings) {
-    effect.effect_config = (**settings).get();
-  } else {
-    static Json const empty_config = JsonObject{};
-    effect.effect_config = empty_config;
-  }
-  auto duration = config.get_float("defaultDuration", 0.0f);
-  if (!duration) return std::unexpected(std::move(duration.error()));
-  effect.default_duration = *duration;
-  auto scripts = config.find("scripts");
-  if (!scripts) return std::unexpected(std::move(scripts.error()));
-  if (*scripts) {
-    auto entries = (**scripts).get().array_ref();
-    if (!entries) return std::unexpected(std::move(entries.error()));
-    effect.scripts.reserve(entries->get().size());
-    for (auto const& entry : entries->get()) {
-      auto script = entry.string_ref();
-      if (!script) return std::unexpected(std::move(script.error()));
-      effect.scripts.push_back(AssetPath::relative_to(path, script->get()));
+std::expected<UniqueStatusEffectConfig, StarException> parse_unique_effect(Json const& config,
+                                                                           String const& path) {
+    UniqueStatusEffectConfig effect;
+    auto name = config.get_string("name");
+    if (!name)
+        return std::unexpected(std::move(name.error()));
+    effect.name = std::move(*name);
+    auto blocking_stat = config.opt_string("blockingStat");
+    if (!blocking_stat)
+        return std::unexpected(std::move(blocking_stat.error()));
+    effect.blocking_stat = std::move(*blocking_stat);
+    auto settings = config.find("effectConfig");
+    if (!settings)
+        return std::unexpected(std::move(settings.error()));
+    if (*settings) {
+        effect.effect_config = (**settings).get();
+    } else {
+        static Json const empty_config = JsonObject{};
+        effect.effect_config = empty_config;
     }
-  }
-  auto delta = config.get_uint("scriptDelta", 1);
-  if (!delta) return std::unexpected(std::move(delta.error()));
-  if (!std::in_range<unsigned>(*delta))
-    return std::unexpected(JsonException::format("scriptDelta must be between 0 and {}", std::numeric_limits<unsigned>::max()));
-  effect.script_delta = static_cast<unsigned>(*delta);
-  auto animation = optional_asset_path(config, "animationConfig", path);
-  if (!animation) return std::unexpected(std::move(animation.error()));
-  effect.animation_config = std::move(*animation);
-  auto label = config.get_string("label", "");
-  if (!label) return std::unexpected(std::move(label.error()));
-  effect.label = std::move(*label);
-  auto description = config.get_string("description", "");
-  if (!description) return std::unexpected(std::move(description.error()));
-  effect.description = std::move(*description);
-  auto icon = optional_asset_path(config, "icon", path);
-  if (!icon) return std::unexpected(std::move(icon.error()));
-  effect.icon = std::move(*icon);
-  return effect;
+    auto duration = config.get_float("defaultDuration", 0.0f);
+    if (!duration)
+        return std::unexpected(std::move(duration.error()));
+    effect.default_duration = *duration;
+    auto scripts = config.find("scripts");
+    if (!scripts)
+        return std::unexpected(std::move(scripts.error()));
+    if (*scripts) {
+        auto entries = (**scripts).get().array_ref();
+        if (!entries)
+            return std::unexpected(std::move(entries.error()));
+        effect.scripts.reserve(entries->get().size());
+        for (auto const& entry : entries->get()) {
+            auto script = entry.string_ref();
+            if (!script)
+                return std::unexpected(std::move(script.error()));
+            effect.scripts.push_back(AssetPath::relative_to(path, script->get()));
+        }
+    }
+    auto delta = config.get_uint("scriptDelta", 1);
+    if (!delta)
+        return std::unexpected(std::move(delta.error()));
+    if (!std::in_range<unsigned>(*delta))
+        return std::unexpected(JsonException::format("scriptDelta must be between 0 and {}",
+                                                     std::numeric_limits<unsigned>::max()));
+    effect.script_delta = static_cast<unsigned>(*delta);
+    auto animation = optional_asset_path(config, "animationConfig", path);
+    if (!animation)
+        return std::unexpected(std::move(animation.error()));
+    effect.animation_config = std::move(*animation);
+    auto label = config.get_string("label", "");
+    if (!label)
+        return std::unexpected(std::move(label.error()));
+    effect.label = std::move(*label);
+    auto description = config.get_string("description", "");
+    if (!description)
+        return std::unexpected(std::move(description.error()));
+    effect.description = std::move(*description);
+    auto icon = optional_asset_path(config, "icon", path);
+    if (!icon)
+        return std::unexpected(std::move(icon.error()));
+    effect.icon = std::move(*icon);
+    return effect;
 }
 
-} // namespace
+}  // namespace
 
-std::expected<std::shared_ptr<StatusEffectDatabase>, StarException> StatusEffectDatabase::create(Assets const& assets) {
-  auto files = assets.scan_extension("statuseffect");
-  if (!files) return std::unexpected(std::move(files.error()));
-  auto queued = assets.queue_jsons(files->get());
-  if (!queued) return std::unexpected(std::move(queued.error()));
-  auto database = std::make_shared<StatusEffectDatabase>(ConstructionKey{});
-  database->m_unique_effects.reserve(files->get().size());
-  for (auto const& asset : files->get()) {
-    auto const& path = asset.string();
-    auto registered = database->register_file(assets, path);
-    if (!registered)
-      return std::unexpected(assets.with_asset_context(std::move(registered.error()), path, "Loading status effect"));
-  }
-  return database;
+std::expected<std::shared_ptr<StatusEffectDatabase>, StarException>
+StatusEffectDatabase::create(Assets const& assets) {
+    auto files = assets.scan_extension("statuseffect");
+    if (!files)
+        return std::unexpected(std::move(files.error()));
+    auto queued = assets.queue_jsons(files->get());
+    if (!queued)
+        return std::unexpected(std::move(queued.error()));
+    auto database = std::make_shared<StatusEffectDatabase>(ConstructionKey{});
+    database->m_unique_effects.reserve(files->get().size());
+    for (auto const& asset : files->get()) {
+        auto const& path = asset.string();
+        auto registered = database->register_file(assets, path);
+        if (!registered)
+            return std::unexpected(assets.with_asset_context(std::move(registered.error()), path,
+                                                             "Loading status effect"));
+    }
+    return database;
 }
 
-std::expected<void, StarException> StatusEffectDatabase::register_file(Assets const& assets, String const& path) {
-  auto config = assets.json(path);
-  if (!config) return std::unexpected(std::move(config.error()));
-  auto effect = parse_unique_effect(*config, path);
-  if (!effect)
-    return std::unexpected(StatusEffectDatabaseException("Error reading StatusEffect config", ExceptionDiagnostic(effect.error())));
-  auto [entry, inserted] = m_unique_effects.try_emplace(effect->name, std::move(*effect));
-  if (!inserted)
-    return std::unexpected(StatusEffectDatabaseException::format("Duplicate stat effect named '{}', config file '{}'", entry->first, path));
-  return {};
+std::expected<void, StarException> StatusEffectDatabase::register_file(Assets const& assets,
+                                                                       String const& path) {
+    auto config = assets.json(path);
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto effect = parse_unique_effect(*config, path);
+    if (!effect)
+        return std::unexpected(StatusEffectDatabaseException("Error reading StatusEffect config",
+                                                             ExceptionDiagnostic(effect.error())));
+    auto [entry, inserted] = m_unique_effects.try_emplace(effect->name, std::move(*effect));
+    if (!inserted)
+        return std::unexpected(
+            StatusEffectDatabaseException::
+                format("Duplicate stat effect named '{}', config file '{}'", entry->first, path));
+    return {};
 }
 
 std::optional<std::reference_wrapper<UniqueStatusEffectConfig const>>
-StatusEffectDatabase::find_unique_effect(UniqueStatusEffect const& effect) const & {
-  return m_unique_effects.find_ref(effect);
+StatusEffectDatabase::find_unique_effect(UniqueStatusEffect const& effect) const& {
+    return m_unique_effects.find_ref(effect);
 }
 
 std::expected<std::reference_wrapper<UniqueStatusEffectConfig const>, StarException>
-StatusEffectDatabase::unique_effect_config(UniqueStatusEffect const& effect) const & {
-  if (auto definition = find_unique_effect(effect)) return *definition;
-  return std::unexpected(StatusEffectDatabaseException::format("No such unique stat effect '{}'", effect));
+StatusEffectDatabase::unique_effect_config(UniqueStatusEffect const& effect) const& {
+    if (auto definition = find_unique_effect(effect))
+        return *definition;
+    return std::unexpected(
+        StatusEffectDatabaseException::format("No such unique stat effect '{}'", effect));
 }
 
 JsonObject UniqueStatusEffectConfig::to_json() const {
-  return {
-    {"name", name},
-    {"blockingStat", json_from_optional(blocking_stat)},
-    {"effectConfig", effect_config},
-    {"defaultDuration", default_duration},
-    {"scripts", json_from_string_list(scripts)},
-    {"scriptDelta", script_delta},
-    {"animationConfig", json_from_optional(animation_config)},
-    {"label", label},
-    {"description", description},
-    {"icon", json_from_optional(icon)}
-  };
+    return {{"name", name},
+            {"blockingStat", json_from_optional(blocking_stat)},
+            {"effectConfig", effect_config},
+            {"defaultDuration", default_duration},
+            {"scripts", json_from_string_list(scripts)},
+            {"scriptDelta", script_delta},
+            {"animationConfig", json_from_optional(animation_config)},
+            {"label", label},
+            {"description", description},
+            {"icon", json_from_optional(icon)}};
 }
 
-}// namespace Star
+}  // namespace Star

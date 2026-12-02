@@ -18,11 +18,11 @@ import star.pointable_item;
 namespace Star {
 
 std::expected<float, StarException> PointableItem::getAngleDir(float angle, Direction) {
-  return getAngle(angle);
+    return getAngle(angle);
 }
 
 std::expected<float, StarException> PointableItem::getAngle(float angle) {
-  return angle;
+    return angle;
 }
 
-}
+}  // namespace Star

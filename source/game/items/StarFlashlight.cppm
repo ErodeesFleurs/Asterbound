@@ -28,7 +28,6 @@ import star.ordered_map;
 import star.io_device;
 import star.ref_ptr;
 
-
 import star.item;
 import star.pointable_item;
 import star.damage_types;
@@ -76,66 +75,74 @@ export namespace Star {
 
 class Flashlight : public Item, public PointableItem, public ToolUserItem {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<Flashlight, Item, PointableItem, ToolUserItem>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<Flashlight>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<Flashlight, Item, PointableItem, ToolUserItem>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<Flashlight>();
+    }
 
-  [[nodiscard]]
-  static std::expected<std::shared_ptr<Flashlight>, StarException> create(Root& root, Json const& config, String const& directory, Json const& parameters = JsonObject());
+    [[nodiscard]]
+    static std::expected<std::shared_ptr<Flashlight>, StarException>
+    create(Root& root, Json const& config, String const& directory,
+           Json const& parameters = JsonObject());
 
-  [[nodiscard]]
-  std::expected<std::shared_ptr<Item>, StarException> clone() const override;
+    [[nodiscard]]
+    std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-  [[nodiscard]]
-  std::expected<List<Drawable>, StarException> drawables() const override;
+    [[nodiscard]]
+    std::expected<List<Drawable>, StarException> drawables() const override;
 
-  [[nodiscard]]
-  std::expected<void, StarException> append_light_sources(List<LightSource>& lights) const;
-
+    [[nodiscard]]
+    std::expected<void, StarException> append_light_sources(List<LightSource>& lights) const;
 private:
-  explicit Flashlight(Root& root) : Item(root) {}
-  String m_image;
-  HandheldLight m_light;
+    explicit Flashlight(Root& root) : Item(root) {}
+    String m_image;
+    HandheldLight m_light;
 };
 
-}
+}  // namespace Star
 
 namespace Star {
 
-std::expected<std::shared_ptr<Flashlight>, StarException> Flashlight::create(Root& root, Json const& config, String const& directory, Json const& parameters) {
-  auto item = std::shared_ptr<Flashlight>(new Flashlight(root));
-  auto initialized = item->initialize(config, directory, parameters);
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  auto image = item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
-  if (!image)
-    return std::unexpected(std::move(image.error()));
-  item->m_image = AssetPath::relative_to(directory, *image);
-  // Flashlight assets express the two offsets in pixels.
-  auto light = parse_handheld_light(*item, tile_pixels);
-  if (!light)
-    return std::unexpected(std::move(light.error()));
-  item->m_light = *light;
-  return item;
+std::expected<std::shared_ptr<Flashlight>, StarException>
+Flashlight::create(Root& root, Json const& config, String const& directory,
+                   Json const& parameters) {
+    auto item = std::shared_ptr<Flashlight>(new Flashlight(root));
+    auto initialized = item->initialize(config, directory, parameters);
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    auto image =
+        item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
+    if (!image)
+        return std::unexpected(std::move(image.error()));
+    item->m_image = AssetPath::relative_to(directory, *image);
+    // Flashlight assets express the two offsets in pixels.
+    auto light = parse_handheld_light(*item, tile_pixels);
+    if (!light)
+        return std::unexpected(std::move(light.error()));
+    item->m_light = *light;
+    return item;
 }
 
 std::expected<std::shared_ptr<Item>, StarException> Flashlight::clone() const {
-  return std::make_shared<Flashlight>(*this);
+    return std::make_shared<Flashlight>(*this);
 }
 
 std::expected<List<Drawable>, StarException> Flashlight::drawables() const {
-  auto metadata = root().image_metadata_database();
-  if (!metadata)
-    return std::unexpected(std::move(metadata.error()));
-  auto drawable = Drawable::make_image(**metadata, m_image, 1.0f / tile_pixels, true, m_light.drawable_offset);
-  if (!drawable)
-    return std::unexpected(std::move(drawable.error()));
-  return List<Drawable>{std::move(*drawable)};
+    auto metadata = root().image_metadata_database();
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
+    auto drawable = Drawable::make_image(**metadata, m_image, 1.0f / tile_pixels, true,
+                                         m_light.drawable_offset);
+    if (!drawable)
+        return std::unexpected(std::move(drawable.error()));
+    return List<Drawable>{std::move(*drawable)};
 }
 
-std::expected<void, StarException> Flashlight::append_light_sources(List<LightSource>& lights) const {
-  return append_handheld_light(lights, m_light);
+std::expected<void, StarException>
+Flashlight::append_light_sources(List<LightSource>& lights) const {
+    return append_handheld_light(lights, m_light);
 }
 
-}
+}  // namespace Star

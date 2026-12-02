@@ -14,28 +14,30 @@ enum class HumanoidEmote;
 
 class EmoteProcessor {
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<EmoteProcessor>, StarException> create(Assets const& assets);
+    [[nodiscard]] static std::expected<std::shared_ptr<EmoteProcessor>, StarException>
+    create(Assets const& assets);
 
-  [[nodiscard]] std::expected<HumanoidEmote, StarException> detect_emotes(String const& chatter) const;
-  [[nodiscard]] static std::expected<HumanoidEmote, StarException> detect_chat_emote(Root& root, String const& chatter);
-
+    [[nodiscard]] std::expected<HumanoidEmote, StarException>
+    detect_emotes(String const& chatter) const;
+    [[nodiscard]] static std::expected<HumanoidEmote, StarException>
+    detect_chat_emote(Root& root, String const& chatter);
 private:
-  EmoteProcessor() = default;
-  enum class BindingEncoding { Ascii, Utf8, Invalid };
-  struct EmoteBinding {
-    float length_bonus;
-    BindingEncoding encoding;
-    String text;
-    HumanoidEmote emote{};
-  };
-  List<EmoteBinding> bindings_;
+    EmoteProcessor() = default;
+    enum class BindingEncoding { Ascii, Utf8, Invalid };
+    struct EmoteBinding {
+        float length_bonus;
+        BindingEncoding encoding;
+        String text;
+        HumanoidEmote emote{};
+    };
+    List<EmoteBinding> bindings_;
 };
 
-}// namespace Star
+}  // namespace Star
 
 export module star.emote_processor;
 
 export namespace Star {
 using ::Star::EmoteProcessor;
 using ::Star::HumanoidEmote;
-}// namespace Star
+}  // namespace Star

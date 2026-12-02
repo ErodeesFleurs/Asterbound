@@ -20,20 +20,22 @@ namespace Star {
 
 class NonRotatedDrawablesItem {
 public:
-  virtual void query_type(TypeQuery& query) const noexcept {
-    query_type_of<NonRotatedDrawablesItem>(*this, query);
-  }
-  virtual std::string_view dynamic_type_name() const noexcept { return Star::type_name<NonRotatedDrawablesItem>(); }
+    virtual void query_type(TypeQuery& query) const noexcept {
+        query_type_of<NonRotatedDrawablesItem>(*this, query);
+    }
+    virtual std::string_view dynamic_type_name() const noexcept {
+        return Star::type_name<NonRotatedDrawablesItem>();
+    }
 
-  virtual ~NonRotatedDrawablesItem() = default;
-  [[nodiscard]]
-  virtual std::expected<List<Drawable>, StarException> nonRotatedDrawables() const = 0;
+    virtual ~NonRotatedDrawablesItem() = default;
+    [[nodiscard]]
+    virtual std::expected<List<Drawable>, StarException> nonRotatedDrawables() const = 0;
 };
 
-}
+}  // namespace Star
 
 export module star.non_rotated_drawables_item;
 
 export namespace Star {
-  using ::Star::NonRotatedDrawablesItem;
+using ::Star::NonRotatedDrawablesItem;
 }

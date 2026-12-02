@@ -26,7 +26,6 @@ import star.audio;
 import star.map;
 import star.ordered_map;
 
-
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -46,69 +45,68 @@ import star.registered_pane_manager;
 namespace Star {
 
 enum class MainInterfacePanes {
-  Inventory,
-  Cockpit,
-  Tech,
-  Ai,
-  Confirmation,
-  HttpTrustDialog, // sorry i need it here
-  JoinRequest,
-  Options,
-  WireInterface,
-  CraftingPlain,
-  MmUpgrade,
-  Collections,
-  CharacterSwap
+    Inventory,
+    Cockpit,
+    Tech,
+    Ai,
+    Confirmation,
+    HttpTrustDialog,  // sorry i need it here
+    JoinRequest,
+    Options,
+    WireInterface,
+    CraftingPlain,
+    MmUpgrade,
+    Collections,
+    CharacterSwap
 };
 
 inline constexpr auto MainInterfacePanesNames =
-  sorted_enum_names(std::to_array<std::pair<MainInterfacePanes, std::string_view>>(
-    {{MainInterfacePanes::Inventory, "Inventory"},
-     {MainInterfacePanes::Cockpit, "Cockpit"},
-     {MainInterfacePanes::Tech, "Tech"},
-     {MainInterfacePanes::Ai, "Ai"},
-     {MainInterfacePanes::Confirmation, "Confirmation"},
-     {MainInterfacePanes::HttpTrustDialog, "HttpTrustDialog"},
-     {MainInterfacePanes::JoinRequest, "JoinRequest"},
-     {MainInterfacePanes::Options, "Options"},
-     {MainInterfacePanes::WireInterface, "WireInterface"},
-     {MainInterfacePanes::CraftingPlain, "CraftingPlain"},
-     {MainInterfacePanes::MmUpgrade, "MmUpgrade"},
-     {MainInterfacePanes::Collections, "Collections"},
-     {MainInterfacePanes::CharacterSwap, "CharacterSwap"}}));
+    sorted_enum_names(std::to_array<std::pair<MainInterfacePanes, std::string_view>>(
+        {{MainInterfacePanes::Inventory, "Inventory"},
+         {MainInterfacePanes::Cockpit, "Cockpit"},
+         {MainInterfacePanes::Tech, "Tech"},
+         {MainInterfacePanes::Ai, "Ai"},
+         {MainInterfacePanes::Confirmation, "Confirmation"},
+         {MainInterfacePanes::HttpTrustDialog, "HttpTrustDialog"},
+         {MainInterfacePanes::JoinRequest, "JoinRequest"},
+         {MainInterfacePanes::Options, "Options"},
+         {MainInterfacePanes::WireInterface, "WireInterface"},
+         {MainInterfacePanes::CraftingPlain, "CraftingPlain"},
+         {MainInterfacePanes::MmUpgrade, "MmUpgrade"},
+         {MainInterfacePanes::Collections, "Collections"},
+         {MainInterfacePanes::CharacterSwap, "CharacterSwap"}}));
 
 using MainInterfacePaneManager = RegisteredPaneManager<MainInterfacePanes>;
 
 struct MainInterfaceConfig {
-  [[nodiscard]] static std::expected<std::unique_ptr<MainInterfaceConfig>, StarException> loadFromAssets(GuiContext& context);
+    [[nodiscard]] static std::expected<std::unique_ptr<MainInterfaceConfig>, StarException>
+    loadFromAssets(GuiContext& context);
 
-  TextStyle textStyle;
+    TextStyle textStyle;
 
+    Vec2I itemCountRightAnchor;
+    Vec2I inventoryItemMouseOffset;
 
-  Vec2I itemCountRightAnchor;
-  Vec2I inventoryItemMouseOffset;
+    bool renderVirtualCursor;
+    Json cursorItemSlot;
 
+    Vec2I debugOffset;
+    TextStyle debugTextStyle;
+    float debug_spatial_clear_time;
+    float debug_map_clear_time;
+    Color debugBackgroundColor;
+    int debugBackgroundPad;
 
-  bool renderVirtualCursor;
-  Json cursorItemSlot;
-
-  Vec2I debugOffset;
-  TextStyle debugTextStyle;
-  float debug_spatial_clear_time;
-  float debug_map_clear_time;
-  Color debugBackgroundColor;
-  int debugBackgroundPad;
-
-  StringMap<StringList> macroCommands;
+    StringMap<StringList> macroCommands;
 };
 
-}
+}  // namespace Star
 
 export module star.main_interface_types;
 
 export namespace Star {
-  using ::Star::MainInterfaceConfig;
-  using ::Star::MainInterfacePanes;
-  using ::Star::MainInterfacePanesNames;
-  using ::Star::MainInterfacePaneManager;
-}
+using ::Star::MainInterfaceConfig;
+using ::Star::MainInterfacePanes;
+using ::Star::MainInterfacePanesNames;
+using ::Star::MainInterfacePaneManager;
+}  // namespace Star

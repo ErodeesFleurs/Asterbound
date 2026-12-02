@@ -55,23 +55,28 @@ import star.image_stretch_widget;
 import star.format;
 namespace Star {
 
-std::expected<std::shared_ptr<ImageStretchWidget>, StarException> ImageStretchWidget::create(GuiContext& context, ImageStretchSet const& imageStretchSet, GuiDirection direction) {
-  return std::shared_ptr<ImageStretchWidget>(new ImageStretchWidget(context, imageStretchSet, direction));
+std::expected<std::shared_ptr<ImageStretchWidget>, StarException>
+ImageStretchWidget::create(GuiContext& context, ImageStretchSet const& imageStretchSet,
+                           GuiDirection direction) {
+    return std::shared_ptr<ImageStretchWidget>(
+        new ImageStretchWidget(context, imageStretchSet, direction));
 }
 
-ImageStretchWidget::ImageStretchWidget(GuiContext& context, ImageStretchSet const& imageStretchSet, GuiDirection direction)
-  : Widget(context), m_imageStretchSet(imageStretchSet), m_direction(direction) {
+ImageStretchWidget::ImageStretchWidget(GuiContext& context, ImageStretchSet const& imageStretchSet,
+                                       GuiDirection direction)
+    : Widget(context),
+      m_imageStretchSet(imageStretchSet),
+      m_direction(direction) {}
 
-}
-
-void ImageStretchWidget::setImageStretchSet(String const& beginImage, String const& innerImage, String const& endImage) {
-  m_imageStretchSet.begin = beginImage;
-  m_imageStretchSet.inner = innerImage;
-  m_imageStretchSet.end = endImage;
+void ImageStretchWidget::setImageStretchSet(String const& beginImage, String const& innerImage,
+                                            String const& endImage) {
+    m_imageStretchSet.begin = beginImage;
+    m_imageStretchSet.inner = innerImage;
+    m_imageStretchSet.end = endImage;
 }
 
 std::expected<void, StarException> ImageStretchWidget::renderImpl() {
-  return context().drawImageStretchSet(m_imageStretchSet, RectF(screenBoundRect()), m_direction);
+    return context().drawImageStretchSet(m_imageStretchSet, RectF(screenBoundRect()), m_direction);
 }
 
-}
+}  // namespace Star

@@ -19,10 +19,11 @@ Run commands from the repository root.
 - C++ uses named modules, `import std;` and `std::expected`, without RTTI or exceptions. Use fresh build trees after compiler, ABI or sanitizer changes; supported toolchains are in the build guide.
 - Shared benchmark fixtures are imported from `star.benchmark_*` modules; the asset-provider fixture is private to `file_benchmarks`. Windows core implementations import `star.windows_crt` for the thread-local invalid-parameter handler instead of redeclaring the CRT function.
 - Configure clangd with `nix develop -c bash scripts/ide/configure-clangd.sh`, its generated `build/clangd/compile_commands.json` and clangd 23's `--experimental-modules-support`.
-- Check changed C++/module lines with the pinned formatter; use `--apply` to format or `--base <commit>` for a branch comparison:
+- Use clang-format 21.1.8. The [mcpp style reference](https://github.com/mcpp-community/mcpp-style-ref) is the basis of `.clang-format`: four spaces, 100 columns, attached braces, `T*` and `T&`. Include/using order and qualifier placement are preserved so formatting does not rewrite SDK dependencies or macro-dependent declarations.
+- `--all` selects tracked first-party C++ files (including `.cppm`); without it, the script selects changed lines. Use `--apply` to write, `--check` to check, or `--base <commit>` for a branch comparison:
 
 ```sh
-nix shell --inputs-from . nixpkgs#python3 nixpkgs#clang-tools --command scripts/format-source.sh --check
+nix shell --inputs-from . nixpkgs#python3 nixpkgs#clang-tools --command scripts/format-source.sh --all --check
 ```
 
 ### Command-line arguments
@@ -57,11 +58,27 @@ installer bitmap. macOS ICNS derives from the application PNG.
 
 ## C++ implementation boundaries
 
-In `source/core` and `source/base`, use PascalCase for classes and structs, and
-snake_case for concepts, functions and variables (including constants and
-non-type template parameters). Struct fields have no `m_` prefix. Use names
-such as `size()` and `data()` only when the contracts match the standard library.
-Keep externally visible Lua names, configuration keys and wire encodings unchanged.
+Use these conventions in first-party native C++, including tests and utilities:
+
+| Declaration | Spelling | Example |
+| --- | --- | --- |
+| Class, struct, enum type, type alias | PascalCase | `WorldGeometry` |
+| Function, method, concept | snake_case | `crosses_wrap()` |
+| Parameter, local (including local `const`), public field | lowerCamelCase | `worldWidth` |
+| Private field / method | corresponding spelling plus `_` | `worldWidth_`, `update_bounds_()` |
+| Named compile-time constant / mutable namespace-scope variable | UPPER_CASE / `g` + PascalCase | `MAX_WIDTH`, `gWorldCount` |
+
+Formatting is enforced in PRs; naming diagnostics are advisory. Existing identifiers
+are not mechanically renamed with formatting changes. For a rename, use a
+compilation database covering the affected targets and compile the consumers,
+including platform-specific consumers. `.clang-tidy` needs a frontend compatible
+with the project's C++ modules and their BMIs.
+Review renames by declaration and callers, not by global text substitution:
+standard-library protocols (`value_type`, `begin`), SDK overrides, ABI entry points,
+and the established `Star` namespace keep their required names. Keep module
+imports and exports consistent. Lua names, configuration and save keys, asset
+paths, packet encodings, and third-party code are not C++ style targets.
+Use names such as `size()` and `data()` only when the contracts match the standard library.
 Use spans for bounded ranges, references for required borrows and optional
 reference wrappers for nullable borrows. Confine raw addresses to the native
 ABI or standard-library operation that requires them; do not propagate them
@@ -106,7 +123,7 @@ values in named locals and preserve first-error, ownership and transaction order
 - `AStar::Search` constrains `search_node`/`search_edge_for` by the operations it
   uses: copyable values, node `<`, numeric cost and compatible source/target.
   Nodes need neither default construction nor all relational operators.
-  Search data structs use unprefixed snake_case fields.
+  Search data structs use unprefixed public fields.
 - Metadata owns one ordered node table. Strictly cheaper open/pruned discoveries
   replace predecessors; candidate revisions discard stale heap/early entries.
   Closed nodes remain closed. Closest fallback retains node-order ties and
@@ -235,7 +252,7 @@ values in named locals and preserve first-error, ownership and transaction order
 - JSON generation choices return owning values. Binned selection checks all thresholds before reading only the selected payload; equal thresholds have no index tie-break. Weighted selection validates the entire sequence before drawing once from a nonempty input, including a singleton.
 - Array `append`, `insert` and `erase` build the final container directly; validate indices before copying and preserve self-aliasing/snapshots. Direct `JsonObject` text output must not construct a temporary owning `Json` or change traversal, UTF-8 checks or partial-output boundaries.
 - Use `json_to_list` for ordered conversion. Preserve missing versus null, source order and first-error behavior in field/default tables. UTF-8 parsing borrows unescaped tokens only during synchronous contiguous-input callbacks; `utf8_remaining()` is a view, not stored pointer state. Escaped/generic input retains decoding, Unicode checks and error order.
-- `JsonBuilderStream` caches the active sentry in existing stack entries. Copies, moves and failed closes must preserve valid nested-container state; moved-from builders remain reusable. Constrain input adapters, UTF-8 iterators, output sinks and serializer/builder protocols independently. Helper concepts use snake_case; state fields use semantic names such as `m_character`, not type prefixes.
+- `JsonBuilderStream` caches the active sentry in existing stack entries. Copies, moves and failed closes must preserve valid nested-container state; moved-from builders remain reusable. Constrain input adapters, UTF-8 iterators, output sinks and serializer/builder protocols independently. Helper concepts use snake_case; name state fields by purpose, not type.
   The default builder keeps object key strings in a separate stack and moves them into the final map. Numeric arrays allocate no key storage, and derived builders still receive string callbacks.
 - `FormattedJson::create` reuses semantic values; the parser moves scalar values into their nodes and retains numeric spellings. `create_array(span)` preserves child formatting. Insert, replace and erase copy only retained tokens. Built-in read paths borrow intermediate nodes; custom parsers retain the owning traversal because they can reenter. Preserve asymmetric trivia ownership, duplicate-key reveal and wire order.
   Shared child tokens are read-only so an old snapshot's formatting cannot diverge from its semantic value. `json_tool --array` and `--array-unique` serialize the collected results directly, without building a second DOM or printing an incomplete batch on a formatting error.

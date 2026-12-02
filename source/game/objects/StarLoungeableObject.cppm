@@ -29,7 +29,6 @@ import star.audio;
 import star.map;
 import star.ordered_map;
 
-
 import star.lua_root;
 import star.lua_components;
 import star.lua_animation_component;
@@ -66,52 +65,58 @@ import star.anchorable_entity;
 import star.entity_rendering_types;
 import star.lounging_entities;
 
-
 namespace Star {
 class Root;
 
 class LoungeableObject : public Object, public virtual LoungeableEntity {
-  struct ConstructionKey { explicit ConstructionKey() = default; };
-
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  LoungeableObject(ConstructionKey, Root& root);
+    LoungeableObject(ConstructionKey, Root& root);
 
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<LoungeableObject, Object, LoungeableEntity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<LoungeableObject>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<LoungeableObject, Object, LoungeableEntity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<LoungeableObject>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<LoungeableObject>, StarException> create(Root& rootContext, std::shared_ptr<ObjectConfig const> config, Json const& parameters = Json());
+    [[nodiscard]] static std::expected<std::shared_ptr<LoungeableObject>, StarException>
+    create(Root& rootContext, std::shared_ptr<ObjectConfig const> config,
+           Json const& parameters = Json());
 
-  [[nodiscard]] std::expected<void, StarException> render(RenderCallback& render_callback) override;
+    [[nodiscard]] std::expected<void, StarException>
+    render(RenderCallback& render_callback) override;
 
-  [[nodiscard]] std::expected<InteractAction, StarException> interact(InteractRequest const& request) override;
+    [[nodiscard]] std::expected<InteractAction, StarException>
+    interact(InteractRequest const& request) override;
 
-  std::size_t anchorCount() const override;
-  [[nodiscard]] std::expected<std::shared_ptr<LoungeAnchor const>, StarException> loungeAnchor(std::size_t positionIndex) const override;
-
+    std::size_t anchorCount() const override;
+    [[nodiscard]] std::expected<std::shared_ptr<LoungeAnchor const>, StarException>
+    loungeAnchor(std::size_t positionIndex) const override;
 protected:
-  [[nodiscard]] std::expected<void, StarException> set_orientation_index(std::size_t orientationIndex) override;
-
+    [[nodiscard]] std::expected<void, StarException>
+    set_orientation_index(std::size_t orientationIndex) override;
 private:
-  List<Vec2F> m_sitPositions;
-  bool m_sitFlipDirection;
-  LoungeOrientation m_sitOrientation;
-  float m_sitAngle;
-  String m_sitCoverImage;
-  bool m_flipImages;
-  List<PersistentStatusEffect> m_sit_status_effects;
-  StringSet m_sit_effect_emitters;
-  std::optional<String> m_sitEmote;
-  std::optional<String> m_sitDance;
-  JsonObject m_sit_armor_cosmetic_overrides;
-  std::optional<String> m_sitCursorOverride;
+    List<Vec2F> m_sitPositions;
+    bool m_sitFlipDirection;
+    LoungeOrientation m_sitOrientation;
+    float m_sitAngle;
+    String m_sitCoverImage;
+    bool m_flipImages;
+    List<PersistentStatusEffect> m_sit_status_effects;
+    StringSet m_sit_effect_emitters;
+    std::optional<String> m_sitEmote;
+    std::optional<String> m_sitDance;
+    JsonObject m_sit_armor_cosmetic_overrides;
+    std::optional<String> m_sitCursorOverride;
 };
 
-}
+}  // namespace Star
 
 export module star.loungeable_object;
 
 export namespace Star {
-  using ::Star::LoungeableObject;
+using ::Star::LoungeableObject;
 }

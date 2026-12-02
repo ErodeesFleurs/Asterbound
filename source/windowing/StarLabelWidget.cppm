@@ -50,54 +50,60 @@ namespace Star {
 
 class LabelWidget : public Widget {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<LabelWidget, Widget>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<LabelWidget>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<LabelWidget, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<LabelWidget>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<LabelWidget>, StarException> create(GuiContext& context, String text = {},
-      Color const& color = Color::palette_white,
-      HorizontalAnchor const& hAnchor = HorizontalAnchor::LeftAnchor,
-      VerticalAnchor const& vAnchor = VerticalAnchor::BottomAnchor,
-      std::optional<unsigned> wrapWidth = {},
-      std::optional<float> lineSpacing = {});
+    [[nodiscard]] static std::expected<std::shared_ptr<LabelWidget>, StarException>
+    create(GuiContext& context, String text = {}, Color const& color = Color::palette_white,
+           HorizontalAnchor const& hAnchor = HorizontalAnchor::LeftAnchor,
+           VerticalAnchor const& vAnchor = VerticalAnchor::BottomAnchor,
+           std::optional<unsigned> wrapWidth = {}, std::optional<float> lineSpacing = {});
 
-  String const& text() const;
-  std::optional<unsigned> getTextCharLimit() const;
-  [[nodiscard]] std::expected<void, StarException> setText(String newText);
-  [[nodiscard]] std::expected<void, StarException> setFontSize(int fontSize);
-  void setFontMode(FontMode fontMode);
-  void setColor(Color newColor);
-  [[nodiscard]] std::expected<void, StarException> setAnchor(HorizontalAnchor hAnchor, VerticalAnchor vAnchor);
-  [[nodiscard]] std::expected<void, StarException> setWrapWidth(std::optional<unsigned> wrapWidth);
-  [[nodiscard]] std::expected<void, StarException> setLineSpacing(std::optional<float> lineSpacing);
-  [[nodiscard]] std::expected<void, StarException> setDirectives(String const& directives);
-  [[nodiscard]] std::expected<void, StarException> setTextCharLimit(std::optional<unsigned> charLimit);
-  [[nodiscard]] std::expected<void, StarException> setTextStyle(TextStyle const& style);
-  [[nodiscard]] std::expected<void, StarException> setFont(String const& font);
+    String const& text() const;
+    std::optional<unsigned> getTextCharLimit() const;
+    [[nodiscard]] std::expected<void, StarException> setText(String newText);
+    [[nodiscard]] std::expected<void, StarException> setFontSize(int fontSize);
+    void setFontMode(FontMode fontMode);
+    void setColor(Color newColor);
+    [[nodiscard]] std::expected<void, StarException> setAnchor(HorizontalAnchor hAnchor,
+                                                               VerticalAnchor vAnchor);
+    [[nodiscard]] std::expected<void, StarException>
+    setWrapWidth(std::optional<unsigned> wrapWidth);
+    [[nodiscard]] std::expected<void, StarException>
+    setLineSpacing(std::optional<float> lineSpacing);
+    [[nodiscard]] std::expected<void, StarException> setDirectives(String const& directives);
+    [[nodiscard]] std::expected<void, StarException>
+    setTextCharLimit(std::optional<unsigned> charLimit);
+    [[nodiscard]] std::expected<void, StarException> setTextStyle(TextStyle const& style);
+    [[nodiscard]] std::expected<void, StarException> setFont(String const& font);
 
-  RectI relativeBoundRect() const override;
-
+    RectI relativeBoundRect() const override;
 protected:
-  RectI getScissorRect() const override;
-  [[nodiscard]] std::expected<void, StarException> renderImpl() override;
-
+    RectI getScissorRect() const override;
+    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
 private:
-  LabelWidget(GuiContext& context, HorizontalAnchor hAnchor, VerticalAnchor vAnchor, std::optional<unsigned> wrapWidth);
-  [[nodiscard]] std::expected<void, StarException> updateTextRegion();
+    LabelWidget(GuiContext& context, HorizontalAnchor hAnchor, VerticalAnchor vAnchor,
+                std::optional<unsigned> wrapWidth);
+    [[nodiscard]] std::expected<void, StarException> updateTextRegion();
 
-  String m_text;
-  TextStyle m_style;
-  HorizontalAnchor m_hAnchor;
-  VerticalAnchor m_vAnchor;
-  std::optional<unsigned> m_wrapWidth;
-  std::optional<float> m_lineSpacing;
-  std::optional<unsigned> m_textCharLimit;
-  RectI m_textRegion;
+    String m_text;
+    TextStyle m_style;
+    HorizontalAnchor m_hAnchor;
+    VerticalAnchor m_vAnchor;
+    std::optional<unsigned> m_wrapWidth;
+    std::optional<float> m_lineSpacing;
+    std::optional<unsigned> m_textCharLimit;
+    RectI m_textRegion;
 };
 
-}
+}  // namespace Star
 
 export module star.label_widget;
 
 export namespace Star {
-  using ::Star::LabelWidget;
+using ::Star::LabelWidget;
 }

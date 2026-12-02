@@ -112,129 +112,167 @@ import star.gui_context;
 import star.widget;
 import star.portrait_widget;
 
-
 import star.image_metadata_database;
 
 import star.format;
 namespace Star {
 
-PortraitWidget::PortraitWidget(GuiContext& context, std::shared_ptr<PortraitEntity> entity, PortraitMode mode)
-  : Widget(context), m_entity(std::move(entity)), m_portraitMode(mode), m_scale(1), m_renderHumanoid(false), m_iconMode(false) {}
+PortraitWidget::PortraitWidget(GuiContext& context, std::shared_ptr<PortraitEntity> entity,
+                               PortraitMode mode)
+    : Widget(context),
+      m_entity(std::move(entity)),
+      m_portraitMode(mode),
+      m_scale(1),
+      m_renderHumanoid(false),
+      m_iconMode(false) {}
 
-std::expected<std::shared_ptr<PortraitWidget>, StarException> PortraitWidget::create(GuiContext& context, std::shared_ptr<PortraitEntity> entity, PortraitMode mode) {
-  auto widget = std::shared_ptr<PortraitWidget>(new PortraitWidget(context, std::move(entity), mode));
-  auto result = widget->init();
-  if (!result) return std::unexpected(std::move(result.error()));
-  return widget;
+std::expected<std::shared_ptr<PortraitWidget>, StarException>
+PortraitWidget::create(GuiContext& context, std::shared_ptr<PortraitEntity> entity,
+                       PortraitMode mode) {
+    auto widget =
+        std::shared_ptr<PortraitWidget>(new PortraitWidget(context, std::move(entity), mode));
+    auto result = widget->init();
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return widget;
 }
 
 RectI PortraitWidget::getScissorRect() const {
-  return noScissor();
+    return noScissor();
 }
 
 std::expected<void, StarException> PortraitWidget::renderImpl() {
-  auto metadata = context().root().image_metadata_database();
-  if (!metadata) return std::unexpected(std::move(metadata.error()));
-  Vec2I offset;
-  if (m_iconMode) {
-    auto image_size = (*metadata)->image_size(m_iconImage);
-    if (!image_size) return std::unexpected(std::move(image_size.error()));
-    offset = Vec2I(m_scale * Vec2F(*image_size) / 2) + m_iconOffset;
-    auto result = context().drawInterfaceQuad(m_iconImage, Vec2F(screenPosition()), m_scale);
-    if (!result) return std::unexpected(std::move(result.error()));
-  }
-  if (m_entity) {
-    std::shared_ptr<Humanoid> humanoid;
-    if (m_renderHumanoid)
-      if (auto player = as<Player>(m_entity))
-        if (!player->is_perma_dead()) humanoid = player->humanoid();
-    auto portrait = humanoid ? humanoid->render(false, false) : m_entity->portrait(m_portraitMode);
-    if (!portrait) return std::unexpected(std::move(portrait.error()));
-    for (auto& drawable : *portrait) {
-      drawable.scale(humanoid ? m_scale * 8.0f : m_scale);
-      auto result = context().drawInterfaceDrawable(drawable, Vec2F(screenPosition() + offset));
-      if (!result) return std::unexpected(std::move(result.error()));
+    auto metadata = context().root().image_metadata_database();
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
+    Vec2I offset;
+    if (m_iconMode) {
+        auto image_size = (*metadata)->image_size(m_iconImage);
+        if (!image_size)
+            return std::unexpected(std::move(image_size.error()));
+        offset = Vec2I(m_scale * Vec2F(*image_size) / 2) + m_iconOffset;
+        auto result = context().drawInterfaceQuad(m_iconImage, Vec2F(screenPosition()), m_scale);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
     }
-  } else {
-    auto const& image = m_portraitMode == PortraitMode::Bust || m_portraitMode == PortraitMode::Head ? m_noEntityImagePart : m_noEntityImageFull;
-    auto image_size = (*metadata)->image_size(image);
-    if (!image_size) return std::unexpected(std::move(image_size.error()));
-    auto pos = offset - Vec2I(m_scale * Vec2F(*image_size) * 0.5);
-    return context().drawInterfaceQuad(image, Vec2F(screenPosition() + pos), m_scale);
-  }
-  return {};
+    if (m_entity) {
+        std::shared_ptr<Humanoid> humanoid;
+        if (m_renderHumanoid)
+            if (auto player = as<Player>(m_entity))
+                if (!player->is_perma_dead())
+                    humanoid = player->humanoid();
+        auto portrait =
+            humanoid ? humanoid->render(false, false) : m_entity->portrait(m_portraitMode);
+        if (!portrait)
+            return std::unexpected(std::move(portrait.error()));
+        for (auto& drawable : *portrait) {
+            drawable.scale(humanoid ? m_scale * 8.0f : m_scale);
+            auto result =
+                context().drawInterfaceDrawable(drawable, Vec2F(screenPosition() + offset));
+            if (!result)
+                return std::unexpected(std::move(result.error()));
+        }
+    } else {
+        auto const& image =
+            m_portraitMode == PortraitMode::Bust || m_portraitMode == PortraitMode::Head
+                ? m_noEntityImagePart
+                : m_noEntityImageFull;
+        auto image_size = (*metadata)->image_size(image);
+        if (!image_size)
+            return std::unexpected(std::move(image_size.error()));
+        auto pos = offset - Vec2I(m_scale * Vec2F(*image_size) * 0.5);
+        return context().drawInterfaceQuad(image, Vec2F(screenPosition() + pos), m_scale);
+    }
+    return {};
 }
 
 std::expected<void, StarException> PortraitWidget::init() {
-  auto assets = context().root().assets();
-  if (!assets) return std::unexpected(std::move(assets.error()));
-  auto fullJson = (*assets)->json("/interface.config:portraitNullPlayerImageFull");
-  if (!fullJson) return std::unexpected(std::move(fullJson.error()));
-  auto full = fullJson->to_string();
-  if (!full) return std::unexpected(std::move(full.error()));
-  m_noEntityImageFull = AssetPath(*full);
-  auto partJson = (*assets)->json("/interface.config:portraitNullPlayerImagePart");
-  if (!partJson) return std::unexpected(std::move(partJson.error()));
-  auto part = partJson->to_string();
-  if (!part) return std::unexpected(std::move(part.error()));
-  m_noEntityImagePart = AssetPath(*part);
-  auto iconJson = (*assets)->json("/interface.config:portraitIconImage");
-  if (!iconJson) return std::unexpected(std::move(iconJson.error()));
-  auto icon = iconJson->to_string();
-  if (!icon) return std::unexpected(std::move(icon.error()));
-  m_iconImage = AssetPath(*icon);
-  auto offsetJson = (*assets)->json("/interface.config:portraitIconOffset");
-  if (!offsetJson) return std::unexpected(std::move(offsetJson.error()));
-  auto offset = json_to_vec2i(*offsetJson);
-  if (!offset) return std::unexpected(std::move(offset.error()));
-  m_iconOffset = *offset;
-  return updateSize();
+    auto assets = context().root().assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto fullJson = (*assets)->json("/interface.config:portraitNullPlayerImageFull");
+    if (!fullJson)
+        return std::unexpected(std::move(fullJson.error()));
+    auto full = fullJson->to_string();
+    if (!full)
+        return std::unexpected(std::move(full.error()));
+    m_noEntityImageFull = AssetPath(*full);
+    auto partJson = (*assets)->json("/interface.config:portraitNullPlayerImagePart");
+    if (!partJson)
+        return std::unexpected(std::move(partJson.error()));
+    auto part = partJson->to_string();
+    if (!part)
+        return std::unexpected(std::move(part.error()));
+    m_noEntityImagePart = AssetPath(*part);
+    auto iconJson = (*assets)->json("/interface.config:portraitIconImage");
+    if (!iconJson)
+        return std::unexpected(std::move(iconJson.error()));
+    auto icon = iconJson->to_string();
+    if (!icon)
+        return std::unexpected(std::move(icon.error()));
+    m_iconImage = AssetPath(*icon);
+    auto offsetJson = (*assets)->json("/interface.config:portraitIconOffset");
+    if (!offsetJson)
+        return std::unexpected(std::move(offsetJson.error()));
+    auto offset = json_to_vec2i(*offsetJson);
+    if (!offset)
+        return std::unexpected(std::move(offset.error()));
+    m_iconOffset = *offset;
+    return updateSize();
 }
 
-std::expected<void, StarException> PortraitWidget::setEntity(std::shared_ptr<PortraitEntity> entity) {
-  m_entity = std::move(entity);
-  return updateSize();
+std::expected<void, StarException>
+PortraitWidget::setEntity(std::shared_ptr<PortraitEntity> entity) {
+    m_entity = std::move(entity);
+    return updateSize();
 }
 
 std::expected<void, StarException> PortraitWidget::setMode(PortraitMode mode) {
-  m_portraitMode = mode;
-  return updateSize();
+    m_portraitMode = mode;
+    return updateSize();
 }
 
 std::expected<void, StarException> PortraitWidget::setScale(float scale) {
-  m_scale = scale;
-  return updateSize();
+    m_scale = scale;
+    return updateSize();
 }
 
 std::expected<void, StarException> PortraitWidget::setIconMode() {
-  m_iconMode = true;
-  return updateSize();
+    m_iconMode = true;
+    return updateSize();
 }
 
 void PortraitWidget::setRenderHumanoid(bool renderHumanoid) {
-  m_renderHumanoid = renderHumanoid;
+    m_renderHumanoid = renderHumanoid;
 }
 
 std::expected<bool, StarException> PortraitWidget::sendEvent(InputEvent const&) {
-  return false;
+    return false;
 }
 
 std::expected<void, StarException> PortraitWidget::updateSize() {
-  auto metadata = context().root().image_metadata_database();
-  if (!metadata) return std::unexpected(std::move(metadata.error()));
-  if (!m_iconMode && m_entity) {
-    auto portrait = m_entity->portrait(m_portraitMode);
-    if (!portrait) return std::unexpected(std::move(portrait.error()));
-    auto bounds = Drawable::bound_box_all(**metadata, *portrait, false);
-    if (!bounds) return std::unexpected(std::move(bounds.error()));
-    setSize(Vec2I((bounds->size() * tile_pixels * m_scale).ceil()));
-  } else {
-    auto const& image = m_iconMode || m_portraitMode == PortraitMode::Bust || m_portraitMode == PortraitMode::Head ? m_iconImage : m_noEntityImageFull;
-    auto image_size = (*metadata)->image_size(image);
-    if (!image_size) return std::unexpected(std::move(image_size.error()));
-    setSize(Vec2I(*image_size * m_scale));
-  }
-  return {};
+    auto metadata = context().root().image_metadata_database();
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
+    if (!m_iconMode && m_entity) {
+        auto portrait = m_entity->portrait(m_portraitMode);
+        if (!portrait)
+            return std::unexpected(std::move(portrait.error()));
+        auto bounds = Drawable::bound_box_all(**metadata, *portrait, false);
+        if (!bounds)
+            return std::unexpected(std::move(bounds.error()));
+        setSize(Vec2I((bounds->size() * tile_pixels * m_scale).ceil()));
+    } else {
+        auto const& image = m_iconMode || m_portraitMode == PortraitMode::Bust ||
+                                    m_portraitMode == PortraitMode::Head
+                                ? m_iconImage
+                                : m_noEntityImageFull;
+        auto image_size = (*metadata)->image_size(image);
+        if (!image_size)
+            return std::unexpected(std::move(image_size.error()));
+        setSize(Vec2I(*image_size * m_scale));
+    }
+    return {};
 }
 
-}
+}  // namespace Star
