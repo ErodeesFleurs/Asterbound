@@ -28,7 +28,6 @@ import star.set;
 import star.audio;
 import star.map;
 
-
 import star.asset_source;
 import star.assets;
 import star.root_base;
@@ -60,42 +59,46 @@ import star.pane;
 export module star.simple_tooltip;
 
 export namespace Star::SimpleTooltipBuilder {
-  [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException> buildTooltip(GuiContext& context, String const& text);
+[[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException> buildTooltip(GuiContext& context,
+                                                                               String const& text);
 }
 
 namespace Star {
 
-std::expected<std::shared_ptr<Pane>, StarException> SimpleTooltipBuilder::buildTooltip(GuiContext& context, String const& text) {
-  auto createResult895 = Pane::create(context);
-  if (!createResult895)
-    return std::unexpected(std::move(createResult895.error()));
-  std::shared_ptr<Pane> tooltip = std::move(*createResult895);
-  tooltip->removeAllChildren();
-  GuiReader reader(context);
-  auto assetsResult896 = context.root().assets();
-  if (!assetsResult896)
-    return std::unexpected(std::move(assetsResult896.error()));
-  auto jsonResult897 = std::move(*assetsResult896)->json("/interface/tooltips/simpletooltip.tooltip");
-  if (!jsonResult897)
-    return std::unexpected(std::move(jsonResult897.error()));
-  auto constructResult898 = reader.construct(std::move(*jsonResult897), *tooltip);
-  if (!constructResult898)
-    return std::unexpected(std::move(constructResult898.error()));
-  auto setLabelResult899 = tooltip->setLabel("contentLabel", text);
-  if (!setLabelResult899)
-    return std::unexpected(std::move(setLabelResult899.error()));
+std::expected<std::shared_ptr<Pane>, StarException>
+SimpleTooltipBuilder::buildTooltip(GuiContext& context, String const& text) {
+    auto createResult895 = Pane::create(context);
+    if (!createResult895)
+        return std::unexpected(std::move(createResult895.error()));
+    std::shared_ptr<Pane> tooltip = std::move(*createResult895);
+    tooltip->removeAllChildren();
+    GuiReader reader(context);
+    auto assetsResult896 = context.root().assets();
+    if (!assetsResult896)
+        return std::unexpected(std::move(assetsResult896.error()));
+    auto jsonResult897 =
+        std::move(*assetsResult896)->json("/interface/tooltips/simpletooltip.tooltip");
+    if (!jsonResult897)
+        return std::unexpected(std::move(jsonResult897.error()));
+    auto constructResult898 = reader.construct(std::move(*jsonResult897), *tooltip);
+    if (!constructResult898)
+        return std::unexpected(std::move(constructResult898.error()));
+    auto setLabelResult899 = tooltip->setLabel("contentLabel", text);
+    if (!setLabelResult899)
+        return std::unexpected(std::move(setLabelResult899.error()));
 
-  auto fetchChildResult900 = tooltip->fetchChild<Widget>("stretchBackground");
-  if (!fetchChildResult900)
-    return std::unexpected(std::move(fetchChildResult900.error()));
-  auto stretchBackground = std::move(*fetchChildResult900);
-  auto fetchChildResult901 = tooltip->fetchChild<Widget>("contentLabel");
-  if (!fetchChildResult901)
-    return std::unexpected(std::move(fetchChildResult901.error()));
-  stretchBackground->setSize(Vec2I{std::move(*fetchChildResult901)->size()[0] + 8, stretchBackground->size()[1]});
-  tooltip->setSize(stretchBackground->size());
+    auto fetchChildResult900 = tooltip->fetchChild<Widget>("stretchBackground");
+    if (!fetchChildResult900)
+        return std::unexpected(std::move(fetchChildResult900.error()));
+    auto stretchBackground = std::move(*fetchChildResult900);
+    auto fetchChildResult901 = tooltip->fetchChild<Widget>("contentLabel");
+    if (!fetchChildResult901)
+        return std::unexpected(std::move(fetchChildResult901.error()));
+    stretchBackground->setSize(
+        Vec2I{std::move(*fetchChildResult901)->size()[0] + 8, stretchBackground->size()[1]});
+    tooltip->setSize(stretchBackground->size());
 
-  return tooltip;
+    return tooltip;
 }
 
-}
+}  // namespace Star

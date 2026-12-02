@@ -33,113 +33,175 @@ import star.vector;
 namespace Star {
 
 std::expected<LuaMethods<Image>, StarException> LuaUserDataMethods<Image>::make() {
-  LuaMethods<Image> methods;
+    LuaMethods<Image> methods;
 
-  if (auto result = methods.register_method_with_signature<Vec2U, Image&>("size", std::mem_fn(&Image::size)); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = methods.register_method(
-        "drawInto",
-        [](Image& image, Vec2U position, Image const& source) { return image.draw_into(position, source); });
-      !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = methods.register_method(
-        "copyInto",
-        [](Image& image, Vec2U position, Image const& source) { return image.copy_into(position, source); });
-      !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = methods.register_method("set", [](Image& image, unsigned x, unsigned y, Color const& color) {
-    return image.set(x, y, color.to_rgba());
-  }); !result)
-    return std::unexpected(std::move(result.error()));
+    if (auto result =
+            methods.register_method_with_signature<Vec2U, Image&>("size",
+                                                                  std::mem_fn(&Image::size));
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result =
+            methods.register_method("drawInto",
+                                    [](Image& image, Vec2U position, Image const& source) {
+                                        return image.draw_into(position, source);
+                                    });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result =
+            methods.register_method("copyInto",
+                                    [](Image& image, Vec2U position, Image const& source) {
+                                        return image.copy_into(position, source);
+                                    });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result =
+            methods.register_method("set",
+                                    [](Image& image, unsigned x, unsigned y, Color const& color) {
+                                        return image.set(x, y, color.to_rgba());
+                                    });
+        !result)
+        return std::unexpected(std::move(result.error()));
 
-  if (auto result = methods.register_method("get", [](Image& image, unsigned x, unsigned y) -> std::expected<Color, StarException> {
-    auto pixel = image.get(x, y);
-    if (!pixel)
-      return std::unexpected(std::move(pixel.error()));
-    return Color::rgba(*pixel);
-  }); !result)
-    return std::unexpected(std::move(result.error()));
+    if (auto result =
+            methods.register_method("get",
+                                    [](Image& image, unsigned x,
+                                       unsigned y) -> std::expected<Color, StarException> {
+                                        auto pixel = image.get(x, y);
+                                        if (!pixel)
+                                            return std::unexpected(std::move(pixel.error()));
+                                        return Color::rgba(*pixel);
+                                    });
+        !result)
+        return std::unexpected(std::move(result.error()));
 
-  if (auto result = methods.register_method(
-        "subImage", [](Image& image, Vec2U const& min, Vec2U const& size) { return image.sub_image(min, size); });
-      !result)
-    return std::unexpected(std::move(result.error()));
+    if (auto result =
+            methods.register_method("subImage",
+                                    [](Image& image, Vec2U const& min, Vec2U const& size) {
+                                        return image.sub_image(min, size);
+                                    });
+        !result)
+        return std::unexpected(std::move(result.error()));
 
-  if (auto result = methods.register_method("process", [](Image& image, LuaEngine& engine, String const& directives) -> std::expected<Image, StarException> {
-    List<std::shared_ptr<Image const>> resolved_images;
-    return process_image_operations(
-      parse_image_operations(directives), image,
-      [&](String const& path) -> std::expected<std::optional<std::reference_wrapper<Image const>>, StarException> {
-        if (!engine.image_resolver())
-          return std::nullopt;
-        auto resolved = engine.image_resolver()(path);
-        if (!resolved)
-          return std::unexpected(std::move(resolved.error()));
-        auto result = optional_ref(*resolved);
-        resolved_images.push_back(std::move(*resolved));
-        return result;
-      });
-  }); !result)
-    return std::unexpected(std::move(result.error()));
+    if (auto result =
+            methods
+                .register_method("process",
+                                 [](Image& image, LuaEngine& engine, String const& directives)
+                                     -> std::expected<Image, StarException> {
+                                     List<std::shared_ptr<Image const>> resolved_images;
+                                     return process_image_operations(
+                                         parse_image_operations(directives), image,
+                                         [&](String const& path)
+                                             -> std::expected<
+                                                 std::optional<std::reference_wrapper<Image const>>,
+                                                 StarException> {
+                                             if (!engine.image_resolver())
+                                                 return std::nullopt;
+                                             auto resolved = engine.image_resolver()(path);
+                                             if (!resolved)
+                                                 return std::unexpected(
+                                                     std::move(resolved.error()));
+                                             auto result = optional_ref(*resolved);
+                                             resolved_images.push_back(std::move(*resolved));
+                                             return result;
+                                         });
+                                 });
+        !result)
+        return std::unexpected(std::move(result.error()));
 
-  if (auto result = methods.register_method("embed",
-      [](Image const& image, String const& compression, std::optional<std::variant<String, Json>> const& frames,
-          std::optional<String> const& frames_compression) -> std::expected<String, StarException> {
-        auto method = embedded_compression_method(compression);
-        if (!method) return std::unexpected(std::move(method.error()));
-        Buffer buffer;
-        Logger logger;
-        if (auto written = image.write_png(logger, buffer); !written)
-          return std::unexpected(std::move(written.error()));
-        std::string output = frames ? "/opensb_data;image;" : "/opensb_data;bin;";
-        if (auto encoded = append_embedded_data(output, buffer.span(), *method); !encoded)
-          return std::unexpected(std::move(encoded.error()));
-        if (!frames)
-          return String(std::move(output));
-        if (std::holds_alternative<String>(*frames)) {
-          auto const& path = std::get<String>(*frames);
-          if (AssetPath::is_embedded(path)) {
-            // A self-contained frames asset is represented inline, rather than
-            // inserting its semicolons into the single framespath field.
-            if (path.utf8().find_first_of(":?") != std::string::npos)
-              return std::unexpected(StarException("Embedded frames cannot contain a subpath or directives"));
-            output.append(";frames;").append(std::string_view(path.utf8()).substr(std::string_view("/opensb_data;").size()));
-          } else {
-            if (path.empty() || path.utf8().find_first_of(";:?") != std::string::npos)
-              return std::unexpected(StarException("Embedded frames path must be nonempty and contain no ';', ':' or '?'"));
-            output.append(";framespath;").append(path.utf8());
-          }
-        } else {
-          auto const& json = std::get<Json>(*frames);
-          if (frames_compression && std::ranges::equal(frames_compression->utf8(), std::string_view("text"),
-              [](char a, char b) { return (a >= 'A' && a <= 'Z' ? a + ('a' - 'A') : a) == b; })) {
-            std::string text;
-            JsonWriter<JsonUtf8StringOutputIterator, true, true> writer{JsonUtf8StringOutputIterator(text)};
-            auto written = JsonStreamer<Json>::to_json_stream(json, writer, false);
-            if (!written) return std::unexpected(std::move(written.error()));
-            output.append(";frames;text;");
-            if (auto escaped = append_escaped_text(output, text); !escaped)
-              return std::unexpected(std::move(escaped.error()));
-          } else {
-            auto frames_method = *method;
-            if (frames_compression) {
-              auto parsed = embedded_compression_method(*frames_compression);
-              if (!parsed) return std::unexpected(std::move(parsed.error()));
-              frames_method = *parsed;
-            }
-            DataStreamBuffer stream;
-            if (auto written = stream.write(json); !written)
-              return std::unexpected(std::move(written.error()));
-            output.append(";frames;json;");
-            if (auto encoded = append_embedded_data(output, stream.span(), frames_method); !encoded)
-              return std::unexpected(std::move(encoded.error()));
-          }
-        }
-        return String(std::move(output));
-      }); !result)
-    return std::unexpected(std::move(result.error()));
+    if (auto result =
+            methods
+                .register_method("embed",
+                                 [](Image const& image, String const& compression,
+                                    std::optional<std::variant<String, Json>> const& frames,
+                                    std::optional<String> const& frames_compression)
+                                     -> std::expected<String, StarException> {
+                                     auto method = embedded_compression_method(compression);
+                                     if (!method)
+                                         return std::unexpected(std::move(method.error()));
+                                     Buffer buffer;
+                                     Logger logger;
+                                     if (auto written = image.write_png(logger, buffer); !written)
+                                         return std::unexpected(std::move(written.error()));
+                                     std::string output =
+                                         frames ? "/opensb_data;image;" : "/opensb_data;bin;";
+                                     if (auto encoded =
+                                             append_embedded_data(output, buffer.span(), *method);
+                                         !encoded)
+                                         return std::unexpected(std::move(encoded.error()));
+                                     if (!frames)
+                                         return String(std::move(output));
+                                     if (std::holds_alternative<String>(*frames)) {
+                                         auto const& path = std::get<String>(*frames);
+                                         if (AssetPath::is_embedded(path)) {
+                                             // A self-contained frames asset is represented inline, rather than
+                                             // inserting its semicolons into the single framespath field.
+                                             if (path.utf8().find_first_of(":?") !=
+                                                 std::string::npos)
+                                                 return std::unexpected(
+                                                     StarException("Embedded frames cannot contain "
+                                                                   "a subpath or directives"));
+                                             output.append(";frames;")
+                                                 .append(
+                                                     std::string_view(path.utf8())
+                                                         .substr(std::string_view("/opensb_data;")
+                                                                     .size()));
+                                         } else {
+                                             if (path.empty() || path.utf8().find_first_of(";:?") !=
+                                                                     std::string::npos)
+                                                 return std::unexpected(StarException(
+                                                     "Embedded frames path must be nonempty and "
+                                                     "contain no ';', ':' or '?'"));
+                                             output.append(";framespath;").append(path.utf8());
+                                         }
+                                     } else {
+                                         auto const& json = std::get<Json>(*frames);
+                                         if (frames_compression &&
+                                             std::ranges::equal(frames_compression->utf8(),
+                                                                std::string_view("text"),
+                                                                [](char a, char b) {
+                                                                    return (a >= 'A' && a <= 'Z'
+                                                                                ? a + ('a' - 'A')
+                                                                                : a) == b;
+                                                                })) {
+                                             std::string text;
+                                             JsonWriter<JsonUtf8StringOutputIterator, true, true>
+                                                 writer{JsonUtf8StringOutputIterator(text)};
+                                             auto written =
+                                                 JsonStreamer<Json>::to_json_stream(json, writer,
+                                                                                    false);
+                                             if (!written)
+                                                 return std::unexpected(std::move(written.error()));
+                                             output.append(";frames;text;");
+                                             if (auto escaped = append_escaped_text(output, text);
+                                                 !escaped)
+                                                 return std::unexpected(std::move(escaped.error()));
+                                         } else {
+                                             auto frames_method = *method;
+                                             if (frames_compression) {
+                                                 auto parsed = embedded_compression_method(
+                                                     *frames_compression);
+                                                 if (!parsed)
+                                                     return std::unexpected(
+                                                         std::move(parsed.error()));
+                                                 frames_method = *parsed;
+                                             }
+                                             DataStreamBuffer stream;
+                                             if (auto written = stream.write(json); !written)
+                                                 return std::unexpected(std::move(written.error()));
+                                             output.append(";frames;json;");
+                                             if (auto encoded =
+                                                     append_embedded_data(output, stream.span(),
+                                                                          frames_method);
+                                                 !encoded)
+                                                 return std::unexpected(std::move(encoded.error()));
+                                         }
+                                     }
+                                     return String(std::move(output));
+                                 });
+        !result)
+        return std::unexpected(std::move(result.error()));
 
-  return methods;
+    return methods;
 }
 
-}
+}  // namespace Star

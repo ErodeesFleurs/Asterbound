@@ -25,22 +25,24 @@ namespace Star {
 
 class NametagEntity : public virtual Entity {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<NametagEntity, Entity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<NametagEntity>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<NametagEntity, Entity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<NametagEntity>();
+    }
 
-  [[nodiscard]] virtual std::expected<String, StarException> nametag() const = 0;
-  virtual std::optional<String> status_text() const = 0;
-  virtual bool display_nametag() const = 0;
-  [[nodiscard]] virtual std::expected<Vec3B, StarException> nametag_color() const = 0;
-  [[nodiscard]] virtual std::expected<Vec2F, StarException> nametag_origin() const = 0;
+    [[nodiscard]] virtual std::expected<String, StarException> nametag() const = 0;
+    virtual std::optional<String> status_text() const = 0;
+    virtual bool display_nametag() const = 0;
+    [[nodiscard]] virtual std::expected<Vec3B, StarException> nametag_color() const = 0;
+    [[nodiscard]] virtual std::expected<Vec2F, StarException> nametag_origin() const = 0;
 };
 
-}
+}  // namespace Star
 
 export module star.nametag_entity;
 
 export namespace Star {
-  using ::Star::NametagEntity;
+using ::Star::NametagEntity;
 }

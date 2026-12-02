@@ -13,7 +13,6 @@ import star.strong_typedef;
 import star.id_map;
 import star.status_types;
 
-
 import star.net_element_basic_fields;
 import star.net_element_sync_group;
 
@@ -36,90 +35,95 @@ class ToolUser;
 class StatusController;
 
 class ArmorWearer : public NetElementSyncGroup {
-  struct ConstructionKey { explicit ConstructionKey() = default; };
-
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  ArmorWearer(ConstructionKey, Root& root);
-  [[nodiscard]] static std::expected<std::shared_ptr<ArmorWearer>, StarException> create(Root& root);
+    ArmorWearer(ConstructionKey, Root& root);
+    [[nodiscard]] static std::expected<std::shared_ptr<ArmorWearer>, StarException>
+    create(Root& root);
 
-  // returns true if movement parameters changed
-  [[nodiscard]] std::expected<bool, StarException> setup_humanoid(Humanoid& humanoid, bool force_nude);
-  [[nodiscard]] std::expected<void, StarException> effects(EffectEmitter& effect_emitter) const;
-  [[nodiscard]] std::expected<List<PersistentStatusEffect>, StarException> status_effects(bool cosmetic_only = false) const;
+    // returns true if movement parameters changed
+    [[nodiscard]] std::expected<bool, StarException> setup_humanoid(Humanoid& humanoid,
+                                                                    bool force_nude);
+    [[nodiscard]] std::expected<void, StarException> effects(EffectEmitter& effect_emitter) const;
+    [[nodiscard]] std::expected<List<PersistentStatusEffect>, StarException>
+    status_effects(bool cosmetic_only = false) const;
 
-  void reset();
+    void reset();
 
-  [[nodiscard]] std::expected<Json, StarException> disk_store() const;
-  [[nodiscard]] std::expected<void, StarException> disk_load(Json const& store);
+    [[nodiscard]] std::expected<Json, StarException> disk_store() const;
+    [[nodiscard]] std::expected<void, StarException> disk_load(Json const& store);
 
-  bool set_item(std::size_t slot, std::shared_ptr<ArmorItem> item, bool visible = true);
-  [[nodiscard]] ItemDescriptor item_descriptor(std::size_t slot) const;
+    bool set_item(std::size_t slot, std::shared_ptr<ArmorItem> item, bool visible = true);
+    [[nodiscard]] ItemDescriptor item_descriptor(std::size_t slot) const;
 
-  // Relative slots 0–11 correspond to physical slots 8–19.
-  bool set_cosmetic_item(std::size_t slot, std::shared_ptr<ArmorItem> item);
-
+    // Relative slots 0–11 correspond to physical slots 8–19.
+    bool set_cosmetic_item(std::size_t slot, std::shared_ptr<ArmorItem> item);
 private:
-  Root& m_root;
-  [[nodiscard]] std::expected<void, StarException> net_elements_need_load(bool full) override;
-  [[nodiscard]] std::expected<void, StarException> net_elements_need_store() override;
+    Root& m_root;
+    [[nodiscard]] std::expected<void, StarException> net_elements_need_load(bool full) override;
+    [[nodiscard]] std::expected<void, StarException> net_elements_need_store() override;
 
-  struct Armor {
-    std::shared_ptr<ArmorItem> item;
-    bool visible = true;
-    bool needs_store = true;
-    NetElementData<ItemDescriptor> net_state;
-  };
+    struct Armor {
+        std::shared_ptr<ArmorItem> item;
+        bool visible = true;
+        bool needs_store = true;
+        NetElementData<ItemDescriptor> net_state;
+    };
 
-  static constexpr std::uint8_t cosmetic_begin = 4;
-  static constexpr std::uint8_t extra_cosmetic_begin = 8;
-  static constexpr std::uint8_t slot_count = 20;
-  static constexpr std::uint32_t all_slots = (std::uint32_t{1} << slot_count) - 1;
-
+    static constexpr std::uint8_t cosmetic_begin = 4;
+    static constexpr std::uint8_t extra_cosmetic_begin = 8;
+    static constexpr std::uint8_t slot_count = 20;
+    static constexpr std::uint32_t all_slots = (std::uint32_t{1} << slot_count) - 1;
 public:
-  class Appearance {
-    friend class ArmorWearer;
+    class Appearance {
+        friend class ArmorWearer;
 
-    Array<std::uint8_t, 4> worn_cosmetic_types{};
-    std::uint32_t visible_slots = 0;
-    std::uint32_t flipping_slots = 0;
-    std::uint32_t pending_wearables = all_slots;
-    std::uint32_t changed_items = all_slots;
-    bool dirty = true;
-    bool config_dirty = true;
-    Gender last_gender{};
-    Direction last_direction{};
-    bool last_nude = false;
-  };
+        Array<std::uint8_t, 4> worn_cosmetic_types{};
+        std::uint32_t visible_slots = 0;
+        std::uint32_t flipping_slots = 0;
+        std::uint32_t pending_wearables = all_slots;
+        std::uint32_t changed_items = all_slots;
+        bool dirty = true;
+        bool config_dirty = true;
+        Gender last_gender{};
+        Direction last_direction{};
+        bool last_nude = false;
+    };
 
-  // Prepare a fresh body without changing what the live wearer has applied.
-  [[nodiscard]] std::expected<Appearance, StarException> prepare_humanoid_replacement(Humanoid& humanoid, bool force_nude) const;
-  void commit_humanoid_replacement(Appearance appearance);
-
+    // Prepare a fresh body without changing what the live wearer has applied.
+    [[nodiscard]] std::expected<Appearance, StarException>
+    prepare_humanoid_replacement(Humanoid& humanoid, bool force_nude) const;
+    void commit_humanoid_replacement(Appearance appearance);
 private:
-  [[nodiscard]] std::expected<bool, StarException> apply_humanoid_appearance(Humanoid& humanoid, bool force_nude, Appearance& appearance) const;
+    [[nodiscard]] std::expected<bool, StarException>
+    apply_humanoid_appearance(Humanoid& humanoid, bool force_nude, Appearance& appearance) const;
 
-  Array<Armor, slot_count> m_armors;
-  Appearance m_appearance;
+    Array<Armor, slot_count> m_armors;
+    Appearance m_appearance;
 };
 
 // Commit armor before querying tools; failures preserve earlier category updates.
-[[nodiscard]] std::expected<void, StarException> synchronize_equipment_status_effects(
-    ArmorWearer const& armor, ToolUser const& tools, StatusController& status_controller, bool cosmetic_only = false);
+[[nodiscard]] std::expected<void, StarException>
+synchronize_equipment_status_effects(ArmorWearer const& armor, ToolUser const& tools,
+                                     StatusController& status_controller,
+                                     bool cosmetic_only = false);
 
-}
+}  // namespace Star
 
 export module star.armor_wearer;
 
 export namespace Star {
-  using ::Star::ArmorItem;
-  using ::Star::HeadArmor;
-  using ::Star::ChestArmor;
-  using ::Star::LegsArmor;
-  using ::Star::BackArmor;
-  using ::Star::ToolUserEntity;
-  using ::Star::Item;
-  using ::Star::World;
-  using ::Star::EffectEmitter;
-  using ::Star::ArmorWearer;
-  using ::Star::synchronize_equipment_status_effects;
-}
+using ::Star::ArmorItem;
+using ::Star::HeadArmor;
+using ::Star::ChestArmor;
+using ::Star::LegsArmor;
+using ::Star::BackArmor;
+using ::Star::ToolUserEntity;
+using ::Star::Item;
+using ::Star::World;
+using ::Star::EffectEmitter;
+using ::Star::ArmorWearer;
+using ::Star::synchronize_equipment_status_effects;
+}  // namespace Star

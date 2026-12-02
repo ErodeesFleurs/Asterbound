@@ -25,9 +25,6 @@ import star.audio;
 import star.map;
 import star.lua_components;
 
-
-
-
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -48,21 +45,23 @@ namespace Star {
 
 class BindingsMenu : public BaseScriptPane {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<BindingsMenu, BaseScriptPane>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<BindingsMenu>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<BindingsMenu, BaseScriptPane>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<BindingsMenu>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<BindingsMenu>, StarException> create(GuiContext& guiContext, Json const& config);
-
+    [[nodiscard]] static std::expected<std::shared_ptr<BindingsMenu>, StarException>
+    create(GuiContext& guiContext, Json const& config);
 private:
-  explicit BindingsMenu(GuiContext& guiContext);
+    explicit BindingsMenu(GuiContext& guiContext);
 };
 
-}
+}  // namespace Star
 
 export module star.bindings_menu;
 
 export namespace Star {
-  using ::Star::BindingsMenu;
+using ::Star::BindingsMenu;
 }

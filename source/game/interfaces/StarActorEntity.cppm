@@ -24,21 +24,23 @@ class ActorMovementController;
 // theres potentially more things shared that could be moved here
 class ActorEntity : public virtual MobileEntity {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<ActorEntity, MobileEntity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ActorEntity>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ActorEntity, MobileEntity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ActorEntity>();
+    }
 
-  // Successfully constructed actors always own both controllers.
-  ActorMovementController& movement_controller() override = 0;
-  virtual StatusController& status_controller() = 0;
+    // Successfully constructed actors always own both controllers.
+    ActorMovementController& movement_controller() override = 0;
+    virtual StatusController& status_controller() = 0;
 };
-}
+}  // namespace Star
 
 export module star.actor_entity;
 
 export namespace Star {
-  using ::Star::StatusController;
-  using ::Star::ActorMovementController;
-  using ::Star::ActorEntity;
-}
+using ::Star::StatusController;
+using ::Star::ActorMovementController;
+using ::Star::ActorEntity;
+}  // namespace Star

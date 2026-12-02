@@ -56,66 +56,69 @@ class Player;
 
 class LargeCharPlateWidget : public ButtonWidget {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<LargeCharPlateWidget, ButtonWidget>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<LargeCharPlateWidget>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<LargeCharPlateWidget, ButtonWidget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<LargeCharPlateWidget>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<LargeCharPlateWidget>, StarException> create(GuiContext& context, WidgetCallbackFunc mainCallback, std::shared_ptr<Player> player = {});
+    [[nodiscard]] static std::expected<std::shared_ptr<LargeCharPlateWidget>, StarException>
+    create(GuiContext& context, WidgetCallbackFunc mainCallback,
+           std::shared_ptr<Player> player = {});
 
-  [[nodiscard]] std::expected<void, StarException> mouseOut() override;
+    [[nodiscard]] std::expected<void, StarException> mouseOut() override;
 
-  [[nodiscard]] std::expected<void, StarException> setPlayer(std::shared_ptr<Player> player = {});
+    [[nodiscard]] std::expected<void, StarException> setPlayer(std::shared_ptr<Player> player = {});
 
-  [[nodiscard]] std::expected<void, StarException> enableDelete(WidgetCallbackFunc const& callback);
-  void disableDelete();
+    [[nodiscard]] std::expected<void, StarException>
+    enableDelete(WidgetCallbackFunc const& callback);
+    void disableDelete();
 
-  [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
+    [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
 
-  [[nodiscard]] std::expected<void, StarException> update(float dt) override;
-
+    [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 protected:
-  [[nodiscard]] std::expected<void, StarException> renderImpl() override;
-
+    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
 private:
-  explicit LargeCharPlateWidget(GuiContext& context);
-  std::shared_ptr<Player> m_player;
-  Json m_config;
+    explicit LargeCharPlateWidget(GuiContext& context);
+    std::shared_ptr<Player> m_player;
+    Json m_config;
 
-  std::shared_ptr<PortraitWidget> m_portrait;
-  Vec2I m_portraitOffset;
-  float m_portraitScale;
+    std::shared_ptr<PortraitWidget> m_portrait;
+    Vec2I m_portraitOffset;
+    float m_portraitScale;
 
-  String m_playerPlateHover;
-  String m_noPlayerPlate;
-  String m_noPlayerPlateHover;
-  String m_playerPlate;
+    String m_playerPlateHover;
+    String m_noPlayerPlate;
+    String m_noPlayerPlateHover;
+    String m_playerPlate;
 
-  std::shared_ptr<LabelWidget> m_playerName;
-  std::shared_ptr<LabelWidget> m_playerPhrase;
-  std::shared_ptr<LabelWidget> m_modeName;
-  std::shared_ptr<LabelWidget> m_mode;
+    std::shared_ptr<LabelWidget> m_playerName;
+    std::shared_ptr<LabelWidget> m_playerPhrase;
+    std::shared_ptr<LabelWidget> m_modeName;
+    std::shared_ptr<LabelWidget> m_mode;
 
-  std::shared_ptr<ButtonWidget> m_delete;
+    std::shared_ptr<ButtonWidget> m_delete;
 
-  Vec2I m_playerNameOffset;
-  Vec2I m_playerPhraseOffset;
-  Vec2I m_modeNameOffset;
-  Vec2I m_modeOffset;
-  Vec2I m_deleteOffset;
+    Vec2I m_playerNameOffset;
+    Vec2I m_playerPhraseOffset;
+    Vec2I m_modeNameOffset;
+    Vec2I m_modeOffset;
+    Vec2I m_deleteOffset;
 
-  String m_createCharText;
-  Color m_createCharTextColor;
+    String m_createCharText;
+    Color m_createCharTextColor;
 
-  Color m_regularTextColor;
-  Color m_disabledTextColor;
+    Color m_regularTextColor;
+    Color m_disabledTextColor;
 };
 
-}
+}  // namespace Star
 
 export module star.large_char_plate_widget;
 
 export namespace Star {
-  using ::Star::LargeCharPlateWidget;
-  using ::Star::Player;
-}
+using ::Star::LargeCharPlateWidget;
+using ::Star::Player;
+}  // namespace Star

@@ -18,14 +18,21 @@ inline constexpr std::size_t max_uncompressed_size = 256 * 1024 * 1024;
 
 // Output overloads retain capacity and clear before codec initialization, even
 // on failure. Overlapping input is staged before the output is changed.
-[[nodiscard]] std::expected<void, StarException> compress(std::span<char const> input, ByteArray& output, CompressionLevel level = medium_compression);
-[[nodiscard]] std::expected<ByteArray, StarException> compress(std::span<char const> input, CompressionLevel level = medium_compression);
+[[nodiscard]] std::expected<void, StarException>
+compress(std::span<char const> input, ByteArray& output,
+         CompressionLevel level = medium_compression);
+[[nodiscard]] std::expected<ByteArray, StarException>
+compress(std::span<char const> input, CompressionLevel level = medium_compression);
 
 // A zero limit is unlimited. Decode failures retain only the output published
 // by earlier accepted codec calls, never the failing call's writable tail.
-[[nodiscard]] std::expected<void, StarException> decompress(std::span<char const> input, ByteArray& output, std::size_t limit = 0);
-[[nodiscard]] std::expected<ByteArray, StarException> decompress(std::span<char const> input, std::size_t limit = 0);
-[[nodiscard]] std::expected<void, StarException> decompress_gzip(std::span<char const> input, ByteArray& output, std::size_t limit = 0);
-[[nodiscard]] std::expected<ByteArray, StarException> decompress_gzip(std::span<char const> input, std::size_t limit = 0);
+[[nodiscard]] std::expected<void, StarException>
+decompress(std::span<char const> input, ByteArray& output, std::size_t limit = 0);
+[[nodiscard]] std::expected<ByteArray, StarException> decompress(std::span<char const> input,
+                                                                 std::size_t limit = 0);
+[[nodiscard]] std::expected<void, StarException>
+decompress_gzip(std::span<char const> input, ByteArray& output, std::size_t limit = 0);
+[[nodiscard]] std::expected<ByteArray, StarException> decompress_gzip(std::span<char const> input,
+                                                                      std::size_t limit = 0);
 
-}
+}  // namespace Star

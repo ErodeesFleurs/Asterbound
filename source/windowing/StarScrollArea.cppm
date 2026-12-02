@@ -54,144 +54,155 @@ namespace Star {
 
 class ScrollThumb : public Widget {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<ScrollThumb, Widget>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ScrollThumb>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ScrollThumb, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ScrollThumb>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<ScrollThumb>, StarException> create(GuiContext& context, GuiDirection direction);
-  ~ScrollThumb() override = default;
+    [[nodiscard]] static std::expected<std::shared_ptr<ScrollThumb>, StarException>
+    create(GuiContext& context, GuiDirection direction);
+    ~ScrollThumb() override = default;
 
-  void setDirection(GuiDirection direction);
-  void setImages(ImageStretchSet const& base,
-      ImageStretchSet const& hover = ImageStretchSet(),
-      ImageStretchSet const& pressed = ImageStretchSet());
-  [[nodiscard]] std::expected<void, StarException> setImages(Json const& images);
+    void setDirection(GuiDirection direction);
+    void setImages(ImageStretchSet const& base, ImageStretchSet const& hover = ImageStretchSet(),
+                   ImageStretchSet const& pressed = ImageStretchSet());
+    [[nodiscard]] std::expected<void, StarException> setImages(Json const& images);
 
-  bool isHovered() const;
-  bool isPressed() const;
+    bool isHovered() const;
+    bool isPressed() const;
 
-  void setHovered(bool hovered);
-  void setPressed(bool pressed);
+    void setHovered(bool hovered);
+    void setPressed(bool pressed);
 
-  [[nodiscard]] std::expected<void, StarException> mouseOver() override;
-  [[nodiscard]] std::expected<void, StarException> mouseOut() override;
+    [[nodiscard]] std::expected<void, StarException> mouseOver() override;
+    [[nodiscard]] std::expected<void, StarException> mouseOut() override;
 
-  [[nodiscard]] std::expected<Vec2U, StarException> baseSize() const;
-
+    [[nodiscard]] std::expected<Vec2U, StarException> baseSize() const;
 protected:
-  [[nodiscard]] std::expected<void, StarException> renderImpl() override;
-
+    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
 private:
-  ScrollThumb(GuiContext& context, GuiDirection direction);
+    ScrollThumb(GuiContext& context, GuiDirection direction);
 
-  GuiDirection m_direction;
+    GuiDirection m_direction;
 
-  ImageStretchSet m_baseThumb;
-  ImageStretchSet m_hoverThumb;
-  ImageStretchSet m_pressedThumb;
+    ImageStretchSet m_baseThumb;
+    ImageStretchSet m_hoverThumb;
+    ImageStretchSet m_pressedThumb;
 
-  bool m_hovered;
-  bool m_pressed;
+    bool m_hovered;
+    bool m_pressed;
 };
 
 class ScrollBar : public Widget {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<ScrollBar, Widget>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ScrollBar>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ScrollBar, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ScrollBar>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<ScrollBar>, StarException> create(GuiContext& context, GuiDirection direction, WidgetCallbackFunc forwardFunc, WidgetCallbackFunc backwardFunc);
+    [[nodiscard]] static std::expected<std::shared_ptr<ScrollBar>, StarException>
+    create(GuiContext& context, GuiDirection direction, WidgetCallbackFunc forwardFunc,
+           WidgetCallbackFunc backwardFunc);
 
-  [[nodiscard]] std::expected<void, StarException> setButtonImages(Json const& images);
+    [[nodiscard]] std::expected<void, StarException> setButtonImages(Json const& images);
 
-  [[nodiscard]] std::expected<int, StarException> trackSize() const;
-  [[nodiscard]] std::expected<float, StarException> sizeRatio() const;
-  Vec2I size() const override;
-  [[nodiscard]] std::expected<float, StarException> scrollRatio() const;
-  [[nodiscard]] std::expected<Vec2I, StarException> offsetFromThumbPosition(Vec2I const& thumbPosition) const;
+    [[nodiscard]] std::expected<int, StarException> trackSize() const;
+    [[nodiscard]] std::expected<float, StarException> sizeRatio() const;
+    Vec2I size() const override;
+    [[nodiscard]] std::expected<float, StarException> scrollRatio() const;
+    [[nodiscard]] std::expected<Vec2I, StarException>
+    offsetFromThumbPosition(Vec2I const& thumbPosition) const;
 
-  std::shared_ptr<ButtonWidget> forwardButton() const;
-  std::shared_ptr<ButtonWidget> backwardButton() const;
-  std::shared_ptr<ScrollThumb> thumb() const;
-
+    std::shared_ptr<ButtonWidget> forwardButton() const;
+    std::shared_ptr<ButtonWidget> backwardButton() const;
+    std::shared_ptr<ScrollThumb> thumb() const;
 protected:
-  [[nodiscard]] std::expected<void, StarException> drawChildren() override;
-
+    [[nodiscard]] std::expected<void, StarException> drawChildren() override;
 private:
-  ScrollBar(GuiContext& context, GuiDirection direction);
-  [[nodiscard]] std::expected<void, StarException> initialize(WidgetCallbackFunc forwardFunc, WidgetCallbackFunc backwardFunc);
-  GuiDirection m_direction;
+    ScrollBar(GuiContext& context, GuiDirection direction);
+    [[nodiscard]] std::expected<void, StarException> initialize(WidgetCallbackFunc forwardFunc,
+                                                                WidgetCallbackFunc backwardFunc);
+    GuiDirection m_direction;
 
-  std::shared_ptr<ButtonWidget> m_forward; // up or right, makes the offset higher
-  std::shared_ptr<ButtonWidget> m_backward; // down or left, makes the offset lower
-  std::shared_ptr<ScrollThumb> m_thumb;
+    std::shared_ptr<ButtonWidget> m_forward;   // up or right, makes the offset higher
+    std::shared_ptr<ButtonWidget> m_backward;  // down or left, makes the offset lower
+    std::shared_ptr<ScrollThumb> m_thumb;
 
-  ImageStretchSet m_track;
+    ImageStretchSet m_track;
 };
 
 class ScrollArea : public Widget {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<ScrollArea, Widget>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ScrollArea>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ScrollArea, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ScrollArea>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<ScrollArea>, StarException> create(GuiContext& context);
+    [[nodiscard]] static std::expected<std::shared_ptr<ScrollArea>, StarException>
+    create(GuiContext& context);
 
-  [[nodiscard]] std::expected<void, StarException> setButtonImages(Json const& images);
-  [[nodiscard]] std::expected<void, StarException> setThumbImages(Json const& images);
+    [[nodiscard]] std::expected<void, StarException> setButtonImages(Json const& images);
+    [[nodiscard]] std::expected<void, StarException> setThumbImages(Json const& images);
 
-  RectI contentBoundRect() const;
-  Vec2I contentSize() const;
+    RectI contentBoundRect() const;
+    Vec2I contentSize() const;
 
-  Vec2I areaSize() const;
+    Vec2I areaSize() const;
 
-  void scrollAreaBy(Vec2I const& offset);
+    void scrollAreaBy(Vec2I const& offset);
 
-  Vec2I scrollOffset() const;
-  Vec2I maxScrollPosition() const;
+    Vec2I scrollOffset() const;
+    Vec2I maxScrollPosition() const;
 
-  bool horizontalScroll() const;
-  void setHorizontalScroll(bool horizontal);
+    bool horizontalScroll() const;
+    void setHorizontalScroll(bool horizontal);
 
-  bool verticalScroll() const;
-  void setVerticalScroll(bool vertical);
+    bool verticalScroll() const;
+    void setVerticalScroll(bool vertical);
 
-  void setUpdatesChildren(bool slop);
+    void setUpdatesChildren(bool slop);
 
-  [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
-  [[nodiscard]] std::expected<void, StarException> update(float dt) override;
-
+    [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
+    [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 protected:
-  [[nodiscard]] std::expected<void, StarException> drawChildren() override;
-
+    [[nodiscard]] std::expected<void, StarException> drawChildren() override;
 private:
-  explicit ScrollArea(GuiContext& context);
-  [[nodiscard]] std::expected<void, StarException> initialize();
-  int advanceFactorHelper();
+    explicit ScrollArea(GuiContext& context);
+    [[nodiscard]] std::expected<void, StarException> initialize();
+    int advanceFactorHelper();
 
-  int m_buttonAdvance;
-  std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> m_advanceLimiter;
+    int m_buttonAdvance;
+    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> m_advanceLimiter;
 
-  Vec2I m_scrollOffset;
-  Vec2I m_lastMaxScroll;
-  Vec2I m_contentSize;
+    Vec2I m_scrollOffset;
+    Vec2I m_lastMaxScroll;
+    Vec2I m_contentSize;
 
-  bool m_dragActive;
-  GuiDirection m_dragDirection;
-  Vec2I m_dragOffset;
+    bool m_dragActive;
+    GuiDirection m_dragDirection;
+    Vec2I m_dragOffset;
 
-  std::shared_ptr<ScrollBar> m_vBar;
-  std::shared_ptr<ScrollBar> m_hBar;
-  std::shared_ptr<ImageWidget> m_cornerBlock;
+    std::shared_ptr<ScrollBar> m_vBar;
+    std::shared_ptr<ScrollBar> m_hBar;
+    std::shared_ptr<ImageWidget> m_cornerBlock;
 
-  bool m_horizontalScroll;
-  bool m_verticalScroll;
+    bool m_horizontalScroll;
+    bool m_verticalScroll;
 
-  bool m_updatesChildren;
+    bool m_updatesChildren;
 };
-}
+}  // namespace Star
 
 export module star.scroll_area;
 
 export namespace Star {
-  using ::Star::ScrollThumb;
-  using ::Star::ScrollBar;
-  using ::Star::ScrollArea;
-}
+using ::Star::ScrollThumb;
+using ::Star::ScrollBar;
+using ::Star::ScrollArea;
+}  // namespace Star

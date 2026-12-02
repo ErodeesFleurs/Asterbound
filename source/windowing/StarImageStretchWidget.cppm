@@ -49,29 +49,32 @@ namespace Star {
 
 class ImageStretchWidget : public Widget {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<ImageStretchWidget, Widget>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ImageStretchWidget>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ImageStretchWidget, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ImageStretchWidget>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<ImageStretchWidget>, StarException> create(GuiContext& context, ImageStretchSet const& imageStretchSet, GuiDirection direction);
-  void setImageStretchSet(String const& beginImage, String const& innerImage, String const& endImage);
+    [[nodiscard]] static std::expected<std::shared_ptr<ImageStretchWidget>, StarException>
+    create(GuiContext& context, ImageStretchSet const& imageStretchSet, GuiDirection direction);
+    void setImageStretchSet(String const& beginImage, String const& innerImage,
+                            String const& endImage);
 
-  ~ImageStretchWidget() override = default;
-
+    ~ImageStretchWidget() override = default;
 protected:
-  [[nodiscard]] std::expected<void, StarException> renderImpl() override;
-
+    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
 private:
-  ImageStretchWidget(GuiContext& context, ImageStretchSet const& imageStretchSet, GuiDirection direction);
-  ImageStretchSet m_imageStretchSet;
-  GuiDirection m_direction;
+    ImageStretchWidget(GuiContext& context, ImageStretchSet const& imageStretchSet,
+                       GuiDirection direction);
+    ImageStretchSet m_imageStretchSet;
+    GuiDirection m_direction;
 };
 
-}
+}  // namespace Star
 
 export module star.image_stretch_widget;
 
 export namespace Star {
-  using ::Star::ImageStretchWidget;
+using ::Star::ImageStretchWidget;
 }

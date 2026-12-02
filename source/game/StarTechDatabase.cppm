@@ -11,58 +11,60 @@ namespace Star {
 class Assets;
 
 struct TechDatabaseExceptionTag {
-  static constexpr std::string_view name() { return "TechDatabaseException"; }
+    static constexpr std::string_view name() {
+        return "TechDatabaseException";
+    }
 };
 using TechDatabaseException = StarError<TechDatabaseExceptionTag, StarException>;
 
-enum class TechType {
-  Head,
-  Body,
-  Legs
-};
-inline constexpr auto tech_type_names = sorted_enum_names(std::to_array<std::pair<TechType, std::string_view>>({
-  {TechType::Head, "Head"}, {TechType::Body, "Body"}, {TechType::Legs, "Legs"}
-}));
+enum class TechType { Head, Body, Legs };
+inline constexpr auto tech_type_names =
+    sorted_enum_names(std::to_array<std::pair<TechType, std::string_view>>(
+        {{TechType::Head, "Head"}, {TechType::Body, "Body"}, {TechType::Legs, "Legs"}}));
 
 struct TechConfig {
-  String name;
-  Json parameters;
+    String name;
+    Json parameters;
 
-  TechType type;
+    TechType type;
 
-  StringList scripts;
-  std::optional<String> animation_config;
+    StringList scripts;
+    std::optional<String> animation_config;
 
-  String description;
-  String icon;
+    String description;
+    String icon;
 };
 
 class TechDatabase {
-  struct ConstructionKey {
-    explicit ConstructionKey() = default;
-  };
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  explicit TechDatabase(ConstructionKey) {}
-  [[nodiscard]] static std::expected<std::shared_ptr<TechDatabase>, StarException> create(Assets const& assets);
+    explicit TechDatabase(ConstructionKey) {}
+    [[nodiscard]] static std::expected<std::shared_ptr<TechDatabase>, StarException>
+    create(Assets const& assets);
 
-  [[nodiscard]] std::optional<std::reference_wrapper<TechConfig const>> find_tech(String const& name) const &;
-  std::optional<std::reference_wrapper<TechConfig const>> find_tech(String const&) const && = delete;
-  [[nodiscard]] std::expected<std::reference_wrapper<TechConfig const>, StarException> require_tech(String const& name) const &;
-  std::expected<std::reference_wrapper<TechConfig const>, StarException> require_tech(String const&) const && = delete;
-
+    [[nodiscard]] std::optional<std::reference_wrapper<TechConfig const>>
+    find_tech(String const& name) const&;
+    std::optional<std::reference_wrapper<TechConfig const>>
+    find_tech(String const&) const&& = delete;
+    [[nodiscard]] std::expected<std::reference_wrapper<TechConfig const>, StarException>
+    require_tech(String const& name) const&;
+    std::expected<std::reference_wrapper<TechConfig const>, StarException>
+    require_tech(String const&) const&& = delete;
 private:
-  StringMap<TechConfig> m_tech;
+    StringMap<TechConfig> m_tech;
 };
 
-}
+}  // namespace Star
 
 export module star.tech_database;
 
 export namespace Star {
-  using ::Star::TechDatabaseExceptionTag;
-  using ::Star::TechDatabaseException;
-  using ::Star::TechDatabase;
-  using ::Star::TechType;
-  using ::Star::tech_type_names;
-  using ::Star::TechConfig;
-}
+using ::Star::TechDatabaseExceptionTag;
+using ::Star::TechDatabaseException;
+using ::Star::TechDatabase;
+using ::Star::TechType;
+using ::Star::tech_type_names;
+using ::Star::TechConfig;
+}  // namespace Star

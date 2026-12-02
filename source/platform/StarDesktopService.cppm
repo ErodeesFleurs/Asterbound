@@ -7,15 +7,15 @@ namespace Star {
 
 class DesktopService {
 public:
-  ~DesktopService() = default;
+    ~DesktopService() = default;
 
-  virtual void openUrl(String const& url) = 0;
+    virtual void openUrl(String const& url) = 0;
 };
 
-}
+}  // namespace Star
 
 export module star.desktop_service;
 
 export namespace Star {
-  using ::Star::DesktopService;
+using ::Star::DesktopService;
 }

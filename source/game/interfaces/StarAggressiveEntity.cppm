@@ -22,18 +22,20 @@ namespace Star {
 
 class AggressiveEntity : public virtual Entity {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<AggressiveEntity, Entity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<AggressiveEntity>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<AggressiveEntity, Entity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<AggressiveEntity>();
+    }
 
-  virtual bool aggressive() const = 0;
+    virtual bool aggressive() const = 0;
 };
 
-}
+}  // namespace Star
 
 export module star.aggressive_entity;
 
 export namespace Star {
-  using ::Star::AggressiveEntity;
+using ::Star::AggressiveEntity;
 }

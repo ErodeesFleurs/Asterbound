@@ -21,23 +21,28 @@ namespace Star {
 
 class PointableItem {
 public:
-  virtual void query_type(TypeQuery& query) const noexcept { query_type_of<PointableItem>(*this, query); }
-  virtual std::string_view dynamic_type_name() const noexcept { return Star::type_name<PointableItem>(); }
+    virtual void query_type(TypeQuery& query) const noexcept {
+        query_type_of<PointableItem>(*this, query);
+    }
+    virtual std::string_view dynamic_type_name() const noexcept {
+        return Star::type_name<PointableItem>();
+    }
 
-  virtual ~PointableItem() = default;
+    virtual ~PointableItem() = default;
 
-  [[nodiscard]]
-  virtual std::expected<float, StarException> getAngleDir(float aimAngle, Direction facingDirection);
-  [[nodiscard]]
-  virtual std::expected<float, StarException> getAngle(float angle);
-  [[nodiscard]]
-  virtual std::expected<List<Drawable>, StarException> drawables() const = 0;
+    [[nodiscard]]
+    virtual std::expected<float, StarException> getAngleDir(float aimAngle,
+                                                            Direction facingDirection);
+    [[nodiscard]]
+    virtual std::expected<float, StarException> getAngle(float angle);
+    [[nodiscard]]
+    virtual std::expected<List<Drawable>, StarException> drawables() const = 0;
 };
 
-}
+}  // namespace Star
 
 export module star.pointable_item;
 
 export namespace Star {
-  using ::Star::PointableItem;
+using ::Star::PointableItem;
 }

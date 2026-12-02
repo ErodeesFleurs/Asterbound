@@ -51,52 +51,55 @@ namespace Star {
 
 class ImageWidget : public Widget {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<ImageWidget, Widget>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ImageWidget>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ImageWidget, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ImageWidget>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<ImageWidget>, StarException> create(GuiContext& context, String const& image = {});
+    [[nodiscard]] static std::expected<std::shared_ptr<ImageWidget>, StarException>
+    create(GuiContext& context, String const& image = {});
 
-  bool interactive() const override;
-  [[nodiscard]] std::expected<void, StarException> setImage(String const& image);
-  [[nodiscard]] std::expected<void, StarException> setScale(float scale);
-  [[nodiscard]] std::expected<void, StarException> setRotation(float rotation);
-  [[nodiscard]] std::expected<String, StarException> image() const;
+    bool interactive() const override;
+    [[nodiscard]] std::expected<void, StarException> setImage(String const& image);
+    [[nodiscard]] std::expected<void, StarException> setScale(float scale);
+    [[nodiscard]] std::expected<void, StarException> setRotation(float rotation);
+    [[nodiscard]] std::expected<String, StarException> image() const;
 
-  [[nodiscard]] std::expected<void, StarException> setDrawables(List<Drawable> drawables);
-  Vec2I offset();
-  void setOffset(Vec2I const& offset);
-  bool centered();
-  [[nodiscard]] std::expected<void, StarException> setCentered(bool centered);
-  bool trim();
-  [[nodiscard]] std::expected<void, StarException> setTrim(bool trim);
+    [[nodiscard]] std::expected<void, StarException> setDrawables(List<Drawable> drawables);
+    Vec2I offset();
+    void setOffset(Vec2I const& offset);
+    bool centered();
+    [[nodiscard]] std::expected<void, StarException> setCentered(bool centered);
+    bool trim();
+    [[nodiscard]] std::expected<void, StarException> setTrim(bool trim);
 
-  [[nodiscard]] std::expected<void, StarException> setMaxSize(Vec2I const& size);
-  [[nodiscard]] std::expected<void, StarException> setMinSize(Vec2I const& size);
+    [[nodiscard]] std::expected<void, StarException> setMaxSize(Vec2I const& size);
+    [[nodiscard]] std::expected<void, StarException> setMinSize(Vec2I const& size);
 
-  RectI screenBoundRect() const override;
-
+    RectI screenBoundRect() const override;
 protected:
-  [[nodiscard]] std::expected<void, StarException> renderImpl() override;
-
+    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
 private:
-  explicit ImageWidget(GuiContext& context);
-  [[nodiscard]] std::expected<void, StarException> transform_drawables();
+    explicit ImageWidget(GuiContext& context);
+    [[nodiscard]] std::expected<void, StarException> transform_drawables();
 
-  List<Drawable> m_baseDrawables;
-  List<Drawable> m_drawables;
-  bool m_centered;
-  bool m_trim;
-  float m_scale;
-  float m_rotation;
-  Vec2I m_offset;
-  Vec2I m_maxSize;
-  Vec2I m_minSize;
+    List<Drawable> m_baseDrawables;
+    List<Drawable> m_drawables;
+    bool m_centered;
+    bool m_trim;
+    float m_scale;
+    float m_rotation;
+    Vec2I m_offset;
+    Vec2I m_maxSize;
+    Vec2I m_minSize;
 };
 
-}
+}  // namespace Star
 
 export module star.image_widget;
 
 export namespace Star {
-  using ::Star::ImageWidget;
+using ::Star::ImageWidget;
 }

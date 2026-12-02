@@ -16,105 +16,140 @@ namespace Star {
 namespace {
 // Match reverse()'s validation direction without materializing a reversed owner.
 std::expected<void, StarException> validate_reverse(std::string_view bytes) {
-  auto cursor = Utf8Cursor::end(bytes);
-  while (cursor.offset() != 0) {
-    auto moved = cursor.retreat();
-    if (!moved) return std::unexpected(std::move(moved.error()));
-  }
-  return {};
+    auto cursor = Utf8Cursor::end(bytes);
+    while (cursor.offset() != 0) {
+        auto moved = cursor.retreat();
+        if (!moved)
+            return std::unexpected(std::move(moved.error()));
+    }
+    return {};
 }
 
 struct StringByteBounds {
-  std::size_t length = 0;
-  std::size_t start;
-  std::size_t stop;
+    std::size_t length = 0;
+    std::size_t start;
+    std::size_t stop;
 };
 
-std::expected<StringByteBounds, StarException> string_byte_bounds(std::string_view bytes, std::size_t position, std::size_t count) {
-  StringByteBounds bounds{0, bytes.size(), bytes.size()};
-  auto scanned = for_each_codepoint(bytes, [&](Utf32Type, std::size_t offset, std::size_t) {
-    if (bounds.length == position) bounds.start = offset;
-    if (bounds.length >= position && bounds.length - position == count) bounds.stop = offset;
-    ++bounds.length;
-  });
-  if (!scanned) return std::unexpected(std::move(scanned.error()));
-  return bounds;
+std::expected<StringByteBounds, StarException>
+string_byte_bounds(std::string_view bytes, std::size_t position, std::size_t count) {
+    StringByteBounds bounds{0, bytes.size(), bytes.size()};
+    auto scanned = for_each_codepoint(bytes, [&](Utf32Type, std::size_t offset, std::size_t) {
+        if (bounds.length == position)
+            bounds.start = offset;
+        if (bounds.length >= position && bounds.length - position == count)
+            bounds.stop = offset;
+        ++bounds.length;
+    });
+    if (!scanned)
+        return std::unexpected(std::move(scanned.error()));
+    return bounds;
 }
 
 // Overflow remains the ordinary terminal standard-storage capacity failure.
 // Reserving SIZE_MAX asks the storage to report it without wrapping the sum.
 std::size_t byte_size_sum(std::size_t left, std::size_t right) {
-  auto maximum = std::numeric_limits<std::size_t>::max();
-  return right > maximum - left ? maximum : left + right;
+    auto maximum = std::numeric_limits<std::size_t>::max();
+    return right > maximum - left ? maximum : left + right;
 }
 
 // Both callers pass a nonempty unit and a positive repetition count.
 std::expected<String, StarException> repeat_bytes(std::string_view unit, std::size_t count,
-    std::string_view base = {}, bool pad_left = false) {
-  std::string output;
-  if (count > (output.max_size() - base.size()) / unit.size())
-    return std::unexpected(StringException("Repeated text exceeds string capacity"));
-  auto repeated_size = count * unit.size();
-  output.reserve(repeated_size + base.size());
-  if (!pad_left && !base.empty()) output.append(base);
-  if (unit.size() == 1) {
-    output.append(count, unit.front());
-  } else {
-    auto start = output.size();
-    output.append(unit);
-    for (auto filled = unit.size(); filled < repeated_size;) {
-      auto chunk = std::min(filled, repeated_size - filled);
-      output.append(output, start, chunk);
-      filled += chunk;
+                                                  std::string_view base = {},
+                                                  bool pad_left = false) {
+    std::string output;
+    if (count > (output.max_size() - base.size()) / unit.size())
+        return std::unexpected(StringException("Repeated text exceeds string capacity"));
+    auto repeated_size = count * unit.size();
+    output.reserve(repeated_size + base.size());
+    if (!pad_left && !base.empty())
+        output.append(base);
+    if (unit.size() == 1) {
+        output.append(count, unit.front());
+    } else {
+        auto start = output.size();
+        output.append(unit);
+        for (auto filled = unit.size(); filled < repeated_size;) {
+            auto chunk = std::min(filled, repeated_size - filled);
+            output.append(output, start, chunk);
+            filled += chunk;
+        }
     }
-  }
-  if (pad_left && !base.empty()) output.append(base);
-  return String(std::move(output));
+    if (pad_left && !base.empty())
+        output.append(base);
+    return String(std::move(output));
 }
 
 std::expected<String, StarException> padded_string(String const& base, std::size_t target,
-    String const& filler, bool pad_left) {
-  auto fill_length = filler.size();
-  if (!fill_length) return std::unexpected(std::move(fill_length.error()));
-  if (*fill_length == 0) return base;
-  auto length = base.size();
-  if (!length) return std::unexpected(std::move(length.error()));
-  if (target <= *length) return base;
-  auto count = 1 + (target - *length - 1) / *fill_length;
-  return repeat_bytes(filler.utf8(), count, base.utf8(), pad_left);
+                                                   String const& filler, bool pad_left) {
+    auto fill_length = filler.size();
+    if (!fill_length)
+        return std::unexpected(std::move(fill_length.error()));
+    if (*fill_length == 0)
+        return base;
+    auto length = base.size();
+    if (!length)
+        return std::unexpected(std::move(length.error()));
+    if (target <= *length)
+        return base;
+    auto count = 1 + (target - *length - 1) / *fill_length;
+    return repeat_bytes(filler.utf8(), count, base.utf8(), pad_left);
 }
+}  // namespace
+bool String::is_space(Char c) {
+    return c == 0x20 || c == 9 || c == 10 || c == 13 || c == 0xfeff;
 }
-bool String::is_space(Char c) { return c == 0x20 || c == 9 || c == 10 || c == 13 || c == 0xfeff; }
-bool String::is_ascii_number(Char c) { return c >= '0' && c <= '9'; }
-bool String::is_ascii_letter(Char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
-String::Char String::to_lower(Char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
-String::Char String::to_upper(Char c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
-bool String::char_equal(Char a, Char b, CaseSensitivity cs) { return cs == CaseInsensitive ? to_lower(a) == to_lower(b) : a == b; }
-std::expected<String, StarException> String::join_with(String const& join, String const& left, String const& right) {
-  String result = left;
-  auto appended = append_joined(result, join, right);
-  if (!appended) return std::unexpected(std::move(appended.error()));
-  return result;
+bool String::is_ascii_number(Char c) {
+    return c >= '0' && c <= '9';
+}
+bool String::is_ascii_letter(Char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+String::Char String::to_lower(Char c) {
+    return c >= 'A' && c <= 'Z' ? c + 32 : c;
+}
+String::Char String::to_upper(Char c) {
+    return c >= 'a' && c <= 'z' ? c - 32 : c;
+}
+bool String::char_equal(Char a, Char b, CaseSensitivity cs) {
+    return cs == CaseInsensitive ? to_lower(a) == to_lower(b) : a == b;
+}
+std::expected<String, StarException> String::join_with(String const& join, String const& left,
+                                                       String const& right) {
+    String result = left;
+    auto appended = append_joined(result, join, right);
+    if (!appended)
+        return std::unexpected(std::move(appended.error()));
+    return result;
 }
 
-std::expected<void, StarException> String::append_joined(String& accumulator, String const& join, String const& right) {
-  if (accumulator.empty()) { accumulator = right; return {}; }
-  if (right.empty()) return {};
-  auto left_joined = accumulator.ends_with(join);
-  if (!left_joined) return std::unexpected(std::move(left_joined.error()));
-  auto right_joined = right.starts_with(join);
-  if (!right_joined) return std::unexpected(std::move(right_joined.error()));
-  std::size_t skip = 0;
-  if (*left_joined && *right_joined) {
-    // The old right.substr() eagerly validated right even for an empty join.
-    auto validated = right.size();
-    if (!validated) return std::unexpected(std::move(validated.error()));
-    skip = join.utf8_size();
-  }
-  bool insert_join = !*left_joined && !*right_joined;
-  if (insert_join) accumulator.append(join);
-  accumulator.append(std::string_view(right.m_string).substr(skip));
-  return {};
+std::expected<void, StarException> String::append_joined(String& accumulator, String const& join,
+                                                         String const& right) {
+    if (accumulator.empty()) {
+        accumulator = right;
+        return {};
+    }
+    if (right.empty())
+        return {};
+    auto left_joined = accumulator.ends_with(join);
+    if (!left_joined)
+        return std::unexpected(std::move(left_joined.error()));
+    auto right_joined = right.starts_with(join);
+    if (!right_joined)
+        return std::unexpected(std::move(right_joined.error()));
+    std::size_t skip = 0;
+    if (*left_joined && *right_joined) {
+        // The old right.substr() eagerly validated right even for an empty join.
+        auto validated = right.size();
+        if (!validated)
+            return std::unexpected(std::move(validated.error()));
+        skip = join.utf8_size();
+    }
+    bool insert_join = !*left_joined && !*right_joined;
+    if (insert_join)
+        accumulator.append(join);
+    accumulator.append(std::string_view(right.m_string).substr(skip));
+    return {};
 }
 String::String() = default;
 String::String(String const& s) = default;
@@ -122,685 +157,1028 @@ String::String(String&& s) noexcept = default;
 String::String(std::string const& s) : m_string(s) {}
 String::String(std::string&& s) noexcept : m_string(std::move(s)) {}
 std::expected<String, StarException> String::from_wstring(std::wstring_view text) {
-  static_assert(sizeof(wchar_t) == 2 || sizeof(wchar_t) == 4);
-  String result;
-  result.reserve(text.size());
-  for (std::size_t i = 0; i != text.size(); ++i) {
-    auto point = static_cast<Char>(text[i]);
-    if constexpr (sizeof(wchar_t) == 2) {
-      if (is_utf16_lead_surrogate(point)) {
-        if (++i == text.size())
-          return std::unexpected(UnicodeException("Missing UTF-16 trail surrogate"));
-        auto combined = utf32_from_utf16_surrogate_pair(point, static_cast<Char>(text[i]));
-        if (!combined) return std::unexpected(std::move(combined.error()));
-        point = *combined;
-      }
+    static_assert(sizeof(wchar_t) == 2 || sizeof(wchar_t) == 4);
+    String result;
+    result.reserve(text.size());
+    for (std::size_t i = 0; i != text.size(); ++i) {
+        auto point = static_cast<Char>(text[i]);
+        if constexpr (sizeof(wchar_t) == 2) {
+            if (is_utf16_lead_surrogate(point)) {
+                if (++i == text.size())
+                    return std::unexpected(UnicodeException("Missing UTF-16 trail surrogate"));
+                auto combined = utf32_from_utf16_surrogate_pair(point, static_cast<Char>(text[i]));
+                if (!combined)
+                    return std::unexpected(std::move(combined.error()));
+                point = *combined;
+            }
+        }
+        if (is_utf16_lead_surrogate(point) || is_utf16_trail_surrogate(point))
+            return std::unexpected(UnicodeException("Isolated surrogate in native wide string"));
+        auto appended = result.append(point);
+        if (!appended)
+            return std::unexpected(std::move(appended.error()));
     }
-    if (is_utf16_lead_surrogate(point) || is_utf16_trail_surrogate(point))
-      return std::unexpected(UnicodeException("Isolated surrogate in native wide string"));
-    auto appended = result.append(point);
-    if (!appended) return std::unexpected(std::move(appended.error()));
-  }
-  return result;
+    return result;
 }
 std::expected<String, StarException> String::create(std::u32string_view text) {
-  String result;
-  result.reserve(text.size());
-  auto appended = result.append(text);
-  if (!appended) return std::unexpected(std::move(appended.error()));
-  return result;
+    String result;
+    result.reserve(text.size());
+    auto appended = result.append(text);
+    if (!appended)
+        return std::unexpected(std::move(appended.error()));
+    return result;
 }
 std::expected<String, StarException> String::create(Char point, std::size_t count) {
-  if (count == 0) return String();
-  char bytes[4];
-  auto length = utf8_encode_char(bytes, point);
-  if (!length) return std::unexpected(std::move(length.error()));
-  return repeat_bytes(std::string_view(bytes, *length), count);
+    if (count == 0)
+        return String();
+    char bytes[4];
+    auto length = utf8_encode_char(bytes, point);
+    if (!length)
+        return std::unexpected(std::move(length.error()));
+    return repeat_bytes(std::string_view(bytes, *length), count);
 }
-std::expected<String, StarException> String::create(Char point) { return create(point, 1); }
-std::string const& String::utf8() const & { return m_string; }
-std::string String::utf8() && noexcept { return std::move(m_string); }
-std::string String::utf8() const && { return m_string; }
-std::string String::take_utf8() { return std::exchange(m_string, {}); }
-ByteArray String::utf8_bytes() const { return ByteArray(std::span<char const>(m_string)); }
-std::size_t String::utf8_size() const { return m_string.size(); }
+std::expected<String, StarException> String::create(Char point) {
+    return create(point, 1);
+}
+std::string const& String::utf8() const& {
+    return m_string;
+}
+std::string String::utf8() && noexcept {
+    return std::move(m_string);
+}
+std::string String::utf8() const&& {
+    return m_string;
+}
+std::string String::take_utf8() {
+    return std::exchange(m_string, {});
+}
+ByteArray String::utf8_bytes() const {
+    return ByteArray(std::span<char const>(m_string));
+}
+std::size_t String::utf8_size() const {
+    return m_string.size();
+}
 std::expected<std::wstring, StarException> String::to_wstring() const {
-  std::wstring result;
-  result.reserve(m_string.size());
-  auto scanned = for_each_codepoint(m_string, [&](Char point, std::size_t, std::size_t) -> std::expected<void, StarException> {
-    if (is_utf16_lead_surrogate(point) || is_utf16_trail_surrogate(point))
-      return std::unexpected(UnicodeException("Surrogate is not a Unicode scalar value"));
-    if constexpr (sizeof(wchar_t) == 2) {
-      if (point >= 0x10000) {
-        point -= 0x10000;
-        result.push_back(static_cast<wchar_t>(0xd800 + (point >> 10)));
-        result.push_back(static_cast<wchar_t>(0xdc00 + (point & 0x3ff)));
-        return {};
-      }
-    }
-    result.push_back(static_cast<wchar_t>(point));
-    return {};
-  });
-  if (!scanned) return std::unexpected(std::move(scanned.error()));
-  return result;
+    std::wstring result;
+    result.reserve(m_string.size());
+    auto scanned =
+        for_each_codepoint(m_string,
+                           [&](Char point, std::size_t,
+                               std::size_t) -> std::expected<void, StarException> {
+                               if (is_utf16_lead_surrogate(point) ||
+                                   is_utf16_trail_surrogate(point))
+                                   return std::unexpected(
+                                       UnicodeException("Surrogate is not a Unicode scalar value"));
+                               if constexpr (sizeof(wchar_t) == 2) {
+                                   if (point >= 0x10000) {
+                                       point -= 0x10000;
+                                       result.push_back(
+                                           static_cast<wchar_t>(0xd800 + (point >> 10)));
+                                       result.push_back(
+                                           static_cast<wchar_t>(0xdc00 + (point & 0x3ff)));
+                                       return {};
+                                   }
+                               }
+                               result.push_back(static_cast<wchar_t>(point));
+                               return {};
+                           });
+    if (!scanned)
+        return std::unexpected(std::move(scanned.error()));
+    return result;
 }
 std::expected<String::WideString, StarException> String::wide_string() const {
-  auto first = begin();
-  if (!first) return std::unexpected(std::move(first.error()));
-  WideString result;
-  result.reserve(m_string.size());
-  for (auto it = *first; it != end(); ++it) result.push_back(*it);
-  return result;
+    auto first = begin();
+    if (!first)
+        return std::unexpected(std::move(first.error()));
+    WideString result;
+    result.reserve(m_string.size());
+    for (auto it = *first; it != end(); ++it)
+        result.push_back(*it);
+    return result;
 }
-std::expected<String::const_iterator, StarException> String::begin() const & { return const_iterator::create(m_string.begin(), m_string.end()); }
-String::const_iterator String::end() const & { return const_iterator::end(m_string.end()); }
-std::expected<std::size_t, StarException> String::size() const { return utf8_length(std::string_view(m_string)); }
-std::expected<std::size_t, StarException> String::length() const { return size(); }
-void String::clear() { m_string.clear(); }
-void String::reserve(std::size_t n) { m_string.reserve(n); }
-bool String::empty() const { return m_string.empty(); }
-std::expected<String::Char, StarException> String::operator[](std::size_t index) const { return StringView(*this).at(index); }
+std::expected<String::const_iterator, StarException> String::begin() const& {
+    return const_iterator::create(m_string.begin(), m_string.end());
+}
+String::const_iterator String::end() const& {
+    return const_iterator::end(m_string.end());
+}
+std::expected<std::size_t, StarException> String::size() const {
+    return utf8_length(std::string_view(m_string));
+}
+std::expected<std::size_t, StarException> String::length() const {
+    return size();
+}
+void String::clear() {
+    m_string.clear();
+}
+void String::reserve(std::size_t n) {
+    m_string.reserve(n);
+}
+bool String::empty() const {
+    return m_string.empty();
+}
+std::expected<String::Char, StarException> String::operator[](std::size_t index) const {
+    return StringView(*this).at(index);
+}
 std::expected<String::Char, StarException> String::at(std::size_t index) const {
-  Char result{};
-  std::size_t position = 0;
-  auto scanned = for_each_codepoint(std::string_view(m_string), [&](Char point, std::size_t, std::size_t) {
-    if (position == index) result = point;
-    ++position;
-  });
-  if (!scanned) return std::unexpected(std::move(scanned.error()));
-  if (index >= position) return std::unexpected(OutOfRangeException(Star::format("Out of range in String::at({})", index)));
-  return result;
+    Char result{};
+    std::size_t position = 0;
+    auto scanned =
+        for_each_codepoint(std::string_view(m_string), [&](Char point, std::size_t, std::size_t) {
+            if (position == index)
+                result = point;
+            ++position;
+        });
+    if (!scanned)
+        return std::unexpected(std::move(scanned.error()));
+    if (index >= position)
+        return std::unexpected(
+            OutOfRangeException(Star::format("Out of range in String::at({})", index)));
+    return result;
 }
 CaseInsensitiveString::CaseInsensitiveString() : m_hash(PLHasher().hash()) {}
-std::expected<CaseInsensitiveStringView, StarException> CaseInsensitiveStringView::create(String const& string) {
-  return create(std::string_view(string.utf8()));
+std::expected<CaseInsensitiveStringView, StarException>
+CaseInsensitiveStringView::create(String const& string) {
+    return create(std::string_view(string.utf8()));
 }
-std::expected<CaseInsensitiveStringView, StarException> CaseInsensitiveStringView::create(std::string_view bytes) {
-  PLHasher hash;
-  auto scanned = for_each_codepoint(bytes, [&](Utf32Type point, std::size_t, std::size_t) {
-    hash.put(String::to_lower(point));
-  });
-  if (!scanned) return std::unexpected(std::move(scanned.error()));
-  return CaseInsensitiveStringView(bytes, hash.hash());
+std::expected<CaseInsensitiveStringView, StarException>
+CaseInsensitiveStringView::create(std::string_view bytes) {
+    PLHasher hash;
+    auto scanned = for_each_codepoint(bytes, [&](Utf32Type point, std::size_t, std::size_t) {
+        hash.put(String::to_lower(point));
+    });
+    if (!scanned)
+        return std::unexpected(std::move(scanned.error()));
+    return CaseInsensitiveStringView(bytes, hash.hash());
 }
 std::expected<CaseInsensitiveString, StarException> CaseInsensitiveString::create(String string) {
-  auto validated = CaseInsensitiveStringView::create(string);
-  if (!validated) return std::unexpected(std::move(validated.error()));
-  return CaseInsensitiveString(std::move(string), validated->hash());
+    auto validated = CaseInsensitiveStringView::create(string);
+    if (!validated)
+        return std::unexpected(std::move(validated.error()));
+    return CaseInsensitiveString(std::move(string), validated->hash());
 }
-bool CaseInsensitiveStringCompare::operator()(CaseInsensitiveStringView const& lhs, CaseInsensitiveStringView const& rhs) const {
-  auto a = lhs.utf8();
-  auto b = rhs.utf8();
-  if (a.size() != b.size()) return false;
-  for (std::size_t i = 0; i != a.size(); ++i)
-    if (String::to_lower(static_cast<unsigned char>(a[i])) != String::to_lower(static_cast<unsigned char>(b[i]))) return false;
-  return true;
+bool CaseInsensitiveStringCompare::operator()(CaseInsensitiveStringView const& lhs,
+                                              CaseInsensitiveStringView const& rhs) const {
+    auto a = lhs.utf8();
+    auto b = rhs.utf8();
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i != a.size(); ++i)
+        if (String::to_lower(static_cast<unsigned char>(a[i])) !=
+            String::to_lower(static_cast<unsigned char>(b[i])))
+            return false;
+    return true;
 }
 bool operator==(CaseInsensitiveString const& lhs, CaseInsensitiveString const& rhs) {
-  return CaseInsensitiveStringCompare()(lhs, rhs);
+    return CaseInsensitiveStringCompare()(lhs, rhs);
 }
 std::expected<String, StarException> String::to_upper() const {
-  auto validated = size();
-  if (!validated) return std::unexpected(std::move(validated.error()));
-  String result = *this;
-  for (auto& byte : result.m_string)
-    if (byte >= 'a' && byte <= 'z') byte -= 32;
-  return result;
+    auto validated = size();
+    if (!validated)
+        return std::unexpected(std::move(validated.error()));
+    String result = *this;
+    for (auto& byte : result.m_string)
+        if (byte >= 'a' && byte <= 'z')
+            byte -= 32;
+    return result;
 }
 std::expected<String, StarException> String::to_lower() const {
-  auto validated = size();
-  if (!validated) return std::unexpected(std::move(validated.error()));
-  String result = *this;
-  for (auto& byte : result.m_string)
-    if (byte >= 'A' && byte <= 'Z') byte += 32;
-  return result;
+    auto validated = size();
+    if (!validated)
+        return std::unexpected(std::move(validated.error()));
+    String result = *this;
+    for (auto& byte : result.m_string)
+        if (byte >= 'A' && byte <= 'Z')
+            byte += 32;
+    return result;
 }
 std::expected<String, StarException> String::title_case() const {
-  auto first = begin();
-  if (!first) return std::unexpected(std::move(first.error()));
-  String result;
-  result.reserve(m_string.size());
-  bool cap_next = true;
-  for (auto it = *first; it != end(); ++it) {
-    auto appended = result.append(cap_next ? to_upper(*it) : to_lower(*it));
-    if (!appended) return std::unexpected(std::move(appended.error()));
-    cap_next = *it > std::numeric_limits<unsigned char>::max() || !std::isalpha(static_cast<unsigned char>(*it));
-  }
-  return result;
+    auto first = begin();
+    if (!first)
+        return std::unexpected(std::move(first.error()));
+    String result;
+    result.reserve(m_string.size());
+    bool cap_next = true;
+    for (auto it = *first; it != end(); ++it) {
+        auto appended = result.append(cap_next ? to_upper(*it) : to_lower(*it));
+        if (!appended)
+            return std::unexpected(std::move(appended.error()));
+        cap_next = *it > std::numeric_limits<unsigned char>::max() ||
+                   !std::isalpha(static_cast<unsigned char>(*it));
+    }
+    return result;
 }
-std::expected<bool, StarException> String::ends_with(String const& suffix, CaseSensitivity cs) const { return StringView(*this).ends_with(suffix, cs); }
-std::expected<bool, StarException> String::ends_with(Char point, CaseSensitivity cs) const { return StringView(*this).ends_with(point, cs); }
-std::expected<bool, StarException> String::starts_with(String const& prefix, CaseSensitivity cs) const {
-  auto prefix_length = prefix.size();
-  if (!prefix_length) return std::unexpected(std::move(prefix_length.error()));
-  if (*prefix_length == 0) return true;
-  auto length = size();
-  if (!length) return std::unexpected(std::move(length.error()));
-  if (prefix.m_string.size() > m_string.size()) return false;
-  if (cs == CaseSensitive) return m_string.starts_with(prefix.m_string);
-  return std::equal(prefix.m_string.begin(), prefix.m_string.end(), m_string.begin(), [](unsigned char left, unsigned char right) {
-    return to_lower(left) == to_lower(right);
-  });
+std::expected<bool, StarException> String::ends_with(String const& suffix,
+                                                     CaseSensitivity cs) const {
+    return StringView(*this).ends_with(suffix, cs);
+}
+std::expected<bool, StarException> String::ends_with(Char point, CaseSensitivity cs) const {
+    return StringView(*this).ends_with(point, cs);
+}
+std::expected<bool, StarException> String::starts_with(String const& prefix,
+                                                       CaseSensitivity cs) const {
+    auto prefix_length = prefix.size();
+    if (!prefix_length)
+        return std::unexpected(std::move(prefix_length.error()));
+    if (*prefix_length == 0)
+        return true;
+    auto length = size();
+    if (!length)
+        return std::unexpected(std::move(length.error()));
+    if (prefix.m_string.size() > m_string.size())
+        return false;
+    if (cs == CaseSensitive)
+        return m_string.starts_with(prefix.m_string);
+    return std::equal(prefix.m_string.begin(), prefix.m_string.end(), m_string.begin(),
+                      [](unsigned char left, unsigned char right) {
+                          return to_lower(left) == to_lower(right);
+                      });
 }
 std::expected<bool, StarException> String::starts_with(Char point, CaseSensitivity cs) const {
-  auto first = begin();
-  if (!first) return std::unexpected(std::move(first.error()));
-  return *first != end() && char_equal(**first, point, cs);
+    auto first = begin();
+    if (!first)
+        return std::unexpected(std::move(first.error()));
+    return *first != end() && char_equal(**first, point, cs);
 }
 std::expected<String, StarException> String::reverse() const {
-  auto cursor = Utf8Cursor::end(m_string);
-  String result;
-  result.reserve(m_string.size());
-  while (cursor.offset() != 0) {
-    auto moved = cursor.retreat(); if (!moved) return std::unexpected(std::move(moved.error()));
-    auto point = cursor.read(); if (!point) return std::unexpected(std::move(point.error()));
-    auto appended = result.append(*point); if (!appended) return std::unexpected(std::move(appended.error()));
-  }
-  return result;
+    auto cursor = Utf8Cursor::end(m_string);
+    String result;
+    result.reserve(m_string.size());
+    while (cursor.offset() != 0) {
+        auto moved = cursor.retreat();
+        if (!moved)
+            return std::unexpected(std::move(moved.error()));
+        auto point = cursor.read();
+        if (!point)
+            return std::unexpected(std::move(point.error()));
+        auto appended = result.append(*point);
+        if (!appended)
+            return std::unexpected(std::move(appended.error()));
+    }
+    return result;
 }
 std::expected<String, StarException> String::rot13() const {
-  auto validated = size();
-  if (!validated) return std::unexpected(std::move(validated.error()));
-  String result = *this;
-  for (auto& byte : result.m_string) {
-    if ((byte >= 'a' && byte <= 'm') || (byte >= 'A' && byte <= 'M')) byte += 13;
-    else if ((byte >= 'n' && byte <= 'z') || (byte >= 'N' && byte <= 'Z')) byte -= 13;
-  }
-  return result;
+    auto validated = size();
+    if (!validated)
+        return std::unexpected(std::move(validated.error()));
+    String result = *this;
+    for (auto& byte : result.m_string) {
+        if ((byte >= 'a' && byte <= 'm') || (byte >= 'A' && byte <= 'M'))
+            byte += 13;
+        else if ((byte >= 'n' && byte <= 'z') || (byte >= 'N' && byte <= 'Z'))
+            byte -= 13;
+    }
+    return result;
 }
 std::expected<StringList, StarException> String::split(Char point, std::size_t max_split) const {
-  auto pattern = create(point);
-  if (!pattern) return std::unexpected(std::move(pattern.error()));
-  return split(*pattern, max_split);
+    auto pattern = create(point);
+    if (!pattern)
+        return std::unexpected(std::move(pattern.error()));
+    return split(*pattern, max_split);
 }
-std::expected<StringList, StarException> String::split(String const& pattern, std::size_t max_split) const {
-  // This overload has always operated on byte patterns, including raw UTF-8.
-  StringList result;
-  if (pattern.empty()) return StringList(1, *this);
-  std::size_t start = 0;
-  for (;;) {
-    auto stop = result.size() == max_split ? npos : m_string.find(pattern.m_string, start);
-    result.push_back(String(std::string_view(m_string).substr(start, stop == npos ? npos : stop - start)));
-    if (stop == npos) return result;
-    start = stop + pattern.m_string.size();
-  }
+std::expected<StringList, StarException> String::split(String const& pattern,
+                                                       std::size_t max_split) const {
+    // This overload has always operated on byte patterns, including raw UTF-8.
+    StringList result;
+    if (pattern.empty())
+        return StringList(1, *this);
+    std::size_t start = 0;
+    for (;;) {
+        auto stop = result.size() == max_split ? npos : m_string.find(pattern.m_string, start);
+        result.push_back(
+            String(std::string_view(m_string).substr(start, stop == npos ? npos : stop - start)));
+        if (stop == npos)
+            return result;
+        start = stop + pattern.m_string.size();
+    }
 }
 std::expected<StringList, StarException> String::rsplit(Char point, std::size_t max_split) const {
-  auto pattern = create(point);
-  if (!pattern) return std::unexpected(std::move(pattern.error()));
-  return rsplit(*pattern, max_split);
+    auto pattern = create(point);
+    if (!pattern)
+        return std::unexpected(std::move(pattern.error()));
+    return rsplit(*pattern, max_split);
 }
-std::expected<StringList, StarException> String::rsplit(String const& pattern, std::size_t max_split) const {
-  auto validated = validate_reverse(m_string);
-  if (!validated) return std::unexpected(std::move(validated.error()));
-  auto pattern_validated = validate_reverse(pattern.m_string);
-  if (!pattern_validated) return std::unexpected(std::move(pattern_validated.error()));
-  if (pattern.empty()) return StringList(1, *this);
-  StringList result;
-  std::size_t stop = m_string.size();
-  for (;;) {
-    auto found = result.size() == max_split || stop < pattern.m_string.size()
-        ? npos : m_string.rfind(pattern.m_string, stop - pattern.m_string.size());
-    auto start = found == npos ? 0 : found + pattern.m_string.size();
-    result.push_back(String(std::string_view(m_string).substr(start, stop - start)));
-    if (found == npos) break;
-    stop = found;
-  }
-  std::reverse(result.begin(), result.end());
-  return result;
+std::expected<StringList, StarException> String::rsplit(String const& pattern,
+                                                        std::size_t max_split) const {
+    auto validated = validate_reverse(m_string);
+    if (!validated)
+        return std::unexpected(std::move(validated.error()));
+    auto pattern_validated = validate_reverse(pattern.m_string);
+    if (!pattern_validated)
+        return std::unexpected(std::move(pattern_validated.error()));
+    if (pattern.empty())
+        return StringList(1, *this);
+    StringList result;
+    std::size_t stop = m_string.size();
+    for (;;) {
+        auto found = result.size() == max_split || stop < pattern.m_string.size()
+                         ? npos
+                         : m_string.rfind(pattern.m_string, stop - pattern.m_string.size());
+        auto start = found == npos ? 0 : found + pattern.m_string.size();
+        result.push_back(String(std::string_view(m_string).substr(start, stop - start)));
+        if (found == npos)
+            break;
+        stop = found;
+    }
+    std::reverse(result.begin(), result.end());
+    return result;
 }
-std::expected<StringList, StarException> String::split_any(String const& chars, std::size_t max_split) const {
-  Utf8Cursor cursor(m_string);
-  StringList result;
-  std::size_t start = 0;
-  bool done = false;
-  while (!cursor.at_end()) {
-    auto point = cursor.read(); if (!point) return std::unexpected(std::move(point.error()));
-    bool delimiter = false;
-    if (!done) {
-      auto match = chars.has_char_or_whitespace(*point);
-      if (!match) return std::unexpected(std::move(match.error()));
-      delimiter = *match;
+std::expected<StringList, StarException> String::split_any(String const& chars,
+                                                           std::size_t max_split) const {
+    Utf8Cursor cursor(m_string);
+    StringList result;
+    std::size_t start = 0;
+    bool done = false;
+    while (!cursor.at_end()) {
+        auto point = cursor.read();
+        if (!point)
+            return std::unexpected(std::move(point.error()));
+        bool delimiter = false;
+        if (!done) {
+            auto match = chars.has_char_or_whitespace(*point);
+            if (!match)
+                return std::unexpected(std::move(match.error()));
+            delimiter = *match;
+        }
+        if (delimiter) {
+            if (start != cursor.offset())
+                result.push_back(
+                    String(std::string_view(m_string).substr(start, cursor.offset() - start)));
+        } else {
+            if (result.size() == max_split)
+                done = true;
+        }
+        auto moved = cursor.advance();
+        if (!moved)
+            return std::unexpected(std::move(moved.error()));
+        if (delimiter)
+            start = cursor.offset();
     }
-    if (delimiter) {
-      if (start != cursor.offset())
-        result.push_back(String(std::string_view(m_string).substr(start, cursor.offset() - start)));
-    } else {
-      if (result.size() == max_split) done = true;
-    }
-    auto moved = cursor.advance(); if (!moved) return std::unexpected(std::move(moved.error()));
-    if (delimiter) start = cursor.offset();
-  }
-  if (start != m_string.size())
-    result.push_back(String(std::string_view(m_string).substr(start)));
-  return result;
+    if (start != m_string.size())
+        result.push_back(String(std::string_view(m_string).substr(start)));
+    return result;
 }
-std::expected<StringList, StarException> String::rsplit_any(String const& chars, std::size_t max_split) const {
-  auto validated = validate_reverse(m_string);
-  if (!validated) return std::unexpected(std::move(validated.error()));
-  auto cursor = Utf8Cursor::end(m_string);
-  StringList result;
-  std::size_t field_end = m_string.size();
-  bool done = false;
-  while (cursor.offset() != 0) {
-    auto previous_end = cursor.offset();
-    auto moved = cursor.retreat();
-    if (!moved) return std::unexpected(std::move(moved.error()));
-    auto point = cursor.read();
-    if (!point) return std::unexpected(std::move(point.error()));
-    bool delimiter = false;
-    if (!done) {
-      auto match = chars.has_char_or_whitespace(*point);
-      if (!match) return std::unexpected(std::move(match.error()));
-      delimiter = *match;
+std::expected<StringList, StarException> String::rsplit_any(String const& chars,
+                                                            std::size_t max_split) const {
+    auto validated = validate_reverse(m_string);
+    if (!validated)
+        return std::unexpected(std::move(validated.error()));
+    auto cursor = Utf8Cursor::end(m_string);
+    StringList result;
+    std::size_t field_end = m_string.size();
+    bool done = false;
+    while (cursor.offset() != 0) {
+        auto previous_end = cursor.offset();
+        auto moved = cursor.retreat();
+        if (!moved)
+            return std::unexpected(std::move(moved.error()));
+        auto point = cursor.read();
+        if (!point)
+            return std::unexpected(std::move(point.error()));
+        bool delimiter = false;
+        if (!done) {
+            auto match = chars.has_char_or_whitespace(*point);
+            if (!match)
+                return std::unexpected(std::move(match.error()));
+            delimiter = *match;
+        }
+        if (delimiter) {
+            if (field_end != previous_end)
+                result.push_back(String(
+                    std::string_view(m_string).substr(previous_end, field_end - previous_end)));
+            field_end = cursor.offset();
+        } else if (result.size() == max_split) {
+            done = true;
+        }
     }
-    if (delimiter) {
-      if (field_end != previous_end)
-        result.push_back(String(std::string_view(m_string).substr(previous_end, field_end - previous_end)));
-      field_end = cursor.offset();
-    } else if (result.size() == max_split) {
-      done = true;
-    }
-  }
-  if (field_end != 0) result.push_back(String(std::string_view(m_string).substr(0, field_end)));
-  std::reverse(result.begin(), result.end());
-  return result;
+    if (field_end != 0)
+        result.push_back(String(std::string_view(m_string).substr(0, field_end)));
+    std::reverse(result.begin(), result.end());
+    return result;
 }
-std::expected<StringList, StarException> String::split_lines(std::size_t max_split) const { return split_any("\r\n", max_split); }
-std::expected<StringList, StarException> String::split_whitespace(std::size_t max_split) const { return split_any("", max_split); }
+std::expected<StringList, StarException> String::split_lines(std::size_t max_split) const {
+    return split_any("\r\n", max_split);
+}
+std::expected<StringList, StarException> String::split_whitespace(std::size_t max_split) const {
+    return split_any("", max_split);
+}
 namespace {
 template <bool from_end>
 std::expected<String, StarException> extract_token(std::string& source, String const& delimiters) {
-  std::string_view bytes(source);
-  if constexpr (from_end) {
-    // A malformed source takes priority over any delimiter error, in reverse order.
-    auto validated = validate_reverse(bytes);
-    if (!validated) return std::unexpected(std::move(validated.error()));
-  }
-
-  // Positions follow the scan direction: leading delimiters, token, separators,
-  // then an untouched remainder. Do not mutate source while delimiters may alias it.
-  auto backwards = String::const_iterator::end(source.cend());
-  std::size_t position = from_end ? bytes.size() : 0;
-  auto const limit = from_end ? 0 : bytes.size();
-  std::size_t first = npos, last = npos, remainder = limit;
-  while (position != limit) {
-    auto before = position;
-    String::Char point;
+    std::string_view bytes(source);
     if constexpr (from_end) {
-      --backwards;
-      point = *backwards;
-      position = static_cast<std::size_t>(backwards.base() - source.cbegin());
-    } else {
-      auto width = utf8_decode_char(bytes.substr(position), point);
-      if (!width) return std::unexpected(std::move(width.error()));
-      position += *width;
+        // A malformed source takes priority over any delimiter error, in reverse order.
+        auto validated = validate_reverse(bytes);
+        if (!validated)
+            return std::unexpected(std::move(validated.error()));
     }
-    auto match = delimiters.has_char_or_whitespace(point);
-    if (!match) return std::unexpected(std::move(match.error()));
-    if (*match) {
-      if (first != npos && last == npos) last = before;
-    } else if (first == npos) {
-      first = before;
-    } else if (last != npos) {
-      remainder = before;
-      if constexpr (!from_end) {
-        // split_any stopped testing delimiters here, but still decoded the suffix.
-        auto validated = utf8_length(bytes.substr(position));
-        if (!validated) return std::unexpected(std::move(validated.error()));
-      }
-      break;
-    }
-  }
 
-  if (first == npos) {
-    if constexpr (from_end) {
-      if (!source.empty()) return std::unexpected(OutOfRangeException("No token in String::rextract"));
+    // Positions follow the scan direction: leading delimiters, token, separators,
+    // then an untouched remainder. Do not mutate source while delimiters may alias it.
+    auto backwards = String::const_iterator::end(source.cend());
+    std::size_t position = from_end ? bytes.size() : 0;
+    auto const limit = from_end ? 0 : bytes.size();
+    std::size_t first = npos, last = npos, remainder = limit;
+    while (position != limit) {
+        auto before = position;
+        String::Char point;
+        if constexpr (from_end) {
+            --backwards;
+            point = *backwards;
+            position = static_cast<std::size_t>(backwards.base() - source.cbegin());
+        } else {
+            auto width = utf8_decode_char(bytes.substr(position), point);
+            if (!width)
+                return std::unexpected(std::move(width.error()));
+            position += *width;
+        }
+        auto match = delimiters.has_char_or_whitespace(point);
+        if (!match)
+            return std::unexpected(std::move(match.error()));
+        if (*match) {
+            if (first != npos && last == npos)
+                last = before;
+        } else if (first == npos) {
+            first = before;
+        } else if (last != npos) {
+            remainder = before;
+            if constexpr (!from_end) {
+                // split_any stopped testing delimiters here, but still decoded the suffix.
+                auto validated = utf8_length(bytes.substr(position));
+                if (!validated)
+                    return std::unexpected(std::move(validated.error()));
+            }
+            break;
+        }
     }
-    return String();
-  }
-  if (last == npos) last = limit;
-  if constexpr (from_end) std::swap(first, last);
-  if (remainder == limit) {
-    source.erase(last);
-    source.erase(0, first);
-    return String(std::exchange(source, {}));
-  }
-  String token(bytes.substr(first, last - first));
-  if constexpr (from_end) source.erase(remainder);
-  else source.erase(0, remainder);
-  return token;
+
+    if (first == npos) {
+        if constexpr (from_end) {
+            if (!source.empty())
+                return std::unexpected(OutOfRangeException("No token in String::rextract"));
+        }
+        return String();
+    }
+    if (last == npos)
+        last = limit;
+    if constexpr (from_end)
+        std::swap(first, last);
+    if (remainder == limit) {
+        source.erase(last);
+        source.erase(0, first);
+        return String(std::exchange(source, {}));
+    }
+    String token(bytes.substr(first, last - first));
+    if constexpr (from_end)
+        source.erase(remainder);
+    else
+        source.erase(0, remainder);
+    return token;
 }
-}
+}  // namespace
 std::expected<String, StarException> String::extract(String const& chars) {
-  return extract_token<false>(m_string, chars);
+    return extract_token<false>(m_string, chars);
 }
 std::expected<String, StarException> String::rextract(String const& chars) {
-  return extract_token<true>(m_string, chars);
+    return extract_token<true>(m_string, chars);
 }
-std::expected<bool, StarException> String::contains(Char point) const { return StringView(*this).contains(point); }
-std::expected<bool, StarException> String::has_char_or_whitespace(Char point) const { return StringView(*this).has_char_or_whitespace(point); }
-std::expected<String, StarException> String::replace(String const& pattern, String const& value, CaseSensitivity cs) const {
-  auto length = size();
-  if (!length) return std::unexpected(std::move(length.error()));
-  auto pattern_length = pattern.size();
-  if (!pattern_length) return std::unexpected(std::move(pattern_length.error()));
-  if (pattern.empty()) return *this;
-  String result;
-  result.reserve(m_string.size());
-  std::string_view remaining(m_string);
-  for (;;) {
-    std::size_t found;
-    if (cs == CaseInsensitive) {
-      // Valid UTF-8 has a unique byte spelling, and our fold changes ASCII only.
-      auto match = std::ranges::search(remaining, pattern.m_string, [](unsigned char lhs, unsigned char rhs) {
-        return to_lower(lhs) == to_lower(rhs);
-      });
-      if (match.empty()) break;
-      found = static_cast<std::size_t>(match.begin() - remaining.begin());
-    } else {
-      found = remaining.find(pattern.m_string);
-      if (found == npos) break;
+std::expected<bool, StarException> String::contains(Char point) const {
+    return StringView(*this).contains(point);
+}
+std::expected<bool, StarException> String::has_char_or_whitespace(Char point) const {
+    return StringView(*this).has_char_or_whitespace(point);
+}
+std::expected<String, StarException> String::replace(String const& pattern, String const& value,
+                                                     CaseSensitivity cs) const {
+    auto length = size();
+    if (!length)
+        return std::unexpected(std::move(length.error()));
+    auto pattern_length = pattern.size();
+    if (!pattern_length)
+        return std::unexpected(std::move(pattern_length.error()));
+    if (pattern.empty())
+        return *this;
+    String result;
+    result.reserve(m_string.size());
+    std::string_view remaining(m_string);
+    for (;;) {
+        std::size_t found;
+        if (cs == CaseInsensitive) {
+            // Valid UTF-8 has a unique byte spelling, and our fold changes ASCII only.
+            auto match = std::ranges::search(remaining, pattern.m_string,
+                                             [](unsigned char lhs, unsigned char rhs) {
+                                                 return to_lower(lhs) == to_lower(rhs);
+                                             });
+            if (match.empty())
+                break;
+            found = static_cast<std::size_t>(match.begin() - remaining.begin());
+        } else {
+            found = remaining.find(pattern.m_string);
+            if (found == npos)
+                break;
+        }
+        result.append(remaining.substr(0, found));
+        result.append(value);
+        remaining.remove_prefix(found + pattern.m_string.size());
     }
-    result.append(remaining.substr(0, found));
-    result.append(value);
-    remaining.remove_prefix(found + pattern.m_string.size());
-  }
-  result.append(remaining);
-  return result;
+    result.append(remaining);
+    return result;
 }
 namespace {
 enum class TrimEdges { Begin, End, Both };
 
-std::expected<String, StarException> trim_edges(String const& source, String const& pattern, TrimEdges edges) {
-  auto first = source.begin();
-  if (!first) return std::unexpected(std::move(first.error()));
-  auto start = *first;
-  auto stop = source.end();
-  // trim() historically queries the suffix first. Membership in pattern is lazy.
-  if (edges != TrimEdges::Begin) {
-    while (stop != start) {
-      auto previous = stop;
-      --previous;
-      auto match = pattern.has_char_or_whitespace(*previous);
-      if (!match) return std::unexpected(std::move(match.error()));
-      if (!*match) break;
-      stop = previous;
+std::expected<String, StarException> trim_edges(String const& source, String const& pattern,
+                                                TrimEdges edges) {
+    auto first = source.begin();
+    if (!first)
+        return std::unexpected(std::move(first.error()));
+    auto start = *first;
+    auto stop = source.end();
+    // trim() historically queries the suffix first. Membership in pattern is lazy.
+    if (edges != TrimEdges::Begin) {
+        while (stop != start) {
+            auto previous = stop;
+            --previous;
+            auto match = pattern.has_char_or_whitespace(*previous);
+            if (!match)
+                return std::unexpected(std::move(match.error()));
+            if (!*match)
+                break;
+            stop = previous;
+        }
     }
-  }
-  if (edges != TrimEdges::End) {
-    while (start != stop) {
-      auto match = pattern.has_char_or_whitespace(*start);
-      if (!match) return std::unexpected(std::move(match.error()));
-      if (!*match) break;
-      ++start;
+    if (edges != TrimEdges::End) {
+        while (start != stop) {
+            auto match = pattern.has_char_or_whitespace(*start);
+            if (!match)
+                return std::unexpected(std::move(match.error()));
+            if (!*match)
+                break;
+            ++start;
+        }
     }
-  }
-  return std::string_view(start.base(), stop.base());
+    return std::string_view(start.base(), stop.base());
 }
-}
+}  // namespace
 std::expected<String, StarException> String::trim_end(String const& pattern) const {
-  return trim_edges(*this, pattern, TrimEdges::End);
+    return trim_edges(*this, pattern, TrimEdges::End);
 }
 std::expected<String, StarException> String::trim_begin(String const& pattern) const {
-  return trim_edges(*this, pattern, TrimEdges::Begin);
+    return trim_edges(*this, pattern, TrimEdges::Begin);
 }
 std::expected<String, StarException> String::trim(String const& pattern) const {
-  return trim_edges(*this, pattern, TrimEdges::Both);
+    return trim_edges(*this, pattern, TrimEdges::Both);
 }
-std::expected<std::size_t, StarException> String::find(Char point, std::size_t pos, CaseSensitivity cs) const { return StringView(*this).find(point, pos, cs); }
-std::expected<std::size_t, StarException> String::find(String const& pattern, std::size_t pos, CaseSensitivity cs) const { return StringView(*this).find(pattern, pos, cs); }
-std::expected<std::size_t, StarException> String::rfind(Char point, CaseSensitivity cs) const { return StringView(*this).rfind(point, cs); }
-std::expected<std::size_t, StarException> String::rfind(String const& pattern, CaseSensitivity cs) const { return StringView(*this).rfind(pattern, cs); }
-std::expected<std::size_t, StarException> String::find_first_of(String const& chars, std::size_t pos) const { return StringView(*this).find_first_of(chars, pos); }
-std::expected<std::size_t, StarException> String::find_first_not_of(String const& chars, std::size_t pos) const { return StringView(*this).find_first_not_of(chars, pos); }
-std::expected<std::size_t, StarException> String::find_next_boundary(std::size_t index, bool backwards) const { return StringView(*this).find_next_boundary(index, backwards); }
-std::expected<String, StarException> String::slice(std::optional<int> start, std::optional<int> stop, int step) const {
-  auto length = size();
-  if (!length) return std::unexpected(std::move(length.error()));
-  auto plan = normalize_slice(*length, start, stop, step);
-  if (!plan.count) return String{};
+std::expected<std::size_t, StarException> String::find(Char point, std::size_t pos,
+                                                       CaseSensitivity cs) const {
+    return StringView(*this).find(point, pos, cs);
+}
+std::expected<std::size_t, StarException> String::find(String const& pattern, std::size_t pos,
+                                                       CaseSensitivity cs) const {
+    return StringView(*this).find(pattern, pos, cs);
+}
+std::expected<std::size_t, StarException> String::rfind(Char point, CaseSensitivity cs) const {
+    return StringView(*this).rfind(point, cs);
+}
+std::expected<std::size_t, StarException> String::rfind(String const& pattern,
+                                                        CaseSensitivity cs) const {
+    return StringView(*this).rfind(pattern, cs);
+}
+std::expected<std::size_t, StarException> String::find_first_of(String const& chars,
+                                                                std::size_t pos) const {
+    return StringView(*this).find_first_of(chars, pos);
+}
+std::expected<std::size_t, StarException> String::find_first_not_of(String const& chars,
+                                                                    std::size_t pos) const {
+    return StringView(*this).find_first_not_of(chars, pos);
+}
+std::expected<std::size_t, StarException> String::find_next_boundary(std::size_t index,
+                                                                     bool backwards) const {
+    return StringView(*this).find_next_boundary(index, backwards);
+}
+std::expected<String, StarException> String::slice(std::optional<int> start,
+                                                   std::optional<int> stop, int step) const {
+    auto length = size();
+    if (!length)
+        return std::unexpected(std::move(length.error()));
+    auto plan = normalize_slice(*length, start, stop, step);
+    if (!plan.count)
+        return String{};
 
-  if (*length == m_string.size()) {
-    if (step == 1) return String(std::string_view(m_string).substr(plan.start, plan.count));
+    if (*length == m_string.size()) {
+        if (step == 1)
+            return String(std::string_view(m_string).substr(plan.start, plan.count));
+        std::string result;
+        result.reserve(plan.count);
+        auto index = plan.start;
+        for (auto remaining = plan.count;;) {
+            result.push_back(m_string[index]);
+            if (--remaining == 0)
+                break;
+            index = plan.reverse ? index - plan.stride : index + plan.stride;
+        }
+        return String(std::move(result));
+    }
+
+    // Every prefix boundary below belongs to the already validated input.
+    auto boundary = [&](std::size_t index) {
+        if (index <= *length - index)
+            return std::ranges::next(const_iterator::end(m_string.begin()),
+                                     static_cast<std::ptrdiff_t>(index));
+        return std::ranges::prev(end(), static_cast<std::ptrdiff_t>(*length - index));
+    };
+    auto current = boundary(plan.start);
+    if (step == 1) {
+        auto stop_index = plan.start + plan.count;
+        auto last = *length - stop_index < plan.count
+                        ? boundary(stop_index)
+                        : std::ranges::next(current, static_cast<std::ptrdiff_t>(plan.count));
+        return String(std::string(current.base(), last.base()));
+    }
+
     std::string result;
     result.reserve(plan.count);
-    auto index = plan.start;
-    for (auto remaining = plan.count; ; ) {
-      result.push_back(m_string[index]);
-      if (--remaining == 0) break;
-      index = plan.reverse ? index - plan.stride : index + plan.stride;
+    auto remaining = plan.count;
+    for (;;) {
+        auto next = std::ranges::next(current);
+        result.append(current.base(), next.base());
+        if (--remaining == 0)
+            break;
+        if (plan.reverse)
+            current = std::ranges::prev(current, static_cast<std::ptrdiff_t>(plan.stride));
+        else
+            current = std::ranges::next(next, static_cast<std::ptrdiff_t>(plan.stride - 1));
     }
     return String(std::move(result));
-  }
-
-  // Every prefix boundary below belongs to the already validated input.
-  auto boundary = [&](std::size_t index) {
-    if (index <= *length - index)
-      return std::ranges::next(const_iterator::end(m_string.begin()), static_cast<std::ptrdiff_t>(index));
-    return std::ranges::prev(end(), static_cast<std::ptrdiff_t>(*length - index));
-  };
-  auto current = boundary(plan.start);
-  if (step == 1) {
-    auto stop_index = plan.start + plan.count;
-    auto last = *length - stop_index < plan.count
-        ? boundary(stop_index) : std::ranges::next(current, static_cast<std::ptrdiff_t>(plan.count));
-    return String(std::string(current.base(), last.base()));
-  }
-
-  std::string result;
-  result.reserve(plan.count);
-  auto remaining = plan.count;
-  for (;;) {
-    auto next = std::ranges::next(current);
-    result.append(current.base(), next.base());
-    if (--remaining == 0) break;
-    if (plan.reverse)
-      current = std::ranges::prev(current, static_cast<std::ptrdiff_t>(plan.stride));
-    else
-      current = std::ranges::next(next, static_cast<std::ptrdiff_t>(plan.stride - 1));
-  }
-  return String(std::move(result));
 }
-void String::append(String const& s) { m_string.append(s.m_string); }
-void String::append(std::string const& s) { m_string.append(s); }
+void String::append(String const& s) {
+    m_string.append(s.m_string);
+}
+void String::append(std::string const& s) {
+    m_string.append(s);
+}
 std::expected<void, StarException> String::append(std::u32string_view s) {
-  for (auto point : s) { auto result = append(point); if (!result) return std::unexpected(std::move(result.error())); }
-  return {};
+    for (auto point : s) {
+        auto result = append(point);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+    }
+    return {};
 }
-void String::append(std::string_view s) { m_string.append(s); }
+void String::append(std::string_view s) {
+    m_string.append(s);
+}
 std::expected<void, StarException> String::append(Char point) {
-  char bytes[4];
-  auto count = utf8_encode_char(bytes, point);
-  if (!count) return std::unexpected(std::move(count.error()));
-  m_string.append(bytes, *count);
-  return {};
+    char bytes[4];
+    auto count = utf8_encode_char(bytes, point);
+    if (!count)
+        return std::unexpected(std::move(count.error()));
+    m_string.append(bytes, *count);
+    return {};
 }
-void String::prepend(String const& s) { m_string.insert(0, s.m_string); }
-void String::prepend(std::string const& s) { m_string.insert(0, s); }
-void String::prepend(std::string_view s) { m_string.insert(0, s); }
+void String::prepend(String const& s) {
+    m_string.insert(0, s.m_string);
+}
+void String::prepend(std::string const& s) {
+    m_string.insert(0, s);
+}
+void String::prepend(std::string_view s) {
+    m_string.insert(0, s);
+}
 std::expected<void, StarException> String::prepend(std::u32string_view s) {
-  auto prefix = create(s);
-  if (!prefix) return std::unexpected(std::move(prefix.error()));
-  prepend(*prefix); return {};
+    auto prefix = create(s);
+    if (!prefix)
+        return std::unexpected(std::move(prefix.error()));
+    prepend(*prefix);
+    return {};
 }
 std::expected<void, StarException> String::prepend(Char point) {
-  char bytes[4];
-  auto count = utf8_encode_char(bytes, point);
-  if (!count) return std::unexpected(std::move(count.error()));
-  m_string.insert(0, bytes, *count);
-  return {};
+    char bytes[4];
+    auto count = utf8_encode_char(bytes, point);
+    if (!count)
+        return std::unexpected(std::move(count.error()));
+    m_string.insert(0, bytes, *count);
+    return {};
 }
-std::expected<void, StarException> String::push_back(Char point) { return append(point); }
-std::expected<void, StarException> String::push_front(Char point) { return prepend(point); }
-std::expected<bool, StarException> String::contains(String const& pattern, CaseSensitivity cs) const { return StringView(*this).contains(pattern, cs); }
+std::expected<void, StarException> String::push_back(Char point) {
+    return append(point);
+}
+std::expected<void, StarException> String::push_front(Char point) {
+    return prepend(point);
+}
+std::expected<bool, StarException> String::contains(String const& pattern,
+                                                    CaseSensitivity cs) const {
+    return StringView(*this).contains(pattern, cs);
+}
 namespace {
 RE2::Options regex_options(bool case_sensitive) {
-  RE2::Options options;
-  options.set_case_sensitive(case_sensitive);
-  return options;
+    RE2::Options options;
+    options.set_case_sensitive(case_sensitive);
+    return options;
 }
 
 StarException regex_error(String const& pattern, RE2 const& regex) {
-  return StringException::format("Invalid regex pattern '{}': {}", pattern, regex.error());
+    return StringException::format("Invalid regex pattern '{}': {}", pattern, regex.error());
 }
 
 bool matches_regex(String const& text, RE2 const& regex, bool full) {
-  return full ? RE2::FullMatch(text.utf8(), regex) : RE2::PartialMatch(text.utf8(), regex);
+    return full ? RE2::FullMatch(text.utf8(), regex) : RE2::PartialMatch(text.utf8(), regex);
 }
-}
+}  // namespace
 
 CompiledRegex::CompiledRegex(std::unique_ptr<re2::RE2> program) : m_program(std::move(program)) {}
 CompiledRegex::CompiledRegex(CompiledRegex&&) noexcept = default;
 CompiledRegex::~CompiledRegex() = default;
 
-std::expected<CompiledRegex, StarException> CompiledRegex::compile(String const& pattern, bool case_sensitive) {
-  auto program = std::make_unique<RE2>(pattern.utf8(), regex_options(case_sensitive));
-  if (!program->ok()) return std::unexpected(regex_error(pattern, *program));
-  return CompiledRegex(std::move(program));
+std::expected<CompiledRegex, StarException> CompiledRegex::compile(String const& pattern,
+                                                                   bool case_sensitive) {
+    auto program = std::make_unique<RE2>(pattern.utf8(), regex_options(case_sensitive));
+    if (!program->ok())
+        return std::unexpected(regex_error(pattern, *program));
+    return CompiledRegex(std::move(program));
 }
 
 bool CompiledRegex::matches(String const& text, bool full) const {
-  return matches_regex(text, *m_program, full);
+    return matches_regex(text, *m_program, full);
 }
 
-std::expected<bool, StarException> String::regex_match(String const& pattern, bool full, bool case_sensitive) const {
-  RE2 regex(pattern.utf8(), regex_options(case_sensitive));
-  if (!regex.ok()) return std::unexpected(regex_error(pattern, regex));
-  return matches_regex(*this, regex, full);
+std::expected<bool, StarException> String::regex_match(String const& pattern, bool full,
+                                                       bool case_sensitive) const {
+    RE2 regex(pattern.utf8(), regex_options(case_sensitive));
+    if (!regex.ok())
+        return std::unexpected(regex_error(pattern, regex));
+    return matches_regex(*this, regex, full);
 }
 std::expected<int, StarException> String::compare(String const& other, CaseSensitivity cs) const {
-  if (cs == CaseSensitive) return m_string.compare(other.m_string);
-  return StringView(*this).compare(other, cs);
+    if (cs == CaseSensitive)
+        return m_string.compare(other.m_string);
+    return StringView(*this).compare(other, cs);
 }
 std::expected<bool, StarException> String::equals(String const& other, CaseSensitivity cs) const {
-  auto result = compare(other, cs);
-  if (!result) return std::unexpected(std::move(result.error()));
-  return *result == 0;
+    auto result = compare(other, cs);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return *result == 0;
 }
-std::expected<bool, StarException> String::equals_ignore_case(String const& other) const { return equals(other, CaseInsensitive); }
+std::expected<bool, StarException> String::equals_ignore_case(String const& other) const {
+    return equals(other, CaseInsensitive);
+}
 std::expected<String, StarException> String::substr(std::size_t position, std::size_t count) const {
-  auto bounds = string_byte_bounds(m_string, position, count);
-  if (!bounds) return std::unexpected(std::move(bounds.error()));
-  if (position > bounds->length) return std::unexpected(OutOfRangeException(Star::format("out of range in String::substr({}, {})", position, count)));
-  return String(std::string_view(m_string).substr(bounds->start, bounds->stop - bounds->start));
+    auto bounds = string_byte_bounds(m_string, position, count);
+    if (!bounds)
+        return std::unexpected(std::move(bounds.error()));
+    if (position > bounds->length)
+        return std::unexpected(OutOfRangeException(
+            Star::format("out of range in String::substr({}, {})", position, count)));
+    return String(std::string_view(m_string).substr(bounds->start, bounds->stop - bounds->start));
 }
 std::expected<void, StarException> String::erase(std::size_t pos, std::size_t count) {
-  auto bounds = string_byte_bounds(m_string, pos, count);
-  if (!bounds) return std::unexpected(std::move(bounds.error()));
-  if (pos > bounds->length) return std::unexpected(OutOfRangeException("Out of range in String::erase"));
-  m_string.erase(bounds->start, bounds->stop - bounds->start);
-  return {};
+    auto bounds = string_byte_bounds(m_string, pos, count);
+    if (!bounds)
+        return std::unexpected(std::move(bounds.error()));
+    if (pos > bounds->length)
+        return std::unexpected(OutOfRangeException("Out of range in String::erase"));
+    m_string.erase(bounds->start, bounds->stop - bounds->start);
+    return {};
 }
-std::expected<String, StarException> String::pad_left(std::size_t target, String const& filler) const {
-  return padded_string(*this, target, filler, true);
+std::expected<String, StarException> String::pad_left(std::size_t target,
+                                                      String const& filler) const {
+    return padded_string(*this, target, filler, true);
 }
-std::expected<String, StarException> String::pad_right(std::size_t target, String const& filler) const {
-  return padded_string(*this, target, filler, false);
+std::expected<String, StarException> String::pad_right(std::size_t target,
+                                                       String const& filler) const {
+    return padded_string(*this, target, filler, false);
 }
 String& String::operator=(String const& s) = default;
 String& String::operator=(String&& s) noexcept = default;
-String& String::operator+=(String const& s) { append(s); return *this; }
-String& String::operator+=(std::string const& s) { append(s); return *this; }
-std::expected<std::reference_wrapper<String>, StarException> String::operator+=(std::u32string_view s) { auto result = append(s); if (!result) return std::unexpected(std::move(result.error())); return std::ref(*this); }
-std::expected<std::reference_wrapper<String>, StarException> String::operator+=(Char point) { auto result = append(point); if (!result) return std::unexpected(std::move(result.error())); return std::ref(*this); }
-bool operator==(String const& a, String const& b) { return a.m_string == b.m_string; }
-bool operator==(String const& a, std::string const& b) { return a.m_string == b; }
-bool operator==(std::string const& a, String const& b) { return a == b.m_string; }
-std::expected<bool, StarException> operator==(String const& a, std::u32string_view b) { auto text = String::create(b); if (!text) return std::unexpected(std::move(text.error())); return a == *text; }
-std::expected<bool, StarException> operator==(std::u32string_view a, String const& b) { return b == a; }
-std::strong_ordering operator<=>(String const& a, String const& b) { return a.m_string <=> b.m_string; }
-std::strong_ordering operator<=>(String const& a, std::string const& b) { return a.m_string <=> b; }
-std::strong_ordering operator<=>(String const& a, std::string_view b) { return std::string_view(a.m_string) <=> b; }
-std::strong_ordering operator<=>(std::string const& a, String const& b) { return a <=> b.m_string; }
-std::strong_ordering operator<=>(std::string_view a, String const& b) { return a <=> std::string_view(b.m_string); }
-std::expected<std::strong_ordering, StarException> operator<=>(String const& a, std::u32string_view b) { auto text = String::create(b); if (!text) return std::unexpected(std::move(text.error())); return a <=> *text; }
-std::expected<std::strong_ordering, StarException> operator<=>(std::u32string_view a, String const& b) { auto text = String::create(a); if (!text) return std::unexpected(std::move(text.error())); return *text <=> b; }
-String operator+(String a, String const& b) { a.append(b); return a; }
-String operator+(String a, std::string const& b) { a.append(b); return a; }
-String operator+(String a, std::string_view b) { a.append(b); return a; }
-String operator+(std::string const& a, String const& b) { return String(a + b.m_string); }
-String operator+(std::string_view a, String const& b) { String result(a); result.append(b); return result; }
-std::expected<String, StarException> operator+(String a, std::u32string_view b) { auto result = a.append(b); if (!result) return std::unexpected(std::move(result.error())); return a; }
-std::expected<String, StarException> operator+(std::u32string_view a, String const& b) { auto text = String::create(a); if (!text) return std::unexpected(std::move(text.error())); text->append(b); return std::move(*text); }
-std::expected<String, StarException> operator+(String a, String::Char point) { auto result = a.append(point); if (!result) return std::unexpected(std::move(result.error())); return a; }
-std::expected<String, StarException> operator+(String::Char point, String const& b) { auto text = String::create(point); if (!text) return std::unexpected(std::move(text.error())); text->append(b); return std::move(*text); }
-String operator*(String const& text, unsigned times) { String result; for (unsigned i = 0; i != times; ++i) result.append(text); return result; }
-String operator*(unsigned times, String const& text) { return text * times; }
-void write_text(TextBuffer& output, String const& text) { output.append(text.utf8()); }
+String& String::operator+=(String const& s) {
+    append(s);
+    return *this;
+}
+String& String::operator+=(std::string const& s) {
+    append(s);
+    return *this;
+}
+std::expected<std::reference_wrapper<String>, StarException>
+String::operator+=(std::u32string_view s) {
+    auto result = append(s);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return std::ref(*this);
+}
+std::expected<std::reference_wrapper<String>, StarException> String::operator+=(Char point) {
+    auto result = append(point);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return std::ref(*this);
+}
+bool operator==(String const& a, String const& b) {
+    return a.m_string == b.m_string;
+}
+bool operator==(String const& a, std::string const& b) {
+    return a.m_string == b;
+}
+bool operator==(std::string const& a, String const& b) {
+    return a == b.m_string;
+}
+std::expected<bool, StarException> operator==(String const& a, std::u32string_view b) {
+    auto text = String::create(b);
+    if (!text)
+        return std::unexpected(std::move(text.error()));
+    return a == *text;
+}
+std::expected<bool, StarException> operator==(std::u32string_view a, String const& b) {
+    return b == a;
+}
+std::strong_ordering operator<=>(String const& a, String const& b) {
+    return a.m_string <=> b.m_string;
+}
+std::strong_ordering operator<=>(String const& a, std::string const& b) {
+    return a.m_string <=> b;
+}
+std::strong_ordering operator<=>(String const& a, std::string_view b) {
+    return std::string_view(a.m_string) <=> b;
+}
+std::strong_ordering operator<=>(std::string const& a, String const& b) {
+    return a <=> b.m_string;
+}
+std::strong_ordering operator<=>(std::string_view a, String const& b) {
+    return a <=> std::string_view(b.m_string);
+}
+std::expected<std::strong_ordering, StarException> operator<=>(String const& a,
+                                                               std::u32string_view b) {
+    auto text = String::create(b);
+    if (!text)
+        return std::unexpected(std::move(text.error()));
+    return a <=> *text;
+}
+std::expected<std::strong_ordering, StarException> operator<=>(std::u32string_view a,
+                                                               String const& b) {
+    auto text = String::create(a);
+    if (!text)
+        return std::unexpected(std::move(text.error()));
+    return *text <=> b;
+}
+String operator+(String a, String const& b) {
+    a.append(b);
+    return a;
+}
+String operator+(String a, std::string const& b) {
+    a.append(b);
+    return a;
+}
+String operator+(String a, std::string_view b) {
+    a.append(b);
+    return a;
+}
+String operator+(std::string const& a, String const& b) {
+    return String(a + b.m_string);
+}
+String operator+(std::string_view a, String const& b) {
+    String result(a);
+    result.append(b);
+    return result;
+}
+std::expected<String, StarException> operator+(String a, std::u32string_view b) {
+    auto result = a.append(b);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return a;
+}
+std::expected<String, StarException> operator+(std::u32string_view a, String const& b) {
+    auto text = String::create(a);
+    if (!text)
+        return std::unexpected(std::move(text.error()));
+    text->append(b);
+    return std::move(*text);
+}
+std::expected<String, StarException> operator+(String a, String::Char point) {
+    auto result = a.append(point);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return a;
+}
+std::expected<String, StarException> operator+(String::Char point, String const& b) {
+    auto text = String::create(point);
+    if (!text)
+        return std::unexpected(std::move(text.error()));
+    text->append(b);
+    return std::move(*text);
+}
+String operator*(String const& text, unsigned times) {
+    String result;
+    for (unsigned i = 0; i != times; ++i)
+        result.append(text);
+    return result;
+}
+String operator*(unsigned times, String const& text) {
+    return text * times;
+}
+void write_text(TextBuffer& output, String const& text) {
+    output.append(text.utf8());
+}
 StringList::StringList() = default;
 StringList::StringList(Base const& list) : Base(list) {}
 StringList::StringList(Base&& list) noexcept : Base(std::move(list)) {}
 StringList::StringList(StringList const& list) = default;
 StringList::StringList(StringList&& list) noexcept : Base(std::move(list)) {}
-std::expected<StringList, StarException> StringList::create(std::span<std::u32string_view const> strings) {
-  StringList result;
-  result.reserve(strings.size());
-  for (auto source : strings) {
-    auto text = String::create(source);
-    if (!text)
-      return std::unexpected(std::move(text.error()));
-    result.push_back(std::move(*text));
-  }
-  return result;
+std::expected<StringList, StarException>
+StringList::create(std::span<std::u32string_view const> strings) {
+    StringList result;
+    result.reserve(strings.size());
+    for (auto source : strings) {
+        auto text = String::create(source);
+        if (!text)
+            return std::unexpected(std::move(text.error()));
+        result.push_back(std::move(*text));
+    }
+    return result;
 }
 StringList::StringList(std::span<std::string_view const> strings) {
-  reserve(strings.size());
-  for (auto source : strings)
-    push_back(String(source));
+    reserve(strings.size());
+    for (auto source : strings)
+        push_back(String(source));
 }
 StringList::StringList(std::size_t count, String const& text) : Base(count, text) {}
 StringList::StringList(std::initializer_list<String> list) : Base(list) {}
-StringList& StringList::operator=(Base const& list) { Base::operator=(list); return *this; }
-StringList& StringList::operator=(Base&& list) noexcept { Base::operator=(std::move(list)); return *this; }
+StringList& StringList::operator=(Base const& list) {
+    Base::operator=(list);
+    return *this;
+}
+StringList& StringList::operator=(Base&& list) noexcept {
+    Base::operator=(std::move(list));
+    return *this;
+}
 StringList& StringList::operator=(StringList const& list) = default;
-StringList& StringList::operator=(StringList&& list) noexcept { Base::operator=(std::move(list)); return *this; }
-StringList& StringList::operator=(std::initializer_list<String> list) { Base::operator=(list); return *this; }
-std::expected<bool, StarException> StringList::contains(String const& text, String::CaseSensitivity cs) const {
-  for (auto const& item : *this) { auto result = text.compare(item, cs); if (!result) return std::unexpected(std::move(result.error())); if (*result == 0) return true; }
-  return false;
+StringList& StringList::operator=(StringList&& list) noexcept {
+    Base::operator=(std::move(list));
+    return *this;
+}
+StringList& StringList::operator=(std::initializer_list<String> list) {
+    Base::operator=(list);
+    return *this;
+}
+std::expected<bool, StarException> StringList::contains(String const& text,
+                                                        String::CaseSensitivity cs) const {
+    for (auto const& item : *this) {
+        auto result = text.compare(item, cs);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        if (*result == 0)
+            return true;
+    }
+    return false;
 }
 std::expected<StringList, StarException> StringList::trim_all(String const& pattern) const {
-  StringList result;
-  result.reserve(size());
-  for (auto const& item : *this) {
-    auto text = item.trim(pattern);
-    if (!text)
-      return std::unexpected(std::move(text.error()));
-    result.push_back(std::move(*text));
-  }
-  return result;
+    StringList result;
+    result.reserve(size());
+    for (auto const& item : *this) {
+        auto text = item.trim(pattern);
+        if (!text)
+            return std::unexpected(std::move(text.error()));
+        result.push_back(std::move(*text));
+    }
+    return result;
 }
 String StringList::join(String const& separator) const {
-  std::size_t bytes = 0;
-  for (auto it = begin(); it != end(); ++it) {
-    if (it != begin()) bytes = byte_size_sum(bytes, separator.utf8_size());
-    bytes = byte_size_sum(bytes, it->utf8_size());
-  }
-  String result;
-  result.reserve(bytes);
-  for (auto it = begin(); it != end(); ++it) { if (it != begin()) result.append(separator); result.append(*it); }
-  return result;
+    std::size_t bytes = 0;
+    for (auto it = begin(); it != end(); ++it) {
+        if (it != begin())
+            bytes = byte_size_sum(bytes, separator.utf8_size());
+        bytes = byte_size_sum(bytes, it->utf8_size());
+    }
+    String result;
+    result.reserve(bytes);
+    for (auto it = begin(); it != end(); ++it) {
+        if (it != begin())
+            result.append(separator);
+        result.append(*it);
+    }
+    return result;
 }
 StringList StringList::slice(std::optional<int> start, std::optional<int> stop, int step) const {
-  return Star::slice(*this, start, stop, step);
+    return Star::slice(*this, start, stop, step);
 }
-StringList StringList::sorted() const { StringList result = *this; result.sort(); return result; }
+StringList StringList::sorted() const {
+    StringList result = *this;
+    result.sort();
+    return result;
+}
 void write_text(TextBuffer& output, StringList const& list) {
-  output.push_back('(');
-  for (auto it = list.begin(); it != list.end(); ++it) {
-    if (it != list.begin())
-      output.append(", ");
-    output.push_back('\'');
-    output.append(it->utf8());
-    output.push_back('\'');
-  }
-  output.push_back(')');
+    output.push_back('(');
+    for (auto it = list.begin(); it != list.end(); ++it) {
+        if (it != list.begin())
+            output.append(", ");
+        output.push_back('\'');
+        output.append(it->utf8());
+        output.push_back('\'');
+    }
+    output.push_back(')');
 }
 std::size_t ValueHash<StringList>::operator()(StringList const& list) const {
-  std::size_t hash = 0;
-  for (auto const& text : list)
-    hash_combine(hash, hash_of(text));
-  return hash;
+    std::size_t hash = 0;
+    for (auto const& text : list)
+        hash_combine(hash, hash_of(text));
+    return hash;
 }
-}
+}  // namespace Star

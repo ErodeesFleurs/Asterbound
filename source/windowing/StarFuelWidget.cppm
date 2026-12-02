@@ -49,41 +49,44 @@ namespace Star {
 
 class FuelWidget : public Widget {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<FuelWidget, Widget>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<FuelWidget>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<FuelWidget, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<FuelWidget>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<FuelWidget>, StarException> create(GuiContext& context);
-  ~FuelWidget() override = default;
+    [[nodiscard]] static std::expected<std::shared_ptr<FuelWidget>, StarException>
+    create(GuiContext& context);
+    ~FuelWidget() override = default;
 
-  [[nodiscard]] std::expected<void, StarException> update(float dt) override;
+    [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 
-  void setCurrentFuelLevel(float amount);
-  void setMaxFuelLevel(float amount);
-  void setPotentialFuelAmount(float amount);
-  void setRequestedFuelAmount(float amount);
+    void setCurrentFuelLevel(float amount);
+    void setMaxFuelLevel(float amount);
+    void setPotentialFuelAmount(float amount);
+    void setRequestedFuelAmount(float amount);
 
-  void ping();
-
+    void ping();
 protected:
-  [[nodiscard]] std::expected<void, StarException> renderImpl() override;
+    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
 
-  float m_fuelLevel;
-  float m_maxLevel;
-  float m_potential;
-  float m_requested;
+    float m_fuelLevel;
+    float m_maxLevel;
+    float m_potential;
+    float m_requested;
 
-  float m_pingTimeout;
+    float m_pingTimeout;
 
-  TextStyle m_textStyle;
-
+    TextStyle m_textStyle;
 private:
-  explicit FuelWidget(GuiContext& context);
+    explicit FuelWidget(GuiContext& context);
 };
 
-}
+}  // namespace Star
 
 export module star.fuel_widget;
 
 export namespace Star {
-  using ::Star::FuelWidget;
+using ::Star::FuelWidget;
 }

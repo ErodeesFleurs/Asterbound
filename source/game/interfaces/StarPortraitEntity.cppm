@@ -34,18 +34,21 @@ namespace Star {
 
 class PortraitEntity : public virtual Entity {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<PortraitEntity, Entity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<PortraitEntity>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<PortraitEntity, Entity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<PortraitEntity>();
+    }
 
-  [[nodiscard]] virtual std::expected<List<Drawable>, StarException> portrait(PortraitMode mode) const = 0;
+    [[nodiscard]] virtual std::expected<List<Drawable>, StarException>
+    portrait(PortraitMode mode) const = 0;
 };
 
-}
+}  // namespace Star
 
 export module star.portrait_entity;
 
 export namespace Star {
-  using ::Star::PortraitEntity;
+using ::Star::PortraitEntity;
 }

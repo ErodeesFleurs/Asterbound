@@ -40,20 +40,22 @@ namespace Star {
 
 class WarpTargetEntity : public virtual TileEntity {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<WarpTargetEntity, TileEntity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<WarpTargetEntity>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<WarpTargetEntity, TileEntity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<WarpTargetEntity>();
+    }
 
-  // Foot position for things teleporting onto this entity, relative to root
-  // position.
-  [[nodiscard]] virtual std::expected<Vec2F, StarException> footPosition() const = 0;
+    // Foot position for things teleporting onto this entity, relative to root
+    // position.
+    [[nodiscard]] virtual std::expected<Vec2F, StarException> footPosition() const = 0;
 };
 
-}
+}  // namespace Star
 
 export module star.warp_target_entity;
 
 export namespace Star {
-  using ::Star::WarpTargetEntity;
+using ::Star::WarpTargetEntity;
 }

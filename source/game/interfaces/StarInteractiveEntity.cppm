@@ -36,44 +36,48 @@ using QuestOfferSnapshot = std::shared_ptr<List<QuestArcDescriptor> const>;
 // Keep each published generation alive independently of replacement or interpolation.
 class QuestOfferField final : public NetElementBasicField<QuestOfferSnapshot> {
 public:
-  void set(List<QuestArcDescriptor> offers);
-
+    void set(List<QuestArcDescriptor> offers);
 private:
-  [[nodiscard]] std::expected<void, StarException> read_data(DataStream& ds, QuestOfferSnapshot& offers) const override;
-  [[nodiscard]] std::expected<void, StarException> write_data(DataStream& ds, QuestOfferSnapshot const& offers) const override;
+    [[nodiscard]] std::expected<void, StarException>
+    read_data(DataStream& ds, QuestOfferSnapshot& offers) const override;
+    [[nodiscard]] std::expected<void, StarException>
+    write_data(DataStream& ds, QuestOfferSnapshot const& offers) const override;
 };
 
 class InteractiveEntity : public virtual Entity {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<InteractiveEntity, Entity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<InteractiveEntity>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<InteractiveEntity, Entity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<InteractiveEntity>();
+    }
 
-  // Interaction always takes place on the *server*, whether the interactive
-  // entity is master or slave there.
-  [[nodiscard]] virtual std::expected<InteractAction, StarException> interact(InteractRequest const& request) = 0;
+    // Interaction always takes place on the *server*, whether the interactive
+    // entity is master or slave there.
+    [[nodiscard]] virtual std::expected<InteractAction, StarException>
+    interact(InteractRequest const& request) = 0;
 
-  // Defaults to meta_bound_box
-  virtual RectF interactive_bound_box() const;
+    // Defaults to meta_bound_box
+    virtual RectF interactive_bound_box() const;
 
-  // Defaults to true
-  virtual bool is_interactive() const;
+    // Defaults to true
+    virtual bool is_interactive() const;
 
-  // Null means no offers. The snapshot stays valid across script callbacks.
-  [[nodiscard]] virtual QuestOfferSnapshot offered_quests() const noexcept;
-  [[nodiscard]] virtual std::expected<StringSet, StarException> turn_in_quests() const;
+    // Null means no offers. The snapshot stays valid across script callbacks.
+    [[nodiscard]] virtual QuestOfferSnapshot offered_quests() const noexcept;
+    [[nodiscard]] virtual std::expected<StringSet, StarException> turn_in_quests() const;
 
-  // Defaults to position()
-  [[nodiscard]] virtual std::expected<Vec2F, StarException> quest_indicator_position() const;
+    // Defaults to position()
+    [[nodiscard]] virtual std::expected<Vec2F, StarException> quest_indicator_position() const;
 };
 
-}
+}  // namespace Star
 
 export module star.interactive_entity;
 
 export namespace Star {
-  using ::Star::QuestOfferSnapshot;
-  using ::Star::QuestOfferField;
-  using ::Star::InteractiveEntity;
-}
+using ::Star::QuestOfferSnapshot;
+using ::Star::QuestOfferField;
+using ::Star::InteractiveEntity;
+}  // namespace Star

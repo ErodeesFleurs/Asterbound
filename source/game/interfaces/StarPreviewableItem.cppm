@@ -23,20 +23,26 @@ class TileDrawer;
 
 class PreviewableItem {
 public:
-  virtual void query_type(TypeQuery& query) const noexcept { query_type_of<PreviewableItem>(*this, query); }
-  virtual std::string_view dynamic_type_name() const noexcept { return Star::type_name<PreviewableItem>(); }
+    virtual void query_type(TypeQuery& query) const noexcept {
+        query_type_of<PreviewableItem>(*this, query);
+    }
+    virtual std::string_view dynamic_type_name() const noexcept {
+        return Star::type_name<PreviewableItem>();
+    }
 
-  virtual ~PreviewableItem() = default;
-  [[nodiscard]]
-  virtual std::expected<List<Drawable>, StarException> preview(std::optional<std::reference_wrapper<TileDrawer>> tileDrawer, std::shared_ptr<Player> const& viewer = {}) const = 0;
+    virtual ~PreviewableItem() = default;
+    [[nodiscard]]
+    virtual std::expected<List<Drawable>, StarException>
+    preview(std::optional<std::reference_wrapper<TileDrawer>> tileDrawer,
+            std::shared_ptr<Player> const& viewer = {}) const = 0;
 };
 
-}
+}  // namespace Star
 
 export module star.previewable_item;
 
 export namespace Star {
-  using ::Star::Player;
-  using ::Star::TileDrawer;
-  using ::Star::PreviewableItem;
-}
+using ::Star::Player;
+using ::Star::TileDrawer;
+using ::Star::PreviewableItem;
+}  // namespace Star

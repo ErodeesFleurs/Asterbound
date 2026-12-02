@@ -52,38 +52,39 @@ namespace Star {
 
 class VerticalLayout : public Layout {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<VerticalLayout, Layout>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<VerticalLayout>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<VerticalLayout, Layout>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<VerticalLayout>();
+    }
 
-  VerticalLayout(GuiContext& context);
-  VerticalLayout(GuiContext& context, VerticalAnchor verticalAnchor, int verticalSpacing = 0);
+    VerticalLayout(GuiContext& context);
+    VerticalLayout(GuiContext& context, VerticalAnchor verticalAnchor, int verticalSpacing = 0);
 
-  [[nodiscard]] std::expected<void, StarException> update(float dt) override;
-  Vec2I size() const override;
-  RectI relativeBoundRect() const override;
+    [[nodiscard]] std::expected<void, StarException> update(float dt) override;
+    Vec2I size() const override;
+    RectI relativeBoundRect() const override;
 
-  void setHorizontalAnchor(HorizontalAnchor horizontalAnchor);
-  void setVerticalAnchor(VerticalAnchor verticalAnchor);
-  void setVerticalSpacing(int verticalSpacing);
-  void setFillDown(bool fillDown);
-
+    void setHorizontalAnchor(HorizontalAnchor horizontalAnchor);
+    void setVerticalAnchor(VerticalAnchor verticalAnchor);
+    void setVerticalSpacing(int verticalSpacing);
+    void setFillDown(bool fillDown);
 private:
-  RectI contentBoundRect() const;
-  void updateLayout();
+    RectI contentBoundRect() const;
+    void updateLayout();
 
-  HorizontalAnchor m_horizontalAnchor;
-  VerticalAnchor m_verticalAnchor;
-  int m_verticalSpacing;
-  bool m_fillDown;
-  Vec2I m_size;
+    HorizontalAnchor m_horizontalAnchor;
+    VerticalAnchor m_verticalAnchor;
+    int m_verticalSpacing;
+    bool m_fillDown;
+    Vec2I m_size;
 };
 
-}
+}  // namespace Star
 
 export module star.vertical_layout;
 
 export namespace Star {
-  using ::Star::VerticalLayout;
+using ::Star::VerticalLayout;
 }

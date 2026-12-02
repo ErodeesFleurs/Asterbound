@@ -15,68 +15,67 @@ import star.vector;
 import star.line;
 namespace Star {
 
-enum class LogLevel {
-  Debug,
-  Info,
-  Warn,
-  Error
-};
-inline constexpr auto log_level_names = sorted_enum_names(std::to_array<std::pair<LogLevel, std::string_view>>({
-  {LogLevel::Debug, "Debug"},
-  {LogLevel::Info, "Info"},
-  {LogLevel::Warn, "Warn"},
-  {LogLevel::Error, "Error"}
-}));
+enum class LogLevel { Debug, Info, Warn, Error };
+inline constexpr auto log_level_names = sorted_enum_names(
+    std::to_array<std::pair<LogLevel, std::string_view>>({{LogLevel::Debug, "Debug"},
+                                                          {LogLevel::Info, "Info"},
+                                                          {LogLevel::Warn, "Warn"},
+                                                          {LogLevel::Error, "Error"}}));
 static_assert(valid_enum_names<log_level_names>());
 
 // A sink for Logger messages.
 class LogSink {
 public:
-  LogSink();
-  virtual ~LogSink();
+    LogSink();
+    virtual ~LogSink();
 
-  [[nodiscard]] virtual std::expected<void, StarException> log(std::string_view msg, LogLevel level) = 0;
+    [[nodiscard]] virtual std::expected<void, StarException> log(std::string_view msg,
+                                                                 LogLevel level) = 0;
 
-  void set_level(LogLevel level);
-  [[nodiscard]] LogLevel level() const noexcept;
-
+    void set_level(LogLevel level);
+    [[nodiscard]] LogLevel level() const noexcept;
 private:
-  std::atomic<LogLevel> m_level;
+    std::atomic<LogLevel> m_level;
 };
 
 class StdoutLogSink : public LogSink {
 public:
-  [[nodiscard]] std::expected<void, StarException> log(std::string_view msg, LogLevel level) override;
-
+    [[nodiscard]] std::expected<void, StarException> log(std::string_view msg,
+                                                         LogLevel level) override;
 private:
-  std::mutex m_log_mutex;
+    std::mutex m_log_mutex;
 };
 
 class FileLogSink : public LogSink {
 private:
-  struct ConstructionKey { explicit ConstructionKey() = default; };
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  FileLogSink(ConstructionKey, String filename, std::uint64_t size_limit, unsigned backups, String backup_filename)
-    : m_output(std::move(filename)), m_size_limit(size_limit), m_backups(backups),
-      m_backup_filename(std::move(backup_filename)) {}
+    FileLogSink(ConstructionKey, String filename, std::uint64_t size_limit, unsigned backups,
+                String backup_filename)
+        : m_output(std::move(filename)),
+          m_size_limit(size_limit),
+          m_backups(backups),
+          m_backup_filename(std::move(backup_filename)) {}
 
-  // Zero disables size-based rotation. Oversized records remain whole, rotating
-  // before the next record. The sink exclusively owns writes to this file.
-  [[nodiscard]] static std::expected<std::shared_ptr<FileLogSink>, StarException> create(
-      String const& filename, LogLevel level, bool truncate, std::uint64_t size_limit = 0,
-      unsigned backups = 10, std::optional<String> backup_filename = {});
+    // Zero disables size-based rotation. Oversized records remain whole, rotating
+    // before the next record. The sink exclusively owns writes to this file.
+    [[nodiscard]] static std::expected<std::shared_ptr<FileLogSink>, StarException>
+    create(String const& filename, LogLevel level, bool truncate, std::uint64_t size_limit = 0,
+           unsigned backups = 10, std::optional<String> backup_filename = {});
 
-  [[nodiscard]] std::expected<void, StarException> log(std::string_view msg, LogLevel level) override;
-
+    [[nodiscard]] std::expected<void, StarException> log(std::string_view msg,
+                                                         LogLevel level) override;
 private:
-  File m_output;
-  std::uint64_t m_size_limit;
-  unsigned m_backups;
-  String m_backup_filename;
-  // A failed write may have partially succeeded; refresh only on that path.
-  std::optional<std::uint64_t> m_size = 0;
-  std::string m_line;
-  std::mutex m_log_mutex;
+    File m_output;
+    std::uint64_t m_size_limit;
+    unsigned m_backups;
+    String m_backup_filename;
+    // A failed write may have partially succeeded; refresh only on that path.
+    std::optional<std::uint64_t> m_size = 0;
+    std::string m_line;
+    std::mutex m_log_mutex;
 };
 
 // A fixed-address log domain. Its sinks never affect another owner.
@@ -88,65 +87,69 @@ private:
 // supported; callbacks must not wait on another thread dispatching to this Logger.
 class Logger {
 public:
-  Logger();
-  void add_sink(std::shared_ptr<LogSink> s);
-  void remove_sink(std::shared_ptr<LogSink> const& sink);
-  void set_stdout_level(LogLevel level);
-  void remove_stdout_sink();
-  [[nodiscard]] std::expected<void, StarException> log(LogLevel level, std::string_view msg);
+    Logger();
+    void add_sink(std::shared_ptr<LogSink> s);
+    void remove_sink(std::shared_ptr<LogSink> const& sink);
+    void set_stdout_level(LogLevel level);
+    void remove_stdout_sink();
+    [[nodiscard]] std::expected<void, StarException> log(LogLevel level, std::string_view msg);
 
-  template <typename... Args>
-    requires (format_argument<Args> && ...)
-  [[nodiscard]] std::expected<void, StarException> logf(LogLevel level, std::format_string<Args...> msg, Args const&... args);
-  template <typename... Args>
-    requires (format_argument<Args> && ...)
-  [[nodiscard]] std::expected<void, StarException> debug(std::format_string<Args...> msg, Args const&... args);
-  template <typename... Args>
-    requires (format_argument<Args> && ...)
-  [[nodiscard]] std::expected<void, StarException> info(std::format_string<Args...> msg, Args const&... args);
-  template <typename... Args>
-    requires (format_argument<Args> && ...)
-  [[nodiscard]] std::expected<void, StarException> warn(std::format_string<Args...> msg, Args const&... args);
-  template <typename... Args>
-    requires (format_argument<Args> && ...)
-  [[nodiscard]] std::expected<void, StarException> error(std::format_string<Args...> msg, Args const&... args);
+    template <typename... Args>
+    requires(format_argument<Args> && ...)
+    [[nodiscard]] std::expected<void, StarException>
+    logf(LogLevel level, std::format_string<Args...> msg, Args const&... args);
+    template <typename... Args>
+    requires(format_argument<Args> && ...)
+    [[nodiscard]] std::expected<void, StarException> debug(std::format_string<Args...> msg,
+                                                           Args const&... args);
+    template <typename... Args>
+    requires(format_argument<Args> && ...)
+    [[nodiscard]] std::expected<void, StarException> info(std::format_string<Args...> msg,
+                                                          Args const&... args);
+    template <typename... Args>
+    requires(format_argument<Args> && ...)
+    [[nodiscard]] std::expected<void, StarException> warn(std::format_string<Args...> msg,
+                                                          Args const&... args);
+    template <typename... Args>
+    requires(format_argument<Args> && ...)
+    [[nodiscard]] std::expected<void, StarException> error(std::format_string<Args...> msg,
+                                                           Args const&... args);
 
-  // Summary at the requested severity; complete diagnostics only for Debug sinks.
-  [[nodiscard]] std::expected<void, StarException> log_exception(LogLevel level, std::string_view operation,
-                                                                 ExceptionDiagnostic const& error);
-  [[nodiscard]] std::expected<void, StarException> error_exception(std::string_view operation,
-                                                                   ExceptionDiagnostic const& error);
-  [[nodiscard]] std::expected<void, StarException> warn_exception(std::string_view operation,
-                                                                  ExceptionDiagnostic const& error);
-  // Start a fresh diagnostic epoch after script/asset reload.
-  void reset_exception_repeats();
-  bool loggable(LogLevel level);
-
+    // Summary at the requested severity; complete diagnostics only for Debug sinks.
+    [[nodiscard]] std::expected<void, StarException>
+    log_exception(LogLevel level, std::string_view operation, ExceptionDiagnostic const& error);
+    [[nodiscard]] std::expected<void, StarException>
+    error_exception(std::string_view operation, ExceptionDiagnostic const& error);
+    [[nodiscard]] std::expected<void, StarException>
+    warn_exception(std::string_view operation, ExceptionDiagnostic const& error);
+    // Start a fresh diagnostic epoch after script/asset reload.
+    void reset_exception_repeats();
+    bool loggable(LogLevel level);
 private:
-  using SinkRegistry = HashSet<std::shared_ptr<LogSink>>;
-  std::shared_ptr<SinkRegistry const> sink_snapshot(LogLevel level);
-  static bool accepts(SinkRegistry const& sinks, LogLevel level);
-  [[nodiscard]] std::expected<void, StarException> dispatch(SinkRegistry const& sinks, LogLevel level,
-                                                            std::string_view message);
-  [[nodiscard]] static std::expected<void, StarException> dispatch_locked(SinkRegistry const& sinks, LogLevel level,
-                                                                         std::string_view message);
+    using SinkRegistry = HashSet<std::shared_ptr<LogSink>>;
+    std::shared_ptr<SinkRegistry const> sink_snapshot(LogLevel level);
+    static bool accepts(SinkRegistry const& sinks, LogLevel level);
+    [[nodiscard]] std::expected<void, StarException>
+    dispatch(SinkRegistry const& sinks, LogLevel level, std::string_view message);
+    [[nodiscard]] static std::expected<void, StarException>
+    dispatch_locked(SinkRegistry const& sinks, LogLevel level, std::string_view message);
 
-  struct RepeatedException {
-    LogLevel level;
-    bool debug;
-    std::string operation;
-    std::shared_ptr<ExceptionSummary const> summary;
-    std::chrono::steady_clock::time_point reported;
-    std::uint64_t repeats = 0;
-    std::uint64_t delivery_id = 0;
-  };
-  std::vector<RepeatedException> m_repeated_exceptions;
-  std::uint64_t m_delivery_sequence = 0;
+    struct RepeatedException {
+        LogLevel level;
+        bool debug;
+        std::string operation;
+        std::shared_ptr<ExceptionSummary const> summary;
+        std::chrono::steady_clock::time_point reported;
+        std::uint64_t repeats = 0;
+        std::uint64_t delivery_id = 0;
+    };
+    std::vector<RepeatedException> m_repeated_exceptions;
+    std::uint64_t m_delivery_sequence = 0;
 
-  std::shared_ptr<StdoutLogSink> m_stdout_sink;
-  std::shared_ptr<SinkRegistry const> m_sinks;
-  std::mutex m_registry_mutex;
-  std::recursive_mutex m_dispatch_mutex;
+    std::shared_ptr<StdoutLogSink> m_stdout_sink;
+    std::shared_ptr<SinkRegistry const> m_sinks;
+    std::mutex m_registry_mutex;
+    std::recursive_mutex m_dispatch_mutex;
 };
 
 // Stateless diagnostics for process/bootstrap code without a business owner.
@@ -155,154 +158,157 @@ private:
 // reporting never terminates the caller or prevents its native error dialog.
 class EmergencyLog {
 public:
-  static void log(LogLevel level, std::string_view message);
-  template <typename... Args>
-    requires (format_argument<Args> && ...)
-  static void debug(std::format_string<Args...> format, Args const&... args) {
-    auto message = Star::format_checked(format, args...);
-    log(LogLevel::Debug, message);
-  }
-  template <typename... Args>
-    requires (format_argument<Args> && ...)
-  static void info(std::format_string<Args...> format, Args const&... args) {
-    auto message = Star::format_checked(format, args...);
-    log(LogLevel::Info, message);
-  }
-  template <typename... Args>
-    requires (format_argument<Args> && ...)
-  static void warn(std::format_string<Args...> format, Args const&... args) {
-    auto message = Star::format_checked(format, args...);
-    log(LogLevel::Warn, message);
-  }
-  template <typename... Args>
-    requires (format_argument<Args> && ...)
-  static void error(std::format_string<Args...> format, Args const&... args) {
-    auto message = Star::format_checked(format, args...);
-    log(LogLevel::Error, message);
-  }
+    static void log(LogLevel level, std::string_view message);
+    template <typename... Args>
+    requires(format_argument<Args> && ...)
+    static void debug(std::format_string<Args...> format, Args const&... args) {
+        auto message = Star::format_checked(format, args...);
+        log(LogLevel::Debug, message);
+    }
+    template <typename... Args>
+    requires(format_argument<Args> && ...)
+    static void info(std::format_string<Args...> format, Args const&... args) {
+        auto message = Star::format_checked(format, args...);
+        log(LogLevel::Info, message);
+    }
+    template <typename... Args>
+    requires(format_argument<Args> && ...)
+    static void warn(std::format_string<Args...> format, Args const&... args) {
+        auto message = Star::format_checked(format, args...);
+        log(LogLevel::Warn, message);
+    }
+    template <typename... Args>
+    requires(format_argument<Args> && ...)
+    static void error(std::format_string<Args...> format, Args const&... args) {
+        auto message = Star::format_checked(format, args...);
+        log(LogLevel::Error, message);
+    }
 };
 
 // For logging data that is very high frequency. It is a map of debug values to
 // be displayed every frame, or in a debug output window, etc.
 class LogMap {
 public:
-  [[nodiscard]] String get_value(String const& key) const;
-  void set_value(String const& key, String const& value);
-  void set_value(String const& key, String&& value);
+    [[nodiscard]] String get_value(String const& key) const;
+    void set_value(String const& key, String const& value);
+    void set_value(String const& key, String&& value);
 
-  template <typename T>
+    template <typename T>
     requires format_argument<T>
-  void set(String const& key, T const& t);
+    void set(String const& key, T const& t);
 
-  [[nodiscard]] Map<String, String> snapshot() const;
-  [[nodiscard]] Map<String, String> drain();
-  // Restore a failed drain without overwriting values published since then.
-  void restore_missing(Map<String, String> const& drained);
-  void clear();
-
+    [[nodiscard]] Map<String, String> snapshot() const;
+    [[nodiscard]] Map<String, String> drain();
+    // Restore a failed drain without overwriting values published since then.
+    void restore_missing(Map<String, String> const& drained);
+    void clear();
 private:
-  HashMap<String, String> m_values;
-  mutable std::mutex m_mutex;
+    HashMap<String, String> m_values;
+    mutable std::mutex m_mutex;
 };
 
 // Logging for spatial data.  Divided into multiple named coordinate spaces.
 class SpatialLogger {
 public:
-  // Maximum count of objects stored per space
-  static constexpr std::size_t max_lines = 200000;
-  static constexpr std::size_t max_points = 200000;
-  static constexpr std::size_t max_text = 10000;
+    // Maximum count of objects stored per space
+    static constexpr std::size_t max_lines = 200000;
+    static constexpr std::size_t max_points = 200000;
+    static constexpr std::size_t max_text = 10000;
 
-  struct Line {
-    Vec2F begin;
-    Vec2F end;
-    Vec4B color;
-  };
+    struct Line {
+        Vec2F begin;
+        Vec2F end;
+        Vec4B color;
+    };
 
-  struct Point {
-    Vec2F position;
-    Vec4B color;
-  };
+    struct Point {
+        Vec2F position;
+        Vec4B color;
+    };
 
-  struct LogText {
-    String text;
-    Vec2F position;
-    Vec4B color;
-  };
+    struct LogText {
+        String text;
+        Vec2F position;
+        Vec4B color;
+    };
 
-  void log_poly(std::string_view space, PolyF const& poly, Vec4B const& color);
-  void log_line(std::string_view space, Line2F const& line, Vec4B const& color);
-  void log_line(std::string_view space, Vec2F const& begin, Vec2F const& end, Vec4B const& color);
-  void log_point(std::string_view space, Vec2F const& position, Vec4B const& color);
-  void log_text(std::string_view space, String text, Vec2F const& position, Vec4B const& color);
+    void log_poly(std::string_view space, PolyF const& poly, Vec4B const& color);
+    void log_line(std::string_view space, Line2F const& line, Vec4B const& color);
+    void log_line(std::string_view space, Vec2F const& begin, Vec2F const& end, Vec4B const& color);
+    void log_point(std::string_view space, Vec2F const& position, Vec4B const& color);
+    void log_text(std::string_view space, String text, Vec2F const& position, Vec4B const& color);
 
-  Deque<Line> get_lines(std::string_view space, bool and_clear);
-  Deque<Point> get_points(std::string_view space, bool and_clear);
-  Deque<LogText> get_text(std::string_view space, bool and_clear);
-  void clear();
-  bool observed() const noexcept;
-  void set_observed(bool observed);
-
+    Deque<Line> get_lines(std::string_view space, bool and_clear);
+    Deque<Point> get_points(std::string_view space, bool and_clear);
+    Deque<LogText> get_text(std::string_view space, bool and_clear);
+    void clear();
+    bool observed() const noexcept;
+    void set_observed(bool observed);
 private:
-  std::mutex m_mutex;
-  StringMap<Deque<Line>> m_lines;
-  StringMap<Deque<Point>> m_points;
-  StringMap<Deque<LogText>> m_text;
-  std::atomic<bool> m_observed{false};
+    std::mutex m_mutex;
+    StringMap<Deque<Line>> m_lines;
+    StringMap<Deque<Point>> m_points;
+    StringMap<Deque<LogText>> m_text;
+    std::atomic<bool> m_observed{false};
 };
 
 template <typename... Args>
-  requires (format_argument<Args> && ...)
-[[nodiscard]] std::expected<void, StarException> Logger::logf(LogLevel level, std::format_string<Args...> msg, Args const&... args) {
-  auto sinks = sink_snapshot(level);
-  if (!sinks)
-    return {};
-  auto output = Star::format_checked(msg, args...);
-  return dispatch(*sinks, level, output);
+requires(format_argument<Args> && ...)
+[[nodiscard]] std::expected<void, StarException>
+Logger::logf(LogLevel level, std::format_string<Args...> msg, Args const&... args) {
+    auto sinks = sink_snapshot(level);
+    if (!sinks)
+        return {};
+    auto output = Star::format_checked(msg, args...);
+    return dispatch(*sinks, level, output);
 }
 
 template <typename... Args>
-  requires (format_argument<Args> && ...)
-[[nodiscard]] std::expected<void, StarException> Logger::debug(std::format_string<Args...> msg, Args const&... args) {
-  return logf(LogLevel::Debug, msg, args...);
+requires(format_argument<Args> && ...)
+[[nodiscard]] std::expected<void, StarException> Logger::debug(std::format_string<Args...> msg,
+                                                               Args const&... args) {
+    return logf(LogLevel::Debug, msg, args...);
 }
 
 template <typename... Args>
-  requires (format_argument<Args> && ...)
-[[nodiscard]] std::expected<void, StarException> Logger::info(std::format_string<Args...> msg, Args const&... args) {
-  return logf(LogLevel::Info, msg, args...);
+requires(format_argument<Args> && ...)
+[[nodiscard]] std::expected<void, StarException> Logger::info(std::format_string<Args...> msg,
+                                                              Args const&... args) {
+    return logf(LogLevel::Info, msg, args...);
 }
 
 template <typename... Args>
-  requires (format_argument<Args> && ...)
-[[nodiscard]] std::expected<void, StarException> Logger::warn(std::format_string<Args...> msg, Args const&... args) {
-  return logf(LogLevel::Warn, msg, args...);
+requires(format_argument<Args> && ...)
+[[nodiscard]] std::expected<void, StarException> Logger::warn(std::format_string<Args...> msg,
+                                                              Args const&... args) {
+    return logf(LogLevel::Warn, msg, args...);
 }
 
 template <typename... Args>
-  requires (format_argument<Args> && ...)
-[[nodiscard]] std::expected<void, StarException> Logger::error(std::format_string<Args...> msg, Args const&... args) {
-  return logf(LogLevel::Error, msg, args...);
+requires(format_argument<Args> && ...)
+[[nodiscard]] std::expected<void, StarException> Logger::error(std::format_string<Args...> msg,
+                                                               Args const&... args) {
+    return logf(LogLevel::Error, msg, args...);
 }
 
 template <typename T>
-  requires format_argument<T>
+requires format_argument<T>
 void LogMap::set(String const& key, T const& t) {
-  set_value(key, Star::to_string(t));
+    set_value(key, Star::to_string(t));
 }
 
-}
+}  // namespace Star
 
 export module star.logging;
 
 export namespace Star {
-  using ::Star::LogLevel;
-  using ::Star::log_level_names;
-  using ::Star::LogSink;
-  using ::Star::StdoutLogSink;
-  using ::Star::FileLogSink;
-  using ::Star::Logger;
-  using ::Star::EmergencyLog;
-  using ::Star::LogMap;
-  using ::Star::SpatialLogger;
-}
+using ::Star::LogLevel;
+using ::Star::log_level_names;
+using ::Star::LogSink;
+using ::Star::StdoutLogSink;
+using ::Star::FileLogSink;
+using ::Star::Logger;
+using ::Star::EmergencyLog;
+using ::Star::LogMap;
+using ::Star::SpatialLogger;
+}  // namespace Star

@@ -17,148 +17,155 @@ using JsonArray = List<Json>;
 class Image;
 
 struct ImageOperationExceptionTag {
-  static constexpr std::string_view name() { return "ImageOperationException"; }
+    static constexpr std::string_view name() {
+        return "ImageOperationException";
+    }
 };
 using ImageOperationException = StarError<ImageOperationExceptionTag, StarException>;
 
-[[nodiscard]] std::expected<StringList, StarException> color_directives_from_config(JsonArray const& directives);
-[[nodiscard]] std::expected<String, StarException> palette_swap_directives_from_config(Json const& swaps);
+[[nodiscard]] std::expected<StringList, StarException>
+color_directives_from_config(JsonArray const& directives);
+[[nodiscard]] std::expected<String, StarException>
+palette_swap_directives_from_config(Json const& swaps);
 
 struct NullImageOperation {};
 
 struct ErrorImageOperation {
-  StarException cause;
+    StarException cause;
 };
 
 struct HueShiftImageOperation {
-  // Finite angle in degrees, wrapped to one turn.
-  static HueShiftImageOperation hue_shift_degrees(float degrees);
+    // Finite angle in degrees, wrapped to one turn.
+    static HueShiftImageOperation hue_shift_degrees(float degrees);
 
-  // Value here is normalized to [0, 1).
-  float hue_shift_amount;
+    // Value here is normalized to [0, 1).
+    float hue_shift_amount;
 };
 
 struct SaturationShiftImageOperation {
-  // Specify saturation shift as amount normalized to 100
-  static SaturationShiftImageOperation saturation_shift_100(float amount);
+    // Specify saturation shift as amount normalized to 100
+    static SaturationShiftImageOperation saturation_shift_100(float amount);
 
-  // value here is normalized to 1.0
-  float saturation_shift_amount;
-  bool directive_rounding = false;
+    // value here is normalized to 1.0
+    float saturation_shift_amount;
+    bool directive_rounding = false;
 };
 
 struct BrightnessMultiplyImageOperation {
-  // Specify brightness multiply as amount where 0 means "no change" and 100
-  // means "x2" and -100 means "x0"
-  static BrightnessMultiplyImageOperation brightness_multiply_100(float amount);
+    // Specify brightness multiply as amount where 0 means "no change" and 100
+    // means "x2" and -100 means "x0"
+    static BrightnessMultiplyImageOperation brightness_multiply_100(float amount);
 
-  float brightness_multiply;
+    float brightness_multiply;
 };
 
 struct ColorLookupTables {
-  ColorLookupTables(Vec3B color, float amount);
+    ColorLookupTables(Vec3B color, float amount);
 
-  std::array<std::uint8_t, 256> r_table;
-  std::array<std::uint8_t, 256> g_table;
-  std::array<std::uint8_t, 256> b_table;
+    std::array<std::uint8_t, 256> r_table;
+    std::array<std::uint8_t, 256> g_table;
+    std::array<std::uint8_t, 256> b_table;
 };
 
 // Fades R G and B channels to the given color by the given amount, ignores A
 struct FadeToColorImageOperation {
-  FadeToColorImageOperation(Vec3B color, float amount);
+    FadeToColorImageOperation(Vec3B color, float amount);
 
-  Vec3B color;
-  float amount;
+    Vec3B color;
+    float amount;
 
-  // Copies retain the immutable tables selected at construction, independently of the public fields.
-  ColorLookupTables const& color_tables() const& { return tables ? *tables : identity_color_tables(); }
-  ColorLookupTables const& color_tables() const&& = delete;
-
+    // Copies retain the immutable tables selected at construction, independently of the public fields.
+    ColorLookupTables const& color_tables() const& {
+        return tables ? *tables : identity_color_tables();
+    }
+    ColorLookupTables const& color_tables() const&& = delete;
 private:
-  static ColorLookupTables const& identity_color_tables();
+    static ColorLookupTables const& identity_color_tables();
 
-  std::shared_ptr<ColorLookupTables const> tables;
+    std::shared_ptr<ColorLookupTables const> tables;
 };
 
 // Applies two FadeToColor operations in alternating rows to produce a scanline effect
 struct ScanLinesImageOperation {
-  FadeToColorImageOperation fade1;
-  FadeToColorImageOperation fade2;
+    FadeToColorImageOperation fade1;
+    FadeToColorImageOperation fade2;
 };
 
 // Sets RGB values to the given color, and ignores the alpha channel
 struct SetColorImageOperation {
-  Vec3B color;
+    Vec3B color;
 };
 
 using ColorReplaceMap = HashMap<Vec4B, Vec4B>;
 
 struct ColorReplaceImageOperation {
-  ColorReplaceMap color_replace_map;
+    ColorReplaceMap color_replace_map;
 };
 
 struct AlphaMaskImageOperation {
-  enum MaskMode { Additive, Subtractive };
+    enum MaskMode { Additive, Subtractive };
 
-  MaskMode mode;
-  StringList mask_images;
-  Vec2I offset;
+    MaskMode mode;
+    StringList mask_images;
+    Vec2I offset;
 };
 
 struct BlendImageOperation {
-  enum BlendMode { Multiply, Screen };
+    enum BlendMode { Multiply, Screen };
 
-  BlendMode mode;
-  StringList blend_images;
-  Vec2I offset;
-  bool directive_rounding = false;
+    BlendMode mode;
+    StringList blend_images;
+    Vec2I offset;
+    bool directive_rounding = false;
 };
 
 struct MultiplyImageOperation {
-  Vec4B color;
+    Vec4B color;
 };
 
 struct BorderImageOperation {
-  unsigned pixels;
-  Vec4B start_color;
-  Vec4B end_color;
-  bool outline_only;
-  bool include_transparent;
-  bool directive_rounding = false;
+    unsigned pixels;
+    Vec4B start_color;
+    Vec4B end_color;
+    bool outline_only;
+    bool include_transparent;
+    bool directive_rounding = false;
 };
 
-[[nodiscard]] std::expected<Vec2U, StarException> bordered_image_size(Vec2U const& size, unsigned pixels);
+[[nodiscard]] std::expected<Vec2U, StarException> bordered_image_size(Vec2U const& size,
+                                                                      unsigned pixels);
 
 struct ScaleImageOperation {
-  enum Mode { Nearest, Bilinear, Bicubic };
+    enum Mode { Nearest, Bilinear, Bicubic };
 
-  Mode mode;
-  Vec2F scale;
+    Mode mode;
+    Vec2F scale;
 };
 
 struct CropImageOperation {
-  RectI subset;
+    RectI subset;
 };
 
 struct FlipImageOperation {
-  enum Mode { FlipX, FlipY, FlipXY };
-  Mode mode;
+    enum Mode { FlipX, FlipY, FlipXY };
+    Mode mode;
 };
 
 using ImageOperation =
-  std::variant<NullImageOperation, ErrorImageOperation, HueShiftImageOperation, SaturationShiftImageOperation,
-               BrightnessMultiplyImageOperation, FadeToColorImageOperation, ScanLinesImageOperation,
-               SetColorImageOperation, ColorReplaceImageOperation, AlphaMaskImageOperation, BlendImageOperation,
-               MultiplyImageOperation, BorderImageOperation, ScaleImageOperation, CropImageOperation,
-               FlipImageOperation>;
+    std::variant<NullImageOperation, ErrorImageOperation, HueShiftImageOperation,
+                 SaturationShiftImageOperation, BrightnessMultiplyImageOperation,
+                 FadeToColorImageOperation, ScanLinesImageOperation, SetColorImageOperation,
+                 ColorReplaceImageOperation, AlphaMaskImageOperation, BlendImageOperation,
+                 MultiplyImageOperation, BorderImageOperation, ScaleImageOperation,
+                 CropImageOperation, FlipImageOperation>;
 
 ImageOperation image_operation_from_string(StringView string);
 String image_operation_to_string(ImageOperation const& operation);
 String color_replace_operation_to_string(ColorReplaceMap const& swaps);
 
-[[nodiscard]] std::expected<void, StarException>
-parse_image_operations(StringView params,
-                       std::function<std::expected<void, StarException>(ImageOperation&&)> outputter);
+[[nodiscard]] std::expected<void, StarException> parse_image_operations(
+    StringView params,
+    std::function<std::expected<void, StarException>(ImageOperation&&)> outputter);
 
 // Each operation is assumed to be separated by '?', with parameters
 // separated by ';' or '='
@@ -172,21 +179,23 @@ void add_image_operation_references(ImageOperation const& operation, StringList&
 StringList image_operation_references(List<ImageOperation> const& operations);
 
 using ImageReferenceCallback =
-  std::function<std::expected<std::optional<std::reference_wrapper<Image const>>, StarException>(
-    String const& ref_name)>;
+    std::function<std::expected<std::optional<std::reference_wrapper<Image const>>, StarException>(
+        String const& ref_name)>;
 
-[[nodiscard]] std::expected<void, StarException> process_image_operation(ImageOperation const& operation, Image& input,
-                                                                         ImageReferenceCallback ref_callback = {});
+[[nodiscard]] std::expected<void, StarException>
+process_image_operation(ImageOperation const& operation, Image& input,
+                        ImageReferenceCallback ref_callback = {});
 
 [[nodiscard]] std::expected<Image, StarException>
-process_image_operations(List<ImageOperation> const& operations, Image input, ImageReferenceCallback ref_callback = {});
+process_image_operations(List<ImageOperation> const& operations, Image input,
+                         ImageReferenceCallback ref_callback = {});
 
 // Applies the same optimizer in place to stable operation references. On failure,
 // successful prefix mutations and the failing operation's format promotion remain.
 [[nodiscard]] std::expected<void, StarException>
-process_image_operations(std::span<std::reference_wrapper<ImageOperation const> const> operations, Image& image,
-                         ImageReferenceCallback ref_callback = {});
-}// namespace Star
+process_image_operations(std::span<std::reference_wrapper<ImageOperation const> const> operations,
+                         Image& image, ImageReferenceCallback ref_callback = {});
+}  // namespace Star
 
 export module star.image_processing;
 
@@ -226,4 +235,4 @@ using ::Star::SaturationShiftImageOperation;
 using ::Star::ScaleImageOperation;
 using ::Star::ScanLinesImageOperation;
 using ::Star::SetColorImageOperation;
-}// namespace Star
+}  // namespace Star

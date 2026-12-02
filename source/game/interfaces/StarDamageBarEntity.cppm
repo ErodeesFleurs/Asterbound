@@ -34,31 +34,29 @@ import star.portrait_entity;
 
 namespace Star {
 
-enum class DamageBarType : std::uint8_t {
-  Default,
-  None,
-  Special
-};
+enum class DamageBarType : std::uint8_t { Default, None, Special };
 extern std::expected<EnumMap<DamageBarType>, StarException> const DamageBarTypeNames;
 
 class DamageBarEntity : public virtual PortraitEntity {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<DamageBarEntity, PortraitEntity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<DamageBarEntity>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<DamageBarEntity, PortraitEntity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<DamageBarEntity>();
+    }
 
-  virtual float health() const = 0;
-  [[nodiscard]] virtual std::expected<float, StarException> max_health() const = 0;
-  virtual DamageBarType damage_bar() const = 0;
+    virtual float health() const = 0;
+    [[nodiscard]] virtual std::expected<float, StarException> max_health() const = 0;
+    virtual DamageBarType damage_bar() const = 0;
 };
 
-}
+}  // namespace Star
 
 export module star.damage_bar_entity;
 
 export namespace Star {
-  using ::Star::DamageBarEntity;
-  using ::Star::DamageBarType;
-  using ::Star::DamageBarTypeNames;
-}
+using ::Star::DamageBarEntity;
+using ::Star::DamageBarType;
+using ::Star::DamageBarTypeNames;
+}  // namespace Star

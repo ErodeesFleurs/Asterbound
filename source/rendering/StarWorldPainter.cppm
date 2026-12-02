@@ -33,7 +33,6 @@ import star.worker_pool;
 import star.sector_array_2d;
 import star.perlin;
 
-
 namespace Star {
 class Assets;
 class EnvironmentPainter;
@@ -41,7 +40,7 @@ class TilePainter;
 class TileDrawer;
 class Root;
 class ImageMetadataDatabase;
-}
+}  // namespace Star
 import star.world_geometry;
 import star.collision_block;
 import star.liquid_types;
@@ -86,86 +85,91 @@ import star.drawable_painter;
 
 import star.world_camera;
 
-
 namespace Star {
 
 // Will update client rendering window internally
 class WorldPainter {
 public:
-  // Root outlives this painter; resource providers are refreshed for each frame.
-  [[nodiscard]] static std::expected<std::shared_ptr<WorldPainter>, StarException> create(Root& root);
+    // Root outlives this painter; resource providers are refreshed for each frame.
+    [[nodiscard]] static std::expected<std::shared_ptr<WorldPainter>, StarException>
+    create(Root& root);
 
-  [[nodiscard]] std::expected<void, StarException> renderInit(std::shared_ptr<Renderer> renderer);
+    [[nodiscard]] std::expected<void, StarException> renderInit(std::shared_ptr<Renderer> renderer);
 
-  void setCameraPosition(WorldGeometry const& worldGeometry, Vec2F const& position);
+    void setCameraPosition(WorldGeometry const& worldGeometry, Vec2F const& position);
 
-  WorldCamera& camera();
-  // Borrowed preview provider, unavailable until renderInit creates the renderer.
-  std::optional<std::reference_wrapper<TileDrawer>> tileDrawer() const;
+    WorldCamera& camera();
+    // Borrowed preview provider, unavailable until renderInit creates the renderer.
+    std::optional<std::reference_wrapper<TileDrawer>> tileDrawer() const;
 
-  void update(float dt);
-  [[nodiscard]] std::expected<void, StarException> render(WorldRenderData& render_data, std::function<std::expected<bool, StarException>()> light_waiter);
-  [[nodiscard]] std::expected<void, StarException> adjustLighting(WorldRenderData& render_data);
-
+    void update(float dt);
+    [[nodiscard]] std::expected<void, StarException>
+    render(WorldRenderData& render_data,
+           std::function<std::expected<bool, StarException>()> light_waiter);
+    [[nodiscard]] std::expected<void, StarException> adjustLighting(WorldRenderData& render_data);
 private:
-  explicit WorldPainter(Root& root);
-  [[nodiscard]] std::expected<void, StarException> initialize();
+    explicit WorldPainter(Root& root);
+    [[nodiscard]] std::expected<void, StarException> initialize();
 
-  struct ParticleDrawState {
-    RectF viewport;
-    RectF render_window;
-    float pixel_ratio;
-    float text_pixel_size;
-  };
+    struct ParticleDrawState {
+        RectF viewport;
+        RectF render_window;
+        float pixel_ratio;
+        float text_pixel_size;
+    };
 
-  [[nodiscard]] std::expected<void, StarException> render_particles(
-      List<Particle> const& particles, Particle::Layer layer, ParticleDrawState const& state);
-  [[nodiscard]] std::expected<void, StarException> renderBars(WorldRenderData& render_data);
+    [[nodiscard]] std::expected<void, StarException>
+    render_particles(List<Particle> const& particles, Particle::Layer layer,
+                     ParticleDrawState const& state);
+    [[nodiscard]] std::expected<void, StarException> renderBars(WorldRenderData& render_data);
 
-  [[nodiscard]] std::expected<void, StarException> draw_entity_layer(List<Drawable> const& drawables, EntityHighlightEffect highlight_effect);
+    [[nodiscard]] std::expected<void, StarException>
+    draw_entity_layer(List<Drawable> const& drawables, EntityHighlightEffect highlight_effect);
 
-  [[nodiscard]] std::expected<void, StarException> draw_drawable(Drawable const& drawable);
-  [[nodiscard]] std::expected<void, StarException> draw_projected_drawable(
-      Drawable const& drawable, Vec2F position, float pixel_ratio, RectF const& viewport);
-  [[nodiscard]] std::expected<void, StarException> draw_drawable_set(List<Drawable> const& drawables);
+    [[nodiscard]] std::expected<void, StarException> draw_drawable(Drawable const& drawable);
+    [[nodiscard]] std::expected<void, StarException>
+    draw_projected_drawable(Drawable const& drawable, Vec2F position, float pixel_ratio,
+                            RectF const& viewport);
+    [[nodiscard]] std::expected<void, StarException>
+    draw_drawable_set(List<Drawable> const& drawables);
 
-  Root& m_root;
-  WorldCamera m_camera;
+    Root& m_root;
+    WorldCamera m_camera;
 
-  std::shared_ptr<Renderer> m_renderer;
+    std::shared_ptr<Renderer> m_renderer;
 
-  std::shared_ptr<TextPainter> m_textPainter;
-  std::shared_ptr<DrawablePainter> m_drawablePainter;
-  std::shared_ptr<EnvironmentPainter> m_environmentPainter;
-  std::shared_ptr<TilePainter> m_tilePainter;
+    std::shared_ptr<TextPainter> m_textPainter;
+    std::shared_ptr<DrawablePainter> m_drawablePainter;
+    std::shared_ptr<EnvironmentPainter> m_environmentPainter;
+    std::shared_ptr<TilePainter> m_tilePainter;
 
-  Json m_highlight_config;
-  Map<EntityHighlightEffectType, std::pair<Directives, Directives>> m_highlight_directives;
-  FrameLayers<EntityDrawableGroup> m_entity_drawable_layers;
+    Json m_highlight_config;
+    Map<EntityHighlightEffectType, std::pair<Directives, Directives>> m_highlight_directives;
+    FrameLayers<EntityDrawableGroup> m_entity_drawable_layers;
 
-  Vec2F m_entityBarOffset;
-  Vec2F m_entityBarSpacing;
-  Vec2F m_entityBarSize;
-  Vec2F m_entityBarIconOffset;
+    Vec2F m_entityBarOffset;
+    Vec2F m_entityBarSpacing;
+    Vec2F m_entityBarSize;
+    Vec2F m_entityBarIconOffset;
 
-  // Updated every frame
+    // Updated every frame
 
-  std::shared_ptr<Assets const> m_assets;
-  std::shared_ptr<ImageMetadataDatabase const> m_image_metadata;
-  RectF m_worldScreenRect;
+    std::shared_ptr<Assets const> m_assets;
+    std::shared_ptr<ImageMetadataDatabase const> m_image_metadata;
+    RectF m_worldScreenRect;
 
-  Vec2F m_previous_camera_center;
-  Vec2F m_parallax_world_position;
+    Vec2F m_previous_camera_center;
+    Vec2F m_parallax_world_position;
 
-  RandomSource m_preloadRandom{0};
-  float m_preloadTextureChance;
+    RandomSource m_preloadRandom{0};
+    float m_preloadTextureChance;
 };
 
-}
+}  // namespace Star
 
 export module star.world_painter;
 
 export namespace Star {
-  using ::Star::Assets;
-  using ::Star::WorldPainter;
-}
+using ::Star::Assets;
+using ::Star::WorldPainter;
+}  // namespace Star

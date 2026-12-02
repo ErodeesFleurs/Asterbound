@@ -56,8 +56,6 @@ typedef ZSTD_CCtx ZSTD_CStream;
 import star.zstd_compression;
 import star.lua;
 
-
-
 import star.application;
 import star.statistics_service;
 import star.p2p_networking_service;
@@ -86,9 +84,7 @@ import star.lua_components;
 import star.widget_parsing;
 import star.gui_reader;
 
-
 import star.base_script_pane;
-
 
 import star.script_pane;
 import star.lua_game_converters;
@@ -200,117 +196,127 @@ import star.status_controller_lua_bindings;
 
 namespace Star {
 
-ScriptPane::ScriptPane(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, EntityId sourceEntityId)
-  : BaseScriptPane(guiContext), m_client(std::move(client)), m_sourceEntityId(sourceEntityId) {}
+ScriptPane::ScriptPane(GuiContext& guiContext, std::shared_ptr<UniverseClient> client,
+                       EntityId sourceEntityId)
+    : BaseScriptPane(guiContext),
+      m_client(std::move(client)),
+      m_sourceEntityId(sourceEntityId) {}
 
-std::expected<std::shared_ptr<ScriptPane>, StarException> ScriptPane::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, Json config, EntityId sourceEntityId) {
-  auto pane = std::shared_ptr<ScriptPane>(new ScriptPane(guiContext, std::move(client), sourceEntityId));
-  auto initialized = pane->init(std::move(config));
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  auto player = LuaBindings::make_player_callbacks(guiContext.root(), *pane->m_client->mainPlayer());
-  if (!player)
-    return std::unexpected(std::move(player.error()));
-  auto playerAdded = pane->m_script.add_callbacks("player", std::move(*player));
-  if (!playerAdded)
-    return std::unexpected(std::move(playerAdded.error()));
-  auto status = LuaBindings::make_status_controller_callbacks(pane->m_client->mainPlayer()->status_controller());
-  if (!status)
-    return std::unexpected(std::move(status.error()));
-  auto statusAdded = pane->m_script.add_callbacks("status", std::move(*status));
-  if (!statusAdded)
-    return std::unexpected(std::move(statusAdded.error()));
-  auto celestial = LuaBindings::make_celestial_callbacks(guiContext.root(), *pane->m_client);
-  if (!celestial)
-    return std::unexpected(std::move(celestial.error()));
-  auto celestialAdded = pane->m_script.add_callbacks("celestial", std::move(*celestial));
-  if (!celestialAdded)
-    return std::unexpected(std::move(celestialAdded.error()));
-  return pane;
+std::expected<std::shared_ptr<ScriptPane>, StarException>
+ScriptPane::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, Json config,
+                   EntityId sourceEntityId) {
+    auto pane =
+        std::shared_ptr<ScriptPane>(new ScriptPane(guiContext, std::move(client), sourceEntityId));
+    auto initialized = pane->init(std::move(config));
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    auto player =
+        LuaBindings::make_player_callbacks(guiContext.root(), *pane->m_client->mainPlayer());
+    if (!player)
+        return std::unexpected(std::move(player.error()));
+    auto playerAdded = pane->m_script.add_callbacks("player", std::move(*player));
+    if (!playerAdded)
+        return std::unexpected(std::move(playerAdded.error()));
+    auto status = LuaBindings::make_status_controller_callbacks(
+        pane->m_client->mainPlayer()->status_controller());
+    if (!status)
+        return std::unexpected(std::move(status.error()));
+    auto statusAdded = pane->m_script.add_callbacks("status", std::move(*status));
+    if (!statusAdded)
+        return std::unexpected(std::move(statusAdded.error()));
+    auto celestial = LuaBindings::make_celestial_callbacks(guiContext.root(), *pane->m_client);
+    if (!celestial)
+        return std::unexpected(std::move(celestial.error()));
+    auto celestialAdded = pane->m_script.add_callbacks("celestial", std::move(*celestial));
+    if (!celestialAdded)
+        return std::unexpected(std::move(celestialAdded.error()));
+    return pane;
 }
 
 std::expected<void, StarException> ScriptPane::displayed() {
-  auto world = m_client->worldClient();
-  if (world && world->inWorld()) {
-    auto configured = m_script.set_lua_root(world->luaRoot());
-    if (!configured)
-      return std::unexpected(std::move(configured.error()));
-    auto callbacks = LuaBindings::makeWorldCallbacks(context().root(), *world);
-    if (!callbacks)
-      return std::unexpected(std::move(callbacks.error()));
-    auto added = m_script.add_callbacks("world", std::move(*callbacks));
-    if (!added)
-      return std::unexpected(std::move(added.error()));
-  }
-  return BaseScriptPane::displayed();
+    auto world = m_client->worldClient();
+    if (world && world->inWorld()) {
+        auto configured = m_script.set_lua_root(world->luaRoot());
+        if (!configured)
+            return std::unexpected(std::move(configured.error()));
+        auto callbacks = LuaBindings::makeWorldCallbacks(context().root(), *world);
+        if (!callbacks)
+            return std::unexpected(std::move(callbacks.error()));
+        auto added = m_script.add_callbacks("world", std::move(*callbacks));
+        if (!added)
+            return std::unexpected(std::move(added.error()));
+    }
+    return BaseScriptPane::displayed();
 }
 
 std::expected<void, StarException> ScriptPane::dismissed() {
-  auto dismissed = BaseScriptPane::dismissed();
-  auto removed = m_script.remove_callbacks("world");
-  if (!dismissed)
-    return std::unexpected(std::move(dismissed.error()));
-  if (!removed)
-    return std::unexpected(std::move(removed.error()));
-  return {};
+    auto dismissed = BaseScriptPane::dismissed();
+    auto removed = m_script.remove_callbacks("world");
+    if (!dismissed)
+        return std::unexpected(std::move(dismissed.error()));
+    if (!removed)
+        return std::unexpected(std::move(removed.error()));
+    return {};
 }
 
 std::expected<void, StarException> ScriptPane::tick(float dt) {
-  if (m_sourceEntityId != null_entity_id) {
-    auto reachable = m_client->worldClient()->playerCanReachEntity(m_sourceEntityId);
-    if (!reachable)
-      return std::unexpected(std::move(reachable.error()));
-    if (!*reachable)
-      dismiss();
-  }
-  return BaseScriptPane::tick(dt);
+    if (m_sourceEntityId != null_entity_id) {
+        auto reachable = m_client->worldClient()->playerCanReachEntity(m_sourceEntityId);
+        if (!reachable)
+            return std::unexpected(std::move(reachable.error()));
+        if (!*reachable)
+            dismiss();
+    }
+    return BaseScriptPane::tick(dt);
 }
 
-std::expected<std::shared_ptr<Pane>, StarException> ScriptPane::createTooltip(Vec2I const& screenPosition) {
-  auto result = recover_lua_script_error(m_script.invoke<Json>("createTooltip", screenPosition));
-  if (!result)
-    return std::unexpected(std::move(result.error()));
-  if (*result && !(**result).is_null())
-    return buildScriptTooltip(**result);
-  std::shared_ptr<Item> item;
-  if (auto child = getChildAt(screenPosition)) {
-    if (auto itemSlot = as<ItemSlotWidget>(child))
-      item = itemSlot->item();
-    if (auto itemGrid = as<ItemGridWidget>(child)) {
-      auto selected = itemGrid->itemAt(screenPosition);
-      if (!selected)
-        return std::unexpected(std::move(selected.error()));
-      item = std::move(*selected);
+std::expected<std::shared_ptr<Pane>, StarException>
+ScriptPane::createTooltip(Vec2I const& screenPosition) {
+    auto result = recover_lua_script_error(m_script.invoke<Json>("createTooltip", screenPosition));
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    if (*result && !(**result).is_null())
+        return buildScriptTooltip(**result);
+    std::shared_ptr<Item> item;
+    if (auto child = getChildAt(screenPosition)) {
+        if (auto itemSlot = as<ItemSlotWidget>(child))
+            item = itemSlot->item();
+        if (auto itemGrid = as<ItemGridWidget>(child)) {
+            auto selected = itemGrid->itemAt(screenPosition);
+            if (!selected)
+                return std::unexpected(std::move(selected.error()));
+            item = std::move(*selected);
+        }
     }
-  }
-  if (item)
-    return ItemTooltipBuilder::buildItemTooltip(context(), item, m_client->mainPlayer());
-  return std::shared_ptr<Pane>{};
+    if (item)
+        return ItemTooltipBuilder::buildItemTooltip(context(), item, m_client->mainPlayer());
+    return std::shared_ptr<Pane>{};
 }
 
 std::expected<LuaCallbacks, StarException> ScriptPane::makePaneCallbacks() {
-  auto callbacks = BaseScriptPane::makePaneCallbacks();
-  if (!callbacks)
-    return std::unexpected(std::move(callbacks.error()));
-  auto registered = callbacks->register_callback("sourceEntity", [this]() { return m_sourceEntityId; });
-  if (!registered)
-    return std::unexpected(std::move(registered.error()));
-  return std::move(*callbacks);
+    auto callbacks = BaseScriptPane::makePaneCallbacks();
+    if (!callbacks)
+        return std::unexpected(std::move(callbacks.error()));
+    auto registered =
+        callbacks->register_callback("sourceEntity", [this]() { return m_sourceEntityId; });
+    if (!registered)
+        return std::unexpected(std::move(registered.error()));
+    return std::move(*callbacks);
 }
 
 std::expected<bool, StarException> ScriptPane::openWithInventory() const {
-  return m_config.get_bool("openWithInventory", false);
+    return m_config.get_bool("openWithInventory", false);
 }
 
 std::expected<bool, StarException> ScriptPane::closeWithInventory() const {
-  auto open = openWithInventory();
-  if (!open)
-    return std::unexpected(std::move(open.error()));
-  return m_config.get_bool("closeWithInventory", *open);
+    auto open = openWithInventory();
+    if (!open)
+        return std::unexpected(std::move(open.error()));
+    return m_config.get_bool("closeWithInventory", *open);
 }
 
 EntityId ScriptPane::sourceEntityId() const {
-  return m_sourceEntityId;
+    return m_sourceEntityId;
 }
 
-}
+}  // namespace Star

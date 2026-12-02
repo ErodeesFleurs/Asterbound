@@ -29,235 +29,242 @@ import star.root_base;
 import star.root;
 import star.configuration;
 
-
 namespace Star {
 
 constexpr unsigned KeyChordModMask = [] {
-  unsigned mask = 0;
-  for (auto const& pair : KeyChordMods)
-    mask |= std::to_underlying(pair.second);
-  return mask;
+    unsigned mask = 0;
+    for (auto const& pair : KeyChordMods)
+        mask |= std::to_underlying(pair.second);
+    return mask;
 }();
 
-extern std::expected<EnumMap<InterfaceAction>, StarException> const InterfaceActionNames = EnumMap<InterfaceAction>::create({
-    {InterfaceAction::None, "None"},
-    {InterfaceAction::PlayerUp, "PlayerUp"},
-    {InterfaceAction::PlayerDown, "PlayerDown"},
-    {InterfaceAction::PlayerLeft, "PlayerLeft"},
-    {InterfaceAction::PlayerRight, "PlayerRight"},
-    {InterfaceAction::PlayerJump, "PlayerJump"},
-    {InterfaceAction::PlayerMainItem, "PlayerMainItem"},
-    {InterfaceAction::PlayerAltItem, "PlayerAltItem"},
-    {InterfaceAction::PlayerDropItem, "PlayerDropItem"},
-    {InterfaceAction::PlayerInteract, "PlayerInteract"},
-    {InterfaceAction::PlayerShifting, "PlayerShifting"},
-    {InterfaceAction::PlayerTechAction1, "PlayerTechAction1"},
-    {InterfaceAction::PlayerTechAction2, "PlayerTechAction2"},
-    {InterfaceAction::PlayerTechAction3, "PlayerTechAction3"},
-    {InterfaceAction::EmoteBlabbering, "EmoteBlabbering"},
-    {InterfaceAction::EmoteShouting, "EmoteShouting"},
-    {InterfaceAction::EmoteHappy, "EmoteHappy"},
-    {InterfaceAction::EmoteSad, "EmoteSad"},
-    {InterfaceAction::EmoteNeutral, "EmoteNeutral"},
-    {InterfaceAction::EmoteLaugh, "EmoteLaugh"},
-    {InterfaceAction::EmoteAnnoyed, "EmoteAnnoyed"},
-    {InterfaceAction::EmoteOh, "EmoteOh"},
-    {InterfaceAction::EmoteOooh, "EmoteOooh"},
-    {InterfaceAction::EmoteBlink, "EmoteBlink"},
-    {InterfaceAction::EmoteWink, "EmoteWink"},
-    {InterfaceAction::EmoteEat, "EmoteEat"},
-    {InterfaceAction::EmoteSleep, "EmoteSleep"},
-    {InterfaceAction::ShowLabels, "ShowLabels"},
-    {InterfaceAction::CameraShift, "CameraShift"},
-    {InterfaceAction::TitleBack, "TitleBack"},
-    {InterfaceAction::CinematicSkip, "CinematicSkip"},
-    {InterfaceAction::CinematicNext, "CinematicNext"},
-    {InterfaceAction::GuiClose, "GuiClose"},
-    {InterfaceAction::GuiShifting, "GuiShifting"},
-    {InterfaceAction::KeybindingClear, "KeybindingClear"},
-    {InterfaceAction::KeybindingCancel, "KeybindingCancel"},
-    {InterfaceAction::ChatPageUp, "ChatPageUp"},
-    {InterfaceAction::ChatPageDown, "ChatPageDown"},
-    {InterfaceAction::ChatPreviousLine, "ChatPreviousLine"},
-    {InterfaceAction::ChatNextLine, "ChatNextLine"},
-    {InterfaceAction::ChatSendLine, "ChatSendLine"},
-    {InterfaceAction::ChatBegin, "ChatBegin"},
-    {InterfaceAction::ChatBeginCommand, "ChatBeginCommand"},
-    {InterfaceAction::ChatStop, "ChatStop"},
-    {InterfaceAction::InterfaceShowHelp, "InterfaceShowHelp"},
-    {InterfaceAction::InterfaceHideHud, "InterfaceHideHud"},
-    {InterfaceAction::InterfaceChangeBarGroup, "InterfaceChangeBarGroup"},
-    {InterfaceAction::InterfaceDeselectHands, "InterfaceDeselectHands"},
-    {InterfaceAction::InterfaceBar1, "InterfaceBar1"},
-    {InterfaceAction::InterfaceBar2, "InterfaceBar2"},
-    {InterfaceAction::InterfaceBar3, "InterfaceBar3"},
-    {InterfaceAction::InterfaceBar4, "InterfaceBar4"},
-    {InterfaceAction::InterfaceBar5, "InterfaceBar5"},
-    {InterfaceAction::InterfaceBar6, "InterfaceBar6"},
-    {InterfaceAction::InterfaceBar7, "InterfaceBar7"},
-    {InterfaceAction::InterfaceBar8, "InterfaceBar8"},
-    {InterfaceAction::InterfaceBar9, "InterfaceBar9"},
-    {InterfaceAction::InterfaceBar10, "InterfaceBar10"},
-    {InterfaceAction::EssentialBar1, "EssentialBar1"},
-    {InterfaceAction::EssentialBar2, "EssentialBar2"},
-    {InterfaceAction::EssentialBar3, "EssentialBar3"},
-    {InterfaceAction::EssentialBar4, "EssentialBar4"},
-    {InterfaceAction::InterfaceRepeatCommand, "InterfaceRepeatCommand"},
-    {InterfaceAction::InterfaceToggleFullscreen, "InterfaceToggleFullscreen"},
-    {InterfaceAction::InterfaceReload, "InterfaceReload"},
-    {InterfaceAction::InterfaceEscapeMenu, "InterfaceEscapeMenu"},
-    {InterfaceAction::InterfaceInventory, "InterfaceInventory"},
-    {InterfaceAction::InterfaceCodex, "InterfaceCodex"},
-    {InterfaceAction::InterfaceQuest, "InterfaceQuest"},
-    {InterfaceAction::InterfaceCrafting, "InterfaceCrafting"},
-});
+extern std::expected<EnumMap<InterfaceAction>, StarException> const InterfaceActionNames =
+    EnumMap<InterfaceAction>::create({
+        {InterfaceAction::None, "None"},
+        {InterfaceAction::PlayerUp, "PlayerUp"},
+        {InterfaceAction::PlayerDown, "PlayerDown"},
+        {InterfaceAction::PlayerLeft, "PlayerLeft"},
+        {InterfaceAction::PlayerRight, "PlayerRight"},
+        {InterfaceAction::PlayerJump, "PlayerJump"},
+        {InterfaceAction::PlayerMainItem, "PlayerMainItem"},
+        {InterfaceAction::PlayerAltItem, "PlayerAltItem"},
+        {InterfaceAction::PlayerDropItem, "PlayerDropItem"},
+        {InterfaceAction::PlayerInteract, "PlayerInteract"},
+        {InterfaceAction::PlayerShifting, "PlayerShifting"},
+        {InterfaceAction::PlayerTechAction1, "PlayerTechAction1"},
+        {InterfaceAction::PlayerTechAction2, "PlayerTechAction2"},
+        {InterfaceAction::PlayerTechAction3, "PlayerTechAction3"},
+        {InterfaceAction::EmoteBlabbering, "EmoteBlabbering"},
+        {InterfaceAction::EmoteShouting, "EmoteShouting"},
+        {InterfaceAction::EmoteHappy, "EmoteHappy"},
+        {InterfaceAction::EmoteSad, "EmoteSad"},
+        {InterfaceAction::EmoteNeutral, "EmoteNeutral"},
+        {InterfaceAction::EmoteLaugh, "EmoteLaugh"},
+        {InterfaceAction::EmoteAnnoyed, "EmoteAnnoyed"},
+        {InterfaceAction::EmoteOh, "EmoteOh"},
+        {InterfaceAction::EmoteOooh, "EmoteOooh"},
+        {InterfaceAction::EmoteBlink, "EmoteBlink"},
+        {InterfaceAction::EmoteWink, "EmoteWink"},
+        {InterfaceAction::EmoteEat, "EmoteEat"},
+        {InterfaceAction::EmoteSleep, "EmoteSleep"},
+        {InterfaceAction::ShowLabels, "ShowLabels"},
+        {InterfaceAction::CameraShift, "CameraShift"},
+        {InterfaceAction::TitleBack, "TitleBack"},
+        {InterfaceAction::CinematicSkip, "CinematicSkip"},
+        {InterfaceAction::CinematicNext, "CinematicNext"},
+        {InterfaceAction::GuiClose, "GuiClose"},
+        {InterfaceAction::GuiShifting, "GuiShifting"},
+        {InterfaceAction::KeybindingClear, "KeybindingClear"},
+        {InterfaceAction::KeybindingCancel, "KeybindingCancel"},
+        {InterfaceAction::ChatPageUp, "ChatPageUp"},
+        {InterfaceAction::ChatPageDown, "ChatPageDown"},
+        {InterfaceAction::ChatPreviousLine, "ChatPreviousLine"},
+        {InterfaceAction::ChatNextLine, "ChatNextLine"},
+        {InterfaceAction::ChatSendLine, "ChatSendLine"},
+        {InterfaceAction::ChatBegin, "ChatBegin"},
+        {InterfaceAction::ChatBeginCommand, "ChatBeginCommand"},
+        {InterfaceAction::ChatStop, "ChatStop"},
+        {InterfaceAction::InterfaceShowHelp, "InterfaceShowHelp"},
+        {InterfaceAction::InterfaceHideHud, "InterfaceHideHud"},
+        {InterfaceAction::InterfaceChangeBarGroup, "InterfaceChangeBarGroup"},
+        {InterfaceAction::InterfaceDeselectHands, "InterfaceDeselectHands"},
+        {InterfaceAction::InterfaceBar1, "InterfaceBar1"},
+        {InterfaceAction::InterfaceBar2, "InterfaceBar2"},
+        {InterfaceAction::InterfaceBar3, "InterfaceBar3"},
+        {InterfaceAction::InterfaceBar4, "InterfaceBar4"},
+        {InterfaceAction::InterfaceBar5, "InterfaceBar5"},
+        {InterfaceAction::InterfaceBar6, "InterfaceBar6"},
+        {InterfaceAction::InterfaceBar7, "InterfaceBar7"},
+        {InterfaceAction::InterfaceBar8, "InterfaceBar8"},
+        {InterfaceAction::InterfaceBar9, "InterfaceBar9"},
+        {InterfaceAction::InterfaceBar10, "InterfaceBar10"},
+        {InterfaceAction::EssentialBar1, "EssentialBar1"},
+        {InterfaceAction::EssentialBar2, "EssentialBar2"},
+        {InterfaceAction::EssentialBar3, "EssentialBar3"},
+        {InterfaceAction::EssentialBar4, "EssentialBar4"},
+        {InterfaceAction::InterfaceRepeatCommand, "InterfaceRepeatCommand"},
+        {InterfaceAction::InterfaceToggleFullscreen, "InterfaceToggleFullscreen"},
+        {InterfaceAction::InterfaceReload, "InterfaceReload"},
+        {InterfaceAction::InterfaceEscapeMenu, "InterfaceEscapeMenu"},
+        {InterfaceAction::InterfaceInventory, "InterfaceInventory"},
+        {InterfaceAction::InterfaceCodex, "InterfaceCodex"},
+        {InterfaceAction::InterfaceQuest, "InterfaceQuest"},
+        {InterfaceAction::InterfaceCrafting, "InterfaceCrafting"},
+    });
 
 std::expected<KeyChord, StarException> inputDescriptorFromJson(Json const& json) {
-  Key key;
-  auto type = json.get_string("type");
-  if (!type)
-    return std::unexpected(std::move(type.error()));
-  if (*type != "key")
-    return std::unexpected(StarException::format("Improper bindings type '{}'", *type));
-  auto value = json.get("value");
-  if (!value)
-    return std::unexpected(std::move(value.error()));
-  if (value->is_type(Json::Type::String)) {
-    auto name = value->to_string();
-    if (!name)
-      return std::unexpected(std::move(name.error()));
-    auto parsed = enum_value<key_names>(*name);
-    if (!parsed)
-      return std::unexpected(std::move(parsed.error()));
-    key = *parsed;
-  } else if (value->can_convert(Json::Type::Int)) {
-    auto number = value->to_uint();
-    if (!number)
-      return std::unexpected(std::move(number.error()));
-    key = static_cast<Key>(*number);
-  } else {
-    auto repr = value->repr();
-    if (!repr)
-      return std::unexpected(std::move(repr.error()));
-    return std::unexpected(StarException::format("Improper key value '{}'", *repr));
-  }
-  auto modsJson = json.get("mods");
-  if (!modsJson)
-    return std::unexpected(std::move(modsJson.error()));
-  auto entries = modsJson->iterate_array();
-  if (!entries)
-    return std::unexpected(std::move(entries.error()));
-  KeyMod mods = KeyMod::NoMod;
-  for (auto const& entry : *entries) {
-    auto name = entry.to_string();
-    if (!name)
-      return std::unexpected(std::move(name.error()));
-    auto parsed = enum_value<key_mod_names>(*name);
-    if (!parsed)
-      return std::unexpected(std::move(parsed.error()));
-    mods |= *parsed;
-  }
-  return KeyChord{.key = key, .mods = mods};
+    Key key;
+    auto type = json.get_string("type");
+    if (!type)
+        return std::unexpected(std::move(type.error()));
+    if (*type != "key")
+        return std::unexpected(StarException::format("Improper bindings type '{}'", *type));
+    auto value = json.get("value");
+    if (!value)
+        return std::unexpected(std::move(value.error()));
+    if (value->is_type(Json::Type::String)) {
+        auto name = value->to_string();
+        if (!name)
+            return std::unexpected(std::move(name.error()));
+        auto parsed = enum_value<key_names>(*name);
+        if (!parsed)
+            return std::unexpected(std::move(parsed.error()));
+        key = *parsed;
+    } else if (value->can_convert(Json::Type::Int)) {
+        auto number = value->to_uint();
+        if (!number)
+            return std::unexpected(std::move(number.error()));
+        key = static_cast<Key>(*number);
+    } else {
+        auto repr = value->repr();
+        if (!repr)
+            return std::unexpected(std::move(repr.error()));
+        return std::unexpected(StarException::format("Improper key value '{}'", *repr));
+    }
+    auto modsJson = json.get("mods");
+    if (!modsJson)
+        return std::unexpected(std::move(modsJson.error()));
+    auto entries = modsJson->iterate_array();
+    if (!entries)
+        return std::unexpected(std::move(entries.error()));
+    KeyMod mods = KeyMod::NoMod;
+    for (auto const& entry : *entries) {
+        auto name = entry.to_string();
+        if (!name)
+            return std::unexpected(std::move(name.error()));
+        auto parsed = enum_value<key_mod_names>(*name);
+        if (!parsed)
+            return std::unexpected(std::move(parsed.error()));
+        mods |= *parsed;
+    }
+    return KeyChord{.key = key, .mods = mods};
 }
 
 std::expected<Json, StarException> inputDescriptorToJson(KeyChord const& chord) {
-  JsonArray modNames;
-  for (auto const& p : key_mod_names) {
-    if ((chord.mods & p.first) != KeyMod::NoMod)
-      modNames.push_back(String(p.second));
-  }
-  auto name = enum_name<key_names>(chord.key);
-  if (!name)
-    return std::unexpected(std::move(name.error()));
-  return JsonObject{{"type", "key"}, {"value", String(*name)}, {"mods", modNames}};
+    JsonArray modNames;
+    for (auto const& p : key_mod_names) {
+        if ((chord.mods & p.first) != KeyMod::NoMod)
+            modNames.push_back(String(p.second));
+    }
+    auto name = enum_name<key_names>(chord.key);
+    if (!name)
+        return std::unexpected(std::move(name.error()));
+    return JsonObject{{"type", "key"}, {"value", String(*name)}, {"mods", modNames}};
 }
 
 std::expected<String, StarException> printInputDescriptor(KeyChord chord) {
-  StringList modNames;
-  for (auto const& p : key_mod_names) {
-    if ((chord.mods & p.first) != KeyMod::NoMod)
-      modNames.push_back(String(p.second));
-  }
-  auto name = enum_name<key_names>(chord.key);
-  if (!name)
-    return std::unexpected(std::move(name.error()));
-  return String::join_with(" + ", modNames.join(" + "), String(*name));
+    StringList modNames;
+    for (auto const& p : key_mod_names) {
+        if ((chord.mods & p.first) != KeyMod::NoMod)
+            modNames.push_back(String(p.second));
+    }
+    auto name = enum_name<key_names>(chord.key);
+    if (!name)
+        return std::unexpected(std::move(name.error()));
+    return String::join_with(" + ", modNames.join(" + "), String(*name));
 }
 
 KeyBindings::KeyBindings() = default;
 
 std::expected<KeyBindings, StarException> KeyBindings::create(Root& root, Json const& json) {
-  if (!InterfaceActionNames)
-    return std::unexpected(InterfaceActionNames.error().with_context("Could not set keybindings from configuration"));
-  KeyBindings bindings;
-  auto entries = json.iterate_object();
-  if (!entries)
-    return std::unexpected(entries.error().with_context("Could not set keybindings from configuration"));
-  for (auto const& entry : *entries) {
-    auto action = InterfaceActionNames->get_left(entry.first);
-    if (!action)
-      return std::unexpected(action.error().with_context("Could not set keybindings from configuration"));
-    auto inputs = entry.second.iterate_array();
-    if (!inputs)
-      return std::unexpected(inputs.error().with_context("Could not set keybindings from configuration"));
-    for (auto const& input : *inputs) {
-      auto chord = inputDescriptorFromJson(input);
-      if (!chord) {
-        auto logged = root.logger().warn("Could not load keybinding for {}: {}\n",
-            entry.first, Star::output_exception(ExceptionDiagnostic(chord.error()), false));
-        if (!logged)
-          return std::unexpected(std::move(logged.error()));
-        continue;
-      }
-      bindings.m_actions[chord->key].push_back({chord->mods, action->get()});
+    if (!InterfaceActionNames)
+        return std::unexpected(InterfaceActionNames.error().with_context(
+            "Could not set keybindings from configuration"));
+    KeyBindings bindings;
+    auto entries = json.iterate_object();
+    if (!entries)
+        return std::unexpected(
+            entries.error().with_context("Could not set keybindings from configuration"));
+    for (auto const& entry : *entries) {
+        auto action = InterfaceActionNames->get_left(entry.first);
+        if (!action)
+            return std::unexpected(
+                action.error().with_context("Could not set keybindings from configuration"));
+        auto inputs = entry.second.iterate_array();
+        if (!inputs)
+            return std::unexpected(
+                inputs.error().with_context("Could not set keybindings from configuration"));
+        for (auto const& input : *inputs) {
+            auto chord = inputDescriptorFromJson(input);
+            if (!chord) {
+                auto logged =
+                    root.logger().warn("Could not load keybinding for {}: {}\n", entry.first,
+                                       Star::output_exception(ExceptionDiagnostic(chord.error()),
+                                                              false));
+                if (!logged)
+                    return std::unexpected(std::move(logged.error()));
+                continue;
+            }
+            bindings.m_actions[chord->key].push_back({chord->mods, action->get()});
+        }
     }
-  }
-  return bindings;
+    return bindings;
 }
 
 Set<InterfaceAction> KeyBindings::actions(Key key) const {
-  return actions(KeyChord{.key = key, .mods = KeyMod::NoMod});
+    return actions(KeyChord{.key = key, .mods = KeyMod::NoMod});
 }
 
 Set<InterfaceAction> KeyBindings::actions(InputEvent const& event) const {
-  if (std::holds_alternative<KeyDownEvent>(event))
-    return actions(KeyChord{.key = std::get<KeyDownEvent>(event).key, .mods = std::get<KeyDownEvent>(event).mods});
-  return {};
+    if (std::holds_alternative<KeyDownEvent>(event))
+        return actions(KeyChord{.key = std::get<KeyDownEvent>(event).key,
+                                .mods = std::get<KeyDownEvent>(event).mods});
+    return {};
 }
 
 Set<InterfaceAction> KeyBindings::actions(KeyChord chord) const {
-  std::size_t mostMatchedMods = 0;
-  Set<InterfaceAction> matching;
-  auto bindings = m_actions.find_ref(chord.key);
-  if (!bindings)
-    return matching;
-  for (auto const& pair : bindings->get()) {
-    // first make sure that all required mods for the binding are held
-    if ((pair.first & chord.mods) == pair.first) {
-      // now count the number of mods in the binding
-      auto matchedMods = static_cast<std::size_t>(
-          std::popcount(static_cast<unsigned>(std::to_underlying(pair.first)) & KeyChordModMask));
+    std::size_t mostMatchedMods = 0;
+    Set<InterfaceAction> matching;
+    auto bindings = m_actions.find_ref(chord.key);
+    if (!bindings)
+        return matching;
+    for (auto const& pair : bindings->get()) {
+        // first make sure that all required mods for the binding are held
+        if ((pair.first & chord.mods) == pair.first) {
+            // now count the number of mods in the binding
+            auto matchedMods = static_cast<std::size_t>(std::popcount(
+                static_cast<unsigned>(std::to_underlying(pair.first)) & KeyChordModMask));
 
-      if (matchedMods > mostMatchedMods) {
-        matching.clear();
-        mostMatchedMods = matchedMods;
-      }
+            if (matchedMods > mostMatchedMods) {
+                matching.clear();
+                mostMatchedMods = matchedMods;
+            }
 
-      // only activate the binding(s) with the most mods
-      if (matchedMods == mostMatchedMods)
-        matching.add(pair.second);
+            // only activate the binding(s) with the most mods
+            if (matchedMods == mostMatchedMods)
+                matching.add(pair.second);
+        }
     }
-  }
-  return matching;
+    return matching;
 }
 
 Set<InterfaceAction> KeyBindings::actionsForKey(Key key) const {
-  Set<InterfaceAction> matching;
-  if (auto bindings = m_actions.find_ref(key)) {
-    for (auto const& pair : bindings->get())
-      matching.add(pair.second);
-  }
-  return matching;
+    Set<InterfaceAction> matching;
+    if (auto bindings = m_actions.find_ref(key)) {
+        for (auto const& pair : bindings->get())
+            matching.add(pair.second);
+    }
+    return matching;
 }
 
-}
+}  // namespace Star
