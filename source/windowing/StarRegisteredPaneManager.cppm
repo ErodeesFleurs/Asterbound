@@ -62,7 +62,7 @@ public:
     explicit RegisteredPaneManager(GuiContext& context) : PaneManager(context) {}
 
     [[nodiscard]] std::expected<void, StarException> initialize() {
-        return initializePaneManager();
+        return initialize_pane_manager();
     }
 
     [[nodiscard]] static std::expected<std::shared_ptr<RegisteredPaneManager>, StarException>
@@ -74,32 +74,32 @@ public:
         return manager;
     }
 
-    [[nodiscard]] std::expected<void, StarException> registerPane(KeyT paneId, PaneLayer paneLayer,
-                                                                  std::shared_ptr<Pane> pane,
-                                                                  DismissCallback onDismiss = {});
+    [[nodiscard]] std::expected<void, StarException> register_pane(KeyT paneId, PaneLayer paneLayer,
+                                                                   std::shared_ptr<Pane> pane,
+                                                                   DismissCallback onDismiss = {});
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
-    deregisterPane(KeyT const& paneId);
-    [[nodiscard]] std::expected<void, StarException> deregisterAllPanes();
+    deregister_pane(KeyT const& paneId);
+    [[nodiscard]] std::expected<void, StarException> deregister_all_panes();
 
     template <typename T = Pane>
     [[nodiscard]] std::expected<std::shared_ptr<T>, StarException>
-    registeredPane(KeyT const& paneId) const;
+    registered_pane(KeyT const& paneId) const;
     template <typename T = Pane>
     [[nodiscard]] std::expected<std::shared_ptr<T>, StarException>
-    maybeRegisteredPane(KeyT const& paneId) const;
+    maybe_registered_pane(KeyT const& paneId) const;
 
     // Displays a registred pane if it is not already displayed.  Returns true
     // if it is newly displayed.
-    [[nodiscard]] std::expected<bool, StarException> displayRegisteredPane(KeyT const& paneId);
+    [[nodiscard]] std::expected<bool, StarException> display_registered_pane(KeyT const& paneId);
     [[nodiscard]] std::expected<bool, StarException>
-    registeredPaneIsDisplayed(KeyT const& paneId) const;
+    registered_pane_is_displayed(KeyT const& paneId) const;
 
     // Dismisses a registred pane if it is displayed.  Returns true if it
     // has been dismissed.
-    [[nodiscard]] std::expected<bool, StarException> dismissRegisteredPane(KeyT const& paneId);
+    [[nodiscard]] std::expected<bool, StarException> dismiss_registered_pane(KeyT const& paneId);
 
     // Returns whether the pane is now displayed.
-    [[nodiscard]] std::expected<bool, StarException> toggleRegisteredPane(KeyT const& paneId);
+    [[nodiscard]] std::expected<bool, StarException> toggle_registered_pane(KeyT const& paneId);
 private:
     struct PaneInfo {
         PaneLayer layer;
@@ -108,17 +108,17 @@ private:
     };
 
     [[nodiscard]] std::expected<std::reference_wrapper<PaneInfo const>, StarException>
-    getRegisteredPaneInfo(KeyT const& paneId) const;
+    get_registered_pane_info_(KeyT const& paneId) const;
 
     // Map of registered panes by name.
-    HashMap<KeyT, PaneInfo> m_registeredPanes;
+    HashMap<KeyT, PaneInfo> registeredPanes_;
 };
 
 template <typename KeyT>
 template <typename T>
 [[nodiscard]] std::expected<std::shared_ptr<T>, StarException>
-RegisteredPaneManager<KeyT>::registeredPane(KeyT const& paneId) const {
-    if (auto v = m_registeredPanes.find_ref(paneId))
+RegisteredPaneManager<KeyT>::registered_pane(KeyT const& paneId) const {
+    if (auto v = registeredPanes_.find_ref(paneId))
         return convert<T>(v->get().pane);
     return std::unexpected(
         GuiException(Star::format("No pane named '{}' found in RegisteredPaneManager",
@@ -128,17 +128,17 @@ RegisteredPaneManager<KeyT>::registeredPane(KeyT const& paneId) const {
 template <typename KeyT>
 template <typename T>
 [[nodiscard]] std::expected<std::shared_ptr<T>, StarException>
-RegisteredPaneManager<KeyT>::maybeRegisteredPane(KeyT const& paneId) const {
-    if (auto v = m_registeredPanes.find_ref(paneId))
+RegisteredPaneManager<KeyT>::maybe_registered_pane(KeyT const& paneId) const {
+    if (auto v = registeredPanes_.find_ref(paneId))
         return convert<T>(v->get().pane);
     return std::shared_ptr<T>{};
 }
 
 template <typename KeyT>
 [[nodiscard]] std::expected<void, StarException>
-RegisteredPaneManager<KeyT>::registerPane(KeyT paneId, PaneLayer paneLayer,
-                                          std::shared_ptr<Pane> pane, DismissCallback onDismiss) {
-    if (!m_registeredPanes
+RegisteredPaneManager<KeyT>::register_pane(KeyT paneId, PaneLayer paneLayer,
+                                           std::shared_ptr<Pane> pane, DismissCallback onDismiss) {
+    if (!registeredPanes_
              .insert(std::move(paneId),
                      {std::move(paneLayer), std::move(pane), std::move(onDismiss)})
              .second)
@@ -151,10 +151,10 @@ RegisteredPaneManager<KeyT>::registerPane(KeyT paneId, PaneLayer paneLayer,
 
 template <typename KeyT>
 [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
-RegisteredPaneManager<KeyT>::deregisterPane(KeyT const& paneId) {
-    if (auto v = m_registeredPanes.try_extract_value(paneId)) {
-        if (isDisplayed(v->pane)) {
-            auto dismissed = dismissPane(v->pane);
+RegisteredPaneManager<KeyT>::deregister_pane(KeyT const& paneId) {
+    if (auto v = registeredPanes_.try_extract_value(paneId)) {
+        if (is_displayed(v->pane)) {
+            auto dismissed = dismiss_pane(v->pane);
             if (!dismissed)
                 return std::unexpected(std::move(dismissed.error()));
         }
@@ -166,9 +166,10 @@ RegisteredPaneManager<KeyT>::deregisterPane(KeyT const& paneId) {
 }
 
 template <typename KeyT>
-[[nodiscard]] std::expected<void, StarException> RegisteredPaneManager<KeyT>::deregisterAllPanes() {
-    for (auto const& k : m_registeredPanes.keys()) {
-        auto deregistered = deregisterPane(k);
+[[nodiscard]] std::expected<void, StarException>
+RegisteredPaneManager<KeyT>::deregister_all_panes() {
+    for (auto const& k : registeredPanes_.keys()) {
+        auto deregistered = deregister_pane(k);
         if (!deregistered)
             return std::unexpected(std::move(deregistered.error()));
     }
@@ -177,13 +178,13 @@ template <typename KeyT>
 
 template <typename KeyT>
 [[nodiscard]] std::expected<bool, StarException>
-RegisteredPaneManager<KeyT>::displayRegisteredPane(KeyT const& paneId) {
-    auto paneInfo = getRegisteredPaneInfo(paneId);
+RegisteredPaneManager<KeyT>::display_registered_pane(KeyT const& paneId) {
+    auto paneInfo = get_registered_pane_info_(paneId);
     if (!paneInfo)
         return std::unexpected(std::move(paneInfo.error()));
-    if (!isDisplayed(paneInfo->get().pane)) {
-        auto displayed = displayPane(paneInfo->get().layer, paneInfo->get().pane,
-                                     paneInfo->get().dismissCallback);
+    if (!is_displayed(paneInfo->get().pane)) {
+        auto displayed = display_pane(paneInfo->get().layer, paneInfo->get().pane,
+                                      paneInfo->get().dismissCallback);
         if (!displayed)
             return std::unexpected(std::move(displayed.error()));
         return true;
@@ -193,21 +194,21 @@ RegisteredPaneManager<KeyT>::displayRegisteredPane(KeyT const& paneId) {
 
 template <typename KeyT>
 [[nodiscard]] std::expected<bool, StarException>
-RegisteredPaneManager<KeyT>::registeredPaneIsDisplayed(KeyT const& paneId) const {
-    auto paneInfo = getRegisteredPaneInfo(paneId);
+RegisteredPaneManager<KeyT>::registered_pane_is_displayed(KeyT const& paneId) const {
+    auto paneInfo = get_registered_pane_info_(paneId);
     if (!paneInfo)
         return std::unexpected(std::move(paneInfo.error()));
-    return isDisplayed(paneInfo->get().pane);
+    return is_displayed(paneInfo->get().pane);
 }
 
 template <typename KeyT>
 [[nodiscard]] std::expected<bool, StarException>
-RegisteredPaneManager<KeyT>::dismissRegisteredPane(KeyT const& paneId) {
-    auto paneInfo = getRegisteredPaneInfo(paneId);
+RegisteredPaneManager<KeyT>::dismiss_registered_pane(KeyT const& paneId) {
+    auto paneInfo = get_registered_pane_info_(paneId);
     if (!paneInfo)
         return std::unexpected(std::move(paneInfo.error()));
-    if (isDisplayed(paneInfo->get().pane)) {
-        auto dismissed = dismissPane(paneInfo->get().pane);
+    if (is_displayed(paneInfo->get().pane)) {
+        auto dismissed = dismiss_pane(paneInfo->get().pane);
         if (!dismissed)
             return std::unexpected(std::move(dismissed.error()));
         return true;
@@ -217,17 +218,17 @@ RegisteredPaneManager<KeyT>::dismissRegisteredPane(KeyT const& paneId) {
 
 template <typename KeyT>
 [[nodiscard]] std::expected<bool, StarException>
-RegisteredPaneManager<KeyT>::toggleRegisteredPane(KeyT const& paneId) {
-    auto displayed = registeredPaneIsDisplayed(paneId);
+RegisteredPaneManager<KeyT>::toggle_registered_pane(KeyT const& paneId) {
+    auto displayed = registered_pane_is_displayed(paneId);
     if (!displayed)
         return std::unexpected(std::move(displayed.error()));
     if (*displayed) {
-        auto dismissed = dismissRegisteredPane(paneId);
+        auto dismissed = dismiss_registered_pane(paneId);
         if (!dismissed)
             return std::unexpected(std::move(dismissed.error()));
         return false;
     }
-    auto shown = displayRegisteredPane(paneId);
+    auto shown = display_registered_pane(paneId);
     if (!shown)
         return std::unexpected(std::move(shown.error()));
     return true;
@@ -236,8 +237,8 @@ RegisteredPaneManager<KeyT>::toggleRegisteredPane(KeyT const& paneId) {
 template <typename KeyT>
 [[nodiscard]] std::expected<
     std::reference_wrapper<typename RegisteredPaneManager<KeyT>::PaneInfo const>, StarException>
-RegisteredPaneManager<KeyT>::getRegisteredPaneInfo(KeyT const& paneId) const {
-    if (auto p = m_registeredPanes.find_ref(paneId))
+RegisteredPaneManager<KeyT>::get_registered_pane_info_(KeyT const& paneId) const {
+    if (auto p = registeredPanes_.find_ref(paneId))
         return *p;
     return std::unexpected(GuiException(
         Star::format("No registered pane with name '{}' found in  RegisteredPaneManager",

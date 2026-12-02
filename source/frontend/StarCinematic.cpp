@@ -493,7 +493,7 @@ std::expected<void, StarException> Cinematic::render() {
     if (!rendererResult)
         return std::unexpected(std::move(rendererResult.error()));
     auto& renderer = rendererResult->get();
-    auto textPainterResult = guiContext.textPainter();
+    auto textPainterResult = guiContext.text_painter();
     if (!textPainterResult)
         return std::unexpected(std::move(textPainterResult.error()));
     auto& textPainter = textPainterResult->get();
@@ -706,7 +706,7 @@ std::expected<void, StarException> Cinematic::draw_drawable_(Drawable const& dra
     auto renderer = guiContext.renderer();
     if (!renderer)
         return std::unexpected(std::move(renderer.error()));
-    auto textureGroup = guiContext.assetTextureGroup();
+    auto textureGroup = guiContext.asset_texture_group();
     if (!textureGroup)
         return std::unexpected(std::move(textureGroup.error()));
 

@@ -178,7 +178,7 @@ std::expected<std::shared_ptr<GraphicsMenu>, StarException>
 GraphicsMenu::create(GuiContext& guiContext, PaneManager& manager,
                      std::shared_ptr<UniverseClient> client) {
     auto menu = std::shared_ptr<GraphicsMenu>(new GraphicsMenu(guiContext, manager));
-    if (auto result = menu->initializePane(); !result)
+    if (auto result = menu->initialize_pane(); !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = menu->init_(std::move(client)); !result)
         return std::unexpected(std::move(result.error()));
@@ -192,7 +192,7 @@ std::expected<void, StarException> GraphicsMenu::update_float_slider_(String con
                                                                       String const& key,
                                                                       List<float> const& values,
                                                                       SettingUpdate update) {
-    auto slider = requireChild<SliderBarWidget>(name);
+    auto slider = require_child<SliderBarWidget>(name);
     if (!slider)
         return std::unexpected(std::move(slider.error()));
     auto value = values.at((*slider)->val());
@@ -218,7 +218,7 @@ std::expected<void, StarException> GraphicsMenu::apply_live_setting_(String cons
 std::expected<void, StarException> GraphicsMenu::update_output_slider_(String const& name,
                                                                        String const& key,
                                                                        List<double> const& values) {
-    auto slider = requireChild<SliderBarWidget>(name);
+    auto slider = require_child<SliderBarWidget>(name);
     if (!slider)
         return std::unexpected(std::move(slider.error()));
     auto value = values.at((*slider)->val());
@@ -230,25 +230,25 @@ std::expected<void, StarException> GraphicsMenu::update_output_slider_(String co
 
 std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseClient> client) {
     GuiReader reader(context());
-    reader.registerCallback("cancel", [this](Widget&) -> std::expected<void, StarException> {
+    reader.register_callback("cancel", [this](Widget&) -> std::expected<void, StarException> {
         dismiss();
         return {};
     });
-    reader.registerCallback("accept", [this](Widget&) -> std::expected<void, StarException> {
-        auto status = requireChild<LabelWidget>("renderOutputStatusLabel");
+    reader.register_callback("accept", [this](Widget&) -> std::expected<void, StarException> {
+        auto status = require_child<LabelWidget>("renderOutputStatusLabel");
         if (!status)
             return std::unexpected(std::move(status.error()));
         if (auto result = apply_(); !result) {
             if (result.error().is<OutputPreferenceRejected>())
-                return (*status)->setText(Star::format("^red;{}^reset;", result.error().what()));
+                return (*status)->set_text(Star::format("^red;{}^reset;", result.error().what()));
             return std::unexpected(std::move(result.error()));
         }
-        if (auto result = (*status)->setText("Output settings applied."); !result)
+        if (auto result = (*status)->set_text("Output settings applied."); !result)
             return std::unexpected(std::move(result.error()));
         return apply_window_settings_();
     });
-    reader.registerCallback("resSlider", [this](Widget&) -> std::expected<void, StarException> {
-        auto slider = requireChild<SliderBarWidget>("resSlider");
+    reader.register_callback("resSlider", [this](Widget&) -> std::expected<void, StarException> {
+        auto slider = require_child<SliderBarWidget>("resSlider");
         if (!slider)
             return std::unexpected(std::move(slider.error()));
         auto resolution = resList_.at((*slider)->val());
@@ -258,53 +258,53 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
         return sync_gui_();
     });
     // Resolution and interface scale remain staged until the menu is accepted.
-    reader.registerCallback("interfaceScaleSlider",
-                            [this](Widget&) -> std::expected<void, StarException> {
-                                return update_float_slider_("interfaceScaleSlider",
-                                                            "interfaceScale", interfaceScaleList_,
-                                                            SettingUpdate::Staged);
-                            });
-    reader.registerCallback("renderFpsSlider",
-                            [this](Widget&) -> std::expected<void, StarException> {
-                                auto slider = requireChild<SliderBarWidget>("renderFpsSlider");
-                                if (!slider)
-                                    return std::unexpected(std::move(slider.error()));
-                                auto rate = renderFpsList_.at((*slider)->val());
-                                if (!rate)
-                                    return std::unexpected(std::move(rate.error()));
-                                localChanges_.set("renderFpsLimit", rate->get());
-                                return sync_gui_();
-                            });
-    reader.registerCallback("renderOutputSlider",
-                            [this](Widget&) -> std::expected<void, StarException> {
-                                auto slider = requireChild<SliderBarWidget>("renderOutputSlider");
-                                if (!slider)
-                                    return std::unexpected(std::move(slider.error()));
-                                constexpr std::array<std::string_view, 3> MODES{"legacy", "sdr",
-                                                                                "hdr10"};
-                                localChanges_.set("renderOutput",
-                                                  String(MODES.at((*slider)->val())));
-                                return sync_gui_();
-                            });
-    reader.registerCallback("renderExposureSlider", [this](Widget&) {
+    reader.register_callback("interfaceScaleSlider",
+                             [this](Widget&) -> std::expected<void, StarException> {
+                                 return update_float_slider_("interfaceScaleSlider",
+                                                             "interfaceScale", interfaceScaleList_,
+                                                             SettingUpdate::Staged);
+                             });
+    reader.register_callback("renderFpsSlider",
+                             [this](Widget&) -> std::expected<void, StarException> {
+                                 auto slider = require_child<SliderBarWidget>("renderFpsSlider");
+                                 if (!slider)
+                                     return std::unexpected(std::move(slider.error()));
+                                 auto rate = renderFpsList_.at((*slider)->val());
+                                 if (!rate)
+                                     return std::unexpected(std::move(rate.error()));
+                                 localChanges_.set("renderFpsLimit", rate->get());
+                                 return sync_gui_();
+                             });
+    reader.register_callback("renderOutputSlider",
+                             [this](Widget&) -> std::expected<void, StarException> {
+                                 auto slider = require_child<SliderBarWidget>("renderOutputSlider");
+                                 if (!slider)
+                                     return std::unexpected(std::move(slider.error()));
+                                 constexpr std::array<std::string_view, 3> MODES{"legacy", "sdr",
+                                                                                 "hdr10"};
+                                 localChanges_.set("renderOutput",
+                                                   String(MODES.at((*slider)->val())));
+                                 return sync_gui_();
+                             });
+    reader.register_callback("renderExposureSlider", [this](Widget&) {
         return update_output_slider_("renderExposureSlider", "renderExposure", renderExposureList_);
     });
-    reader.registerCallback("hdrPaperWhiteSlider", [this](Widget&) {
+    reader.register_callback("hdrPaperWhiteSlider", [this](Widget&) {
         return update_output_slider_("hdrPaperWhiteSlider", "hdrPaperWhite", hdrPaperWhiteList_);
     });
-    reader.registerCallback("hdrPeakSlider", [this](Widget&) {
+    reader.register_callback("hdrPeakSlider", [this](Widget&) {
         return update_output_slider_("hdrPeakSlider", "hdrPeakLuminance", hdrPeakList_);
     });
     // Zoom and camera speed also update the running configuration immediately.
-    reader.registerCallback("zoomSlider", [this](Widget&) -> std::expected<void, StarException> {
+    reader.register_callback("zoomSlider", [this](Widget&) -> std::expected<void, StarException> {
         return update_float_slider_("zoomSlider", "zoomLevel", zoomList_, SettingUpdate::Live);
     });
-    reader.registerCallback("cameraSpeedSlider",
-                            [this](Widget&) -> std::expected<void, StarException> {
-                                return update_float_slider_("cameraSpeedSlider",
-                                                            "cameraSpeedFactor", cameraSpeedList_,
-                                                            SettingUpdate::Live);
-                            });
+    reader.register_callback("cameraSpeedSlider",
+                             [this](Widget&) -> std::expected<void, StarException> {
+                                 return update_float_slider_("cameraSpeedSlider",
+                                                             "cameraSpeedFactor", cameraSpeedList_,
+                                                             SettingUpdate::Live);
+                             });
     for (auto const& [callback, key] :
          {std::pair{std::string_view("speechBubbleCheckbox"), std::string_view("speechBubbles")},
           std::pair{std::string_view("interactiveHighlightCheckbox"),
@@ -313,37 +313,37 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
           std::pair{std::string_view("monochromeCheckbox"), std::string_view("monochromeLighting")},
           std::pair{std::string_view("newLightingCheckbox"), std::string_view("newLighting")},
           std::pair{std::string_view("hdrCheckbox"), std::string_view("hdr")}}) {
-        reader.registerCallback(callback,
-                                [this, callback,
-                                 key](Widget&) -> std::expected<void, StarException> {
-                                    auto button = requireChild<ButtonWidget>(callback);
-                                    if (!button)
-                                        return std::unexpected(std::move(button.error()));
-                                    return apply_live_setting_(key, (*button)->isChecked());
-                                });
+        reader.register_callback(callback,
+                                 [this, callback,
+                                  key](Widget&) -> std::expected<void, StarException> {
+                                     auto button = require_child<ButtonWidget>(callback);
+                                     if (!button)
+                                         return std::unexpected(std::move(button.error()));
+                                     return apply_live_setting_(key, (*button)->is_checked());
+                                 });
     }
-    reader.registerCallback("fullscreenCheckbox",
-                            [this](Widget&) -> std::expected<void, StarException> {
-                                auto button = requireChild<ButtonWidget>("fullscreenCheckbox");
-                                if (!button)
-                                    return std::unexpected(std::move(button.error()));
-                                bool checked = (*button)->isChecked();
-                                localChanges_.set("fullscreen", checked);
-                                if (checked)
-                                    localChanges_.set("borderless", !checked);
-                                return sync_gui_();
-                            });
-    reader.registerCallback("borderlessCheckbox",
-                            [this](Widget&) -> std::expected<void, StarException> {
-                                auto button = requireChild<ButtonWidget>("borderlessCheckbox");
-                                if (!button)
-                                    return std::unexpected(std::move(button.error()));
-                                bool checked = (*button)->isChecked();
-                                localChanges_.set("borderless", checked);
-                                if (checked)
-                                    localChanges_.set("fullscreen", !checked);
-                                return sync_gui_();
-                            });
+    reader.register_callback("fullscreenCheckbox",
+                             [this](Widget&) -> std::expected<void, StarException> {
+                                 auto button = require_child<ButtonWidget>("fullscreenCheckbox");
+                                 if (!button)
+                                     return std::unexpected(std::move(button.error()));
+                                 bool checked = (*button)->is_checked();
+                                 localChanges_.set("fullscreen", checked);
+                                 if (checked)
+                                     localChanges_.set("borderless", !checked);
+                                 return sync_gui_();
+                             });
+    reader.register_callback("borderlessCheckbox",
+                             [this](Widget&) -> std::expected<void, StarException> {
+                                 auto button = require_child<ButtonWidget>("borderlessCheckbox");
+                                 if (!button)
+                                     return std::unexpected(std::move(button.error()));
+                                 bool checked = (*button)->is_checked();
+                                 localChanges_.set("borderless", checked);
+                                 if (checked)
+                                     localChanges_.set("fullscreen", !checked);
+                                 return sync_gui_();
+                             });
     // Texture settings and presentation timing remain staged until Apply.
     for (auto const& [callback, key] :
          {std::pair{std::string_view("textureLimitCheckbox"),
@@ -351,33 +351,34 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
           std::pair{std::string_view("multiTextureCheckbox"),
                     std::string_view("useMultiTexturing")},
           std::pair{std::string_view("vsyncCheckbox"), std::string_view("vsync")}}) {
-        reader.registerCallback(callback,
-                                [this, callback,
-                                 key](Widget&) -> std::expected<void, StarException> {
-                                    auto button = requireChild<ButtonWidget>(callback);
-                                    if (!button)
-                                        return std::unexpected(std::move(button.error()));
-                                    localChanges_.set(key, (*button)->isChecked());
-                                    return sync_gui_();
-                                });
+        reader.register_callback(callback,
+                                 [this, callback,
+                                  key](Widget&) -> std::expected<void, StarException> {
+                                     auto button = require_child<ButtonWidget>(callback);
+                                     if (!button)
+                                         return std::unexpected(std::move(button.error()));
+                                     localChanges_.set(key, (*button)->is_checked());
+                                     return sync_gui_();
+                                 });
     }
-    reader.registerCallback("hardwareCursorCheckbox",
-                            [this](Widget&) -> std::expected<void, StarException> {
-                                auto button = requireChild<ButtonWidget>("hardwareCursorCheckbox");
-                                if (!button)
-                                    return std::unexpected(std::move(button.error()));
-                                bool checked = (*button)->isChecked();
-                                localChanges_.set("hardwareCursor", checked);
-                                auto config = context().root().configuration();
-                                if (!config)
-                                    return std::unexpected(std::move(config.error()));
-                                if (auto result = (*config)->set("hardwareCursor", checked);
-                                    !result)
-                                    return std::unexpected(std::move(result.error()));
-                                context().applicationController()->setCursorHardware(checked);
-                                return {};
-                            });
-    reader.registerCallback("showShadersMenu", [this](Widget&) { return display_shaders_(); });
+    reader.register_callback("hardwareCursorCheckbox",
+                             [this](Widget&) -> std::expected<void, StarException> {
+                                 auto button =
+                                     require_child<ButtonWidget>("hardwareCursorCheckbox");
+                                 if (!button)
+                                     return std::unexpected(std::move(button.error()));
+                                 bool checked = (*button)->is_checked();
+                                 localChanges_.set("hardwareCursor", checked);
+                                 auto config = context().root().configuration();
+                                 if (!config)
+                                     return std::unexpected(std::move(config.error()));
+                                 if (auto result = (*config)->set("hardwareCursor", checked);
+                                     !result)
+                                     return std::unexpected(std::move(result.error()));
+                                 context().application_controller()->setCursorHardware(checked);
+                                 return {};
+                             });
+    reader.register_callback("showShadersMenu", [this](Widget&) { return display_shaders_(); });
     auto assets = context().root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -441,10 +442,10 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
           std::pair{std::string_view("resSlider"), resList_.size()},
           std::pair{std::string_view("zoomSlider"), zoomList_.size()},
           std::pair{std::string_view("cameraSpeedSlider"), cameraSpeedList_.size()}}) {
-        auto slider = requireChild<SliderBarWidget>(name);
+        auto slider = require_child<SliderBarWidget>(name);
         if (!slider)
             return std::unexpected(std::move(slider.error()));
-        if (auto result = (*slider)->setRange(0, count - 1, 1); !result)
+        if (auto result = (*slider)->set_range(0, count - 1, 1); !result)
             return std::unexpected(std::move(result.error()));
     }
     if (auto result = init_config_(); !result)
@@ -539,7 +540,7 @@ std::expected<void, StarException> GraphicsMenu::init_config_() {
     }
     // Use the same last-good values as the running client. Observe a copy so
     // opening a menu between ticks cannot consume a runtime change or warning.
-    auto preferences = context().renderPreferences();
+    auto preferences = context().render_preferences();
     if (auto observed = preferences.observe(settings); !observed)
         return std::unexpected(std::move(observed.error()));
     localChanges_.set("vsync", preferences.vsync);
@@ -564,10 +565,10 @@ std::expected<void, StarException> GraphicsMenu::init_config_() {
     auto it = std::lower_bound(renderFpsList_.begin(), renderFpsList_.end(), rate);
     if (it == renderFpsList_.end() || *it != rate)
         renderFpsList_.insert(it, rate);
-    auto slider = requireChild<SliderBarWidget>("renderFpsSlider");
+    auto slider = require_child<SliderBarWidget>("renderFpsSlider");
     if (!slider)
         return std::unexpected(std::move(slider.error()));
-    if (auto result = (*slider)->setRange(0, renderFpsList_.size() - 1, 1); !result)
+    if (auto result = (*slider)->set_range(0, renderFpsList_.size() - 1, 1); !result)
         return std::unexpected(std::move(result.error()));
     Json localConfig(localChanges_);
     renderExposureList_.clear();
@@ -591,22 +592,22 @@ std::expected<void, StarException> GraphicsMenu::init_config_() {
         auto position = std::lower_bound(list.begin(), list.end(), *value);
         if (position == list.end() || *position != *value)
             list.insert(position, *value);
-        auto control = requireChild<SliderBarWidget>(name);
+        auto control = require_child<SliderBarWidget>(name);
         if (!control)
             return std::unexpected(std::move(control.error()));
-        if (auto result = (*control)->setRange(0, list.size() - 1, 1); !result)
+        if (auto result = (*control)->set_range(0, list.size() - 1, 1); !result)
             return std::unexpected(std::move(result.error()));
     }
-    auto modeSlider = requireChild<SliderBarWidget>("renderOutputSlider");
+    auto modeSlider = require_child<SliderBarWidget>("renderOutputSlider");
     if (!modeSlider)
         return std::unexpected(std::move(modeSlider.error()));
-    if (auto result = (*modeSlider)->setRange(0, 2, 1); !result)
+    if (auto result = (*modeSlider)->set_range(0, 2, 1); !result)
         return std::unexpected(std::move(result.error()));
-    auto status = requireChild<LabelWidget>("renderOutputStatusLabel");
+    auto status = require_child<LabelWidget>("renderOutputStatusLabel");
     if (!status)
         return std::unexpected(std::move(status.error()));
     auto const& notice = preferences.outputNotice;
-    if (auto result = (*status)->setText(
+    if (auto result = (*status)->set_text(
             notice.empty() ? String("Legacy keeps original colors. SDR/HDR10 require Vulkan. HDR10 "
                                     "needs an HDR-enabled display.")
                            : Star::format("^red;{}^reset;", notice));
@@ -618,10 +619,10 @@ std::expected<void, StarException> GraphicsMenu::init_config_() {
 std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     auto setRequiredLabel = [this](String const& name,
                                    String const& text) -> std::expected<void, StarException> {
-        auto label = requireChild<LabelWidget>(name);
+        auto label = require_child<LabelWidget>(name);
         if (!label)
             return std::unexpected(std::move(label.error()));
-        return (*label)->setText(text);
+        return (*label)->set_text(text);
     };
     Json localConfig(localChanges_);
     auto resolutionSetting = localChanges_.get("fullscreenResolution");
@@ -630,7 +631,7 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     auto resolution = json_to_vec2u(resolutionSetting->get());
     if (!resolution)
         return std::unexpected(std::move(resolution.error()));
-    auto resSlider = requireChild<SliderBarWidget>("resSlider");
+    auto resSlider = require_child<SliderBarWidget>("resSlider");
     if (!resSlider)
         return std::unexpected(std::move(resSlider.error()));
     auto resIt =
@@ -638,9 +639,9 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
                          [](Vec2U const& a, Vec2U const& b) { return a[0] * a[1] < b[0] * b[1]; });
     if (resIt != resList_.end()) {
         std::size_t index = std::min<std::size_t>(resIt - resList_.begin(), resList_.size() - 1);
-        if (auto result = (*resSlider)->setVal(index, false); !result)
+        if (auto result = (*resSlider)->set_val(index, false); !result)
             return std::unexpected(std::move(result.error()));
-    } else if (auto result = (*resSlider)->setVal(resList_.size() - 1); !result) {
+    } else if (auto result = (*resSlider)->set_val(resList_.size() - 1); !result) {
         return std::unexpected(std::move(result.error()));
     }
     if (auto result = setRequiredLabel("resValueLabel",
@@ -657,14 +658,14 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     float interfaceScale = scale->value_or(0.0f);
     auto updateFloatSlider = [this](String const& name, List<float> const& values,
                                     float value) -> std::expected<void, StarException> {
-        auto slider = requireChild<SliderBarWidget>(name);
+        auto slider = require_child<SliderBarWidget>(name);
         if (!slider)
             return std::unexpected(std::move(slider.error()));
         auto it = std::lower_bound(values.begin(), values.end(), value);
         if (it != values.end())
-            return (*slider)->setVal(std::min<std::size_t>(it - values.begin(), values.size() - 1),
-                                     false);
-        return (*slider)->setVal(values.size() - 1, false);
+            return (*slider)->set_val(std::min<std::size_t>(it - values.begin(), values.size() - 1),
+                                      false);
+        return (*slider)->set_val(values.size() - 1, false);
     };
     if (auto result =
             updateFloatSlider("interfaceScaleSlider", interfaceScaleList_, interfaceScale);
@@ -702,11 +703,11 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     auto fps = validatedRenderFpsLimit(fpsSetting->get());
     if (!fps)
         return std::unexpected(std::move(fps.error()));
-    auto fpsSlider = requireChild<SliderBarWidget>("renderFpsSlider");
+    auto fpsSlider = require_child<SliderBarWidget>("renderFpsSlider");
     if (!fpsSlider)
         return std::unexpected(std::move(fpsSlider.error()));
     auto fpsIt = std::lower_bound(renderFpsList_.begin(), renderFpsList_.end(), *fps);
-    if (auto result = (*fpsSlider)->setVal(fpsIt - renderFpsList_.begin(), false); !result)
+    if (auto result = (*fpsSlider)->set_val(fpsIt - renderFpsList_.begin(), false); !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = setRequiredLabel("renderFpsValueLabel",
                                        *fps == 0 ? "UNLIMITED" : Star::to_string(*fps));
@@ -718,10 +719,10 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     auto mode = enum_value<RenderOutputModeNames>(*modeName);
     if (!mode)
         return std::unexpected(std::move(mode.error()));
-    auto modeSlider = requireChild<SliderBarWidget>("renderOutputSlider");
+    auto modeSlider = require_child<SliderBarWidget>("renderOutputSlider");
     if (!modeSlider)
         return std::unexpected(std::move(modeSlider.error()));
-    if (auto result = (*modeSlider)->setVal(static_cast<unsigned>(*mode), false); !result)
+    if (auto result = (*modeSlider)->set_val(static_cast<unsigned>(*mode), false); !result)
         return std::unexpected(std::move(result.error()));
     constexpr std::array<std::string_view, 3> MODE_LABELS{"LEGACY", "SDR (LINEAR)", "HDR10"};
     if (auto result = setRequiredLabel("renderOutputValueLabel",
@@ -739,11 +740,11 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
         if (!value)
             return std::unexpected(std::move(value.error()));
         auto const& list = values.get();
-        auto control = requireChild<SliderBarWidget>(String(name) + "Slider");
+        auto control = require_child<SliderBarWidget>(String(name) + "Slider");
         if (!control)
             return std::unexpected(std::move(control.error()));
         auto position = std::lower_bound(list.begin(), list.end(), *value);
-        if (auto result = (*control)->setVal(position - list.begin(), false); !result)
+        if (auto result = (*control)->set_val(position - list.begin(), false); !result)
             return std::unexpected(std::move(result.error()));
         if (auto result =
                 setRequiredLabel(String(name) + "ValueLabel", Star::format("{}{}", *value, unit));
@@ -763,7 +764,7 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
           std::pair{std::string_view("monochromeCheckbox"), std::string_view("monochromeLighting")},
           std::pair{std::string_view("hardwareCursorCheckbox"),
                     std::string_view("hardwareCursor")}}) {
-        auto button = requireChild<ButtonWidget>(name);
+        auto button = require_child<ButtonWidget>(name);
         if (!button)
             return std::unexpected(std::move(button.error()));
         auto setting = localChanges_.get(key);
@@ -772,14 +773,14 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
         auto checked = setting->get().to_bool();
         if (!checked)
             return std::unexpected(std::move(checked.error()));
-        (*button)->setChecked(*checked);
+        (*button)->set_checked(*checked);
     }
     for (auto const& [name, key] :
          {std::pair{std::string_view("multiTextureCheckbox"),
                     std::string_view("useMultiTexturing")},
           std::pair{std::string_view("newLightingCheckbox"), std::string_view("newLighting")},
           std::pair{std::string_view("hdrCheckbox"), std::string_view("hdr")}}) {
-        auto button = requireChild<ButtonWidget>(name);
+        auto button = require_child<ButtonWidget>(name);
         if (!button)
             return std::unexpected(std::move(button.error()));
         auto setting = localChanges_.get(key);
@@ -788,7 +789,7 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
         auto checked = setting->get().opt_bool();
         if (!checked)
             return std::unexpected(std::move(checked.error()));
-        (*button)->setChecked(checked->value_or(true));
+        (*button)->set_checked(checked->value_or(true));
     }
     return {};
 }
@@ -817,14 +818,14 @@ std::expected<void, StarException> GraphicsMenu::apply_() {
         return std::unexpected(std::move(renderer.error()));
     // Probe the real backend before persisting: unsupported HDR10 must leave the
     // previous working mode and configuration available for another selection.
-    if (auto result = context().renderPreferences().applyOutput(renderer->get(), *output); !result)
+    if (auto result = context().render_preferences().applyOutput(renderer->get(), *output); !result)
         return std::unexpected(std::move(result.error()));
-    context().renderPreferences().outputNotice.clear();
+    context().render_preferences().outputNotice.clear();
     for (auto const& [key, value] : localChanges_) {
         if (auto result = (*configuration)->set(key, value); !result)
             return std::unexpected(std::move(result.error()));
     }
-    auto controller = context().applicationController();
+    auto controller = context().application_controller();
     if (auto result = controller->setVSyncEnabled(*vsync); !result)
         return std::unexpected(std::move(result.error()));
     controller->setTargetRenderRate(static_cast<float>(*fps));
@@ -834,7 +835,7 @@ std::expected<void, StarException> GraphicsMenu::apply_() {
 std::expected<void, StarException> GraphicsMenu::display_shaders_() {
     if (!paneManager_)
         return std::unexpected(GuiException("Graphics menu is detached from its pane manager"));
-    return paneManager_->get().displayPane(PaneLayer::ModalWindow, shadersMenu_);
+    return paneManager_->get().display_pane(PaneLayer::ModalWindow, shadersMenu_);
 }
 
 std::expected<void, StarException> GraphicsMenu::apply_window_settings_() {
@@ -848,7 +849,7 @@ std::expected<void, StarException> GraphicsMenu::apply_window_settings_() {
             return std::unexpected(std::move(value.error()));
         return value->to_bool();
     };
-    auto appController = context().applicationController();
+    auto appController = context().application_controller();
     auto fullscreen = getBool("fullscreen");
     if (!fullscreen)
         return std::unexpected(std::move(fullscreen.error()));

@@ -66,14 +66,14 @@ public:
     [[nodiscard]] std::expected<void, StarException> tick(float dt) override;
 
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
-    createTooltip(Vec2I const& screenPosition) override;
+    create_tooltip(Vec2I const& screenPosition) override;
 
     [[nodiscard]] std::expected<bool, StarException> open_with_inventory() const;
     [[nodiscard]] std::expected<bool, StarException> close_with_inventory() const;
 
     EntityId source_entity_id() const;
 
-    [[nodiscard]] std::expected<LuaCallbacks, StarException> makePaneCallbacks() override;
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_pane_callbacks() override;
 private:
     ScriptPane(GuiContext& guiContext, std::shared_ptr<UniverseClient> client,
                EntityId sourceEntityId);

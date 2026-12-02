@@ -146,7 +146,7 @@ CharSelectionPane::create(GuiContext& guiContext, std::shared_ptr<PlayerStorage>
         std::make_shared<CharSelectionPane>(ConstructionKey{}, guiContext, std::move(playerStorage),
                                             std::move(createCallback), std::move(selectCallback),
                                             std::move(deleteCallback));
-    if (auto result = pane->initializePane(); !result)
+    if (auto result = pane->initialize_pane(); !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = pane->init_(); !result)
         return std::unexpected(std::move(result.error()));
@@ -155,57 +155,58 @@ CharSelectionPane::create(GuiContext& guiContext, std::shared_ptr<PlayerStorage>
 
 std::expected<void, StarException> CharSelectionPane::init_() {
     GuiReader guiReader(context());
-    guiReader.registerCallback("playerUpButton", [this](Widget&) { return shift_characters_(-1); });
-    guiReader.registerCallback("playerDownButton",
-                               [this](Widget&) { return shift_characters_(1); });
+    guiReader.register_callback("playerUpButton",
+                                [this](Widget&) { return shift_characters_(-1); });
+    guiReader.register_callback("playerDownButton",
+                                [this](Widget&) { return shift_characters_(1); });
     for (std::size_t i = 0; i < plates_.size(); ++i)
-        guiReader.registerCallback(Star::format("charSelector{}", i + 1),
-                                   [pane = weak_from_this(),
-                                    i](Widget&) -> std::expected<void, StarException> {
-                                       if (auto owner = pane.lock())
-                                           return std::static_pointer_cast<CharSelectionPane>(
-                                                      std::move(owner))
-                                               ->select_character_(i);
-                                       return {};
-                                   });
-    guiReader.registerCallback("createCharButton", [this](Widget&) {
-        return m_visible && !readOnly_ ? createCallback_() : std::expected<void, StarException>{};
+        guiReader.register_callback(Star::format("charSelector{}", i + 1),
+                                    [pane = weak_from_this(),
+                                     i](Widget&) -> std::expected<void, StarException> {
+                                        if (auto owner = pane.lock())
+                                            return std::static_pointer_cast<CharSelectionPane>(
+                                                       std::move(owner))
+                                                ->select_character_(i);
+                                        return {};
+                                    });
+    guiReader.register_callback("createCharButton", [this](Widget&) {
+        return visible && !readOnly_ ? createCallback_() : std::expected<void, StarException>{};
     });
-    guiReader.registerCallback("searchCharacter",
-                               [this](Widget& obj) -> std::expected<void, StarException> {
-                                   downScroll_ = 0;
-                                   auto textBox = convert_ref<TextBoxWidget>(obj);
-                                   if (!textBox)
-                                       return std::unexpected(std::move(textBox.error()));
-                                   auto trimmed = textBox->get().getText().trim();
-                                   if (!trimmed)
-                                       return std::unexpected(std::move(trimmed.error()));
-                                   auto lowered = trimmed->to_lower();
-                                   if (!lowered)
-                                       return std::unexpected(std::move(lowered.error()));
-                                   search_ = std::move(*lowered);
-                                   return update_character_plates();
-                               });
-    guiReader.registerCallback("clearSearch",
-                               [this](Widget&) -> std::expected<void, StarException> {
-                                   auto search = requireChild<TextBoxWidget>("searchCharacter");
-                                   if (!search)
-                                       return std::unexpected(std::move(search.error()));
-                                   if (auto result = (*search)->setText(""); !result)
-                                       return std::unexpected(std::move(result.error()));
-                                   return {};
-                               });
-    guiReader.registerCallback("toggleDismissCheckbox",
-                               [this](Widget& widget) -> std::expected<void, StarException> {
-                                   auto configuration = context().root().configuration();
-                                   if (!configuration)
-                                       return std::unexpected(std::move(configuration.error()));
-                                   auto button = convert_ref<ButtonWidget>(widget);
-                                   if (!button)
-                                       return std::unexpected(std::move(button.error()));
-                                   return (*configuration)
-                                       ->set("characterSwapDismisses", button->get().isChecked());
-                               });
+    guiReader.register_callback("searchCharacter",
+                                [this](Widget& obj) -> std::expected<void, StarException> {
+                                    downScroll_ = 0;
+                                    auto textBox = convert_ref<TextBoxWidget>(obj);
+                                    if (!textBox)
+                                        return std::unexpected(std::move(textBox.error()));
+                                    auto trimmed = textBox->get().get_text().trim();
+                                    if (!trimmed)
+                                        return std::unexpected(std::move(trimmed.error()));
+                                    auto lowered = trimmed->to_lower();
+                                    if (!lowered)
+                                        return std::unexpected(std::move(lowered.error()));
+                                    search_ = std::move(*lowered);
+                                    return update_character_plates();
+                                });
+    guiReader.register_callback("clearSearch",
+                                [this](Widget&) -> std::expected<void, StarException> {
+                                    auto search = require_child<TextBoxWidget>("searchCharacter");
+                                    if (!search)
+                                        return std::unexpected(std::move(search.error()));
+                                    if (auto result = (*search)->set_text(""); !result)
+                                        return std::unexpected(std::move(result.error()));
+                                    return {};
+                                });
+    guiReader.register_callback("toggleDismissCheckbox",
+                                [this](Widget& widget) -> std::expected<void, StarException> {
+                                    auto configuration = context().root().configuration();
+                                    if (!configuration)
+                                        return std::unexpected(std::move(configuration.error()));
+                                    auto button = convert_ref<ButtonWidget>(widget);
+                                    if (!button)
+                                        return std::unexpected(std::move(button.error()));
+                                    return (*configuration)
+                                        ->set("characterSwapDismisses", button->get().is_checked());
+                                });
     auto assets = context().root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -215,7 +216,7 @@ std::expected<void, StarException> CharSelectionPane::init_() {
     if (auto built = guiReader.construct(*config, *this); !built)
         return std::unexpected(std::move(built.error()));
     for (std::size_t i = 0; i < plates_.size(); ++i) {
-        auto plate = requireChild<LargeCharPlateWidget>(Star::format("charSelector{}", i + 1));
+        auto plate = require_child<LargeCharPlateWidget>(Star::format("charSelector{}", i + 1));
         if (!plate)
             return std::unexpected(std::move(plate.error()));
         plates_[i].widget = std::move(*plate);
@@ -225,10 +226,10 @@ std::expected<void, StarException> CharSelectionPane::init_() {
     return {};
 }
 
-std::expected<bool, StarException> CharSelectionPane::sendEvent(InputEvent const& event) {
-    if (m_visible) {
+std::expected<bool, StarException> CharSelectionPane::send_event(InputEvent const& event) {
+    if (visible) {
         if (std::holds_alternative<MouseWheelEvent>(event)) {
-            if (inMember(*context().mousePosition(event))) {
+            if (in_member(*context().mouse_position(event))) {
                 if (std::get<MouseWheelEvent>(event).mouseWheel == MouseWheel::Down) {
                     if (auto result = shift_characters_(1); !result)
                         return std::unexpected(std::move(result.error()));
@@ -240,17 +241,17 @@ std::expected<bool, StarException> CharSelectionPane::sendEvent(InputEvent const
             }
         }
     }
-    return Pane::sendEvent(event);
+    return Pane::send_event(event);
 }
 
 std::expected<void, StarException> CharSelectionPane::show() {
     if (auto result = Pane::show(); !result)
         return std::unexpected(std::move(result.error()));
     downScroll_ = 0;
-    auto search = requireChild<TextBoxWidget>("searchCharacter");
+    auto search = require_child<TextBoxWidget>("searchCharacter");
     if (!search)
         return std::unexpected(std::move(search.error()));
-    if (auto result = (*search)->setText("", false); !result)
+    if (auto result = (*search)->set_text("", false); !result)
         return std::unexpected(std::move(result.error()));
     search_.clear();
     return update_character_plates();
@@ -263,7 +264,7 @@ std::expected<void, StarException> CharSelectionPane::hide() {
 }
 
 std::expected<void, StarException> CharSelectionPane::update(float dt) {
-    if (m_visible && reloadTracker_->consume()) {
+    if (visible && reloadTracker_->consume()) {
         clear_previews_();
         if (auto refreshed = refresh_plates_(); !refreshed)
             return refreshed;
@@ -281,7 +282,7 @@ std::expected<void, StarException> CharSelectionPane::shift_characters_(int shif
 
 std::expected<void, StarException> CharSelectionPane::select_character_(std::size_t buttonIndex) {
     auto const& plate = plates_[buttonIndex];
-    if (!m_visible || !plate.bound || !plate.widget->visibility())
+    if (!visible || !plate.bound || !plate.widget->visibility())
         return {};
     if (reloadTracker_->consume()) {
         clear_previews_();
@@ -317,7 +318,7 @@ std::expected<void, StarException> CharSelectionPane::select_character_(std::siz
             if (!sound)
                 return std::unexpected(std::move(sound.error()));
             if (!sound->empty())
-                return context().playOptionalAudio(*sound);
+                return context().play_optional_audio(*sound);
             return {};
         }();
         if (!rejected)
@@ -331,11 +332,11 @@ std::expected<void, StarException> CharSelectionPane::select_character_(std::siz
 std::expected<void, StarException> CharSelectionPane::delete_character_(std::size_t buttonIndex,
                                                                         Widget const& button) {
     auto const& plate = plates_[buttonIndex];
-    if (!m_visible || readOnly_ || !plate.widget->visibility() || !plate.preview ||
+    if (!visible || readOnly_ || !plate.widget->visibility() || !plate.preview ||
         !plate.deleteEnabled)
         return {};
     // A retained trash button must not act after its plate was rebound or hidden.
-    auto currentButton = plate.widget->fetchChild("trashButton");
+    auto currentButton = plate.widget->fetch_child("trashButton");
     if (!currentButton)
         return std::unexpected(std::move(currentButton.error()));
     if (!*currentButton || *currentButton != button.weak_from_this().lock())
@@ -350,13 +351,13 @@ void CharSelectionPane::update_delete_button_(std::size_t buttonIndex) {
     auto& plate = plates_[buttonIndex];
     if (readOnly_ || !plate.preview) {
         if (plate.deleteEnabled) {
-            plate.widget->disableDelete();
+            plate.widget->disable_delete();
             plate.deleteEnabled = false;
         }
     } else if (!plate.deleteEnabled) {
         auto enabled =
-            plate.widget->enableDelete([pane = weak_from_this(), buttonIndex](
-                                           Widget& button) -> std::expected<void, StarException> {
+            plate.widget->enable_delete([pane = weak_from_this(), buttonIndex](
+                                            Widget& button) -> std::expected<void, StarException> {
                 if (auto owner = pane.lock())
                     return std::static_pointer_cast<CharSelectionPane>(std::move(owner))
                         ->delete_character_(buttonIndex, button);
@@ -374,11 +375,11 @@ void CharSelectionPane::clear_previews_() {
     for (auto& plate : plates_) {
         if (!plate.widget)
             continue;
-        plate.widget->disableDelete();
+        plate.widget->disable_delete();
         plate.deleteEnabled = false;
         if (plate.preview) {
             plate.preview.reset();
-            if (auto cleared = plate.widget->setPlayer({}); !cleared)
+            if (auto cleared = plate.widget->set_player({}); !cleared)
                 EmergencyLog::warn("Cannot clear character plate: {}", cleared.error().what());
         }
         plate.bound = false;
@@ -388,7 +389,7 @@ void CharSelectionPane::clear_previews_() {
 }
 
 std::expected<void, StarException> CharSelectionPane::update_character_plates() {
-    if (!m_visible)
+    if (!visible)
         return {};
     if (reloadTracker_->consume())
         clear_previews_();
@@ -422,7 +423,7 @@ std::expected<void, StarException> CharSelectionPane::refresh_plates_() {
                 i = 0;
         };
         auto unbind = [&]() -> std::expected<void, StarException> {
-            plate.widget->disableDelete();
+            plate.widget->disable_delete();
             plate.deleteEnabled = false;
             if (!displaced[i])
                 displaced[i] = std::move(plate.preview);
@@ -468,7 +469,7 @@ std::expected<void, StarException> CharSelectionPane::refresh_plates_() {
 
                 if (auto hidden = unbind(); !hidden)
                     return hidden;
-                if (auto result = plate.widget->setPlayer(player); !result) {
+                if (auto result = plate.widget->set_player(player); !result) {
                     EmergencyLog::warn("Cannot preview character {}: {}", uuid.hex(),
                                        result.error().what());
                     // Presentation errors can be transient; skip only in this pass.
@@ -484,35 +485,35 @@ std::expected<void, StarException> CharSelectionPane::refresh_plates_() {
         } else if (!plate.bound || plate.preview) {
             if (auto hidden = unbind(); !hidden)
                 return hidden;
-            if (auto cleared = plate.widget->setPlayer({}); !cleared) {
+            if (auto cleared = plate.widget->set_player({}); !cleared) {
                 EmergencyLog::warn("Cannot clear character plate: {}", cleared.error().what());
             } else {
                 plate.bound = true;
-                if (auto visible = plate.widget->setVisibility(!readOnly_); !visible)
+                if (auto visible = plate.widget->set_visibility(!readOnly_); !visible)
                     return visible;
             }
         }
         ++i;
     }
 
-    auto up = requireChild("playerUpButton");
+    auto up = require_child("playerUpButton");
     if (!up)
         return std::unexpected(std::move(up.error()));
-    if (auto result = (*up)->setVisibility(downScroll_ > 0); !result)
+    if (auto result = (*up)->set_visibility(downScroll_ > 0); !result)
         return std::unexpected(std::move(result.error()));
-    auto down = requireChild("playerDownButton");
+    auto down = require_child("playerDownButton");
     if (!down)
         return std::unexpected(std::move(down.error()));
-    return (*down)->setVisibility(downScroll_ < lastScroll_);
+    return (*down)->set_visibility(downScroll_ < lastScroll_);
 }
 
 std::expected<void, StarException> CharSelectionPane::set_read_only(bool readOnly) {
-    auto button = findChild("createCharButton");
+    auto button = find_child("createCharButton");
     if (!button)
         return std::unexpected(std::move(button.error()));
     if (!*button)
         return std::unexpected(GuiException("Character selection create button was not found"));
-    if (auto visible = (*button)->setVisibility(!readOnly); !visible)
+    if (auto visible = (*button)->set_visibility(!readOnly); !visible)
         return visible;
     if (std::exchange(readOnly_, readOnly) == readOnly)
         return {};
@@ -521,7 +522,7 @@ std::expected<void, StarException> CharSelectionPane::set_read_only(bool readOnl
         if (plate.preview) {
             update_delete_button_(i);
         } else if (plate.bound) {
-            if (auto visible = plate.widget->setVisibility(!readOnly); !visible)
+            if (auto visible = plate.widget->set_visibility(!readOnly); !visible)
                 return visible;
         }
     }

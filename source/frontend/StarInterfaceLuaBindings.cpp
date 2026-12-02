@@ -372,7 +372,7 @@ lua_bindings::make_interface_callbacks(MainInterface& mainInterface) {
                                             auto pane = mainInterface.find_registered_pane(name);
                                             if (!pane)
                                                 return std::unexpected(std::move(pane.error()));
-                                            return *pane && (*pane)->isDisplayed();
+                                            return *pane && (*pane)->is_displayed();
                                         });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -386,7 +386,7 @@ lua_bindings::make_interface_callbacks(MainInterface& mainInterface) {
                                             auto pane = mainInterface.find_registered_pane(name);
                                             if (!pane)
                                                 return std::unexpected(std::move(pane.error()));
-                                            return *pane && (*pane)->isDisplayed() &&
+                                            return *pane && (*pane)->is_displayed() &&
                                                    (*pane)->visibility();
                                         });
         !r)
@@ -503,7 +503,7 @@ lua_bindings::make_interface_callbacks(MainInterface& mainInterface) {
                                                 return std::unexpected(std::move(pane.error()));
                                             if (!*pane)
                                                 return std::optional<LuaCallbacks>{};
-                                            auto bound = (*pane)->makePaneCallbacks();
+                                            auto bound = (*pane)->make_pane_callbacks();
                                             if (!bound)
                                                 return std::unexpected(std::move(bound.error()));
                                             return std::optional<LuaCallbacks>(std::move(*bound));
@@ -526,7 +526,7 @@ lua_bindings::make_interface_callbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 return mainInterface.context().interfaceScale();
+                                                 return mainInterface.context().interface_scale();
                                              });
         !r)
         return std::unexpected(std::move(r.error()));

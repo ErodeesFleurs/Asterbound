@@ -88,18 +88,19 @@ enum class InterfaceAction {
     // Cardinality for local action snapshots; not a bindable action.
     Count,
 };
-extern std::expected<EnumMap<InterfaceAction>, StarException> const InterfaceActionNames;
+extern std::expected<EnumMap<InterfaceAction>, StarException> const INTERFACE_ACTION_NAMES;
 
 // Modifier keys accepted in key chords; lock-state bits are excluded.
-inline constexpr std::array<std::pair<Key, KeyMod>, 9> KeyChordMods{{{Key::LShift, KeyMod::LShift},
-                                                                     {Key::RShift, KeyMod::RShift},
-                                                                     {Key::LCtrl, KeyMod::LCtrl},
-                                                                     {Key::RCtrl, KeyMod::RCtrl},
-                                                                     {Key::LAlt, KeyMod::LAlt},
-                                                                     {Key::RAlt, KeyMod::RAlt},
-                                                                     {Key::LGui, KeyMod::LGui},
-                                                                     {Key::RGui, KeyMod::RGui},
-                                                                     {Key::AltGr, KeyMod::AltGr}}};
+inline constexpr std::array<std::pair<Key, KeyMod>, 9> KEY_CHORD_MODS{
+    {{Key::LShift, KeyMod::LShift},
+     {Key::RShift, KeyMod::RShift},
+     {Key::LCtrl, KeyMod::LCtrl},
+     {Key::RCtrl, KeyMod::RCtrl},
+     {Key::LAlt, KeyMod::LAlt},
+     {Key::RAlt, KeyMod::RAlt},
+     {Key::LGui, KeyMod::LGui},
+     {Key::RGui, KeyMod::RGui},
+     {Key::AltGr, KeyMod::AltGr}}};
 
 struct KeyChord {
     Key key;
@@ -109,10 +110,10 @@ struct KeyChord {
     auto operator<=>(KeyChord const& rhs) const = default;
 };
 
-[[nodiscard]] std::expected<KeyChord, StarException> inputDescriptorFromJson(Json const& json);
-[[nodiscard]] std::expected<Json, StarException> inputDescriptorToJson(KeyChord const& chord);
+[[nodiscard]] std::expected<KeyChord, StarException> input_descriptor_from_json(Json const& json);
+[[nodiscard]] std::expected<Json, StarException> input_descriptor_to_json(KeyChord const& chord);
 
-[[nodiscard]] std::expected<String, StarException> printInputDescriptor(KeyChord chord);
+[[nodiscard]] std::expected<String, StarException> print_input_descriptor(KeyChord chord);
 
 class KeyBindings {
 public:
@@ -123,11 +124,11 @@ public:
     Set<InterfaceAction> actions(Key key) const;
     Set<InterfaceAction> actions(InputEvent const& event) const;
     Set<InterfaceAction> actions(KeyChord chord) const;
-    Set<InterfaceAction> actionsForKey(Key key) const;
+    Set<InterfaceAction> actions_for_key(Key key) const;
 private:
     // Maps the primary key to a list of InterfaceActions, and any mods that they
     // require to be held.
-    Map<Key, List<std::pair<KeyMod, InterfaceAction>>> m_actions;
+    Map<Key, List<std::pair<KeyMod, InterfaceAction>>> actions_;
 };
 
 }  // namespace Star
@@ -138,9 +139,9 @@ export namespace Star {
 using ::Star::InterfaceAction;
 using ::Star::KeyChord;
 using ::Star::KeyBindings;
-using ::Star::InterfaceActionNames;
-using ::Star::KeyChordMods;
-using ::Star::inputDescriptorFromJson;
-using ::Star::inputDescriptorToJson;
-using ::Star::printInputDescriptor;
+using ::Star::INTERFACE_ACTION_NAMES;
+using ::Star::KEY_CHORD_MODS;
+using ::Star::input_descriptor_from_json;
+using ::Star::input_descriptor_to_json;
+using ::Star::print_input_descriptor;
 }  // namespace Star

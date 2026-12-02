@@ -65,11 +65,11 @@ namespace Star {
 
 ListWidget::ListWidget(GuiContext& context)
     : Widget(context),
-      m_reader(context),
-      m_selectedItem(npos),
-      m_fillDown(false),
-      m_columns(1) {
-    updateSizeAndPosition();
+      reader_(context),
+      selectedItem_(npos),
+      fillDown_(false),
+      columns_(1) {
+    update_size_and_position_();
 }
 
 std::expected<std::shared_ptr<ListWidget>, StarException> ListWidget::create(GuiContext& context) {
@@ -79,68 +79,68 @@ std::expected<std::shared_ptr<ListWidget>, StarException> ListWidget::create(Gui
 std::expected<std::shared_ptr<ListWidget>, StarException> ListWidget::create(GuiContext& context,
                                                                              Json const& schema) {
     auto widget = std::shared_ptr<ListWidget>(new ListWidget(context));
-    auto configured = widget->setSchema(schema);
+    auto configured = widget->set_schema(schema);
     if (!configured)
         return std::unexpected(std::move(configured.error()));
     return widget;
 }
 
-RectI ListWidget::relativeBoundRect() const {
-    if (m_fillDown)
-        return RectI::with_size(relativePosition() - Vec2I(0, size()[1]), size());
+RectI ListWidget::relative_bound_rect() const {
+    if (fillDown_)
+        return RectI::with_size(relative_position() - Vec2I(0, size()[1]), size());
     else
-        return RectI::with_size(relativePosition(), size());
+        return RectI::with_size(relative_position(), size());
 }
 
-void ListWidget::setCallback(WidgetCallbackFunc callback) {
-    m_callback = std::move(callback);
+void ListWidget::set_callback(WidgetCallbackFunc callback) {
+    callback_ = std::move(callback);
 }
 
-std::expected<bool, StarException> ListWidget::sendEvent(InputEvent const& event) {
-    if (!m_visible)
+std::expected<bool, StarException> ListWidget::send_event(InputEvent const& event) {
+    if (!visible)
         return false;
-    for (std::size_t i = m_members.size(); i != 0; --i) {
-        auto child = m_members[i - 1];
-        auto handled = child->sendEvent(event);
+    for (std::size_t i = members.size(); i != 0; --i) {
+        auto child = members[i - 1];
+        auto handled = child->send_event(event);
         if (!handled)
             return std::unexpected(std::move(handled.error()));
         if (*handled || (std::holds_alternative<MouseButtonDownEvent>(event) &&
-                         child->inMember(*context().mousePosition(event)) &&
+                         child->in_member(*context().mouse_position(event)) &&
                          std::get<MouseButtonDownEvent>(event).mouseButton == MouseButton::Left)) {
-            auto selected = setSelected(i - 1);
+            auto selected = set_selected(i - 1);
             if (!selected)
                 return std::unexpected(std::move(selected.error()));
             return true;
         }
-        auto hovered = setHovered(i - 1, std::holds_alternative<MouseMoveEvent>(event) &&
-                                             child->inMember(*context().mousePosition(event)));
+        auto hovered = set_hovered(i - 1, std::holds_alternative<MouseMoveEvent>(event) &&
+                                              child->in_member(*context().mouse_position(event)));
         if (!hovered)
             return std::unexpected(std::move(hovered.error()));
     }
     return false;
 }
 
-std::expected<void, StarException> ListWidget::setSchema(Json const& schema) {
+std::expected<void, StarException> ListWidget::set_schema(Json const& schema) {
     auto cleared = clear();
     if (!cleared)
         return std::unexpected(std::move(cleared.error()));
-    m_schema = schema;
+    schema_ = schema;
     auto schemaError = [](StarException error) -> std::expected<void, StarException> {
         if (error.is<JsonException>())
             return std::unexpected(
                 GuiException("Missing required value in map", ExceptionDiagnostic(error)));
         return std::unexpected(std::move(error));
     };
-    for (auto entry : {std::pair{std::string_view("selectedBG"), std::ref(m_selectedBG)},
-                       std::pair{std::string_view("unselectedBG"), std::ref(m_unselectedBG)},
-                       std::pair{std::string_view("hoverBG"), std::ref(m_hoverBG)},
-                       std::pair{std::string_view("disabledBG"), std::ref(m_disabledBG)}}) {
+    for (auto entry : {std::pair{std::string_view("selectedBG"), std::ref(selectedBg_)},
+                       std::pair{std::string_view("unselectedBG"), std::ref(unselectedBg_)},
+                       std::pair{std::string_view("hoverBG"), std::ref(hoverBg_)},
+                       std::pair{std::string_view("disabledBG"), std::ref(disabledBg_)}}) {
         auto value = schema.get_string(entry.first, "");
         if (!value)
             return schemaError(std::move(value.error()));
         entry.second.get() = std::move(*value);
     }
-    if (m_disabledBG.empty() && !m_unselectedBG.empty()) {
+    if (disabledBg_.empty() && !unselectedBg_.empty()) {
         auto assets = context().root().assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
@@ -150,7 +150,7 @@ std::expected<void, StarException> ListWidget::setSchema(Json const& schema) {
         auto suffix = json->to_string();
         if (!suffix)
             return schemaError(std::move(suffix.error()));
-        m_disabledBG = m_unselectedBG + *suffix;
+        disabledBg_ = unselectedBg_ + *suffix;
     }
     auto spacingJson = schema.get("spacing");
     if (!spacingJson)
@@ -164,29 +164,29 @@ std::expected<void, StarException> ListWidget::setSchema(Json const& schema) {
     auto size = json_to_vec2i(*sizeJson);
     if (!size)
         return schemaError(std::move(size.error()));
-    m_spacing = *spacing;
-    m_memberSize = *size;
-    updateSizeAndPosition();
+    spacing_ = *spacing;
+    memberSize = *size;
+    update_size_and_position_();
     return {};
 }
 
-std::expected<std::shared_ptr<Widget>, StarException> ListWidget::addItem() {
-    auto item = constructWidget();
+std::expected<std::shared_ptr<Widget>, StarException> ListWidget::add_item() {
+    auto item = construct_widget();
     if (!item)
         return std::unexpected(std::move(item.error()));
-    return addItem(*item);
+    return add_item(*item);
 }
 
-std::expected<std::shared_ptr<Widget>, StarException> ListWidget::addItem(std::size_t at) {
-    auto item = constructWidget();
+std::expected<std::shared_ptr<Widget>, StarException> ListWidget::add_item(std::size_t at) {
+    auto item = construct_widget();
     if (!item)
         return std::unexpected(std::move(item.error()));
-    auto added = addChildAt(Star::to_string(context().root().random().next_u64()), *item, at);
+    auto added = add_child_at(Star::to_string(context().root().random().next_u64()), *item, at);
     if (!added)
         return std::unexpected(std::move(added.error()));
-    updateSizeAndPosition();
-    if (m_selectedItem != npos && at <= m_selectedItem) {
-        auto selected = setSelected(m_selectedItem + 1);
+    update_size_and_position_();
+    if (selectedItem_ != npos && at <= selectedItem_) {
+        auto selected = set_selected(selectedItem_ + 1);
         if (!selected)
             return std::unexpected(std::move(selected.error()));
     }
@@ -194,175 +194,177 @@ std::expected<std::shared_ptr<Widget>, StarException> ListWidget::addItem(std::s
 }
 
 std::expected<std::shared_ptr<Widget>, StarException>
-ListWidget::addItem(std::shared_ptr<Widget> item) {
-    auto added = addChild(Star::to_string(context().root().random().next_u64()), item);
+ListWidget::add_item(std::shared_ptr<Widget> item) {
+    auto added = add_child(Star::to_string(context().root().random().next_u64()), item);
     if (!added)
         return std::unexpected(std::move(added.error()));
-    updateSizeAndPosition();
+    update_size_and_position_();
     return item;
 }
 
-std::expected<std::shared_ptr<Widget>, StarException> ListWidget::constructWidget() {
+std::expected<std::shared_ptr<Widget>, StarException> ListWidget::construct_widget() {
     auto item = std::make_shared<Widget>(context());
-    auto schema = m_schema.get("listTemplate");
+    auto schema = schema_.get("listTemplate");
     if (!schema)
         return std::unexpected(std::move(schema.error()));
-    auto constructed = m_reader.construct(*schema, *item);
+    auto constructed = reader_.construct(*schema, *item);
     if (!constructed)
         return std::unexpected(std::move(constructed.error()));
-    item->setSize(m_memberSize);
-    m_doScissor ? item->enableScissoring() : item->disableScissoring();
+    item->set_size(memberSize);
+    doScissor ? item->enable_scissoring() : item->disable_scissoring();
     return item;
 }
 
-void ListWidget::updateSizeAndPosition() {
-    int rows = m_members.size() % m_columns ? m_members.size() / m_columns + 1
-                                            : m_members.size() / m_columns;
-    for (std::size_t i = 0; i < m_members.size(); i++) {
+void ListWidget::update_size_and_position_() {
+    int rows =
+        members.size() % columns_ ? members.size() / columns_ + 1 : members.size() / columns_;
+    for (std::size_t i = 0; i < members.size(); i++) {
         Vec2I currentOffset;
-        int col = i % m_columns;
-        int row = rows - (i / m_columns) - 1;
-        if (m_fillDown)
+        int col = i % columns_;
+        int row = rows - (i / columns_) - 1;
+        if (fillDown_)
             row -= rows;
         currentOffset =
-            Vec2I((m_memberSize[0] + m_spacing[0]) * col, (m_memberSize[1] + m_spacing[1]) * row);
-        if (!m_fillDown)
-            currentOffset[1] += m_spacing[1];
-        m_members[i]->setPosition(currentOffset);
+            Vec2I((memberSize[0] + spacing_[0]) * col, (memberSize[1] + spacing_[1]) * row);
+        if (!fillDown_)
+            currentOffset[1] += spacing_[1];
+        members[i]->set_position(currentOffset);
     }
-    if (m_members.size()) {
-        auto width = (m_memberSize[0] + m_spacing[0]) * m_columns;
-        auto height = (m_memberSize[1] + m_spacing[1]) * rows;
-        setSize(Vec2I(width, height));
+    if (members.size()) {
+        auto width = (memberSize[0] + spacing_[0]) * columns_;
+        auto height = (memberSize[1] + spacing_[1]) * rows;
+        set_size(Vec2I(width, height));
     } else {
-        setSize(Vec2I());
+        set_size(Vec2I());
     }
 }
 
-std::expected<void, StarException> ListWidget::setBackground(std::size_t pos, String const& image) {
-    auto item = itemAt(pos);
+std::expected<void, StarException> ListWidget::set_background_(std::size_t pos,
+                                                               String const& image) {
+    auto item = item_at(pos);
     if (!item)
         return std::unexpected(GuiException("List item index out of range"));
-    auto background = item->fetchChild<ImageWidget>("background");
+    auto background = item->fetch_child<ImageWidget>("background");
     if (!background)
         return std::unexpected(std::move(background.error()));
     if (*background)
-        return (*background)->setImage(image);
+        return (*background)->set_image(image);
     return {};
 }
 
-std::expected<void, StarException> ListWidget::setEnabled(std::size_t pos, bool enabled) {
-    if (pos != npos && pos < listSize()) {
+std::expected<void, StarException> ListWidget::set_enabled(std::size_t pos, bool enabled) {
+    if (pos != npos && pos < list_size()) {
         if (enabled) {
-            m_disabledItems.remove(pos);
-            return setBackground(pos, pos == m_selectedItem ? m_selectedBG : m_unselectedBG);
+            disabledItems_.remove(pos);
+            return set_background_(pos, pos == selectedItem_ ? selectedBg_ : unselectedBg_);
         }
-        m_disabledItems.add(pos);
-        if (m_selectedItem == pos) {
-            auto cleared = clearSelected();
+        disabledItems_.add(pos);
+        if (selectedItem_ == pos) {
+            auto cleared = clear_selected();
             if (!cleared)
                 return std::unexpected(std::move(cleared.error()));
         }
-        return setBackground(pos, m_disabledBG);
+        return set_background_(pos, disabledBg_);
     }
     return {};
 }
 
-std::expected<void, StarException> ListWidget::setHovered(std::size_t pos, bool hovered) {
-    if (!m_hoverBG.empty() && pos != m_selectedItem && pos < listSize() &&
-        !m_disabledItems.contains(pos))
-        return setBackground(pos, hovered ? m_hoverBG : m_unselectedBG);
+std::expected<void, StarException> ListWidget::set_hovered(std::size_t pos, bool hovered) {
+    if (!hoverBg_.empty() && pos != selectedItem_ && pos < list_size() &&
+        !disabledItems_.contains(pos))
+        return set_background_(pos, hovered ? hoverBg_ : unselectedBg_);
     return {};
 }
 
-std::expected<void, StarException> ListWidget::setSelected(std::size_t pos) {
-    if (pos != npos && pos >= listSize())
+std::expected<void, StarException> ListWidget::set_selected(std::size_t pos) {
+    if (pos != npos && pos >= list_size())
         return std::unexpected(GuiException("List selection index out of range"));
-    if (m_selectedItem != npos && m_selectedItem < listSize()) {
-        auto background = setBackground(m_selectedItem, m_unselectedBG);
+    if (selectedItem_ != npos && selectedItem_ < list_size()) {
+        auto background = set_background_(selectedItem_, unselectedBg_);
         if (!background)
             return std::unexpected(std::move(background.error()));
     }
-    if (!m_disabledItems.contains(pos) && m_selectedItem != pos) {
-        m_selectedItem = pos;
-        if (m_callback) {
-            auto called = m_callback(*this);
+    if (!disabledItems_.contains(pos) && selectedItem_ != pos) {
+        selectedItem_ = pos;
+        if (callback_) {
+            auto called = callback_(*this);
             if (!called)
                 return std::unexpected(std::move(called.error()));
         }
     }
-    if (m_selectedItem != npos)
-        return setBackground(m_selectedItem, m_selectedBG);
+    if (selectedItem_ != npos)
+        return set_background_(selectedItem_, selectedBg_);
     return {};
 }
 
-std::expected<void, StarException> ListWidget::clearSelected() {
-    return setSelected(npos);
+std::expected<void, StarException> ListWidget::clear_selected() {
+    return set_selected(npos);
 }
 
-std::expected<void, StarException> ListWidget::setSelectedWidget(std::shared_ptr<Widget> selected) {
-    auto offset = itemPosition(selected);
+std::expected<void, StarException>
+ListWidget::set_selected_widget(std::shared_ptr<Widget> selected) {
+    auto offset = item_position(selected);
     if (offset == npos)
         return std::unexpected(GuiException("Attempted to select item not in list."));
-    return setSelected(offset);
+    return set_selected(offset);
 }
 
-void ListWidget::registerMemberCallback(String const& name, WidgetCallbackFunc const& callback) {
-    m_reader.registerCallback(name, callback);
+void ListWidget::register_member_callback(String const& name, WidgetCallbackFunc const& callback) {
+    reader_.register_callback(name, callback);
 }
 
-void ListWidget::setFillDown(bool fillDown) {
-    m_fillDown = fillDown;
+void ListWidget::set_fill_down(bool fillDown) {
+    fillDown_ = fillDown;
 }
 
-std::expected<void, StarException> ListWidget::setColumns(std::uint64_t columns) {
+std::expected<void, StarException> ListWidget::set_columns(std::uint64_t columns) {
     if (!columns)
         return std::unexpected(GuiException("List column count must be positive"));
-    m_columns = columns;
+    columns_ = columns;
     return {};
 }
 
-std::expected<void, StarException> ListWidget::removeItem(std::size_t at) {
-    if (at >= m_members.size())
+std::expected<void, StarException> ListWidget::remove_item(std::size_t at) {
+    if (at >= members.size())
         return std::unexpected(GuiException("List removal index out of range"));
-    removeChildAt(at);
-    if (m_selectedItem == at) {
-        auto selected = setSelected(npos);
+    remove_child_at(at);
+    if (selectedItem_ == at) {
+        auto selected = set_selected(npos);
         if (!selected)
             return std::unexpected(std::move(selected.error()));
-    } else if (m_selectedItem != npos && m_selectedItem > at) {
-        auto selected = setSelected(m_selectedItem - 1);
+    } else if (selectedItem_ != npos && selectedItem_ > at) {
+        auto selected = set_selected(selectedItem_ - 1);
         if (!selected)
             return std::unexpected(std::move(selected.error()));
     }
-    updateSizeAndPosition();
+    update_size_and_position_();
     return {};
 }
 
-std::expected<void, StarException> ListWidget::removeItem(std::shared_ptr<Widget> item) {
-    auto offset = itemPosition(item);
+std::expected<void, StarException> ListWidget::remove_item(std::shared_ptr<Widget> item) {
+    auto offset = item_position(item);
     if (offset == npos)
         return std::unexpected(GuiException("Attempted to remove item not in list."));
-    return removeItem(offset);
+    return remove_item(offset);
 }
 
 std::expected<void, StarException> ListWidget::clear() {
-    auto selected = setSelected(npos);
+    auto selected = set_selected(npos);
     if (!selected)
         return std::unexpected(std::move(selected.error()));
-    removeAllChildren();
-    updateSizeAndPosition();
+    remove_all_children();
+    update_size_and_position_();
     return {};
 }
 
-std::size_t ListWidget::selectedItem() const {
-    return m_selectedItem;
+std::size_t ListWidget::selected_item() const {
+    return selectedItem_;
 }
 
-std::size_t ListWidget::itemPosition(std::shared_ptr<Widget> item) const {
+std::size_t ListWidget::item_position(std::shared_ptr<Widget> item) const {
     std::size_t offset = npos;
-    for (std::size_t i = 0; i < m_members.size(); ++i) {
-        if (m_members[i] == item) {
+    for (std::size_t i = 0; i < members.size(); ++i) {
+        if (members[i] == item) {
             offset = i;
             break;
         }
@@ -370,24 +372,24 @@ std::size_t ListWidget::itemPosition(std::shared_ptr<Widget> item) const {
     return offset;
 }
 
-std::shared_ptr<Widget> ListWidget::itemAt(std::size_t n) const {
-    if (n < m_members.size()) {
-        return m_members[n];
+std::shared_ptr<Widget> ListWidget::item_at(std::size_t n) const {
+    if (n < members.size()) {
+        return members[n];
     } else {
         return {};
     }
 }
 
-std::shared_ptr<Widget> ListWidget::selectedWidget() const {
-    return itemAt(m_selectedItem);
+std::shared_ptr<Widget> ListWidget::selected_widget() const {
+    return item_at(selectedItem_);
 }
 
 List<std::shared_ptr<Widget>> const& ListWidget::list() const {
-    return m_members;
+    return members;
 }
 
-std::size_t ListWidget::listSize() const {
-    return numChildren();
+std::size_t ListWidget::list_size() const {
+    return num_children();
 }
 
 }  // namespace Star

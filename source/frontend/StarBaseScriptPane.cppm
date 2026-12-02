@@ -82,7 +82,7 @@ public:
 
     [[nodiscard]] std::expected<void, StarException> tick(float dt) override;
 
-    [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
 
     Json const& config() const;
     Json const& raw_config() const;
@@ -90,12 +90,12 @@ public:
     bool interactive() const override;
 
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
-    createTooltip(Vec2I const& screenPosition) override;
+    create_tooltip(Vec2I const& screenPosition) override;
     [[nodiscard]] std::expected<std::optional<String>, StarException>
-    cursorOverride(Vec2I const& screenPosition) override;
+    cursor_override(Vec2I const& screenPosition) override;
     [[nodiscard]] std::expected<std::optional<std::shared_ptr<Item>>, StarException>
-    shiftItemFromInventory(std::shared_ptr<Item> const& input) override;
-    [[nodiscard]] std::expected<LuaCallbacks, StarException> makePaneCallbacks() override;
+    shift_item_from_inventory(std::shared_ptr<Item> const& input) override;
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_pane_callbacks() override;
 protected:
     explicit BaseScriptPane(GuiContext& guiContext);
     [[nodiscard]] std::expected<void, StarException> init(Json config, bool construct = true);
@@ -103,7 +103,7 @@ protected:
     [[nodiscard]] std::expected<void, StarException> construct(Json config);
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
     build_script_tooltip(Json const& value);
-    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
+    [[nodiscard]] std::expected<void, StarException> render_impl() override;
 
     Json resolvedConfig;
     Json rawConfig;

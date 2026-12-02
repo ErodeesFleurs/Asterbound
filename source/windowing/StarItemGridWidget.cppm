@@ -75,88 +75,90 @@ public:
     std::shared_ptr<ItemBag const> bag() const;
 
     [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
-    itemAt(Vec2I const& position) const;
+    item_at(Vec2I const& position) const;
     [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
-    itemAt(std::size_t index) const;
-    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> selectedItem() const;
+    item_at(std::size_t index) const;
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> selected_item() const;
 
     [[nodiscard]] std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
-    itemWidgetAt(Vec2I const& position) const;
-    std::shared_ptr<ItemSlotWidget> itemWidgetAt(std::size_t index) const;
+    item_widget_at(Vec2I const& position) const;
+    std::shared_ptr<ItemSlotWidget> item_widget_at(std::size_t index) const;
 
     // Returns the dimensions of the item grid
     Vec2I dimensions() const;
 
     // Returns the number of item slots in the grid (dimensions.x() * dimensions.y())
-    std::size_t itemSlots() const;
+    std::size_t item_slots() const;
 
     // Returns the size of the underlying bag.
-    std::size_t bagSize() const;
+    std::size_t bag_size() const;
 
-    // Returns the min of bagSize() and itemSlots()
-    std::size_t effectiveSize() const;
+    // Returns the min of bag_size() and item_slots()
+    std::size_t effective_size() const;
 
-    std::size_t bagLocationAt(Vec2I const& position) const;
-    [[nodiscard]] std::expected<Vec2I, StarException> positionOfSlot(std::size_t slotNumber);
+    std::size_t bag_location_at(Vec2I const& position) const;
+    [[nodiscard]] std::expected<Vec2I, StarException> position_of_slot(std::size_t slotNumber);
 
-    [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
-    void setCallback(WidgetCallbackFunc callback);
-    void setRightClickCallback(WidgetCallbackFunc callback);
-    void setMiddleClickCallback(WidgetCallbackFunc callback);
-    [[nodiscard]] std::expected<void, StarException> setItemBag(std::shared_ptr<ItemBag const> bag);
-    [[nodiscard]] std::expected<void, StarException> setProgress(float progress);
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
+    void set_callback(WidgetCallbackFunc callback);
+    void set_right_click_callback(WidgetCallbackFunc callback);
+    void set_middle_click_callback(WidgetCallbackFunc callback);
+    [[nodiscard]] std::expected<void, StarException>
+    set_item_bag(std::shared_ptr<ItemBag const> bag);
+    [[nodiscard]] std::expected<void, StarException> set_progress(float progress);
 
-    std::size_t selectedIndex() const;
+    std::size_t selected_index() const;
 
-    [[nodiscard]] std::expected<void, StarException> updateAllItemSlots();
+    [[nodiscard]] std::expected<void, StarException> update_all_item_slots();
 
     // Item states, keeping track of new items
-    [[nodiscard]] std::expected<void, StarException> updateItemState();
-    void clearChangedSlots();
-    bool slotsChanged();
-    void indicateChangedSlots();
+    [[nodiscard]] std::expected<void, StarException> update_item_state();
+    void clear_changed_slots();
+    bool slots_changed();
+    void indicate_changed_slots();
 
-    void setHighlightEmpty(bool highlight);
+    void set_highlight_empty(bool highlight);
 
-    [[nodiscard]] std::expected<void, StarException> setBackingImageAffinity(bool full, bool empty);
-    [[nodiscard]] std::expected<void, StarException> showDurability(bool show);
+    [[nodiscard]] std::expected<void, StarException> set_backing_image_affinity(bool full,
+                                                                                bool empty);
+    [[nodiscard]] std::expected<void, StarException> show_durability(bool show);
 
-    RectI getScissorRect() const override;
+    RectI get_scissor_rect() const override;
 protected:
-    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
-    HashSet<ItemDescriptor> uniqueItemState();
-    List<String> slotItemNames();
+    [[nodiscard]] std::expected<void, StarException> render_impl() override;
+    HashSet<ItemDescriptor> unique_item_state();
+    List<String> slot_item_names();
 private:
     ItemGridWidget(GuiContext& context, Vec2I const& dimensions, Vec2I const& rowSpacing,
                    Vec2I const& columnSpacing, String const& backingImage, unsigned bagOffset);
-    Vec2I m_scissorExtra;
-    Vec2I locOfItemSlot(unsigned slot) const;
+    Vec2I scissorExtra_;
+    Vec2I loc_of_item_slot_(unsigned slot) const;
 
-    std::shared_ptr<ItemBag const> m_bag;
-    List<std::shared_ptr<ItemSlotWidget>> m_slots;
-    unsigned m_bagOffset;
-    Vec2I m_dimensions;
-    Vec2I m_rowSpacing;
-    Vec2I m_columnSpacing;
+    std::shared_ptr<ItemBag const> bag_;
+    List<std::shared_ptr<ItemSlotWidget>> slots_;
+    unsigned bagOffset_;
+    Vec2I dimensions_;
+    Vec2I rowSpacing_;
+    Vec2I columnSpacing_;
 
-    List<String> m_itemNames;
-    Set<std::size_t> m_changedSlots;
+    List<String> itemNames_;
+    Set<std::size_t> changedSlots_;
 
-    RectI m_itemDraggableArea;
+    RectI itemDraggableArea_;
 
-    String m_backingImage;
-    bool m_drawBackingImageWhenFull;
-    bool m_drawBackingImageWhenEmpty;
-    bool m_showDurability;
+    String backingImage_;
+    bool drawBackingImageWhenFull_;
+    bool drawBackingImageWhenEmpty_;
+    bool showDurability_;
 
-    float m_progress;
+    float progress_;
 
-    bool m_highlightEmpty;
+    bool highlightEmpty_;
 
-    unsigned m_selectedIndex;
-    WidgetCallbackFunc m_callback;
-    WidgetCallbackFunc m_rightClickCallback;
-    WidgetCallbackFunc m_middleClickCallback;
+    unsigned selectedIndex_;
+    WidgetCallbackFunc callback_;
+    WidgetCallbackFunc rightClickCallback_;
+    WidgetCallbackFunc middleClickCallback_;
 };
 
 }  // namespace Star

@@ -65,18 +65,19 @@ ImageStretchWidget::create(GuiContext& context, ImageStretchSet const& imageStre
 ImageStretchWidget::ImageStretchWidget(GuiContext& context, ImageStretchSet const& imageStretchSet,
                                        GuiDirection direction)
     : Widget(context),
-      m_imageStretchSet(imageStretchSet),
-      m_direction(direction) {}
+      imageStretchSet_(imageStretchSet),
+      direction_(direction) {}
 
-void ImageStretchWidget::setImageStretchSet(String const& beginImage, String const& innerImage,
-                                            String const& endImage) {
-    m_imageStretchSet.begin = beginImage;
-    m_imageStretchSet.inner = innerImage;
-    m_imageStretchSet.end = endImage;
+void ImageStretchWidget::set_image_stretch_set(String const& beginImage, String const& innerImage,
+                                               String const& endImage) {
+    imageStretchSet_.begin = beginImage;
+    imageStretchSet_.inner = innerImage;
+    imageStretchSet_.end = endImage;
 }
 
-std::expected<void, StarException> ImageStretchWidget::renderImpl() {
-    return context().drawImageStretchSet(m_imageStretchSet, RectF(screenBoundRect()), m_direction);
+std::expected<void, StarException> ImageStretchWidget::render_impl() {
+    return context().draw_image_stretch_set(imageStretchSet_, RectF(screen_bound_rect()),
+                                            direction_);
 }
 
 }  // namespace Star

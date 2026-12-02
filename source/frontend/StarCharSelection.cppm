@@ -70,7 +70,7 @@ public:
                       CreateCharCallback createCallback, SelectCharacterCallback selectCallback,
                       DeleteCharacterCallback deleteCallback);
 
-    [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
     [[nodiscard]] std::expected<void, StarException> show() override;
     [[nodiscard]] std::expected<void, StarException> hide() override;
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;

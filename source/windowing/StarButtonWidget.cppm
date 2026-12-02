@@ -68,133 +68,134 @@ public:
            String const& disabledImage = "");
     ~ButtonWidget() override;
 
-    [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
-    [[nodiscard]] std::expected<void, StarException> mouseOver() override;
-    [[nodiscard]] std::expected<void, StarException> mouseOut() override;
-    [[nodiscard]] std::expected<void, StarException> mouseReturnStillDown() override;
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
+    [[nodiscard]] std::expected<void, StarException> mouse_over() override;
+    [[nodiscard]] std::expected<void, StarException> mouse_out() override;
+    [[nodiscard]] std::expected<void, StarException> mouse_return_still_down() override;
     [[nodiscard]] std::expected<void, StarException> hide() override;
 
     // Callback is called when the checked / pressed state is changed.
-    void setCallback(WidgetCallbackFunc callback);
+    void set_callback(WidgetCallbackFunc callback);
 
-    std::shared_ptr<ButtonGroup> buttonGroup() const;
+    std::shared_ptr<ButtonGroup> button_group() const;
     // Sets the button group for this widget, and adds it to the button group if
     // it is not already added.  Additionally, sets the button as checkable.
-    void setButtonGroup(std::shared_ptr<ButtonGroup> buttonGroup, int id = ButtonGroup::NoButton);
+    void set_button_group(std::shared_ptr<ButtonGroup> buttonGroup,
+                          int id = ButtonGroup::NO_BUTTON);
     // If a button group is set, returns this button's id in the button group.
-    int buttonGroupId();
+    int button_group_id();
 
-    bool isHovered() const;
+    bool is_hovered() const;
 
-    bool isPressed() const;
-    [[nodiscard]] std::expected<void, StarException> setPressed(bool pressed);
+    bool is_pressed() const;
+    [[nodiscard]] std::expected<void, StarException> set_pressed(bool pressed);
 
-    bool isCheckable() const;
-    void setCheckable(bool checkable);
+    bool is_checkable() const;
+    void set_checkable(bool checkable);
 
-    bool isHighlighted() const;
-    void setHighlighted(bool highlighted);
+    bool is_highlighted() const;
+    void set_highlighted(bool highlighted);
 
-    bool isChecked() const;
-    void setChecked(bool checked);
+    bool is_checked() const;
+    void set_checked(bool checked);
     // Either checks a button, or toggles the state, depending on whether the
     // button is part of an exclusive group or not.
     [[nodiscard]] std::expected<void, StarException> check();
 
-    bool sustainCallbackOnDownHold();
-    void setSustainCallbackOnDownHold(bool sustain);
+    bool sustain_callback_on_down_hold();
+    void set_sustain_callback_on_down_hold(bool sustain);
 
-    [[nodiscard]] std::expected<void, StarException> setImages(String const& baseImage,
-                                                               String const& hoverImage = "",
-                                                               String const& pressedImage = "",
-                                                               String const& disabledImage = "");
+    [[nodiscard]] std::expected<void, StarException> set_images(String const& baseImage,
+                                                                String const& hoverImage = "",
+                                                                String const& pressedImage = "",
+                                                                String const& disabledImage = "");
     [[nodiscard]] std::expected<void, StarException>
-    setCheckedImages(String const& baseImage, String const& hoverImage = "",
-                     String const& pressedImage = "", String const& disabledImage = "");
-    void setOverlayImage(String const& overlayImage = "");
+    set_checked_images(String const& baseImage, String const& hoverImage = "",
+                       String const& pressedImage = "", String const& disabledImage = "");
+    void set_overlay_image(String const& overlayImage = "");
 
     // Used to offset drawing when the button is being pressed / checked
-    Vec2I const& pressedOffset() const;
-    void setPressedOffset(Vec2I const& offset);
+    Vec2I const& pressed_offset() const;
+    void set_pressed_offset(Vec2I const& offset);
 
-    virtual String const& getText() const;
-    virtual void setText(String const& text);
-    virtual void setFontSize(int size);
-    virtual void setFontDirectives(String directives);
-    virtual void setTextOffset(Vec2I textOffset);
+    virtual String const& get_text() const;
+    virtual void set_text(String const& text);
+    virtual void set_font_size(int size);
+    virtual void set_font_directives(String directives);
+    virtual void set_text_offset(Vec2I textOffset);
 
-    void setTextAlign(HorizontalAnchor hAnchor);
-    void setFontColor(Color color);
-    void setFontColorDisabled(Color color);
-    void setFontColorChecked(Color color);
+    void set_text_align(HorizontalAnchor hAnchor);
+    void set_font_color(Color color);
+    void set_font_color_disabled(Color color);
+    void set_font_color_checked(Color color);
 
-    std::shared_ptr<Widget> getChildAt(Vec2I const& pos) override;
+    std::shared_ptr<Widget> get_child_at(Vec2I const& pos) override;
 
     void disable();
     void enable();
-    void setEnabled(bool enabled);
+    void set_enabled(bool enabled);
 
-    void setInvisible(bool invisible);
+    void set_invisible(bool invisible);
 protected:
-    RectI getScissorRect() const override;
-    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
+    RectI get_scissor_rect() const override;
+    [[nodiscard]] std::expected<void, StarException> render_impl() override;
 
-    [[nodiscard]] std::expected<void, StarException> drawButtonPart(String const& image,
-                                                                    Vec2F const& position);
-    [[nodiscard]] std::expected<void, StarException> updateSize();
+    [[nodiscard]] std::expected<void, StarException> draw_button_part(String const& image,
+                                                                      Vec2F const& position);
+    [[nodiscard]] std::expected<void, StarException> update_size();
 
-    WidgetCallbackFunc m_callback;
-    std::weak_ptr<ButtonGroup> m_buttonGroup;
+    WidgetCallbackFunc callback;
+    std::weak_ptr<ButtonGroup> buttonGroup;
 
-    bool m_hovered;
-    bool m_pressed;
-    bool m_checkable;
-    bool m_checked;
+    bool hovered;
+    bool pressed;
+    bool checkable;
+    bool checked;
 
-    bool m_disabled;
-    bool m_highlighted;
+    bool disabled;
+    bool highlighted;
 
-    String m_baseImage;
-    String m_hoverImage;
-    String m_pressedImage;
-    String m_disabledImage;
+    String baseImage;
+    String hoverImage;
+    String pressedImage;
+    String disabledImage;
 
-    bool m_hasCheckedImages;
-    String m_baseImageChecked;
-    String m_hoverImageChecked;
-    String m_pressedImageChecked;
-    String m_disabledImageChecked;
+    bool hasCheckedImages;
+    String baseImageChecked;
+    String hoverImageChecked;
+    String pressedImageChecked;
+    String disabledImageChecked;
 
-    String m_overlayImage;
+    String overlayImage;
 
-    bool m_invisible;
+    bool invisible;
 
-    Vec2I m_pressedOffset;
-    Vec2U m_buttonBoundSize;
+    Vec2I pressedOffset;
+    Vec2U buttonBoundSize;
 
-    TextStyle m_textStyle;
-    String m_text;
-    Vec2I m_textOffset;
+    TextStyle textStyle;
+    String text;
+    Vec2I textOffset;
 
-    StringList m_clickSounds;
-    StringList m_releaseSounds;
-    StringList m_hoverSounds;
-    StringList m_hoverOffSounds;
+    StringList clickSounds;
+    StringList releaseSounds;
+    StringList hoverSounds;
+    StringList hoverOffSounds;
 
-    bool m_sustain;
+    bool sustain;
 protected:
     explicit ButtonWidget(GuiContext& context);
     [[nodiscard]] std::expected<void, StarException> initialize();
 private:
-    HorizontalAnchor m_hTextAnchor;
-    Color m_fontColor;
-    Color m_fontColorDisabled;
-    std::optional<Color> m_fontColorChecked;
+    HorizontalAnchor hTextAnchor_;
+    Color fontColor_;
+    Color fontColorDisabled_;
+    std::optional<Color> fontColorChecked_;
 };
 
 ButtonWidget::~ButtonWidget() {
-    if (auto group = m_buttonGroup.lock())
-        group->removeButton(*this);
+    if (auto group = buttonGroup.lock())
+        group->remove_button(*this);
 }
 
 }  // namespace Star

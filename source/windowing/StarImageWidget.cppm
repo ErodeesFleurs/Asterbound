@@ -62,38 +62,38 @@ public:
     create(GuiContext& context, String const& image = {});
 
     bool interactive() const override;
-    [[nodiscard]] std::expected<void, StarException> setImage(String const& image);
-    [[nodiscard]] std::expected<void, StarException> setScale(float scale);
-    [[nodiscard]] std::expected<void, StarException> setRotation(float rotation);
+    [[nodiscard]] std::expected<void, StarException> set_image(String const& image);
+    [[nodiscard]] std::expected<void, StarException> set_scale(float scale);
+    [[nodiscard]] std::expected<void, StarException> set_rotation(float rotation);
     [[nodiscard]] std::expected<String, StarException> image() const;
 
-    [[nodiscard]] std::expected<void, StarException> setDrawables(List<Drawable> drawables);
+    [[nodiscard]] std::expected<void, StarException> set_drawables(List<Drawable> drawables);
     Vec2I offset();
-    void setOffset(Vec2I const& offset);
+    void set_offset(Vec2I const& offset);
     bool centered();
-    [[nodiscard]] std::expected<void, StarException> setCentered(bool centered);
+    [[nodiscard]] std::expected<void, StarException> set_centered(bool centered);
     bool trim();
-    [[nodiscard]] std::expected<void, StarException> setTrim(bool trim);
+    [[nodiscard]] std::expected<void, StarException> set_trim(bool trim);
 
-    [[nodiscard]] std::expected<void, StarException> setMaxSize(Vec2I const& size);
-    [[nodiscard]] std::expected<void, StarException> setMinSize(Vec2I const& size);
+    [[nodiscard]] std::expected<void, StarException> set_max_size(Vec2I const& size);
+    [[nodiscard]] std::expected<void, StarException> set_min_size(Vec2I const& size);
 
-    RectI screenBoundRect() const override;
+    RectI screen_bound_rect() const override;
 protected:
-    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
+    [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
     explicit ImageWidget(GuiContext& context);
-    [[nodiscard]] std::expected<void, StarException> transform_drawables();
+    [[nodiscard]] std::expected<void, StarException> transform_drawables_();
 
-    List<Drawable> m_baseDrawables;
-    List<Drawable> m_drawables;
-    bool m_centered;
-    bool m_trim;
-    float m_scale;
-    float m_rotation;
-    Vec2I m_offset;
-    Vec2I m_maxSize;
-    Vec2I m_minSize;
+    List<Drawable> baseDrawables_;
+    List<Drawable> drawables_;
+    bool centered_;
+    bool trim_;
+    float scale_;
+    float rotation_;
+    Vec2I offset_;
+    Vec2I maxSize_;
+    Vec2I minSize_;
 };
 
 }  // namespace Star

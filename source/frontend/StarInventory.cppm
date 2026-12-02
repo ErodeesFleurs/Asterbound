@@ -92,8 +92,8 @@ public:
 
     [[nodiscard]] std::expected<void, StarException> displayed() override;
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
-    createTooltip(Vec2I const& screenPosition) override;
-    [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
+    create_tooltip(Vec2I const& screenPosition) override;
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
 
     [[nodiscard]] std::expected<bool, StarException> give_container_result(ContainerResult result);
 

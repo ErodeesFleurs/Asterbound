@@ -212,7 +212,7 @@ MerchantPane::create(GuiContext& guiContext, std::shared_ptr<WorldClient> worldC
                      std::shared_ptr<Player> player, Json const& settings,
                      EntityId sourceEntityId) {
     auto pane = std::shared_ptr<MerchantPane>(new MerchantPane(guiContext));
-    auto base = pane->initializePane();
+    auto base = pane->initialize_pane();
     if (!base)
         return std::unexpected(std::move(base.error()));
     auto initialized =
@@ -289,7 +289,7 @@ MerchantPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
         std::clamp<std::int64_t>(*maxBuyCountSetting, 0, std::numeric_limits<int>::max()));
 
     GuiReader reader(context());
-    reader.registerCallback("spinCount.up", [this](Widget&) -> std::expected<void, StarException> {
+    reader.register_callback("spinCount.up", [this](Widget&) -> std::expected<void, StarException> {
         auto maximum = max_buy_count_();
         if (!maximum)
             return std::unexpected(std::move(maximum.error()));
@@ -302,38 +302,38 @@ MerchantPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
         return count_changed_();
     });
 
-    reader.registerCallback("spinCount.down",
-                            [this](Widget&) -> std::expected<void, StarException> {
-                                if (selectedIndex_ == npos || maxBuyCount_ == 0) {
-                                    buyCount_ = 0;
-                                } else if (buyCount_ > 1) {
-                                    --buyCount_;
-                                } else {
-                                    auto maximum = max_buy_count_();
-                                    if (!maximum)
-                                        return std::unexpected(std::move(maximum.error()));
-                                    buyCount_ = std::max(*maximum, 1);
-                                }
-                                return count_changed_();
-                            });
+    reader.register_callback("spinCount.down",
+                             [this](Widget&) -> std::expected<void, StarException> {
+                                 if (selectedIndex_ == npos || maxBuyCount_ == 0) {
+                                     buyCount_ = 0;
+                                 } else if (buyCount_ > 1) {
+                                     --buyCount_;
+                                 } else {
+                                     auto maximum = max_buy_count_();
+                                     if (!maximum)
+                                         return std::unexpected(std::move(maximum.error()));
+                                     buyCount_ = std::max(*maximum, 1);
+                                 }
+                                 return count_changed_();
+                             });
 
-    reader.registerCallback("countChanged", [this](Widget&) { return count_changed_(); });
-    reader.registerCallback("parseCountText", [this](Widget&) { return count_text_changed_(); });
-    reader.registerCallback("buy", [this](Widget&) { return buy_(); });
+    reader.register_callback("countChanged", [this](Widget&) { return count_changed_(); });
+    reader.register_callback("parseCountText", [this](Widget&) { return count_text_changed_(); });
+    reader.register_callback("buy", [this](Widget&) { return buy_(); });
 
-    reader.registerCallback("sell", [this](Widget&) -> std::expected<void, StarException> {
+    reader.register_callback("sell", [this](Widget&) -> std::expected<void, StarException> {
         auto sellResult590 = sell_();
         if (!sellResult590)
             return std::unexpected(std::move(sellResult590.error()));
         return {};
     });
 
-    reader.registerCallback("close", [this](Widget&) -> std::expected<void, StarException> {
+    reader.register_callback("close", [this](Widget&) -> std::expected<void, StarException> {
         dismiss();
         return {};
     });
 
-    reader.registerCallback("itemGrid", [this](Widget&) -> std::expected<void, StarException> {
+    reader.register_callback("itemGrid", [this](Widget&) -> std::expected<void, StarException> {
         auto swapSlotResult591 = swap_slot_();
         if (!swapSlotResult591)
             return std::unexpected(std::move(swapSlotResult591.error()));
@@ -356,13 +356,13 @@ MerchantPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
     if (!constructResult595)
         return std::unexpected(std::move(constructResult595.error()));
 
-    auto findChildResult596 = findChild<TabSetWidget>("buySellTabs");
+    auto findChildResult596 = find_child<TabSetWidget>("buySellTabs");
     if (!findChildResult596)
         return std::unexpected(std::move(findChildResult596.error()));
     tabSet_ = std::move(*findChildResult596);
-    tabSet_->setCallback([this](Widget&) -> std::expected<void, StarException> {
-        auto bgResult = getBG();
-        if (tabSet_->selectedTab() == 0) {
+    tabSet_->set_callback([this](Widget&) -> std::expected<void, StarException> {
+        auto bgResult = get_bg();
+        if (tabSet_->selected_tab() == 0) {
             auto getStringResult597 = settings_.get_string("buyBody");
             if (!getStringResult597)
                 return std::unexpected(std::move(getStringResult597.error()));
@@ -373,43 +373,43 @@ MerchantPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
                 return std::unexpected(std::move(getStringResult598.error()));
             bgResult.body = std::move(*getStringResult598);
         }
-        auto setBGResult599 = setBG(bgResult);
+        auto setBGResult599 = set_bg(bgResult);
         if (!setBGResult599)
             return std::unexpected(std::move(setBGResult599.error()));
 
         return {};
     });
-    auto findChildResult600 = findChild<ListWidget>("itemList");
+    auto findChildResult600 = find_child<ListWidget>("itemList");
     if (!findChildResult600)
         return std::unexpected(std::move(findChildResult600.error()));
     itemGuiList_ = std::move(*findChildResult600);
-    auto findChildResult601 = findChild<TextBoxWidget>("tbCount");
+    auto findChildResult601 = find_child<TextBoxWidget>("tbCount");
     if (!findChildResult601)
         return std::unexpected(std::move(findChildResult601.error()));
     countTextBox_ = std::move(*findChildResult601);
-    auto findChildResult602 = findChild<LabelWidget>("lblBuyTotal");
+    auto findChildResult602 = find_child<LabelWidget>("lblBuyTotal");
     if (!findChildResult602)
         return std::unexpected(std::move(findChildResult602.error()));
     buyTotalLabel_ = std::move(*findChildResult602);
-    auto findChildResult603 = findChild<ButtonWidget>("btnBuy");
+    auto findChildResult603 = find_child<ButtonWidget>("btnBuy");
     if (!findChildResult603)
         return std::unexpected(std::move(findChildResult603.error()));
     buyButton_ = std::move(*findChildResult603);
     buyButton_->disable();
-    auto findChildResult604 = findChild<LabelWidget>("lblSellTotal");
+    auto findChildResult604 = find_child<LabelWidget>("lblSellTotal");
     if (!findChildResult604)
         return std::unexpected(std::move(findChildResult604.error()));
     sellTotalLabel_ = std::move(*findChildResult604);
-    auto findChildResult605 = findChild<ButtonWidget>("btnSell");
+    auto findChildResult605 = find_child<ButtonWidget>("btnSell");
     if (!findChildResult605)
         return std::unexpected(std::move(findChildResult605.error()));
     sellButton_ = std::move(*findChildResult605);
 
-    auto findChildResult606 = findChild<ItemGridWidget>("itemGrid");
+    auto findChildResult606 = find_child<ItemGridWidget>("itemGrid");
     if (!findChildResult606)
         return std::unexpected(std::move(findChildResult606.error()));
     itemGrid_ = std::move(*findChildResult606);
-    auto setItemBagResult607 = itemGrid_->setItemBag(itemBag_);
+    auto setItemBagResult607 = itemGrid_->set_item_bag(itemBag_);
     if (!setItemBagResult607)
         return std::unexpected(std::move(setItemBagResult607.error()));
 
@@ -458,11 +458,11 @@ std::expected<void, StarException> MerchantPane::dismissed() {
 }
 
 std::expected<std::shared_ptr<Pane>, StarException>
-MerchantPane::createTooltip(Vec2I const& screenPosition) {
-    if (tabSet_->selectedTab() == 0) {
-        for (std::size_t i = 0; i < itemGuiList_->numChildren(); ++i) {
-            auto entry = itemGuiList_->itemAt(i);
-            if (entry->getChildAt(screenPosition)) {
+MerchantPane::create_tooltip(Vec2I const& screenPosition) {
+    if (tabSet_->selected_tab() == 0) {
+        for (std::size_t i = 0; i < itemGuiList_->num_children(); ++i) {
+            auto entry = itemGuiList_->item_at(i);
+            if (entry->get_child_at(screenPosition)) {
                 auto itemConfig = itemList_.get(i);
                 auto itemDatabaseResult615 = context().root().item_database();
                 if (!itemDatabaseResult615)
@@ -487,7 +487,7 @@ MerchantPane::createTooltip(Vec2I const& screenPosition) {
         }
     } else {
         {
-            auto itemAtResult620 = itemGrid_->itemAt(screenPosition);
+            auto itemAtResult620 = itemGrid_->item_at(screenPosition);
             if (!itemAtResult620)
                 return std::unexpected(std::move(itemAtResult620.error()));
             if (auto item = std::move(*itemAtResult620)) {
@@ -523,7 +523,7 @@ std::expected<void, StarException> MerchantPane::update(float dt) {
     if (refreshTimer_.wrap_tick(context().root().timing().timeStep)) {
         for (std::size_t i = 0; i < itemList_.size(); ++i) {
             auto itemConfig = itemList_.get(i);
-            auto itemWidget = itemGuiList_->itemAt(i);
+            auto itemWidget = itemGuiList_->item_at(i);
             auto setupWidgetResult625 = setup_widget_(itemWidget, itemConfig);
             if (!setupWidgetResult625)
                 return std::unexpected(std::move(setupWidgetResult625.error()));
@@ -536,7 +536,7 @@ std::expected<void, StarException> MerchantPane::update(float dt) {
     if (!updateSelectionResult627)
         return std::unexpected(std::move(updateSelectionResult627.error()));
 
-    auto updateAllItemSlotsResult628 = itemGrid_->updateAllItemSlots();
+    auto updateAllItemSlotsResult628 = itemGrid_->update_all_item_slots();
     if (!updateAllItemSlotsResult628)
         return std::unexpected(std::move(updateAllItemSlotsResult628.error()));
 
@@ -549,7 +549,7 @@ EntityId MerchantPane::source_entity_id() const {
 
 std::expected<std::shared_ptr<Item>, StarException>
 MerchantPane::add_items(std::shared_ptr<Item> const& items) {
-    if (tabSet_->selectedTab() == 1) {
+    if (tabSet_->selected_tab() == 1) {
         auto unsoldRemainder = itemBag_->add_items(items);
         if (!unsoldRemainder)
             return std::unexpected(std::move(unsoldRemainder.error()));
@@ -566,13 +566,13 @@ MerchantPane::add_items(std::shared_ptr<Item> const& items) {
 std::expected<void, StarException> MerchantPane::swap_slot_() {
     std::shared_ptr<Item> source = player_->inventory()->swap_slot_item();
     auto inv = player_->inventory();
-    if (context().shiftHeld()) {
+    if (context().shift_held()) {
         {
-            auto selectedItemResult631 = itemGrid_->selectedItem();
+            auto selectedItemResult631 = itemGrid_->selected_item();
             if (!selectedItemResult631)
                 return std::unexpected(std::move(selectedItemResult631.error()));
             if (std::move(*selectedItemResult631)) {
-                auto withdrawnItem = itemBag_->take_items(itemGrid_->selectedIndex());
+                auto withdrawnItem = itemBag_->take_items(itemGrid_->selected_index());
                 if (!withdrawnItem)
                     return std::unexpected(std::move(withdrawnItem.error()));
                 auto inventoryRemainder = inv->add_items(std::move(*withdrawnItem));
@@ -581,7 +581,7 @@ std::expected<void, StarException> MerchantPane::swap_slot_() {
                 auto remainder = std::move(*inventoryRemainder);
                 if (remainder && !remainder->empty()) {
                     auto restoredRemainder =
-                        itemBag_->set_item(itemGrid_->selectedIndex(), remainder);
+                        itemBag_->set_item(itemGrid_->selected_index(), remainder);
                     if (!restoredRemainder)
                         return std::unexpected(std::move(restoredRemainder.error()));
                 }
@@ -589,7 +589,7 @@ std::expected<void, StarException> MerchantPane::swap_slot_() {
         }
     } else {
         if (auto heldItem = player_->inventory()->swap_slot_item()) {
-            auto swapItemsResult635 = itemBag_->swap_items(itemGrid_->selectedIndex(), heldItem);
+            auto swapItemsResult635 = itemBag_->swap_items(itemGrid_->selected_index(), heldItem);
             if (!swapItemsResult635)
                 return std::unexpected(std::move(swapItemsResult635.error()));
             auto assignedSwapItem = inv->set_swap_slot_item(std::move(*swapItemsResult635));
@@ -597,7 +597,7 @@ std::expected<void, StarException> MerchantPane::swap_slot_() {
                 return std::unexpected(std::move(assignedSwapItem.error()));
 
         } else {
-            auto withdrawnItem = itemBag_->take_items(itemGrid_->selectedIndex());
+            auto withdrawnItem = itemBag_->take_items(itemGrid_->selected_index());
             if (!withdrawnItem)
                 return std::unexpected(std::move(withdrawnItem.error()));
             auto assignedSwapItem = inv->set_swap_slot_item(std::move(*withdrawnItem));
@@ -692,7 +692,7 @@ std::expected<void, StarException> MerchantPane::build_item_list_() {
     itemList_ = std::move(availableItems);
 
     for (auto itemConfig : itemList_) {
-        auto addItemResult649 = itemGuiList_->addItem();
+        auto addItemResult649 = itemGuiList_->add_item();
         if (!addItemResult649)
             return std::unexpected(std::move(addItemResult649.error()));
         auto widget = std::move(*addItemResult649);
@@ -728,11 +728,11 @@ MerchantPane::setup_widget_(std::shared_ptr<Widget> const& widget, Json const& i
     if (item->count() > 1)
         name = Star::format("{} (x{})", name, item->count());
 
-    auto fetchChildResult656 = widget->fetchChild<LabelWidget>("itemName");
+    auto fetchChildResult656 = widget->fetch_child<LabelWidget>("itemName");
     if (!fetchChildResult656)
         return std::unexpected(std::move(fetchChildResult656.error()));
     auto itemName = std::move(*fetchChildResult656);
-    auto setTextResult657 = itemName->setText(name);
+    auto setTextResult657 = itemName->set_text(name);
     if (!setTextResult657)
         return std::unexpected(std::move(setTextResult657.error()));
 
@@ -749,33 +749,33 @@ MerchantPane::setup_widget_(std::shared_ptr<Widget> const& widget, Json const& i
                 price = static_cast<std::uint64_t>(scaledPrice);
         }
     }
-    auto setLabelResult659 = widget->setLabel("priceLabel", Star::to_string(price));
+    auto setLabelResult659 = widget->set_label("priceLabel", Star::to_string(price));
     if (!setLabelResult659)
         return std::unexpected(std::move(setLabelResult659.error()));
-    widget->setData(price);
+    widget->set_data(price);
 
     bool unavailable =
         price == 0 || price > player_->currency("money") || item->empty() || item->max_stack() == 0;
-    auto fetchChildResult660 = widget->fetchChild<ImageWidget>("unavailableoverlay");
+    auto fetchChildResult660 = widget->fetch_child<ImageWidget>("unavailableoverlay");
     if (!fetchChildResult660)
         return std::unexpected(std::move(fetchChildResult660.error()));
     auto unavailableoverlay = std::move(*fetchChildResult660);
     if (unavailable) {
-        itemName->setColor(Color::PALETTE_GRAY);
+        itemName->set_color(Color::PALETTE_GRAY);
         auto showResult661 = unavailableoverlay->show();
         if (!showResult661)
             return std::unexpected(std::move(showResult661.error()));
     } else {
-        itemName->setColor(Color::PALETTE_WHITE);
+        itemName->set_color(Color::PALETTE_WHITE);
         auto hideResult662 = unavailableoverlay->hide();
         if (!hideResult662)
             return std::unexpected(std::move(hideResult662.error()));
     }
 
-    auto fetchChildResult663 = widget->fetchChild<ItemSlotWidget>("itemIcon");
+    auto fetchChildResult663 = widget->fetch_child<ItemSlotWidget>("itemIcon");
     if (!fetchChildResult663)
         return std::unexpected(std::move(fetchChildResult663.error()));
-    std::move(*fetchChildResult663)->setItem(item);
+    std::move(*fetchChildResult663)->set_item(item);
     auto showResult664 = widget->show();
     if (!showResult664)
         return std::unexpected(std::move(showResult664.error()));
@@ -784,8 +784,8 @@ MerchantPane::setup_widget_(std::shared_ptr<Widget> const& widget, Json const& i
 }
 
 std::expected<void, StarException> MerchantPane::update_selection_() {
-    if (selectedIndex_ != itemGuiList_->selectedItem()) {
-        selectedIndex_ = itemGuiList_->selectedItem();
+    if (selectedIndex_ != itemGuiList_->selected_item()) {
+        selectedIndex_ = itemGuiList_->selected_item();
 
         if (selectedIndex_ != npos) {
             auto itemConfig = itemList_.get(selectedIndex_);
@@ -803,26 +803,26 @@ std::expected<void, StarException> MerchantPane::update_selection_() {
             if (!selectedItemResult)
                 return std::unexpected(std::move(selectedItemResult.error()));
             selectedItem_ = std::move(*selectedItemResult);
-            auto findChildResult669 = findChild<ButtonWidget>("spinCount.up");
+            auto findChildResult669 = find_child<ButtonWidget>("spinCount.up");
             if (!findChildResult669)
                 return std::unexpected(std::move(findChildResult669.error()));
             std::move(*findChildResult669)->enable();
-            auto findChildResult670 = findChild<ButtonWidget>("spinCount.down");
+            auto findChildResult670 = find_child<ButtonWidget>("spinCount.down");
             if (!findChildResult670)
                 return std::unexpected(std::move(findChildResult670.error()));
             std::move(*findChildResult670)->enable();
-            countTextBox_->setColor(Color::PALETTE_WHITE);
+            countTextBox_->set_color(Color::PALETTE_WHITE);
             buyCount_ = std::min(maxBuyCount_, 1);
         } else {
-            auto findChildResult671 = findChild<ButtonWidget>("spinCount.up");
+            auto findChildResult671 = find_child<ButtonWidget>("spinCount.up");
             if (!findChildResult671)
                 return std::unexpected(std::move(findChildResult671.error()));
             std::move(*findChildResult671)->disable();
-            auto findChildResult672 = findChild<ButtonWidget>("spinCount.down");
+            auto findChildResult672 = find_child<ButtonWidget>("spinCount.down");
             if (!findChildResult672)
                 return std::unexpected(std::move(findChildResult672.error()));
             std::move(*findChildResult672)->disable();
-            countTextBox_->setColor(Color::PALETTE_GRAY);
+            countTextBox_->set_color(Color::PALETTE_GRAY);
             selectedItem_.reset();
             buyCount_ = 0;
         }
@@ -834,27 +834,27 @@ std::expected<void, StarException> MerchantPane::update_selection_() {
 
 std::expected<void, StarException> MerchantPane::update_buy_total_() {
     buyTotal_ = 0;
-    if (auto selected = itemGuiList_->selectedWidget()) {
+    if (auto selected = itemGuiList_->selected_widget()) {
         auto bundlePrice = selected->data().to_uint();
         if (!bundlePrice)
             return std::unexpected(std::move(bundlePrice.error()));
         buyTotal_ = purchase_total(*bundlePrice, buyCount_);
     }
 
-    auto label = buyTotalLabel_->setText(Star::to_string(buyTotal_));
+    auto label = buyTotalLabel_->set_text(Star::to_string(buyTotal_));
     if (!label)
         return std::unexpected(std::move(label.error()));
 
     bool unaffordable = buyTotal_ > player_->currency("money");
-    buyTotalLabel_->setColor(unaffordable ? Color::PALETTE_RED : Color::PALETTE_WHITE);
-    buyButton_->setEnabled(buyTotal_ != 0 && !unaffordable && selectedItem_ &&
-                           selectedItem_->max_stack() != 0 &&
-                           purchase_total(selectedItem_->count(), buyCount_) != 0);
+    buyTotalLabel_->set_color(unaffordable ? Color::PALETTE_RED : Color::PALETTE_WHITE);
+    buyButton_->set_enabled(buyTotal_ != 0 && !unaffordable && selectedItem_ &&
+                            selectedItem_->max_stack() != 0 &&
+                            purchase_total(selectedItem_->count(), buyCount_) != 0);
     return {};
 }
 
 std::expected<void, StarException> MerchantPane::buy_() {
-    if (!selectedItem_ || selectedIndex_ != itemGuiList_->selectedItem() || buyTotal_ == 0 ||
+    if (!selectedItem_ || selectedIndex_ != itemGuiList_->selected_item() || buyTotal_ == 0 ||
         selectedItem_->max_stack() == 0)
         return {};
     auto totalItems = purchase_total(selectedItem_->count(), buyCount_);
@@ -894,7 +894,7 @@ std::expected<void, StarException> MerchantPane::buy_() {
     });
     if (!sound)
         return std::unexpected(std::move(sound.error()));
-    if (auto played = guiContext.playAudio(std::move(*sound)); !played)
+    if (auto played = guiContext.play_audio(std::move(*sound)); !played)
         return std::unexpected(std::move(played.error()));
 
     if (auto rebuilt = build_item_list_(); !rebuilt)
@@ -908,7 +908,7 @@ std::expected<void, StarException> MerchantPane::update_sell_total_() {
         if (item)
             sellTotal_ += std::round(item->price() * sellFactor_);
     }
-    auto setTextResult686 = sellTotalLabel_->setText(Star::to_string(sellTotal_));
+    auto setTextResult686 = sellTotalLabel_->set_text(Star::to_string(sellTotal_));
     if (!setTextResult686)
         return std::unexpected(std::move(setTextResult686.error()));
     if (sellTotal_ > 0)
@@ -948,7 +948,7 @@ std::expected<void, StarException> MerchantPane::sell_() {
         auto toStringResult693 = std::move(*jsonResult692).to_string();
         if (!toStringResult693)
             return std::unexpected(std::move(toStringResult693.error()));
-        auto playAudioResult694 = guiContext.playAudio(std::move(*toStringResult693));
+        auto playAudioResult694 = guiContext.play_audio(std::move(*toStringResult693));
         if (!playAudioResult694)
             return std::unexpected(std::move(playAudioResult694.error()));
     }
@@ -956,7 +956,7 @@ std::expected<void, StarException> MerchantPane::sell_() {
 }
 
 std::expected<int, StarException> MerchantPane::max_buy_count_() {
-    auto selected = itemGuiList_->selectedWidget();
+    auto selected = itemGuiList_->selected_widget();
     if (!selected)
         return 0;
     auto bundlePrice = selected->data().to_uint();
@@ -969,7 +969,7 @@ std::expected<int, StarException> MerchantPane::max_buy_count_() {
 }
 
 std::expected<void, StarException> MerchantPane::count_changed_() {
-    auto text = countTextBox_->setText(Star::format("x{}", buyCount_), false);
+    auto text = countTextBox_->set_text(Star::format("x{}", buyCount_), false);
     if (!text)
         return std::unexpected(std::move(text.error()));
     return update_buy_total_();
@@ -980,7 +980,7 @@ std::expected<void, StarException> MerchantPane::count_text_changed_() {
         buyCount_ = 0;
         return count_changed_();
     }
-    auto count = countTextBox_->getText().replace("x", "");
+    auto count = countTextBox_->get_text().replace("x", "");
     if (!count)
         return std::unexpected(std::move(count.error()));
     if (count->empty())

@@ -62,11 +62,11 @@ public:
 
     FlowLayout(GuiContext& context);
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
-    void setSpacing(Vec2I const& spacing);
-    void setWrapping(bool wrap);
+    void set_spacing(Vec2I const& spacing);
+    void set_wrapping(bool wrap);
 private:
-    Vec2I m_spacing;
-    bool m_wrap;
+    Vec2I spacing_;
+    bool wrap_;
 };
 
 }  // namespace Star

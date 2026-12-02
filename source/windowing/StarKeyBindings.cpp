@@ -31,14 +31,14 @@ import star.configuration;
 
 namespace Star {
 
-constexpr unsigned KeyChordModMask = [] {
+constexpr unsigned KEY_CHORD_MOD_MASK = [] {
     unsigned mask = 0;
-    for (auto const& pair : KeyChordMods)
+    for (auto const& pair : KEY_CHORD_MODS)
         mask |= std::to_underlying(pair.second);
     return mask;
 }();
 
-extern std::expected<EnumMap<InterfaceAction>, StarException> const InterfaceActionNames =
+extern std::expected<EnumMap<InterfaceAction>, StarException> const INTERFACE_ACTION_NAMES =
     EnumMap<InterfaceAction>::create({
         {InterfaceAction::None, "None"},
         {InterfaceAction::PlayerUp, "PlayerUp"},
@@ -112,7 +112,7 @@ extern std::expected<EnumMap<InterfaceAction>, StarException> const InterfaceAct
         {InterfaceAction::InterfaceCrafting, "InterfaceCrafting"},
     });
 
-std::expected<KeyChord, StarException> inputDescriptorFromJson(Json const& json) {
+std::expected<KeyChord, StarException> input_descriptor_from_json(Json const& json) {
     Key key;
     auto type = json.get_string("type");
     if (!type)
@@ -160,7 +160,7 @@ std::expected<KeyChord, StarException> inputDescriptorFromJson(Json const& json)
     return KeyChord{.key = key, .mods = mods};
 }
 
-std::expected<Json, StarException> inputDescriptorToJson(KeyChord const& chord) {
+std::expected<Json, StarException> input_descriptor_to_json(KeyChord const& chord) {
     JsonArray modNames;
     for (auto const& p : KEY_MOD_NAMES) {
         if ((chord.mods & p.first) != KeyMod::NoMod)
@@ -172,7 +172,7 @@ std::expected<Json, StarException> inputDescriptorToJson(KeyChord const& chord) 
     return JsonObject{{"type", "key"}, {"value", String(*name)}, {"mods", modNames}};
 }
 
-std::expected<String, StarException> printInputDescriptor(KeyChord chord) {
+std::expected<String, StarException> print_input_descriptor(KeyChord chord) {
     StringList modNames;
     for (auto const& p : KEY_MOD_NAMES) {
         if ((chord.mods & p.first) != KeyMod::NoMod)
@@ -187,8 +187,8 @@ std::expected<String, StarException> printInputDescriptor(KeyChord chord) {
 KeyBindings::KeyBindings() = default;
 
 std::expected<KeyBindings, StarException> KeyBindings::create(Root& root, Json const& json) {
-    if (!InterfaceActionNames)
-        return std::unexpected(InterfaceActionNames.error().with_context(
+    if (!INTERFACE_ACTION_NAMES)
+        return std::unexpected(INTERFACE_ACTION_NAMES.error().with_context(
             "Could not set keybindings from configuration"));
     KeyBindings bindings;
     auto entries = json.iterate_object();
@@ -196,7 +196,7 @@ std::expected<KeyBindings, StarException> KeyBindings::create(Root& root, Json c
         return std::unexpected(
             entries.error().with_context("Could not set keybindings from configuration"));
     for (auto const& entry : *entries) {
-        auto action = InterfaceActionNames->get_left(entry.first);
+        auto action = INTERFACE_ACTION_NAMES->get_left(entry.first);
         if (!action)
             return std::unexpected(
                 action.error().with_context("Could not set keybindings from configuration"));
@@ -205,7 +205,7 @@ std::expected<KeyBindings, StarException> KeyBindings::create(Root& root, Json c
             return std::unexpected(
                 inputs.error().with_context("Could not set keybindings from configuration"));
         for (auto const& input : *inputs) {
-            auto chord = inputDescriptorFromJson(input);
+            auto chord = input_descriptor_from_json(input);
             if (!chord) {
                 auto logged =
                     root.logger().warn("Could not load keybinding for {}: {}\n", entry.first,
@@ -215,7 +215,7 @@ std::expected<KeyBindings, StarException> KeyBindings::create(Root& root, Json c
                     return std::unexpected(std::move(logged.error()));
                 continue;
             }
-            bindings.m_actions[chord->key].push_back({chord->mods, action->get()});
+            bindings.actions_[chord->key].push_back({chord->mods, action->get()});
         }
     }
     return bindings;
@@ -235,7 +235,7 @@ Set<InterfaceAction> KeyBindings::actions(InputEvent const& event) const {
 Set<InterfaceAction> KeyBindings::actions(KeyChord chord) const {
     std::size_t mostMatchedMods = 0;
     Set<InterfaceAction> matching;
-    auto bindings = m_actions.find_ref(chord.key);
+    auto bindings = actions_.find_ref(chord.key);
     if (!bindings)
         return matching;
     for (auto const& pair : bindings->get()) {
@@ -243,7 +243,7 @@ Set<InterfaceAction> KeyBindings::actions(KeyChord chord) const {
         if ((pair.first & chord.mods) == pair.first) {
             // now count the number of mods in the binding
             auto matchedMods = static_cast<std::size_t>(std::popcount(
-                static_cast<unsigned>(std::to_underlying(pair.first)) & KeyChordModMask));
+                static_cast<unsigned>(std::to_underlying(pair.first)) & KEY_CHORD_MOD_MASK));
 
             if (matchedMods > mostMatchedMods) {
                 matching.clear();
@@ -258,9 +258,9 @@ Set<InterfaceAction> KeyBindings::actions(KeyChord chord) const {
     return matching;
 }
 
-Set<InterfaceAction> KeyBindings::actionsForKey(Key key) const {
+Set<InterfaceAction> KeyBindings::actions_for_key(Key key) const {
     Set<InterfaceAction> matching;
-    if (auto bindings = m_actions.find_ref(key)) {
+    if (auto bindings = actions_.find_ref(key)) {
         for (auto const& pair : bindings->get())
             matching.add(pair.second);
     }

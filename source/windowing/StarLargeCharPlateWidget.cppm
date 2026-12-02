@@ -67,51 +67,52 @@ public:
     create(GuiContext& context, WidgetCallbackFunc mainCallback,
            std::shared_ptr<Player> player = {});
 
-    [[nodiscard]] std::expected<void, StarException> mouseOut() override;
-
-    [[nodiscard]] std::expected<void, StarException> setPlayer(std::shared_ptr<Player> player = {});
+    [[nodiscard]] std::expected<void, StarException> mouse_out() override;
 
     [[nodiscard]] std::expected<void, StarException>
-    enableDelete(WidgetCallbackFunc const& callback);
-    void disableDelete();
+    set_player(std::shared_ptr<Player> player = {});
 
-    [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
+    [[nodiscard]] std::expected<void, StarException>
+    enable_delete(WidgetCallbackFunc const& callback);
+    void disable_delete();
+
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
 
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 protected:
-    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
+    [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
     explicit LargeCharPlateWidget(GuiContext& context);
-    std::shared_ptr<Player> m_player;
-    Json m_config;
+    std::shared_ptr<Player> player_;
+    Json config_;
 
-    std::shared_ptr<PortraitWidget> m_portrait;
-    Vec2I m_portraitOffset;
-    float m_portraitScale;
+    std::shared_ptr<PortraitWidget> portrait_;
+    Vec2I portraitOffset_;
+    float portraitScale_;
 
-    String m_playerPlateHover;
-    String m_noPlayerPlate;
-    String m_noPlayerPlateHover;
-    String m_playerPlate;
+    String playerPlateHover_;
+    String noPlayerPlate_;
+    String noPlayerPlateHover_;
+    String playerPlate_;
 
-    std::shared_ptr<LabelWidget> m_playerName;
-    std::shared_ptr<LabelWidget> m_playerPhrase;
-    std::shared_ptr<LabelWidget> m_modeName;
-    std::shared_ptr<LabelWidget> m_mode;
+    std::shared_ptr<LabelWidget> playerName_;
+    std::shared_ptr<LabelWidget> playerPhrase_;
+    std::shared_ptr<LabelWidget> modeName_;
+    std::shared_ptr<LabelWidget> mode_;
 
-    std::shared_ptr<ButtonWidget> m_delete;
+    std::shared_ptr<ButtonWidget> delete_;
 
-    Vec2I m_playerNameOffset;
-    Vec2I m_playerPhraseOffset;
-    Vec2I m_modeNameOffset;
-    Vec2I m_modeOffset;
-    Vec2I m_deleteOffset;
+    Vec2I playerNameOffset_;
+    Vec2I playerPhraseOffset_;
+    Vec2I modeNameOffset_;
+    Vec2I modeOffset_;
+    Vec2I deleteOffset_;
 
-    String m_createCharText;
-    Color m_createCharTextColor;
+    String createCharText_;
+    Color createCharTextColor_;
 
-    Color m_regularTextColor;
-    Color m_disabledTextColor;
+    Color regularTextColor_;
+    Color disabledTextColor_;
 };
 
 }  // namespace Star

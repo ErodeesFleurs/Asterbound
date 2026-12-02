@@ -56,7 +56,7 @@ import star.flow_layout;
 
 namespace Star {
 
-FlowLayout::FlowLayout(GuiContext& context) : Layout(context), m_wrap(true) {}
+FlowLayout::FlowLayout(GuiContext& context) : Layout(context), wrap_(true) {}
 
 std::expected<void, StarException> FlowLayout::update(float dt) {
     auto updated = Layout::update(dt);
@@ -66,29 +66,29 @@ std::expected<void, StarException> FlowLayout::update(float dt) {
     int consumedWidth = 0;
     int rowHeight = 0;
     Vec2I currentOffset = {0, size()[1]};
-    for (auto child : m_members) {
-        if (m_wrap && consumedWidth + child->size()[0] > size()[0] &&
+    for (auto child : members) {
+        if (wrap_ && consumedWidth + child->size()[0] > size()[0] &&
             consumedWidth != 0) {  // wrapping
             currentOffset[0] = 0;
             consumedWidth = 0;
-            currentOffset[1] -= rowHeight + m_spacing[1];
+            currentOffset[1] -= rowHeight + spacing_[1];
         }
         if (rowHeight < child->size()[1]) {
             rowHeight = child->size()[1];
         }
-        child->setPosition(Vec2I{currentOffset[0], currentOffset[1] - child->size()[1]});
-        consumedWidth += child->size()[0] + m_spacing[0];
+        child->set_position(Vec2I{currentOffset[0], currentOffset[1] - child->size()[1]});
+        consumedWidth += child->size()[0] + spacing_[0];
         currentOffset[0] = consumedWidth;
     }
     return {};
 }
 
-void FlowLayout::setSpacing(Vec2I const& spacing) {
-    m_spacing = spacing;
+void FlowLayout::set_spacing(Vec2I const& spacing) {
+    spacing_ = spacing;
 }
 
-void FlowLayout::setWrapping(bool wrap) {
-    m_wrap = wrap;
+void FlowLayout::set_wrapping(bool wrap) {
+    wrap_ = wrap;
 }
 
 }  // namespace Star

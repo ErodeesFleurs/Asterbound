@@ -58,149 +58,149 @@ public:
     virtual Vec2I position() const;
     // Position of widget ignoring offset (useful for moving and placing widgets
     // relative to its current position)
-    virtual Vec2I relativePosition() const;
+    virtual Vec2I relative_position() const;
     // Set position of widget, ignoring offset
-    virtual void setPosition(Vec2I const& position);
+    virtual void set_position(Vec2I const& position);
 
-    virtual Vec2I drawingOffset() const;
-    virtual void setDrawingOffset(Vec2I const& offset);
+    virtual Vec2I drawing_offset() const;
+    virtual void set_drawing_offset(Vec2I const& offset);
 
     virtual Vec2I size() const;
-    virtual void setSize(Vec2I const& size);
+    virtual void set_size(Vec2I const& size);
 
-    virtual RectI relativeBoundRect() const;
-    virtual RectI screenBoundRect() const;
+    virtual RectI relative_bound_rect() const;
+    virtual RectI screen_bound_rect() const;
 
-    virtual bool inMember(Vec2I const& position) const;
+    virtual bool in_member(Vec2I const& position) const;
 
-    [[nodiscard]] virtual std::expected<bool, StarException> sendEvent(InputEvent const& event);
+    [[nodiscard]] virtual std::expected<bool, StarException> send_event(InputEvent const& event);
 
     [[nodiscard]] virtual std::expected<void, StarException> show();
     [[nodiscard]] virtual std::expected<void, StarException> hide();
     virtual bool visibility() const;
-    [[nodiscard]] virtual std::expected<void, StarException> toggleVisibility();
-    [[nodiscard]] virtual std::expected<void, StarException> setVisibility(bool visibility);
+    [[nodiscard]] virtual std::expected<void, StarException> toggle_visibility();
+    [[nodiscard]] virtual std::expected<void, StarException> set_visibility(bool visibility);
 
-    [[nodiscard]] virtual std::expected<void, StarException> mouseOver();
-    [[nodiscard]] virtual std::expected<void, StarException> mouseOut();
-    [[nodiscard]] virtual std::expected<void, StarException> mouseReturnStillDown();
-    virtual void setMouseTransparent(bool transparent);
-    virtual bool mouseTransparent();
+    [[nodiscard]] virtual std::expected<void, StarException> mouse_over();
+    [[nodiscard]] virtual std::expected<void, StarException> mouse_out();
+    [[nodiscard]] virtual std::expected<void, StarException> mouse_return_still_down();
+    virtual void set_mouse_transparent(bool transparent);
+    virtual bool mouse_transparent();
 
     virtual bool active() const;
 
     virtual bool interactive() const;
 
-    [[nodiscard]] virtual std::expected<bool, StarException> hasFocus() const;
+    [[nodiscard]] virtual std::expected<bool, StarException> has_focus() const;
     [[nodiscard]] virtual std::expected<void, StarException> focus();
     [[nodiscard]] virtual std::expected<void, StarException> blur();
 
     virtual std::optional<std::reference_wrapper<Widget>> parent() const;
-    virtual void setParent(std::optional<std::reference_wrapper<Widget>> parent);
+    virtual void set_parent(std::optional<std::reference_wrapper<Widget>> parent);
 
     virtual std::optional<std::reference_wrapper<Pane const>> window() const;
     virtual std::optional<std::reference_wrapper<Pane>> window();
 
     [[nodiscard]] virtual std::expected<void, StarException>
-    addChild(String const& name, std::shared_ptr<Widget> member);
+    add_child(String const& name, std::shared_ptr<Widget> member);
     [[nodiscard]] virtual std::expected<void, StarException>
-    addChildAt(String const& name, std::shared_ptr<Widget> member, std::size_t at);
-    virtual bool removeChild(Widget& member);
-    virtual bool removeChild(String const& name);
-    virtual bool removeChildAt(std::size_t at);
-    virtual std::shared_ptr<Widget> getChildAt(Vec2I const& pos);
-    [[nodiscard]] virtual std::expected<bool, StarException> containsChild(String const& name);
+    add_child_at(String const& name, std::shared_ptr<Widget> member, std::size_t at);
+    virtual bool remove_child(Widget& member);
+    virtual bool remove_child(String const& name);
+    virtual bool remove_child_at(std::size_t at);
+    virtual std::shared_ptr<Widget> get_child_at(Vec2I const& pos);
+    [[nodiscard]] virtual std::expected<bool, StarException> contains_child(String const& name);
     [[nodiscard]] virtual std::expected<std::shared_ptr<Widget>, StarException>
-    fetchChild(String const& name);
+    fetch_child(String const& name);
     template <typename WidgetType>
     [[nodiscard]] std::expected<std::shared_ptr<WidgetType>, StarException>
-    fetchChild(String const& name);
+    fetch_child(String const& name);
     template <typename WidgetType = Widget>
     [[nodiscard]] std::expected<std::shared_ptr<WidgetType>, StarException>
-    requireChild(String const& name);
+    require_child(String const& name);
 
     [[nodiscard]] virtual std::expected<std::shared_ptr<Widget>, StarException>
-    findChild(String const& name);
+    find_child(String const& name);
     template <typename WidgetType>
     [[nodiscard]] std::expected<std::shared_ptr<WidgetType>, StarException>
-    findChild(String const& name);
+    find_child(String const& name);
 
-    std::shared_ptr<Widget> childPtr(Widget const& widget) const;
+    std::shared_ptr<Widget> child_ptr(Widget const& widget) const;
 
-    virtual std::size_t numChildren() const;
+    virtual std::size_t num_children() const;
     [[nodiscard]] virtual std::expected<std::shared_ptr<Widget>, StarException>
-    getChildNum(std::size_t num) const;
+    get_child_num(std::size_t num) const;
     template <typename WidgetType>
     [[nodiscard]] std::expected<std::shared_ptr<WidgetType>, StarException>
-    getChildNum(std::size_t num) const;
-    virtual void removeAllChildren();
+    get_child_num(std::size_t num) const;
+    virtual void remove_all_children();
 
     virtual String const& name() const;
-    virtual void setName(String const& name);
-    String fullName() const;
+    virtual void set_name(String const& name);
+    String full_name() const;
 
-    [[nodiscard]] std::expected<unsigned, StarException> windowHeight() const;
-    [[nodiscard]] std::expected<unsigned, StarException> windowWidth() const;
-    [[nodiscard]] std::expected<Vec2I, StarException> windowSize() const;
-    virtual Vec2I screenPosition() const;
-    void disableScissoring();
-    void enableScissoring();
-    void determineSizeFromChildren();
-    void markAsContainer();
+    [[nodiscard]] std::expected<unsigned, StarException> window_height() const;
+    [[nodiscard]] std::expected<unsigned, StarException> window_width() const;
+    [[nodiscard]] std::expected<Vec2I, StarException> window_size() const;
+    virtual Vec2I screen_position() const;
+    void disable_scissoring();
+    void enable_scissoring();
+    void determine_size_from_children();
+    void mark_as_container();
 
     [[nodiscard]] virtual std::expected<std::shared_ptr<Widget>, StarException>
-    keyboardCapturer() const;
+    keyboard_capturer() const;
     [[nodiscard]] virtual std::expected<KeyboardCaptureMode, StarException>
-    keyboardCaptureMode() const;
+    keyboard_capture_mode() const;
     [[nodiscard]] virtual std::expected<std::optional<std::pair<RectI, int>>, StarException>
-    keyboardCaptureArea() const;
+    keyboard_capture_area() const;
 
-    void setData(Json const& data);
+    void set_data(Json const& data);
     Json const& data();
 
-    [[nodiscard]] std::expected<bool, StarException> setLabel(String const& name,
-                                                              String const& value);
+    [[nodiscard]] std::expected<bool, StarException> set_label(String const& name,
+                                                               String const& value);
 protected:
     friend void write_text(TextBuffer& buffer, Widget const& widget);
-    String toStringImpl(int indentLevel) const;
+    String to_string_impl(int indentLevel) const;
 
-    [[nodiscard]] virtual std::expected<void, StarException> renderImpl();
-    [[nodiscard]] virtual std::expected<void, StarException> drawChildren();
-    [[nodiscard]] std::expected<bool, StarException> setupDrawRegion(RectI const& region);
-    virtual RectI getScissorRect() const;
-    virtual RectI noScissor() const;
+    [[nodiscard]] virtual std::expected<void, StarException> render_impl();
+    [[nodiscard]] virtual std::expected<void, StarException> draw_children();
+    [[nodiscard]] std::expected<bool, StarException> setup_draw_region(RectI const& region);
+    virtual RectI get_scissor_rect() const;
+    virtual RectI no_scissor() const;
 
     // The owning parent detaches children before removing its last owner or
     // destroying itself; reparenting first removes the previous owner's child.
-    std::optional<std::reference_wrapper<Widget>> m_parent;
+    std::optional<std::reference_wrapper<Widget>> parentWidget;
 
-    GuiContext& m_context;
+    GuiContext& widgetContext;
 
-    bool m_visible;
-    PolyF m_boundPoly;
+    bool visible;
+    PolyF boundPoly;
 
-    Vec2I m_position;
-    Vec2I m_size;
-    RectI m_drawingArea;
-    Vec2I m_drawingOffset;
-    String m_name;
-    List<std::shared_ptr<Widget>> m_members;
-    StringMap<std::shared_ptr<Widget>> m_memberHash;
-    Vec2I m_memberSize;
-    bool m_focus;
-    bool m_doScissor;
-    bool m_container;
-    bool m_mouseTransparent;
+    Vec2I localPosition;
+    Vec2I widgetSize;
+    RectI drawingArea;
+    Vec2I drawingOffset;
+    String widgetName;
+    List<std::shared_ptr<Widget>> members;
+    StringMap<std::shared_ptr<Widget>> memberHash;
+    Vec2I memberSize;
+    bool focused;
+    bool doScissor;
+    bool container;
+    bool mouseTransparent;
 
-    Json m_data;
+    Json widgetData;
 };
 
 void write_text(TextBuffer& buffer, Widget const& widget);
 
 template <typename WidgetType>
 [[nodiscard]] std::expected<std::shared_ptr<WidgetType>, StarException>
-Widget::getChildNum(std::size_t num) const {
-    auto child = getChildNum(num);
+Widget::get_child_num(std::size_t num) const {
+    auto child = get_child_num(num);
     if (!child)
         return std::unexpected(std::move(child.error()));
     return as<WidgetType>(*child);
@@ -208,8 +208,8 @@ Widget::getChildNum(std::size_t num) const {
 
 template <typename WidgetType>
 [[nodiscard]] std::expected<std::shared_ptr<WidgetType>, StarException>
-Widget::fetchChild(String const& name) {
-    auto child = fetchChild(name);
+Widget::fetch_child(String const& name) {
+    auto child = fetch_child(name);
     if (!child)
         return std::unexpected(std::move(child.error()));
     return as<WidgetType>(*child);
@@ -217,8 +217,8 @@ Widget::fetchChild(String const& name) {
 
 template <typename WidgetType>
 [[nodiscard]] std::expected<std::shared_ptr<WidgetType>, StarException>
-Widget::requireChild(String const& name) {
-    auto child = fetchChild(name);
+Widget::require_child(String const& name) {
+    auto child = fetch_child(name);
     if (!child)
         return std::unexpected(std::move(child.error()));
     if (!*child)
@@ -232,8 +232,8 @@ Widget::requireChild(String const& name) {
 
 template <typename WidgetType>
 [[nodiscard]] std::expected<std::shared_ptr<WidgetType>, StarException>
-Widget::findChild(String const& name) {
-    auto child = findChild(name);
+Widget::find_child(String const& name) {
+    auto child = find_child(name);
     if (!child)
         return std::unexpected(std::move(child.error()));
     return as<WidgetType>(*child);

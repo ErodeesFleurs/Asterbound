@@ -71,7 +71,7 @@ simple_tooltip_builder::build_tooltip(GuiContext& context, String const& text) {
     if (!createResult895)
         return std::unexpected(std::move(createResult895.error()));
     std::shared_ptr<Pane> tooltip = std::move(*createResult895);
-    tooltip->removeAllChildren();
+    tooltip->remove_all_children();
     GuiReader reader(context);
     auto assetsResult896 = context.root().assets();
     if (!assetsResult896)
@@ -83,20 +83,20 @@ simple_tooltip_builder::build_tooltip(GuiContext& context, String const& text) {
     auto constructResult898 = reader.construct(std::move(*jsonResult897), *tooltip);
     if (!constructResult898)
         return std::unexpected(std::move(constructResult898.error()));
-    auto setLabelResult899 = tooltip->setLabel("contentLabel", text);
+    auto setLabelResult899 = tooltip->set_label("contentLabel", text);
     if (!setLabelResult899)
         return std::unexpected(std::move(setLabelResult899.error()));
 
-    auto fetchChildResult900 = tooltip->fetchChild<Widget>("stretchBackground");
+    auto fetchChildResult900 = tooltip->fetch_child<Widget>("stretchBackground");
     if (!fetchChildResult900)
         return std::unexpected(std::move(fetchChildResult900.error()));
     auto stretchBackground = std::move(*fetchChildResult900);
-    auto fetchChildResult901 = tooltip->fetchChild<Widget>("contentLabel");
+    auto fetchChildResult901 = tooltip->fetch_child<Widget>("contentLabel");
     if (!fetchChildResult901)
         return std::unexpected(std::move(fetchChildResult901.error()));
-    stretchBackground->setSize(
+    stretchBackground->set_size(
         Vec2I{std::move(*fetchChildResult901)->size()[0] + 8, stretchBackground->size()[1]});
-    tooltip->setSize(stretchBackground->size());
+    tooltip->set_size(stretchBackground->size());
 
     return tooltip;
 }

@@ -23,7 +23,7 @@ HttpTrustDialog::HttpTrustDialog(ConstructionKey, GuiContext& guiContext) : Pane
 std::expected<std::shared_ptr<HttpTrustDialog>, StarException>
 HttpTrustDialog::create(GuiContext& guiContext) {
     auto pane = std::make_shared<HttpTrustDialog>(ConstructionKey{}, guiContext);
-    auto initialized = pane->initializePane();
+    auto initialized = pane->initialize_pane();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return pane;
@@ -37,10 +37,10 @@ std::expected<void, StarException> HttpTrustDialog::display_request(String const
     auto assets = context().root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    removeAllChildren();
+    remove_all_children();
     GuiReader reader(context());
-    reader.registerCallback("yes", [&pane = *this](Widget&) { return pane.respond_(true); });
-    reader.registerCallback("no", [&pane = *this](Widget&) { return pane.respond_(false); });
+    reader.register_callback("yes", [&pane = *this](Widget&) { return pane.respond_(true); });
+    reader.register_callback("no", [&pane = *this](Widget&) { return pane.respond_(false); });
     auto config = (*assets)->json("/interface/httpwarning/warning.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
@@ -50,14 +50,14 @@ std::expected<void, StarException> HttpTrustDialog::display_request(String const
     auto constructed = reader.construct(*layout, *this);
     if (!constructed)
         return std::unexpected(std::move(constructed.error()));
-    auto label = requireChild<LabelWidget>("domain");
+    auto label = require_child<LabelWidget>("domain");
     if (!label)
         return std::unexpected(std::move(label.error()));
-    auto checkbox = requireChild<ButtonWidget>("rememberCheckbox");
+    auto checkbox = require_child<ButtonWidget>("rememberCheckbox");
     if (!checkbox)
         return std::unexpected(std::move(checkbox.error()));
-    (*checkbox)->setChecked(false);
-    auto text = (*label)->setText(Star::format("^green;{}^reset;", domain));
+    (*checkbox)->set_checked(false);
+    auto text = (*label)->set_text(Star::format("^green;{}^reset;", domain));
     if (!text)
         return std::unexpected(std::move(text.error()));
     auto shown = show();
@@ -70,11 +70,11 @@ std::expected<void, StarException> HttpTrustDialog::respond_(bool allow) {
     auto reply = std::exchange(reply_, {});
     if (!reply)
         return {};
-    auto checkbox = fetchChild<ButtonWidget>("rememberCheckbox");
+    auto checkbox = fetch_child<ButtonWidget>("rememberCheckbox");
     dismiss();
     if (!checkbox || !*checkbox)
         return reply(false, false);
-    return reply(allow, allow && (*checkbox)->isChecked());
+    return reply(allow, allow && (*checkbox)->is_checked());
 }
 
 std::expected<void, StarException> HttpTrustDialog::dismissed() {

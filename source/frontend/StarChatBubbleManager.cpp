@@ -168,7 +168,7 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
     auto config = (*assets)->json("/interface/windowconfig/chatbubbles.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    cachedInterfaceScale_ = context.interfaceScale();
+    cachedInterfaceScale_ = context.interface_scale();
     auto colorJson = config->get("textColor");
     if (!colorJson)
         return std::unexpected(std::move(colorJson.error()));
@@ -359,7 +359,7 @@ std::expected<void, StarException> ChatBubbleManager::set_camera(WorldCamera con
     float oldPixelRatio = camera_.pixel_ratio();
     float oldInterfaceScale = cachedInterfaceScale_;
     camera_ = camera;
-    cachedInterfaceScale_ = guiContext_.get().interfaceScale();
+    cachedInterfaceScale_ = guiContext_.get().interface_scale();
     if (camera_.pixel_ratio() != oldPixelRatio || cachedInterfaceScale_ != oldInterfaceScale) {
         List<ChatAction> actions;
         auto collected = bubbles_.for_each(
@@ -510,7 +510,7 @@ std::expected<void, StarException> ChatBubbleManager::render(WorldClient const& 
     if (!*enabled)
         return {};
 
-    float pixelRatio = guiContext_.get().interfaceScale();
+    float pixelRatio = guiContext_.get().interface_scale();
 
     auto rendered =
         bubbles_.for_each([this, &world, &camera, presentation,
@@ -589,7 +589,7 @@ std::expected<void, StarException> ChatBubbleManager::render(WorldClient const& 
 std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<ChatAction> chatActions,
                                                                        bool silent) {
     float partSize = partSize_;
-    float pixelRatio = guiContext_.get().interfaceScale();
+    float pixelRatio = guiContext_.get().interface_scale();
 
     for (auto& action : chatActions) {
         Json config = JsonObject{};
@@ -624,11 +624,11 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
             if (!loadedStyle)
                 return std::unexpected(std::move(loadedStyle.error()));
             // Size the bubble using the same final style and wrap width as drawing.
-            auto styled = guiContext_.get().setTextStyle(textStyle, pixelRatio);
+            auto styled = guiContext_.get().set_text_style(textStyle, pixelRatio);
             if (!styled)
                 return std::unexpected(std::move(styled.error()));
             TextPositioning tp = scaled_positioning_(textTemplate_, pixelRatio);
-            auto result = guiContext_.get().determineTextSize(sayAction.text, tp);
+            auto result = guiContext_.get().determine_text_size(sayAction.text, tp);
             if (!result)
                 return std::unexpected(std::move(result.error()));
             float textWidth = result->width() / pixelRatio + textPadding_[0];
@@ -824,7 +824,7 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
                     return std::unexpected(std::move(pitch.error()));
                 audioInstance->set_volume(*volume);
                 audioInstance->set_pitch_multiplier(*pitch);
-                auto played = guiContext_.get().playAudio(audioInstance);
+                auto played = guiContext_.get().play_audio(audioInstance);
                 if (!played)
                     return std::unexpected(std::move(played.error()));
             }
@@ -848,9 +848,9 @@ std::expected<void, StarException> ChatBubbleManager::draw_bubble_image_(Vec2F s
                                                                          BubbleImage const& image,
                                                                          float pixelRatio,
                                                                          int alpha) {
-    return guiContext_.get().drawQuad(std::get<0>(image),
-                                      screenPos + std::get<1>(image) * pixelRatio, pixelRatio,
-                                      {255, 255, 255, alpha});
+    return guiContext_.get().draw_quad(std::get<0>(image),
+                                       screenPos + std::get<1>(image) * pixelRatio, pixelRatio,
+                                       {255, 255, 255, alpha});
 }
 
 std::expected<void, StarException> ChatBubbleManager::draw_bubble_text_(Vec2F screenPos,
@@ -859,13 +859,13 @@ std::expected<void, StarException> ChatBubbleManager::draw_bubble_text_(Vec2F sc
                                                                         bool isPortrait) {
     TextStyle style = std::get<1>(text);
     style.color[3] *= (static_cast<float>(alpha) / 255.f);
-    auto styled = guiContext_.get().setTextStyle(style, pixelRatio);
+    auto styled = guiContext_.get().set_text_style(style, pixelRatio);
     if (!styled)
         return std::unexpected(std::move(styled.error()));
     TextPositioning tp = isPortrait ? portraitTextTemplate_ : textTemplate_;
     tp.pos = screenPos + std::get<3>(text) * pixelRatio;
     tp = scaled_positioning_(tp, pixelRatio);
-    auto rendered = guiContext_.get().renderText(std::get<0>(text), tp);
+    auto rendered = guiContext_.get().render_text(std::get<0>(text), tp);
     if (!rendered)
         return std::unexpected(std::move(rendered.error()));
     return {};

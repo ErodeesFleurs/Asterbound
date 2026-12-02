@@ -458,7 +458,7 @@ std::expected<void, StarException> ClientApplication::shutdown() {
     m_cinematicOverlay.reset();
     m_errorScreen.reset();
     if (m_guiContext)
-        m_guiContext->setTileDrawer(std::nullopt);
+        m_guiContext->set_tile_drawer(std::nullopt);
     if (m_mainMixer) {
         m_mainMixer->set_voice(std::nullopt);
         m_mainMixer->set_universe_client({});
@@ -573,7 +573,7 @@ ClientApplication::applicationInit(std::shared_ptr<ApplicationController> appCon
     m_guiContext = std::move(*gui);
     if (auto applied = apply_render_settings(settings); !applied)
         return std::unexpected(std::move(applied.error()));
-    auto const& preferences = m_guiContext->renderPreferences();
+    auto const& preferences = m_guiContext->render_preferences();
     appController->setCursorHardware(preferences.hardwareCursor);
     m_worldPainter->camera().set_pixel_ratio(preferences.zoomLevel);
     auto input = Input::create(*m_root);
@@ -584,8 +584,8 @@ ClientApplication::applicationInit(std::shared_ptr<ApplicationController> appCon
     if (!voice)
         return std::unexpected(std::move(voice.error()));
     m_voice = std::move(*voice);
-    m_guiContext->bindInput(*m_input);
-    m_guiContext->bindVoice(*m_voice);
+    m_guiContext->bind_input(*m_input);
+    m_guiContext->bind_voice(*m_voice);
     m_mainMixer->set_voice(optional_ref(m_voice));
     auto assetsResult = m_root->assets();
     if (!assetsResult)
@@ -664,13 +664,13 @@ ClientApplication::renderInit(std::shared_ptr<Renderer> renderer) {
         return std::unexpected(std::move(configResult.error()));
     auto const& config = *configResult;
     auto settings = config->current_configuration();
-    m_guiContext->renderPreferences().resetBackend();
+    m_guiContext->render_preferences().resetBackend();
     if (auto applied = apply_render_settings(settings); !applied)
         return std::unexpected(std::move(applied.error()));
-    auto const& preferences = m_guiContext->renderPreferences();
+    auto const& preferences = m_guiContext->render_preferences();
     renderer->setSizeLimitEnabled(preferences.limitTextureAtlasSize);
     renderer->setMultiTexturingEnabled(preferences.useMultiTexturing);
-    auto gui = m_guiContext->renderInit(renderer);
+    auto gui = m_guiContext->render_init(renderer);
     if (!gui)
         return std::unexpected(std::move(gui.error()));
     auto cinematic = Cinematic::create(*m_guiContext);
@@ -690,7 +690,7 @@ ClientApplication::renderInit(std::shared_ptr<Renderer> renderer) {
         auto painter = m_worldPainter->renderInit(renderer);
         if (!painter)
             return std::unexpected(std::move(painter.error()));
-        m_guiContext->setTileDrawer(m_worldPainter->tileDrawer());
+        m_guiContext->set_tile_drawer(m_worldPainter->tileDrawer());
     }
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
 #ifdef STAR_SYSTEM_LINUX
@@ -954,7 +954,7 @@ std::expected<void, StarException> ClientApplication::update_http() {
     constexpr auto pane = MainInterfacePanes::HttpTrustDialog;
     if (displayed_approval) {
         // Release the old pane and its reply before reusing its widgets.
-        auto removed = manager.dismissRegisteredPane(pane);
+        auto removed = manager.dismiss_registered_pane(pane);
         if (!removed)
             return std::unexpected(std::move(removed.error()));
         displayed_approval.reset();
@@ -969,7 +969,7 @@ std::expected<void, StarException> ClientApplication::update_http() {
         return logger().warn_exception("HTTP approval unavailable; request denied",
                                        ExceptionDiagnostic(error));
     };
-    auto dialog = manager.registeredPane<HttpTrustDialog>(pane);
+    auto dialog = manager.registered_pane<HttpTrustDialog>(pane);
     if (!dialog)
         return deny(dialog.error());
     auto prepared =
@@ -982,13 +982,13 @@ std::expected<void, StarException> ClientApplication::update_http() {
                                        return {};
                                    });
     if (!prepared) {
-        (*dialog)->removeAllChildren();
+        (*dialog)->remove_all_children();
         return deny(prepared.error());
     }
-    auto shown = manager.displayRegisteredPane(pane);
+    auto shown = manager.display_registered_pane(pane);
     if (!shown) {
         // displayPane can have inserted the pane before its displayed() failed.
-        auto removed = manager.dismissRegisteredPane(pane);
+        auto removed = manager.dismiss_registered_pane(pane);
         if (!removed)
             return std::unexpected(std::move(removed.error()));
         if (!*removed) {
@@ -1002,7 +1002,7 @@ std::expected<void, StarException> ClientApplication::update_http() {
 }
 
 std::expected<void, StarException> ClientApplication::apply_render_settings(Json const& settings) {
-    auto& preferences = m_guiContext->renderPreferences();
+    auto& preferences = m_guiContext->render_preferences();
     auto rejected = preferences.observe(settings);
     if (!rejected)
         return std::unexpected(std::move(rejected.error()));
@@ -1039,7 +1039,7 @@ std::expected<void, StarException> ClientApplication::apply_render_settings(Json
 std::expected<void, StarException> ClientApplication::render() {
     m_preparedCamera.reset();
     m_framesSkipped = 0;
-    auto const& preferences = m_guiContext->renderPreferences();
+    auto const& preferences = m_guiContext->render_preferences();
     auto& renderer = Application::renderer();
 
     auto sampling = renderer->setMultiSampling(preferences.antiAliasing ? 4 : 0);
@@ -1052,17 +1052,17 @@ std::expected<void, StarException> ClientApplication::render() {
     if (!effect)
         return std::unexpected(std::move(effect.error()));
     if (preferences.interfaceScale != 0) {
-        m_guiContext->setInterfaceScale(preferences.interfaceScale);
+        m_guiContext->set_interface_scale(preferences.interfaceScale);
     } else {
-        auto width = m_guiContext->windowWidth();
+        auto width = m_guiContext->window_width();
         if (!width)
             return std::unexpected(std::move(width.error()));
-        auto height = m_guiContext->windowHeight();
+        auto height = m_guiContext->window_height();
         if (!height)
             return std::unexpected(std::move(height.error()));
-        m_guiContext->setInterfaceScale(*width >= m_crossoverRes[0] && *height >= m_crossoverRes[1]
-                                            ? m_maxInterfaceScale
-                                            : m_minInterfaceScale);
+        m_guiContext->set_interface_scale(
+            *width >= m_crossoverRes[0] && *height >= m_crossoverRes[1] ? m_maxInterfaceScale
+                                                                        : m_minInterfaceScale);
     }
 
     if (m_state == MainAppState::Mods || m_state == MainAppState::Splash) {
@@ -1688,7 +1688,7 @@ void ClientApplication::installPlayerReloadCallbacks() {
         m_player->set_wire_connector(std::nullopt);
         m_player->set_input(std::nullopt);
         clear_local_input();
-        m_guiContext->setShiftHeld(false);
+        m_guiContext->set_shift_held(false);
         return {};
     };
     m_universeClient->player_reload_callback() =
@@ -1992,7 +1992,7 @@ std::expected<void, StarException> ClientApplication::prepareSessionInterface() 
     if (auto renderer = Application::renderer()) {
         if (auto initialized = m_worldPainter->renderInit(renderer); !initialized)
             return initialized;
-        m_guiContext->setTileDrawer(m_worldPainter->tileDrawer());
+        m_guiContext->set_tile_drawer(m_worldPainter->tileDrawer());
     }
     return {};
 }
@@ -2245,10 +2245,10 @@ std::expected<void, StarException> ClientApplication::updateTitle(float dt) {
     bool inputActive = *active;
     m_input->set_text_input_active(inputActive);
     if (inputActive) {
-        auto widget = m_titleScreen->pane_manager().keyboardCapturedWidget();
+        auto widget = m_titleScreen->pane_manager().keyboard_captured_widget();
         if (!widget)
             return std::unexpected(std::move(widget.error()));
-        auto area = (*widget)->keyboardCaptureArea();
+        auto area = (*widget)->keyboard_capture_area();
         if (!area)
             return std::unexpected(std::move(area.error()));
         app->setTextArea(*area);
@@ -2595,7 +2595,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
     if (m_cameraZoomDirection != 0) {
         const float threshold = 0.01f;
         bool goingIn = m_cameraZoomDirection == 1;
-        float curZoom = m_guiContext->renderPreferences().zoomLevel,
+        float curZoom = m_guiContext->render_preferences().zoomLevel,
               newZoom =
                   std::max(1.f,
                            curZoom *
@@ -2613,7 +2613,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
         newZoom = std::min(1000000.f, newZoom);
         if (auto saved = config->set("zoomLevel", newZoom); !saved)
             return std::unexpected(std::move(saved.error()));
-        m_guiContext->renderPreferences().zoomLevel = newZoom;
+        m_guiContext->render_preferences().zoomLevel = newZoom;
     }
 
     if (m_controllerInput && m_controllerLeftStick.magnitude_squared() > 0.01f)
@@ -2740,10 +2740,10 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
     bool inputActive = *active;
     m_input->set_text_input_active(inputActive);
     if (inputActive) {
-        auto widget = m_mainInterface->pane_manager().keyboardCapturedWidget();
+        auto widget = m_mainInterface->pane_manager().keyboard_captured_widget();
         if (!widget)
             return std::unexpected(std::move(widget.error()));
-        auto area = (*widget)->keyboardCaptureArea();
+        auto area = (*widget)->keyboard_capture_area();
         if (!area)
             return std::unexpected(std::move(area.error()));
         app->setTextArea(*area);
@@ -2839,7 +2839,7 @@ std::expected<void, StarException> ClientApplication::updateCamera(float dt) {
     WorldCamera& camera = m_worldPainter->camera();
     camera.begin_update();
     camera.set_screen_size(Application::renderer()->screenSize());
-    camera.set_target_pixel_ratio(m_guiContext->renderPreferences().zoomLevel);
+    camera.set_target_pixel_ratio(m_guiContext->render_preferences().zoomLevel);
     camera.update(dt);
 
     if (m_mainInterface->fixed_camera() || dt <= 0.0f) {
@@ -2855,7 +2855,7 @@ std::expected<void, StarException> ClientApplication::updateCamera(float dt) {
     const float triggerRadius = 100.0f;
     const float deadzone = 0.1f;
     const float panFactor = 1.5f;
-    float cameraSpeedFactor = 30.0f / m_guiContext->renderPreferences().cameraSpeedFactor;
+    float cameraSpeedFactor = 30.0f / m_guiContext->render_preferences().cameraSpeedFactor;
     cameraSpeedFactor /= (dt * 60.f);
 
     auto cameraPosition = m_player->camera_position();

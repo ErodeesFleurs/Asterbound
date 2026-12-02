@@ -69,7 +69,7 @@ JoinRequestDialog::JoinRequestDialog(GuiContext& guiContext) : Pane(guiContext),
 std::expected<std::shared_ptr<JoinRequestDialog>, StarException>
 JoinRequestDialog::create(GuiContext& guiContext) {
     auto pane = std::shared_ptr<JoinRequestDialog>(new JoinRequestDialog(guiContext));
-    auto initialized = pane->initializePane();
+    auto initialized = pane->initialize_pane();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return pane;
@@ -83,13 +83,13 @@ std::expected<void, StarException> JoinRequestDialog::display_request(
     auto assets = context().root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    removeAllChildren();
+    remove_all_children();
     GuiReader reader(context());
     callback_ = std::move(callback);
-    reader.registerCallback("yes", [this](Widget&) { return reply_(P2PJoinRequestReply::Yes); });
-    reader.registerCallback("no", [this](Widget&) { return reply_(P2PJoinRequestReply::No); });
-    reader.registerCallback("ignore",
-                            [this](Widget&) { return reply_(P2PJoinRequestReply::Ignore); });
+    reader.register_callback("yes", [this](Widget&) { return reply_(P2PJoinRequestReply::Yes); });
+    reader.register_callback("no", [this](Widget&) { return reply_(P2PJoinRequestReply::No); });
+    reader.register_callback("ignore",
+                             [this](Widget&) { return reply_(P2PJoinRequestReply::Ignore); });
     confirmed_ = false;
     auto config = (*assets)->json("/interface/windowconfig/joinrequest.config");
     if (!config)
@@ -103,12 +103,13 @@ std::expected<void, StarException> JoinRequestDialog::display_request(
     auto message = config->get_string("joinMessage");
     if (!message)
         return std::unexpected(std::move(message.error()));
-    auto label = fetchChild<LabelWidget>("message");
+    auto label = fetch_child<LabelWidget>("message");
     if (!label)
         return std::unexpected(std::move(label.error()));
     if (!*label)
         return std::unexpected(GUIBuilderException("Missing join request message label"));
-    auto text = (*label)->setText(message->replace_tags(StringMap<String>{{"username", userName}}));
+    auto text =
+        (*label)->set_text(message->replace_tags(StringMap<String>{{"username", userName}}));
     if (!text)
         return std::unexpected(std::move(text.error()));
     return show();

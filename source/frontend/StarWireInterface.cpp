@@ -205,7 +205,7 @@ WirePane::create(GuiContext& guiContext, std::shared_ptr<WorldClient> worldClien
 }
 
 std::expected<void, StarException> WirePane::initialize_() {
-    auto base = initializePane();
+    auto base = initialize_pane();
     if (!base)
         return std::unexpected(std::move(base.error()));
     auto assets = context().root().assets();
@@ -276,11 +276,11 @@ std::expected<void, StarException> WirePane::initialize_() {
             return std::unexpected(std::move(value.error()));
         secondStripeThickness_ = *value;
     }
-    auto titled = setTitle({}, "", "Wire you looking at me like that?");
+    auto titled = set_title({}, "", "Wire you looking at me like that?");
     if (!titled)
         return std::unexpected(std::move(titled.error()));
-    disableScissoring();
-    markAsContainer();
+    disable_scissoring();
+    mark_as_container();
     return {};
 }
 
@@ -342,26 +342,26 @@ std::expected<void, StarException> WirePane::render_wire_(Vec2F from, Vec2F to, 
     Color secondStripe = innerStripe;
 
     {
-        auto drawn = context().drawLine(from, to, baseColor.to_rgba(), lineThickness);
+        auto drawn = context().draw_line(from, to, baseColor.to_rgba(), lineThickness);
         if (!drawn)
             return std::unexpected(std::move(drawn.error()));
     }
     {
-        auto drawn = context().drawLine(from, to, firstStripe.to_rgba(),
-                                        lineThickness * firstStripeThickness_);
+        auto drawn = context().draw_line(from, to, firstStripe.to_rgba(),
+                                         lineThickness * firstStripeThickness_);
         if (!drawn)
             return std::unexpected(std::move(drawn.error()));
     }
     {
-        auto drawn = context().drawLine(from, to, secondStripe.to_rgba(),
-                                        lineThickness * secondStripeThickness_);
+        auto drawn = context().draw_line(from, to, secondStripe.to_rgba(),
+                                         lineThickness * secondStripeThickness_);
         if (!drawn)
             return std::unexpected(std::move(drawn.error()));
     }
     return {};
 }
 
-std::expected<void, StarException> WirePane::renderImpl() {
+std::expected<void, StarException> WirePane::render_impl() {
     if (!worldClient_->in_world())
         return {};
     auto const& camera = worldPainter_->camera();
@@ -388,15 +388,15 @@ std::expected<void, StarException> WirePane::renderImpl() {
                 auto icon = entity->node_icon(node);
                 if (!icon)
                     return std::unexpected(std::move(icon.error()));
-                auto size = context().textureSize(*icon);
+                auto size = context().texture_size(*icon);
                 if (!size)
                     return std::unexpected(std::move(size.error()));
                 auto drawn =
-                    context().drawQuad(*icon,
-                                       camera.world_to_screen(
-                                           center_of_tile(position) -
-                                           ((Vec2F(*size) / TILE_PIXELS) / 2.0f)),
-                                       camera.pixel_ratio(), Color::PALETTE_WHITE.to_rgba());
+                    context().draw_quad(*icon,
+                                        camera.world_to_screen(
+                                            center_of_tile(position) -
+                                            ((Vec2F(*size) / TILE_PIXELS) / 2.0f)),
+                                        camera.pixel_ratio(), Color::PALETTE_WHITE.to_rgba());
                 if (!drawn)
                     return std::unexpected(std::move(drawn.error()));
             }
@@ -475,7 +475,7 @@ std::expected<void, StarException> WirePane::renderImpl() {
         }
     }
     if (connecting_) {
-        Vec2F aimPos = camera.screen_to_world(Vec2F(mousePos_) * context().interfaceScale());
+        Vec2F aimPos = camera.screen_to_world(Vec2F(mousePos_) * context().interface_scale());
         Vec2I sourcePosition = sourceConnector_.entityLocation;
         auto sources = worldClient_->at_tile<WireEntity>(sourceConnector_.entityLocation);
         if (!sources)
@@ -496,10 +496,10 @@ std::expected<void, StarException> WirePane::renderImpl() {
     return {};
 }
 
-std::expected<bool, StarException> WirePane::sendEvent(InputEvent const& event) {
+std::expected<bool, StarException> WirePane::send_event(InputEvent const& event) {
     if (std::holds_alternative<MouseMoveEvent>(event) ||
         std::holds_alternative<MouseButtonDownEvent>(event))
-        mousePos_ = *context().mousePosition(event);
+        mousePos_ = *context().mouse_position(event);
     return false;
 }
 

@@ -70,7 +70,7 @@ import star.image_metadata_database;
 import star.format;
 namespace Star {
 
-static String formatShortSize(std::uint64_t n) {
+static String format_short_size(std::uint64_t n) {
     if (n < 10000)
         return Star::to_string(n);
 
@@ -110,47 +110,47 @@ static String formatShortSize(std::uint64_t n) {
 }
 
 ItemSlotWidget::ItemSlotWidget(ConstructionKey, GuiContext& context,
-                               std::shared_ptr<Item> const& item, String const& backing_image,
-                               Animation&& new_item_indicator, Animation&& highlight_animation)
+                               std::shared_ptr<Item> const& item, String const& backingImage,
+                               Animation&& newItemIndicator, Animation&& highlightAnimation)
     : Widget(context),
-      m_item(item),
-      m_backing_image(backing_image),
-      m_new_item_indicator(std::move(new_item_indicator)),
-      m_highlight_animation(std::move(highlight_animation)) {
-    m_drawBackingImageWhenFull = false;
-    m_drawBackingImageWhenEmpty = true;
-    m_progress = 1;
-    m_countFontMode = FontMode::Normal;
-    m_showDurability = false;
-    m_showCount = true;
-    m_showRarity = true;
-    m_showLinkIndicator = false;
-    m_showSecondaryIcon = false;
-    disableScissoring();
+      item_(item),
+      backingImage_(backingImage),
+      newItemIndicator_(std::move(newItemIndicator)),
+      highlightAnimation_(std::move(highlightAnimation)) {
+    drawBackingImageWhenFull_ = false;
+    drawBackingImageWhenEmpty_ = true;
+    progress_ = 1;
+    countFontMode_ = FontMode::Normal;
+    showDurability_ = false;
+    showCount_ = true;
+    showRarity_ = true;
+    showLinkIndicator_ = false;
+    showSecondaryIcon_ = false;
+    disable_scissoring();
 }
 
 std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
 ItemSlotWidget::create(GuiContext& context, std::shared_ptr<Item> const& item,
-                       String const& backing_image) {
+                       String const& backingImage) {
     auto assets = context.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json("/interface.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto new_config = config->get("newItemAnimation");
-    if (!new_config)
-        return std::unexpected(std::move(new_config.error()));
-    auto indicator = Animation::create(context.root(), std::move(*new_config));
+    auto newConfig = config->get("newItemAnimation");
+    if (!newConfig)
+        return std::unexpected(std::move(newConfig.error()));
+    auto indicator = Animation::create(context.root(), std::move(*newConfig));
     if (!indicator)
         return std::unexpected(std::move(indicator.error()));
-    auto highlight_config = config->get("highlightAnimation");
-    if (!highlight_config)
-        return std::unexpected(std::move(highlight_config.error()));
-    auto highlight = Animation::create(context.root(), std::move(*highlight_config));
+    auto highlightConfig = config->get("highlightAnimation");
+    if (!highlightConfig)
+        return std::unexpected(std::move(highlightConfig.error()));
+    auto highlight = Animation::create(context.root(), std::move(*highlightConfig));
     if (!highlight)
         return std::unexpected(std::move(highlight.error()));
-    auto widget = std::make_shared<ItemSlotWidget>(ConstructionKey{}, context, item, backing_image,
+    auto widget = std::make_shared<ItemSlotWidget>(ConstructionKey{}, context, item, backingImage,
                                                    std::move(*indicator), std::move(*highlight));
     auto countJson = config->get("itemCountRightAnchor");
     if (!countJson)
@@ -158,39 +158,39 @@ ItemSlotWidget::create(GuiContext& context, std::shared_ptr<Item> const& item,
     auto count = json_to_vec2f(*countJson);
     if (!count)
         return std::unexpected(std::move(count.error()));
-    widget->m_countPosition = TextPositioning(*count, HorizontalAnchor::RightAnchor);
+    widget->countPosition_ = TextPositioning(*count, HorizontalAnchor::RightAnchor);
     auto styleJson = config->get("itemSlotTextStyle");
     if (!styleJson)
         return std::unexpected(std::move(styleJson.error()));
     auto style = TextStyle::create(*styleJson);
     if (!style)
         return std::unexpected(std::move(style.error()));
-    widget->m_textStyle = std::move(*style);
+    widget->textStyle_ = std::move(*style);
     auto areaJson = config->get("itemDraggableArea");
     if (!areaJson)
         return std::unexpected(std::move(areaJson.error()));
     auto area = json_to_recti(*areaJson);
     if (!area)
         return std::unexpected(std::move(area.error()));
-    widget->m_itemDraggableArea = *area;
+    widget->itemDraggableArea_ = *area;
     auto offsetJson = config->get("itemIconDurabilityOffset");
     if (!offsetJson)
         return std::unexpected(std::move(offsetJson.error()));
     auto offset = json_to_vec2i(*offsetJson);
     if (!offset)
         return std::unexpected(std::move(offset.error()));
-    widget->m_durabilityOffset = *offset;
+    widget->durabilityOffset_ = *offset;
     Vec2I backingSize;
-    if (!backing_image.empty()) {
+    if (!backingImage.empty()) {
         auto metadata = context.root().image_metadata_database();
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
-        auto size = (*metadata)->image_size(backing_image);
+        auto size = (*metadata)->image_size(backingImage);
         if (!size)
             return std::unexpected(std::move(size.error()));
         backingSize = Vec2I(*size);
     }
-    widget->setSize(area->max().piecewise_max(backingSize));
+    widget->set_size(area->max().piecewise_max(backingSize));
     auto slotConfig = (*assets)->json("/interface/itemSlot.config");
     if (!slotConfig)
         return std::unexpected(std::move(slotConfig.error()));
@@ -201,11 +201,11 @@ ItemSlotWidget::create(GuiContext& context, std::shared_ptr<Item> const& item,
     auto parsed = parser.construct(*children, *widget);
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
-    auto bar = widget->requireChild<ProgressWidget>("durabilityBar");
+    auto bar = widget->require_child<ProgressWidget>("durabilityBar");
     if (!bar)
         return std::unexpected(std::move(bar.error()));
-    widget->m_durabilityBar = *bar;
-    auto hidden = widget->m_durabilityBar->hide();
+    widget->durabilityBar_ = *bar;
+    auto hidden = widget->durabilityBar_->hide();
     if (!hidden)
         return std::unexpected(std::move(hidden.error()));
     return widget;
@@ -213,28 +213,28 @@ ItemSlotWidget::create(GuiContext& context, std::shared_ptr<Item> const& item,
 
 std::expected<void, StarException> ItemSlotWidget::update(float dt) {
     if (indicating_new()) {
-        m_new_item_indicator.update(dt);
-        m_new_item_indicator_active = !m_new_item_indicator.is_complete();
+        newItemIndicator_.update(dt);
+        newItemIndicatorActive_ = !newItemIndicator_.is_complete();
     }
-    if (m_highlight_enabled)
-        m_highlight_animation.update(dt);
+    if (highlightEnabled_)
+        highlightAnimation_.update(dt);
     return Widget::update(dt);
 }
 
-std::expected<bool, StarException> ItemSlotWidget::sendEvent(InputEvent const& event) {
-    if (m_visible) {
+std::expected<bool, StarException> ItemSlotWidget::send_event(InputEvent const& event) {
+    if (visible) {
         if (std::holds_alternative<MouseButtonDownEvent>(event)) {
             auto const& mouseButton = std::get<MouseButtonDownEvent>(event);
             if (mouseButton.mouseButton == MouseButton::Left ||
-                (m_rightClickCallback && mouseButton.mouseButton == MouseButton::Right) ||
-                (m_middleClickCallback && mouseButton.mouseButton == MouseButton::Middle)) {
-                Vec2I mousePos = *context().mousePosition(event);
-                RectI itemArea = m_itemDraggableArea.translated(screenPosition());
+                (rightClickCallback_ && mouseButton.mouseButton == MouseButton::Right) ||
+                (middleClickCallback_ && mouseButton.mouseButton == MouseButton::Middle)) {
+                Vec2I mousePos = *context().mouse_position(event);
+                RectI itemArea = itemDraggableArea_.translated(screen_position());
                 if (itemArea.contains(mousePos)) {
                     auto const& callback =
-                        mouseButton.mouseButton == MouseButton::Right    ? m_rightClickCallback
-                        : mouseButton.mouseButton == MouseButton::Middle ? m_middleClickCallback
-                                                                         : m_callback;
+                        mouseButton.mouseButton == MouseButton::Right    ? rightClickCallback_
+                        : mouseButton.mouseButton == MouseButton::Middle ? middleClickCallback_
+                                                                         : callback_;
                     if (!callback)
                         return std::unexpected(GuiException("Item slot has no click callback"));
                     auto result = callback(*this);
@@ -249,105 +249,106 @@ std::expected<bool, StarException> ItemSlotWidget::sendEvent(InputEvent const& e
     return false;
 }
 
-void ItemSlotWidget::setCallback(WidgetCallbackFunc callback) {
-    m_callback = std::move(callback);
+void ItemSlotWidget::set_callback(WidgetCallbackFunc callback) {
+    callback_ = std::move(callback);
 }
 
-void ItemSlotWidget::setRightClickCallback(WidgetCallbackFunc callback) {
-    m_rightClickCallback = std::move(callback);
+void ItemSlotWidget::set_right_click_callback(WidgetCallbackFunc callback) {
+    rightClickCallback_ = std::move(callback);
 }
 
-void ItemSlotWidget::setMiddleClickCallback(WidgetCallbackFunc callback) {
-    m_middleClickCallback = std::move(callback);
+void ItemSlotWidget::set_middle_click_callback(WidgetCallbackFunc callback) {
+    middleClickCallback_ = std::move(callback);
 }
 
-void ItemSlotWidget::setItem(std::shared_ptr<Item> const& item) {
-    m_item = item;
+void ItemSlotWidget::set_item(std::shared_ptr<Item> const& item) {
+    item_ = item;
 }
 
 std::shared_ptr<Item> ItemSlotWidget::item() const {
-    return m_item;
+    return item_;
 }
 
-void ItemSlotWidget::setProgress(float progress) {
-    m_progress = progress;
+void ItemSlotWidget::set_progress(float progress) {
+    progress_ = progress;
 }
 
-void ItemSlotWidget::setBackingImageAffinity(bool full, bool empty) {
-    m_drawBackingImageWhenFull = full;
-    m_drawBackingImageWhenEmpty = empty;
+void ItemSlotWidget::set_backing_image_affinity(bool full, bool empty) {
+    drawBackingImageWhenFull_ = full;
+    drawBackingImageWhenEmpty_ = empty;
 }
 
-void ItemSlotWidget::setCountPosition(TextPositioning textPositioning) {
-    m_countPosition = textPositioning;
+void ItemSlotWidget::set_count_position(TextPositioning textPositioning) {
+    countPosition_ = textPositioning;
 }
 
-void ItemSlotWidget::setCountFontMode(FontMode fontMode) {
-    m_countFontMode = fontMode;
+void ItemSlotWidget::set_count_font_mode(FontMode fontMode) {
+    countFontMode_ = fontMode;
 }
 
-void ItemSlotWidget::showDurability(bool show) {
-    m_showDurability = show;
+void ItemSlotWidget::show_durability(bool show) {
+    showDurability_ = show;
 }
 
-void ItemSlotWidget::showCount(bool show) {
-    m_showCount = show;
+void ItemSlotWidget::show_count(bool show) {
+    showCount_ = show;
 }
 
-void ItemSlotWidget::showRarity(bool showRarity) {
-    m_showRarity = showRarity;
+void ItemSlotWidget::show_rarity(bool showRarity) {
+    showRarity_ = showRarity;
 }
 
-void ItemSlotWidget::showLinkIndicator(bool showLinkIndicator) {
-    m_showLinkIndicator = showLinkIndicator;
+void ItemSlotWidget::show_link_indicator(bool showLinkIndicator) {
+    showLinkIndicator_ = showLinkIndicator;
 }
 
-void ItemSlotWidget::showSecondaryIcon(bool show) {
-    m_showSecondaryIcon = show;
+void ItemSlotWidget::show_secondary_icon(bool show) {
+    showSecondaryIcon_ = show;
 }
 
 void ItemSlotWidget::indicate_new() {
-    m_new_item_indicator.reset();
-    m_new_item_indicator_active = true;
+    newItemIndicator_.reset();
+    newItemIndicatorActive_ = true;
 }
 
 bool ItemSlotWidget::indicating_new() const noexcept {
-    return m_item && m_new_item_indicator_active;
+    return item_ && newItemIndicatorActive_;
 }
 
 void ItemSlotWidget::set_highlight_enabled(bool highlight) {
-    if (!m_highlight_enabled && highlight)
-        m_highlight_animation.reset();
-    m_highlight_enabled = highlight;
+    if (!highlightEnabled_ && highlight)
+        highlightAnimation_.reset();
+    highlightEnabled_ = highlight;
 }
 
-std::expected<void, StarException> ItemSlotWidget::renderImpl() {
+std::expected<void, StarException> ItemSlotWidget::render_impl() {
     auto drawCooldown = [&slot = *this]() -> std::expected<void, StarException> {
-        int frame = static_cast<int>(std::roundf(slot.m_progress * 18));
-        return slot.context()
-            .drawInterfaceQuad(AssetPath(String(Star::format("/interface/cooldown.png:{}", frame))),
-                               Vec2F(slot.screenPosition()));
+        int frame = static_cast<int>(std::roundf(slot.progress_ * 18));
+        return slot.context().draw_interface_quad(AssetPath(String(
+                                                      Star::format("/interface/cooldown.png:{}",
+                                                                   frame))),
+                                                  Vec2F(slot.screen_position()));
     };
-    if (m_item) {
-        if (m_drawBackingImageWhenFull && !m_backing_image.empty()) {
-            auto result = context().drawInterfaceQuad(m_backing_image, Vec2F(screenPosition()));
+    if (item_) {
+        if (drawBackingImageWhenFull_ && !backingImage_.empty()) {
+            auto result = context().draw_interface_quad(backingImage_, Vec2F(screen_position()));
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
-        auto icons = m_item->icon_drawables();
+        auto icons = item_->icon_drawables();
         if (!icons)
             return std::unexpected(std::move(icons.error()));
-        if (m_showSecondaryIcon) {
-            auto secondary = m_item->secondary_drawables();
+        if (showSecondaryIcon_) {
+            auto secondary = item_->secondary_drawables();
             if (!secondary)
                 return std::unexpected(std::move(secondary.error()));
             if (*secondary)
                 *icons = std::move(**secondary);
         }
-        if (m_showRarity) {
+        if (showRarity_) {
             // The override is optional presentation data, never a reason to omit
             // the item icon or count. Use the item's normal rarity when it is bad.
-            auto value = m_item->instance_value("rarityBorder");
+            auto value = item_->instance_value("rarityBorder");
             if (!value)
                 return std::unexpected(std::move(value.error()));
             auto name = [&]() -> std::expected<String, StarException> {
@@ -358,94 +359,95 @@ std::expected<void, StarException> ItemSlotWidget::renderImpl() {
                     if (!custom->empty())
                         return custom;
                 }
-                auto rarity = enum_name<RARITY_NAMES>(m_item->rarity());
+                auto rarity = enum_name<RARITY_NAMES>(item_->rarity());
                 if (!rarity)
                     return std::unexpected(std::move(rarity.error()));
                 return String(*rarity);
             }();
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            auto border = rarityBorder(std::move(*name));
+            auto border = rarity_border(std::move(*name));
             if (!border)
                 return std::unexpected(std::move(border.error()));
-            auto drawn = context().drawInterfaceQuad(*border, Vec2F(screenPosition()));
+            auto drawn = context().draw_interface_quad(*border, Vec2F(screen_position()));
             if (!drawn)
                 return std::unexpected(std::move(drawn.error()));
         }
-        if (m_showLinkIndicator) {
-            auto result = context().drawInterfaceQuad("/interface/inventory/itemlinkindicator.png",
-                                                      Vec2F(screenPosition() - Vec2I(1, 1)));
+        if (showLinkIndicator_) {
+            auto result =
+                context().draw_interface_quad("/interface/inventory/itemlinkindicator.png",
+                                              Vec2F(screen_position() - Vec2I(1, 1)));
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
         for (auto const& icon : *icons) {
             auto result =
-                context().drawInterfaceDrawable(icon, Vec2F(screenPosition() + size() / 2));
+                context().draw_interface_drawable(icon, Vec2F(screen_position() + size() / 2));
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
         if (indicating_new()) {
-            auto drawable = m_new_item_indicator.drawable(1.0f);
+            auto drawable = newItemIndicator_.drawable(1.0f);
             if (!drawable)
                 return std::unexpected(std::move(drawable.error()));
             auto result =
-                context().drawInterfaceDrawable(*drawable, Vec2F(screenPosition() + size() / 2),
-                                                Color::PALETTE_WHITE.to_rgba());
+                context().draw_interface_drawable(*drawable, Vec2F(screen_position() + size() / 2),
+                                                  Color::PALETTE_WHITE.to_rgba());
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
-        if (m_showDurability) {
+        if (showDurability_) {
             bool visible = false;
-            if (auto item = as<DurabilityItem>(m_item)) {
+            if (auto item = as<DurabilityItem>(item_)) {
                 auto amount = item->durability_status();
                 if (!amount)
                     return std::unexpected(std::move(amount.error()));
-                m_durabilityBar->setCurrentProgressLevel(*amount);
+                durabilityBar_->set_current_progress_level(*amount);
                 visible = *amount < 1;
             }
-            auto result = m_durabilityBar->setVisibility(visible);
+            auto result = durabilityBar_->set_visibility(visible);
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
         auto cooldown = drawCooldown();
         if (!cooldown)
             return std::unexpected(std::move(cooldown.error()));
-        if (m_item->count() > 1 && m_showCount) {
-            auto style = context().setTextStyle(m_textStyle);
+        if (item_->count() > 1 && showCount_) {
+            auto style = context().set_text_style(textStyle_);
             if (!style)
                 return std::unexpected(std::move(style.error()));
-            auto mode = context().setFontMode(m_countFontMode);
+            auto mode = context().set_font_mode(countFontMode_);
             if (!mode)
                 return std::unexpected(std::move(mode.error()));
-            auto text =
-                context().renderInterfaceText(formatShortSize(m_item->count()),
-                                              m_countPosition.translated(Vec2F(screenPosition())));
-            auto cleared = context().clearTextStyle();
+            auto text = context().render_interface_text(format_short_size(item_->count()),
+                                                        countPosition_.translated(
+                                                            Vec2F(screen_position())));
+            auto cleared = context().clear_text_style();
             if (!text)
                 return std::unexpected(std::move(text.error()));
             if (!cleared)
                 return std::unexpected(std::move(cleared.error()));
         }
-    } else if (m_drawBackingImageWhenEmpty && !m_backing_image.empty()) {
-        auto result = context().drawInterfaceQuad(m_backing_image, Vec2F(screenPosition()));
+    } else if (drawBackingImageWhenEmpty_ && !backingImage_.empty()) {
+        auto result = context().draw_interface_quad(backingImage_, Vec2F(screen_position()));
         if (!result)
             return std::unexpected(std::move(result.error()));
         auto cooldown = drawCooldown();
         if (!cooldown)
             return std::unexpected(std::move(cooldown.error()));
     }
-    if (m_highlight_enabled) {
-        auto drawable = m_highlight_animation.drawable(1.0f);
+    if (highlightEnabled_) {
+        auto drawable = highlightAnimation_.drawable(1.0f);
         if (!drawable)
             return std::unexpected(std::move(drawable.error()));
         auto result =
-            context().drawInterfaceDrawable(*drawable, Vec2F(screenPosition() + size() / 2),
-                                            Color::PALETTE_WHITE.to_rgba());
+            context().draw_interface_drawable(*drawable, Vec2F(screen_position() + size() / 2),
+                                              Color::PALETTE_WHITE.to_rgba());
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
-    if (!m_item)
-        return m_durabilityBar->hide();
+    if (!item_)
+        return durabilityBar_->hide();
     return {};
 }
 

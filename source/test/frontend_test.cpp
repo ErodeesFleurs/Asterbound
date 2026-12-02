@@ -535,8 +535,8 @@ void exercise_sail(GameTest& fixture, Application const& application) {
     auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2),
                                       application.appController());
     ASSERT_TRUE(context) << context.error().what();
-    (*context)->bindInput(**input);
-    ASSERT_TRUE((*context)->renderInit(application.renderer()));
+    (*context)->bind_input(**input);
+    ASSERT_TRUE((*context)->render_init(application.renderer()));
     auto universe = TestUniverse::create(root, {800, 600});
     ASSERT_TRUE(universe) << universe.error().what();
     auto const& client = (*universe)->client();
@@ -554,29 +554,29 @@ void exercise_sail(GameTest& fixture, Application const& application) {
     auto pane = AiInterface::create(**context, client);
     ASSERT_TRUE(pane) << pane.error().what();
     auto press = [&](String const& name) -> std::expected<void, StarException> {
-        auto button = (*pane)->findChild<ButtonWidget>(name);
+        auto button = (*pane)->find_child<ButtonWidget>(name);
         if (!button)
             return std::unexpected(std::move(button.error()));
-        auto pressed = (*button)->setPressed(true);
+        auto pressed = (*button)->set_pressed(true);
         if (!pressed)
             return std::unexpected(std::move(pressed.error()));
-        return (*button)->setPressed(false);
+        return (*button)->set_pressed(false);
     };
-    auto missions = (*pane)->findChild<ListWidget>("missionItemList");
-    auto text = (*pane)->findChild<LabelWidget>("missionText");
-    auto status = (*pane)->findChild<LabelWidget>("shipStatusText");
+    auto missions = (*pane)->find_child<ListWidget>("missionItemList");
+    auto text = (*pane)->find_child<LabelWidget>("missionText");
+    auto status = (*pane)->find_child<LabelWidget>("shipStatusText");
     ASSERT_TRUE(missions && text && status);
     ASSERT_TRUE((*pane)->displayed());
-    EXPECT_EQ((*status)->getTextCharLimit(), 0u);
+    EXPECT_EQ((*status)->get_text_char_limit(), 0u);
     ASSERT_TRUE(press("showMissions"));  // No update between initial display and navigation.
-    ASSERT_EQ((*missions)->listSize(), 2u);
-    auto row = (*missions)->itemAt(0);
-    auto repeat = (*missions)->itemAt(1)->fetchChild<LabelWidget>("itemName");
+    ASSERT_EQ((*missions)->list_size(), 2u);
+    auto row = (*missions)->item_at(0);
+    auto repeat = (*missions)->item_at(1)->fetch_child<LabelWidget>("itemName");
     ASSERT_TRUE(repeat);
     EXPECT_EQ((*repeat)->text(), "Repeat");
-    ASSERT_TRUE((*missions)->setSelected(0));
+    ASSERT_TRUE((*missions)->set_selected(0));
     EXPECT_EQ((*text)->text(), formatted);
-    EXPECT_EQ((*text)->getTextCharLimit(), 0u);
+    EXPECT_EQ((*text)->get_text_char_limit(), 0u);
     auto database = root.ai_database();
     ASSERT_TRUE(database) << database.error().what();
     float rate = (*database)->characters_per_second();
@@ -584,41 +584,41 @@ void exercise_sail(GameTest& fixture, Application const& application) {
     // Both label setters replace the measured size. A custom size surviving a
     // tick proves neither setter ran when the integer reveal count stayed put.
     Vec2I const custom_size{123, 45};
-    (*text)->setSize(custom_size);
+    (*text)->set_size(custom_size);
     ASSERT_TRUE((*pane)->update(0.25f / rate));
-    EXPECT_EQ((*text)->getTextCharLimit(), 0u);
+    EXPECT_EQ((*text)->get_text_char_limit(), 0u);
     EXPECT_EQ((*text)->size(), custom_size);
     ASSERT_TRUE((*pane)->update(1.25f / rate));
-    EXPECT_EQ((*text)->getTextCharLimit(), 1u);
+    EXPECT_EQ((*text)->get_text_char_limit(), 1u);
     EXPECT_NE((*text)->size(), custom_size);
     ASSERT_TRUE((*pane)->update(4.0f / rate));
-    EXPECT_EQ((*text)->getTextCharLimit(), 4u);
-    (*text)->setSize(custom_size);
+    EXPECT_EQ((*text)->get_text_char_limit(), 4u);
+    (*text)->set_size(custom_size);
     ASSERT_TRUE((*pane)->update(0.0f));
-    EXPECT_EQ((*text)->getTextCharLimit(), 4u);
+    EXPECT_EQ((*text)->get_text_char_limit(), 4u);
     EXPECT_EQ((*text)->size(), custom_size);
     ASSERT_TRUE(press("backButton"));
-    EXPECT_EQ((*missions)->itemAt(0), row);  // Navigation must not rebuild unchanged rows.
-    ASSERT_TRUE((*missions)->setSelected(1));
+    EXPECT_EQ((*missions)->item_at(0), row);  // Navigation must not rebuild unchanged rows.
+    ASSERT_TRUE((*missions)->set_selected(1));
     EXPECT_TRUE((*text)->text().empty());
-    EXPECT_EQ((*text)->getTextCharLimit(), 0u);
+    EXPECT_EQ((*text)->get_text_char_limit(), 0u);
     ASSERT_TRUE((*pane)->update(1.0f / rate));
-    EXPECT_EQ((*text)->getTextCharLimit(), 0u);
+    EXPECT_EQ((*text)->get_text_char_limit(), 0u);
 
     ASSERT_TRUE(press("backButton"));
     ASSERT_TRUE(press("backButton"));
     state.availableMissions.add("missing-sail-regression-mission");
     ASSERT_TRUE(press("showCrew"));  // An unrelated missing mission must not block the crew page.
     ASSERT_TRUE((*pane)->update(0.0f));
-    EXPECT_EQ((*missions)->itemAt(0), row);
-    auto crew = (*pane)->findChild<ListWidget>("crewItemList");
-    auto crew_stack = (*pane)->findChild<StackWidget>("crewStack");
-    auto recruit_name = (*pane)->findChild<LabelWidget>("recruitName");
-    auto recruit_text = (*pane)->findChild<LabelWidget>("recruitText");
+    EXPECT_EQ((*missions)->item_at(0), row);
+    auto crew = (*pane)->find_child<ListWidget>("crewItemList");
+    auto crew_stack = (*pane)->find_child<StackWidget>("crewStack");
+    auto recruit_name = (*pane)->find_child<LabelWidget>("recruitName");
+    auto recruit_text = (*pane)->find_child<LabelWidget>("recruitText");
     ASSERT_TRUE(crew && crew_stack && recruit_name && recruit_text);
-    auto empty_crew_page = (*crew_stack)->getChildNum(0);
-    auto crew_list_page = (*crew_stack)->getChildNum(1);
-    auto recruit_page = (*crew_stack)->getChildNum(2);
+    auto empty_crew_page = (*crew_stack)->get_child_num(0);
+    auto crew_list_page = (*crew_stack)->get_child_num(1);
+    auto recruit_page = (*crew_stack)->get_child_num(2);
     ASSERT_TRUE(empty_crew_page && crew_list_page && recruit_page);
     EXPECT_TRUE((*empty_crew_page)->visibility());
 
@@ -644,24 +644,24 @@ void exercise_sail(GameTest& fixture, Application const& application) {
     ASSERT_TRUE(publish_crew({first, second}));
     ASSERT_TRUE((*pane)->update(0.0f));
     ASSERT_TRUE((*crew_list_page)->visibility());
-    ASSERT_EQ((*crew)->listSize(), 2u);
-    auto first_row = (*crew)->itemAt(0);
+    ASSERT_EQ((*crew)->list_size(), 2u);
+    auto first_row = (*crew)->item_at(0);
     ASSERT_TRUE(publish_crew({first, second}));
     ASSERT_TRUE((*pane)->update(0.0f));
-    EXPECT_EQ((*crew)->itemAt(0), first_row);
+    EXPECT_EQ((*crew)->item_at(0), first_row);
 
-    ASSERT_TRUE((*crew)->setSelected(0));
+    ASSERT_TRUE((*crew)->set_selected(0));
     ASSERT_TRUE((*recruit_page)->visibility());
     EXPECT_EQ((*recruit_name)->text(), "First");
     EXPECT_EQ((*recruit_text)->text(), "The first recruit");
     ASSERT_TRUE((*pane)->update(2.0f / rate));
-    auto reveal_limit = (*recruit_text)->getTextCharLimit();
+    auto reveal_limit = (*recruit_text)->get_text_char_limit();
     ASSERT_GT(reveal_limit, 0u);
     for (int publication = 0; publication < 2; ++publication) {
         ASSERT_TRUE(publish_crew({first, second}));
         ASSERT_TRUE((*pane)->update(0.0f));
         EXPECT_TRUE((*recruit_page)->visibility());
-        EXPECT_EQ((*recruit_text)->getTextCharLimit(), reveal_limit);
+        EXPECT_EQ((*recruit_text)->get_text_char_limit(), reveal_limit);
     }
     ASSERT_TRUE(publish_crew({second, first}));
     ASSERT_TRUE((*pane)->update(0.0f));
@@ -669,7 +669,7 @@ void exercise_sail(GameTest& fixture, Application const& application) {
     EXPECT_EQ((*recruit_name)->text(), "First");
     ASSERT_TRUE(press("backButton"));
     ASSERT_TRUE((*crew_list_page)->visibility());
-    ASSERT_TRUE((*crew)->setSelected(1));
+    ASSERT_TRUE((*crew)->set_selected(1));
     EXPECT_EQ((*recruit_name)->text(), "First");
 
     Json const renamed = JsonObject{{"name", "Renamed"},
@@ -679,23 +679,23 @@ void exercise_sail(GameTest& fixture, Application const& application) {
     ASSERT_TRUE((*pane)->update(0.0f));
     ASSERT_TRUE((*crew_list_page)->visibility());
     EXPECT_FALSE((*recruit_page)->visibility());
-    auto renamed_label = (*crew)->itemAt(1)->fetchChild<LabelWidget>("itemName");
+    auto renamed_label = (*crew)->item_at(1)->fetch_child<LabelWidget>("itemName");
     ASSERT_TRUE(renamed_label);
     EXPECT_EQ((*renamed_label)->text(), "Renamed");
-    ASSERT_TRUE((*crew)->setSelected(1));
+    ASSERT_TRUE((*crew)->set_selected(1));
     EXPECT_EQ((*recruit_name)->text(), "Renamed");
     ASSERT_TRUE(publish_crew({second}));
     ASSERT_TRUE((*pane)->update(0.0f));
     EXPECT_TRUE((*crew_list_page)->visibility());
     EXPECT_FALSE((*recruit_page)->visibility());
-    EXPECT_EQ((*crew)->listSize(), 1u);
+    EXPECT_EQ((*crew)->list_size(), 1u);
 
     ASSERT_TRUE(publish_crew({first}));
     ASSERT_TRUE(
-        (*crew)->setSelected(0));  // The displayed row is stale; do not open the wrong recruit.
+        (*crew)->set_selected(0));  // The displayed row is stale; do not open the wrong recruit.
     ASSERT_TRUE((*crew_list_page)->visibility());
-    ASSERT_EQ((*crew)->listSize(), 1u);
-    auto refreshed_label = (*crew)->itemAt(0)->fetchChild<LabelWidget>("itemName");
+    ASSERT_EQ((*crew)->list_size(), 1u);
+    auto refreshed_label = (*crew)->item_at(0)->fetch_child<LabelWidget>("itemName");
     ASSERT_TRUE(refreshed_label);
     EXPECT_EQ((*refreshed_label)->text(), "First");
 
@@ -704,16 +704,16 @@ void exercise_sail(GameTest& fixture, Application const& application) {
     EXPECT_FALSE((*pane)->update(0.0f));
     ASSERT_TRUE(publish_crew({first}));
     ASSERT_TRUE((*pane)->update(0.0f));
-    EXPECT_EQ((*crew)->listSize(), 1u);
+    EXPECT_EQ((*crew)->list_size(), 1u);
     ASSERT_TRUE(publish_crew({JsonObject{{"name", "Bad description"}, {"description", false}}}));
     ASSERT_TRUE((*pane)->update(0.0f));
-    EXPECT_FALSE((*crew)->setSelected(0));
+    EXPECT_FALSE((*crew)->set_selected(0));
     EXPECT_TRUE((*crew_list_page)->visibility());
     EXPECT_FALSE((*pane)->update(0.0f));
 
     ASSERT_TRUE(publish_crew({JsonObject{{"name", "First"}, {"podUuid", "not-a-uuid"}}}));
     ASSERT_TRUE((*pane)->update(0.0f));
-    ASSERT_TRUE((*crew)->setSelected(0));
+    ASSERT_TRUE((*crew)->set_selected(0));
     EXPECT_TRUE((*recruit_page)->visibility());
     EXPECT_FALSE(press("dismissRecruit"));  // A malformed UUID is not needed until dismissal.
     EXPECT_TRUE((*recruit_page)->visibility());
@@ -724,24 +724,24 @@ void exercise_sail(GameTest& fixture, Application const& application) {
     ASSERT_TRUE(publish_crew({first}));
     ASSERT_TRUE((*pane)->update(0.0f));
     ASSERT_TRUE((*crew_list_page)->visibility());
-    ASSERT_TRUE((*crew)->setSelected(0));
+    ASSERT_TRUE((*crew)->set_selected(0));
     ASSERT_TRUE((*recruit_page)->visibility());
     ASSERT_TRUE(press("dismissRecruit"));
     auto dismissed = crew_message("sailCrewDismissal");
     ASSERT_TRUE(dismissed && *dismissed);
     EXPECT_EQ(**dismissed, (JsonObject{{"category", "crew"}, {"uuid", pod_uuid}}));
     EXPECT_TRUE((*empty_crew_page)->visibility());
-    EXPECT_EQ((*crew)->listSize(), 0u);
+    EXPECT_EQ((*crew)->list_size(), 0u);
 
     ASSERT_TRUE(press("backButton"));
     EXPECT_FALSE(press("showMissions"));  // The same mission error belongs on its own page.
     state.availableMissions.clear();
     state.completedMissions.clear();
     ASSERT_TRUE(press("showMissions"));
-    EXPECT_EQ((*missions)->listSize(), 0u);
-    auto empty = (*pane)->findChild<LabelWidget>("noMissionsText");
+    EXPECT_EQ((*missions)->list_size(), 0u);
+    auto empty = (*pane)->find_child<LabelWidget>("noMissionsText");
     ASSERT_TRUE(empty);
-    EXPECT_EQ((*empty)->getTextCharLimit(), 0u);
+    EXPECT_EQ((*empty)->get_text_char_limit(), 0u);
     ASSERT_TRUE((*pane)->dismissed());
     ASSERT_TRUE((*universe)->close());
 }
@@ -824,20 +824,20 @@ make_creation_context(Root& root, Application const& application, Input& input) 
                                       application.appController());
     if (!context)
         return std::unexpected(std::move(context.error()));
-    (*context)->bindInput(input);
-    if (auto initialized = (*context)->renderInit(application.renderer()); !initialized)
+    (*context)->bind_input(input);
+    if (auto initialized = (*context)->render_init(application.renderer()); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return context;
 }
 
 std::expected<void, StarException> release_creation_button(CharCreationPane& pane,
                                                            String const& name) {
-    auto button = pane.requireChild<ButtonWidget>(name);
+    auto button = pane.require_child<ButtonWidget>(name);
     if (!button)
         return std::unexpected(std::move(button.error()));
-    if (auto pressed = (*button)->setPressed(true); !pressed)
+    if (auto pressed = (*button)->set_pressed(true); !pressed)
         return std::unexpected(std::move(pressed.error()));
-    return (*button)->setPressed(false);
+    return (*button)->set_pressed(false);
 }
 
 void exercise_stock_creation_preview(GameTest& fixture, Application const& application) {
@@ -861,12 +861,12 @@ void exercise_stock_creation_preview(GameTest& fixture, Application const& appli
     ASSERT_TRUE(release_creation_button(**pane, "species.0"));
     ASSERT_TRUE(release_creation_button(**pane, "gender.0"));
 
-    auto portrait = (*pane)->requireChild<PortraitWidget>("charPreview");
+    auto portrait = (*pane)->require_child<PortraitWidget>("charPreview");
     ASSERT_TRUE(portrait) << portrait.error().what();
     auto& renderer = *application.renderer();
     auto capture_portrait = [&](std::vector<TexturePtr>& textures) {
         ASSERT_TRUE(renderer.flush());
-        auto rendered = (*portrait)->render((*portrait)->screenBoundRect());
+        auto rendered = (*portrait)->render((*portrait)->screen_bound_rect());
         ASSERT_TRUE(rendered) << rendered.error().what();
         for (auto const& primitive : renderer.immediatePrimitives()) {
             auto quad = std::get_if<RenderQuad>(&primitive);
@@ -939,18 +939,18 @@ void exercise_ordered_creation_species(GameTest& fixture, Application const& app
                                          });
     ASSERT_TRUE(pane) << pane.error().what();
     ASSERT_TRUE((*pane)->displayed());
-    auto name = (*pane)->requireChild<TextBoxWidget>("name");
-    auto first_gender = (*pane)->requireChild<ButtonWidget>("gender.0");
-    auto second_gender = (*pane)->requireChild<ButtonWidget>("gender.1");
+    auto name = (*pane)->require_child<TextBoxWidget>("name");
+    auto first_gender = (*pane)->require_child<ButtonWidget>("gender.0");
+    auto second_gender = (*pane)->require_child<ButtonWidget>("gender.1");
     ASSERT_TRUE(name && first_gender && second_gender);
     auto& renderer = *application.renderer();
-    auto textures = (*context)->assetTextureGroup();
+    auto textures = (*context)->asset_texture_group();
     ASSERT_TRUE(textures);
     auto expect_overlay = [&](String const& button_name, String const& image) {
         SCOPED_TRACE(button_name.utf8());
-        auto button = (*pane)->requireChild<ButtonWidget>(button_name);
+        auto button = (*pane)->require_child<ButtonWidget>(button_name);
         ASSERT_TRUE(button) << button.error().what();
-        auto bounds = (*button)->screenBoundRect();
+        auto bounds = (*button)->screen_bound_rect();
         // Texture creation submits pending primitives. Warm both widget parts
         // before inspecting the complete draw list.
         ASSERT_TRUE((*button)->render(bounds));
@@ -975,11 +975,11 @@ void exercise_ordered_creation_species(GameTest& fixture, Application const& app
     ASSERT_TRUE(release_creation_button(**pane, "species.0"));
     ASSERT_TRUE(release_creation_button(**pane, "gender.0"));
     ASSERT_TRUE(release_creation_button(**pane, "randomName"));
-    EXPECT_EQ((*name)->getText(), "Elinora");
+    EXPECT_EQ((*name)->get_text(), "Elinora");
     expect_overlay("species.0", "/interface/title/humanfemale.png");
     ASSERT_TRUE(release_creation_button(**pane, "gender.1"));
     ASSERT_TRUE(release_creation_button(**pane, "randomName"));
-    EXPECT_EQ((*name)->getText(), "Aldren");
+    EXPECT_EQ((*name)->get_text(), "Aldren");
     expect_overlay("species.0", "/interface/title/humanmale.png");
     expect_overlay("species.1", "/interface/title/avianfemale.png");
     expect_overlay("species.2", "");
@@ -987,12 +987,12 @@ void exercise_ordered_creation_species(GameTest& fixture, Application const& app
 
     auto single_option = release_creation_button(**pane, "species.1");
     ASSERT_TRUE(single_option) << single_option.error().what();
-    EXPECT_TRUE((*first_gender)->isChecked());
-    EXPECT_FALSE((*second_gender)->isChecked());
-    EXPECT_EQ((*name)->getText(), "Elinora");
+    EXPECT_TRUE((*first_gender)->is_checked());
+    EXPECT_FALSE((*second_gender)->is_checked());
+    EXPECT_EQ((*name)->get_text(), "Elinora");
     expect_overlay("species.0", "/interface/title/humanmale.png");
     ASSERT_TRUE(release_creation_button(**pane, "species.3"));
-    EXPECT_EQ((*name)->getText(), "Aldren");
+    EXPECT_EQ((*name)->get_text(), "Aldren");
     ASSERT_TRUE(release_creation_button(**pane, "species.1"));
     ASSERT_TRUE(renderer.flush());
     ASSERT_TRUE(release_creation_button(**pane, "saveChar"));
@@ -1044,21 +1044,21 @@ void exercise_head_rotation_options(GameTest& fixture, Application const& applic
     auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2),
                                       application.appController());
     ASSERT_TRUE(context) << context.error().what();
-    (*context)->bindInput(**input);
-    (*context)->bindVoice(**voice);
-    ASSERT_TRUE((*context)->renderInit(application.renderer()));
+    (*context)->bind_input(**input);
+    (*context)->bind_voice(**voice);
+    ASSERT_TRUE((*context)->render_init(application.renderer()));
     auto panes = PaneManager::create(**context);
     ASSERT_TRUE(panes) << panes.error().what();
     auto menu = OptionsMenu::create(**context, **panes, {});
     ASSERT_TRUE(menu) << menu.error().what();
-    auto checkbox = (*menu)->requireChild<ButtonWidget>("headRotationCheckbox");
+    auto checkbox = (*menu)->require_child<ButtonWidget>("headRotationCheckbox");
     ASSERT_TRUE(checkbox) << checkbox.error().what();
     ASSERT_TRUE((*menu)->show());
-    EXPECT_TRUE((*checkbox)->isChecked());
+    EXPECT_TRUE((*checkbox)->is_checked());
 
-    ASSERT_TRUE((*checkbox)->setPressed(true));
-    ASSERT_TRUE((*checkbox)->setPressed(false));
-    EXPECT_FALSE((*checkbox)->isChecked());
+    ASSERT_TRUE((*checkbox)->set_pressed(true));
+    ASSERT_TRUE((*checkbox)->set_pressed(false));
+    EXPECT_FALSE((*checkbox)->is_checked());
     EXPECT_EQ((*config)->get(setting), Json(false));
     EXPECT_EQ(root.humanoid_head_rotation_enabled(), false);
 
@@ -1067,14 +1067,14 @@ void exercise_head_rotation_options(GameTest& fixture, Application const& applic
     ASSERT_TRUE(reloaded) << reloaded.error().what();
     ASSERT_NE(*reloaded, *config);
     ASSERT_TRUE((*menu)->show());
-    EXPECT_FALSE((*checkbox)->isChecked());
+    EXPECT_FALSE((*checkbox)->is_checked());
     EXPECT_EQ((*reloaded)->get(setting), Json(false));
 
     ASSERT_TRUE((*reloaded)->set_path(setting, "not a boolean"));
     EXPECT_FALSE((*menu)->show());
     ASSERT_TRUE((*reloaded)->set_path(setting, {}));
     ASSERT_TRUE((*menu)->show());
-    EXPECT_TRUE((*checkbox)->isChecked());
+    EXPECT_TRUE((*checkbox)->is_checked());
     EXPECT_EQ(root.humanoid_head_rotation_enabled(), true);
 }
 
@@ -1089,31 +1089,31 @@ void exercise_fractional_wrap_width(GameTest& fixture, Application const& applic
     auto context = GuiContext::create(fixture.root(), {}, application.appController());
     ASSERT_TRUE(context) << context.error().what();
     auto& gui = **context;
-    ASSERT_TRUE(gui.renderInit(application.renderer()));
-    ASSERT_TRUE(gui.setFont("hobo"));
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    ASSERT_TRUE(gui.set_font("hobo"));
     // Keep the pixel font size fixed so only the conversion of wrapWidth changes.
-    ASSERT_TRUE(gui.setFontSize(16, 1.0f));
+    ASSERT_TRUE(gui.set_font_size(16, 1.0f));
     String const first_line = "Here to make your day so";
     String const text = "Here to make your day so much";
-    auto first_line_width = gui.stringWidth(first_line);
+    auto first_line_width = gui.string_width(first_line);
     ASSERT_TRUE(first_line_width) << first_line_width.error().what();
     ASSERT_GT(*first_line_width, 0);
 
     TextPositioning position({12, 48});
     for (float scale : {1.25f, 1.5f, 2.0f}) {
         SCOPED_TRACE(scale);
-        gui.setInterfaceScale(scale);
-        ASSERT_EQ(gui.interfaceScale(), scale);
+        gui.set_interface_scale(scale);
+        ASSERT_EQ(gui.interface_scale(), scale);
         // Use the smallest logical width that can hold the entire first line.
         auto wrapped = position;
         wrapped.wrapWidth = static_cast<unsigned>(std::ceil(*first_line_width / scale));
-        auto lines = gui.wrapInterfaceText(text, wrapped.wrapWidth);
+        auto lines = gui.wrap_interface_text(text, wrapped.wrapWidth);
         ASSERT_TRUE(lines) << lines.error().what();
         EXPECT_EQ(*lines, (StringList{first_line, "much"}));
 
-        auto measured = gui.determineInterfaceTextSize(text, wrapped);
+        auto measured = gui.determine_interface_text_size(text, wrapped);
         ASSERT_TRUE(measured) << measured.error().what();
-        auto explicit_lines = gui.determineInterfaceTextSize(lines->join("\n"), position);
+        auto explicit_lines = gui.determine_interface_text_size(lines->join("\n"), position);
         ASSERT_TRUE(explicit_lines) << explicit_lines.error().what();
         EXPECT_EQ(*measured, *explicit_lines);
     }
@@ -1208,7 +1208,7 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
     auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2),
                                       application.appController());
     ASSERT_TRUE(context);
-    (*context)->bindInput(**input);
+    (*context)->bind_input(**input);
 
     class CursorWarnings : public LogSink {
     public:
@@ -1247,7 +1247,7 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
     cinema.set_time(0);
     EXPECT_FALSE(cinema.render());  // Missing renderer is not a content failure.
     ASSERT_FALSE(cinema.completed());
-    ASSERT_TRUE((*context)->renderInit(application.renderer()));
+    ASSERT_TRUE((*context)->render_init(application.renderer()));
     ASSERT_TRUE(cinema.render());
     ASSERT_TRUE(cinema.suppress_input());
     std::optional<RectI> clip = RectI(5, 5, 25, 25);
@@ -1271,11 +1271,11 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
     ASSERT_TRUE(slot) << slot.error().what();
     // Visibility is updated after the border and icon are submitted. A
     // successful but prematurely skipped render would leave this bar visible.
-    auto durability = (*slot)->requireChild<ProgressWidget>("durabilityBar");
+    auto durability = (*slot)->require_child<ProgressWidget>("durabilityBar");
     ASSERT_TRUE(durability);
     ASSERT_TRUE((*durability)->show());
-    (*slot)->showDurability(true);
-    ASSERT_TRUE((*slot)->render((*slot)->screenBoundRect()));
+    (*slot)->show_durability(true);
+    ASSERT_TRUE((*slot)->render((*slot)->screen_bound_rect()));
     EXPECT_FALSE((*durability)->active());
     ASSERT_TRUE(cinema.load(definition));
     ASSERT_TRUE(cinema.load_optional(std::unexpected(StarException("invalid cinematic asset"))));
@@ -1284,25 +1284,25 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
 
     auto button = ButtonWidget::create(**context);
     ASSERT_TRUE(button);
-    ASSERT_TRUE((*button)->setImages("/interface/title/joinserverUp.png"));
-    ASSERT_TRUE((*button)->render((*button)->screenBoundRect()));
+    ASSERT_TRUE((*button)->set_images("/interface/title/joinserverUp.png"));
+    ASSERT_TRUE((*button)->render((*button)->screen_bound_rect()));
     int releases = 0;
-    (*button)->setCallback([&](Widget&) -> std::expected<void, StarException> {
+    (*button)->set_callback([&](Widget&) -> std::expected<void, StarException> {
         if (++releases == 2)
             return std::unexpected(StarException("callback failed"));
         return {};
     });
-    ASSERT_TRUE((*button)->mouseOver());
-    ASSERT_TRUE((*button)->mouseOut());
+    ASSERT_TRUE((*button)->mouse_over());
+    ASSERT_TRUE((*button)->mouse_out());
     for (int n = 1; n <= 2; ++n) {
-        auto down = (*button)->sendEvent(MouseButtonDownEvent{MouseButton::Left, {1, 1}});
+        auto down = (*button)->send_event(MouseButtonDownEvent{MouseButton::Left, {1, 1}});
         ASSERT_TRUE(down && *down);
-        ASSERT_TRUE((*button)->isPressed());
-        auto up = (*button)->sendEvent(MouseButtonUpEvent{MouseButton::Left, {1, 1}});
+        ASSERT_TRUE((*button)->is_pressed());
+        auto up = (*button)->send_event(MouseButtonUpEvent{MouseButton::Left, {1, 1}});
         EXPECT_EQ(up.has_value(), n == 1);
         EXPECT_EQ(releases, n);
         if (n == 1)
-            EXPECT_FALSE((*button)->isPressed());
+            EXPECT_FALSE((*button)->is_pressed());
     }
 }
 
@@ -1355,9 +1355,9 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
     auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2),
                                       application.appController());
     ASSERT_TRUE(input && voice && context);
-    (*context)->bindInput(**input);
-    (*context)->bindVoice(**voice);
-    ASSERT_TRUE((*context)->renderInit(application.renderer()));
+    (*context)->bind_input(**input);
+    (*context)->bind_voice(**voice);
+    ASSERT_TRUE((*context)->render_init(application.renderer()));
     auto painter = WorldPainter::create(root);
     ASSERT_TRUE(painter) << painter.error().what();
     (*painter)->camera().set_screen_size(application.renderer()->screenSize());
@@ -1386,13 +1386,13 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
     auto displayed = (*interface)->handle_interact_action(open(valid));
     ASSERT_TRUE(displayed) << displayed.error().what();
     auto& manager = (*interface)->pane_manager();
-    auto previous = as<TeleportDialog>(manager.topPane({PaneLayer::ModalWindow}));
+    auto previous = as<TeleportDialog>(manager.top_pane({PaneLayer::ModalWindow}));
     ASSERT_TRUE(previous);
     auto expectDestination = [](TeleportDialog& dialog, String const& name) {
-        auto list = dialog.requireChild<ListWidget>("bookmarkList.bookmarkItemList");
+        auto list = dialog.require_child<ListWidget>("bookmarkList.bookmarkItemList");
         ASSERT_TRUE(list) << list.error().what();
-        ASSERT_EQ((*list)->listSize(), 1u);
-        auto label = (*list)->itemAt(0)->requireChild<LabelWidget>("name");
+        ASSERT_EQ((*list)->list_size(), 1u);
+        auto label = (*list)->item_at(0)->require_child<LabelWidget>("name");
         ASSERT_TRUE(label) << label.error().what();
         EXPECT_EQ((*label)->text(), name);
     };
@@ -1415,15 +1415,15 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
     ASSERT_TRUE(actions);
     ASSERT_EQ(actions->size(), 2u);
     ASSERT_TRUE((*interface)->handle_interact_action(std::move((*actions)[0])));
-    EXPECT_EQ(manager.topPane({PaneLayer::ModalWindow}), previous);
-    EXPECT_FALSE(previous->isDismissed());
+    EXPECT_EQ(manager.top_pane({PaneLayer::ModalWindow}), previous);
+    EXPECT_FALSE(previous->is_dismissed());
     expectDestination(*previous, "Ship");
     ASSERT_TRUE((*interface)->handle_interact_action(std::move((*actions)[1])));
-    auto next = as<TeleportDialog>(manager.topPane({PaneLayer::ModalWindow}));
+    auto next = as<TeleportDialog>(manager.top_pane({PaneLayer::ModalWindow}));
     ASSERT_TRUE(next);
     EXPECT_NE(previous, next);
-    EXPECT_TRUE(previous->isDismissed());
-    EXPECT_FALSE(next->isDismissed());
+    EXPECT_TRUE(previous->is_dismissed());
+    EXPECT_FALSE(next->is_dismissed());
     expectDestination(*next, "Return trip");
     auto after = player->universe_map()->to_json();
     ASSERT_TRUE(after);
@@ -1454,9 +1454,9 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2),
                                       application.appController());
     ASSERT_TRUE(input && voice && context);
-    (*context)->bindInput(**input);
-    (*context)->bindVoice(**voice);
-    ASSERT_TRUE((*context)->renderInit(application.renderer()));
+    (*context)->bind_input(**input);
+    (*context)->bind_voice(**voice);
+    ASSERT_TRUE((*context)->render_init(application.renderer()));
 
     auto universe = TestUniverse::create(root, {800, 600});
     ASSERT_TRUE(universe) << universe.error().what();
@@ -1537,8 +1537,8 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     ASSERT_TRUE(ui.update(1.0f / 60));
     auto popup = ui.find_registered_pane("popup");
     auto actionBar = ui.find_registered_pane("ActionBar");
-    ASSERT_TRUE(popup && *popup && panes.isDisplayed(*popup));
-    ASSERT_TRUE(actionBar && *actionBar && panes.isDisplayed(*actionBar));
+    ASSERT_TRUE(popup && *popup && panes.is_displayed(*popup));
+    ASSERT_TRUE(actionBar && *actionBar && panes.is_displayed(*actionBar));
 
     auto mainGridName =
         (*assets)
@@ -1548,20 +1548,20 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     ASSERT_TRUE(mainGridName && hitBox);
     auto clickFirstSlot = [&](ItemGridWidget& grid,
                               MouseButton button) -> std::expected<bool, StarException> {
-        auto slot = grid.itemWidgetAt(std::size_t{0});
+        auto slot = grid.item_widget_at(std::size_t{0});
         if (!slot)
             return std::unexpected(StarException("Expected a visible first item slot"));
-        auto point = (Vec2F(slot->screenPosition() + hitBox->center()) + Vec2F(0.25f, 0.25f)) *
-                     (*context)->interfaceScale();
-        return grid.sendEvent(MouseButtonDownEvent{button, point});
+        auto point = (Vec2F(slot->screen_position() + hitBox->center()) + Vec2F(0.25f, 0.25f)) *
+                     (*context)->interface_scale();
+        return grid.send_event(MouseButtonDownEvent{button, point});
     };
-    auto oldInventory = panes.registeredPane(MainInterfacePanes::Inventory);
+    auto oldInventory = panes.registered_pane(MainInterfacePanes::Inventory);
     ASSERT_TRUE(oldInventory && *oldInventory);
     auto draggedItem = (*items)->item(*drag);
     ASSERT_TRUE(draggedItem) << draggedItem.error().what();
     ASSERT_EQ(primary->inventory()->set_item(bagSlot, *draggedItem), true);
-    ASSERT_EQ(panes.displayRegisteredPane(MainInterfacePanes::Inventory), true);
-    auto oldGrid = (*oldInventory)->requireChild<ItemGridWidget>(*mainGridName);
+    ASSERT_EQ(panes.display_registered_pane(MainInterfacePanes::Inventory), true);
+    auto oldGrid = (*oldInventory)->require_child<ItemGridWidget>(*mainGridName);
     ASSERT_TRUE(oldGrid) << oldGrid.error().what();
     ASSERT_EQ(clickFirstSlot(**oldGrid, MouseButton::Left), true);
     ASSERT_EQ(primary->inventory()->swap_slot_item(), *draggedItem);
@@ -1583,9 +1583,9 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     ASSERT_TRUE(stocked) << stocked.error().what();
     ASSERT_TRUE(
         ui.handle_interact_action({InteractActionType::OpenContainer, chest->entity_id(), Json()}));
-    auto chestPane = as<ContainerPane>(panes.topPane({PaneLayer::Window}));
+    auto chestPane = as<ContainerPane>(panes.top_pane({PaneLayer::Window}));
     ASSERT_TRUE(chestPane);
-    auto chestGrid = chestPane->requireChild<ItemGridWidget>("itemGrid");
+    auto chestGrid = chestPane->require_child<ItemGridWidget>("itemGrid");
     ASSERT_TRUE(chestGrid) << chestGrid.error().what();
     ASSERT_EQ(clickFirstSlot(**chestGrid, MouseButton::Right), true);
 
@@ -1614,8 +1614,8 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     ASSERT_TRUE(reason && *reason);
     EXPECT_NE((**reason).utf8().find("container transaction is pending"), std::string_view::npos);
     EXPECT_EQ(client->main_player(), primary);
-    EXPECT_TRUE(panes.isDisplayed(chestPane));
-    EXPECT_TRUE(panes.isDisplayed(*popup));
+    EXPECT_TRUE(panes.is_displayed(chestPane));
+    EXPECT_TRUE(panes.is_displayed(*popup));
 
     auto drained = ui.update(1.0f / 60);
     ASSERT_TRUE(drained) << drained.error().what();
@@ -1662,8 +1662,8 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     EXPECT_EQ(client->main_player(), primary);
     ASSERT_TRUE(primaryInventory->swap_slot_item());
     EXPECT_EQ(primaryInventory->swap_slot_item()->count(), 4u);
-    EXPECT_TRUE(panes.isDisplayed(*oldInventory));
-    EXPECT_TRUE(panes.isDisplayed(chestPane));
+    EXPECT_TRUE(panes.is_displayed(*oldInventory));
+    EXPECT_TRUE(panes.is_displayed(chestPane));
     auto drops =
         world->query<ItemDrop>(RectF::with_center(primary->position(), Vec2F::filled(16.0f)));
     ASSERT_TRUE(drops) << drops.error().what();
@@ -1682,9 +1682,9 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     EXPECT_EQ(primary->inventory()->has_count_of_item(*drag, true), 4u);
     EXPECT_FALSE(secondary->inventory()->swap_slot_item());
     EXPECT_EQ(secondary->inventory()->has_count_of_item(*drag, true), 0u);
-    EXPECT_FALSE(panes.isDisplayed(chestPane));
-    EXPECT_FALSE(panes.isDisplayed(*oldInventory));
-    EXPECT_FALSE(panes.isDisplayed(*popup));
+    EXPECT_FALSE(panes.is_displayed(chestPane));
+    EXPECT_FALSE(panes.is_displayed(*oldInventory));
+    EXPECT_FALSE(panes.is_displayed(*popup));
     auto retired = ui.find_registered_pane("popup");
     ASSERT_TRUE(retired) << retired.error().what();
     EXPECT_FALSE(*retired);
@@ -1692,20 +1692,20 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     auto retained = ui.find_registered_pane("ActionBar");
     ASSERT_TRUE(retained && *retained);
     EXPECT_EQ(*retained, *actionBar);
-    EXPECT_TRUE(panes.isDisplayed(*retained));
+    EXPECT_TRUE(panes.is_displayed(*retained));
     auto selected = ui.call_pane("ActionBar", "essentialClick", {"essentialBar1"});
     ASSERT_TRUE(selected) << selected.error().what();
     EXPECT_EQ(secondary->inventory()->selected_action_bar_location(),
               SelectedActionBarLocation(EssentialItem::BeamAxe));
     EXPECT_EQ(primary->inventory()->selected_action_bar_location(), oldSelection);
 
-    auto rebound = panes.registeredPane(MainInterfacePanes::Inventory);
+    auto rebound = panes.registered_pane(MainInterfacePanes::Inventory);
     ASSERT_TRUE(rebound && *rebound);
     EXPECT_NE(*rebound, *oldInventory);
-    auto secondaryGrid = (*rebound)->requireChild<ItemGridWidget>(*mainGridName);
+    auto secondaryGrid = (*rebound)->require_child<ItemGridWidget>(*mainGridName);
     ASSERT_TRUE(secondaryGrid) << secondaryGrid.error().what();
     EXPECT_EQ((*secondaryGrid)->bag(), secondary->inventory()->bag_contents(bagName));
-    auto visibleStock = (*secondaryGrid)->itemAt(std::size_t{0});
+    auto visibleStock = (*secondaryGrid)->item_at(std::size_t{0});
     ASSERT_TRUE(visibleStock && *visibleStock);
     EXPECT_EQ((*visibleStock)->descriptor(), *stock);
 }
@@ -1748,9 +1748,9 @@ void exercise_inventory_pet_panel(GameTest& fixture, Application const& applicat
     auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2),
                                       application.appController());
     ASSERT_TRUE(input && voice && context);
-    (*context)->bindInput(**input);
-    (*context)->bindVoice(**voice);
-    ASSERT_TRUE((*context)->renderInit(application.renderer()));
+    (*context)->bind_input(**input);
+    (*context)->bind_voice(**voice);
+    ASSERT_TRUE((*context)->render_init(application.renderer()));
 
     auto painter = WorldPainter::create(root);
     ASSERT_TRUE(painter) << painter.error().what();
@@ -1772,29 +1772,29 @@ void exercise_inventory_pet_panel(GameTest& fixture, Application const& applicat
     auto interface = MainInterface::create(**context, client, *painter, *cinema);
     ASSERT_TRUE(interface) << interface.error().what();
     auto& manager = (*interface)->pane_manager();
-    auto opened = manager.displayRegisteredPane(MainInterfacePanes::Inventory);
+    auto opened = manager.display_registered_pane(MainInterfacePanes::Inventory);
     ASSERT_TRUE(opened && *opened);
-    auto inventory = manager.registeredPane(MainInterfacePanes::Inventory);
+    auto inventory = manager.registered_pane(MainInterfacePanes::Inventory);
     ASSERT_TRUE(inventory) << inventory.error().what();
     auto& pane = **inventory;
     ASSERT_TRUE(pane.visibility());
 
-    auto portrait = pane.requireChild<ImageWidget>("companionSlot");
-    auto name = pane.requireChild<LabelWidget>("companionName");
-    auto attack = pane.requireChild<LabelWidget>("companionAttackStat");
-    auto defense = pane.requireChild<LabelWidget>("companionDefenseStat");
+    auto portrait = pane.require_child<ImageWidget>("companionSlot");
+    auto name = pane.require_child<LabelWidget>("companionName");
+    auto attack = pane.require_child<LabelWidget>("companionAttackStat");
+    auto defense = pane.require_child<LabelWidget>("companionDefenseStat");
     ASSERT_TRUE(portrait && name && attack && defense);
 
     String const first_image = "/interface/title/joinserverUp.png";
     String const second_image = "/assetmissing.png";
     // Use a real progress widget with a single fill quad, independent of
     // whether the assets supply the optional bar or how its skin is composed.
-    pane.removeChild("companionHealthBar");
+    pane.remove_child("companionHealthBar");
     ImageStretchSet fill{{}, first_image, {}, ImageStretchSet::ImageStretchType::Stretch};
     auto health = ProgressWidget::create(**context, {}, {}, fill, GuiDirection::Horizontal);
     ASSERT_TRUE(health) << health.error().what();
-    (*health)->setSize({40, 5});
-    ASSERT_TRUE(pane.addChild("companionHealthBar", *health));
+    (*health)->set_size({40, 5});
+    ASSERT_TRUE(pane.add_child("companionHealthBar", *health));
 
     auto expect_labels = [&](String const& expected_name, String const& expected_attack,
                              String const& expected_defense) {
@@ -1814,14 +1814,14 @@ void exercise_inventory_pet_panel(GameTest& fixture, Application const& applicat
     auto expect_health = [&](float fraction) {
         auto& renderer = *application.renderer();
         ASSERT_TRUE(renderer.flush());
-        auto rendered = (*health)->render((*health)->screenBoundRect());
+        auto rendered = (*health)->render((*health)->screen_bound_rect());
         ASSERT_TRUE(rendered) << rendered.error().what();
         auto const& primitives = renderer.immediatePrimitives();
         ASSERT_EQ(primitives.size(), 1u);
         ASSERT_TRUE(std::holds_alternative<RenderQuad>(primitives.back()));
         auto const& quad = std::get<RenderQuad>(primitives.back());
         EXPECT_FLOAT_EQ(quad.b.screenCoordinate[0] - quad.a.screenCoordinate[0],
-                        fraction * (*health)->size()[0] * (*context)->interfaceScale());
+                        fraction * (*health)->size()[0] * (*context)->interface_scale());
     };
     auto companions = player->companions();
     auto publish = [&](JsonArray pets) {
@@ -1853,14 +1853,14 @@ void exercise_inventory_pet_panel(GameTest& fixture, Application const& applicat
     // setDrawables recomputes widget size. A stable companion must not undo a
     // layout change; a rebuilt widget must receive the unchanged portrait.
     Vec2I const resized{3, 7};
-    (*portrait)->setSize(resized);
+    (*portrait)->set_size(resized);
     ASSERT_TRUE(pane.update(0));
     EXPECT_EQ((*portrait)->size(), resized);
     auto rebuilt = ImageWidget::create(**context);
     ASSERT_TRUE(rebuilt) << rebuilt.error().what();
-    (*rebuilt)->setPosition((*portrait)->relativePosition());
-    ASSERT_TRUE(pane.removeChild("companionSlot"));
-    ASSERT_TRUE(pane.addChild("companionSlot", *rebuilt));
+    (*rebuilt)->set_position((*portrait)->relative_position());
+    ASSERT_TRUE(pane.remove_child("companionSlot"));
+    ASSERT_TRUE(pane.add_child("companionSlot", *rebuilt));
     portrait = std::move(rebuilt);
     ASSERT_TRUE(pane.update(0));
     expect_portrait(true, first_image);
@@ -1882,10 +1882,10 @@ void exercise_inventory_pet_panel(GameTest& fixture, Application const& applicat
                    {"status", JsonObject{{"resources", JsonObject{{"health", "bad"}}}}}};
     ASSERT_TRUE(publish(JsonArray{bad_health}));
     EXPECT_FALSE(pane.update(0));
-    ASSERT_TRUE(pane.removeChild("companionHealthBar"));
+    ASSERT_TRUE(pane.remove_child("companionHealthBar"));
     ASSERT_TRUE(pane.update(0));
     expect_labels("", "", "");  // An explicit empty name is not the default.
-    ASSERT_TRUE(pane.addChild("companionHealthBar", *health));
+    ASSERT_TRUE(pane.add_child("companionHealthBar", *health));
 
     Json bad_portrait = JsonObject{
         {"portrait", JsonArray{JsonObject{{"image", "relative.png"}, {"centered", false}}}}};
@@ -2004,9 +2004,9 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
     if (!succeeded(input, "create input") || !succeeded(voice, "create voice") ||
         !succeeded(context, "create the GUI context"))
         return;
-    (*context)->bindInput(**input);
-    (*context)->bindVoice(**voice);
-    if (!succeeded((*context)->renderInit(application.renderer()),
+    (*context)->bind_input(**input);
+    (*context)->bind_voice(**voice);
+    if (!succeeded((*context)->render_init(application.renderer()),
                    "initialize the native renderer"))
         return;
     auto painter = WorldPainter::create(root);
@@ -2035,15 +2035,15 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
     if (!succeeded(interface, "create the native main interface"))
         return;
     auto& manager = (*interface)->pane_manager();
-    auto opened = manager.displayRegisteredPane(MainInterfacePanes::Inventory);
-    auto inventory = manager.registeredPane(MainInterfacePanes::Inventory);
+    auto opened = manager.display_registered_pane(MainInterfacePanes::Inventory);
+    auto inventory = manager.registered_pane(MainInterfacePanes::Inventory);
     if (!succeeded(opened, "display inventory") || !fixture.check(*opened, "inventory opens") ||
         !succeeded(inventory, "get the registered inventory pane"))
         return;
     auto& pane = **inventory;
-    auto head = pane.requireChild<ImageWidget>("techHead");
-    auto body = pane.requireChild<ImageWidget>("techBody");
-    auto legs = pane.requireChild<ImageWidget>("techLegs");
+    auto head = pane.require_child<ImageWidget>("techHead");
+    auto body = pane.require_child<ImageWidget>("techBody");
+    auto legs = pane.require_child<ImageWidget>("techLegs");
     if (!succeeded(head, "get the head widget") || !succeeded(body, "get the body widget") ||
         !succeeded(legs, "get the legs widget"))
         return;
@@ -2055,14 +2055,14 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
                fixture.check(*image == path, "the displayed icon has the expected path");
     };
     auto expect_tooltip = [&](Vec2I position, std::optional<String> expected) {
-        auto tooltip = pane.createTooltip(position);
+        auto tooltip = pane.create_tooltip(position);
         if (!succeeded(tooltip, "create the actual inventory tooltip"))
             return false;
         if (!expected)
             return fixture.check(!*tooltip, "no tooltip for a missing widget or unknown tech");
         if (!fixture.check(bool(*tooltip), "the equipped tech has a tooltip"))
             return false;
-        auto label = (*tooltip)->requireChild<LabelWidget>("contentLabel");
+        auto label = (*tooltip)->require_child<LabelWidget>("contentLabel");
         return succeeded(label, "find the tooltip content") &&
                fixture.check((*label)->text() == *expected,
                              "the tooltip reads the current tech description");
@@ -2077,9 +2077,9 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
     // Assigning an image (even the empty image) recomputes widget size.
     // Keeping this layout adjustment therefore observes the refresh fast path.
     Vec2I const marker{3, 4};
-    (*head)->setSize(marker);
-    (*body)->setSize(marker);
-    (*legs)->setSize(marker);
+    (*head)->set_size(marker);
+    (*body)->set_size(marker);
+    (*legs)->set_size(marker);
     if (!refresh() || !expect_icon(**head, "") || !expect_icon(**body, "") ||
         !expect_icon(**legs, "") ||
         !fixture.check((*head)->size() == marker && (*body)->size() == marker &&
@@ -2089,11 +2089,11 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
     if (!equip(first_head) || !equip(body_name) || !equip(legs_name) || !refresh() ||
         !expect_icon(**head, first_icon) || !expect_icon(**body, first_icon) ||
         !expect_icon(**legs, second_icon) ||
-        !expect_tooltip((*head)->screenBoundRect().center(), String("First head tech")))
+        !expect_tooltip((*head)->screen_bound_rect().center(), String("First head tech")))
         return;
-    (*head)->setSize(marker);
-    (*body)->setSize(marker);
-    (*legs)->setSize(marker);
+    (*head)->set_size(marker);
+    (*body)->set_size(marker);
+    (*legs)->set_size(marker);
     if (!refresh() || !fixture.check((*head)->size() == marker && (*body)->size() == marker &&
                                          (*legs)->size() == marker,
                                      "stable equipped icons do not touch any widget"))
@@ -2102,10 +2102,10 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
         !fixture.check((*head)->size() != marker && (*body)->size() == marker &&
                            (*legs)->size() == marker,
                        "changing one icon does not redraw the other two") ||
-        !expect_tooltip((*head)->screenBoundRect().center(), String("Second head tech")))
+        !expect_tooltip((*head)->screen_bound_rect().center(), String("Second head tech")))
         return;
-    (*head)->setSize(marker);
-    auto head_position = (*head)->screenBoundRect().center();
+    (*head)->set_size(marker);
+    auto head_position = (*head)->screen_bound_rect().center();
     if (!equip(shared_head) ||
         !expect_tooltip(head_position, String("Same icon, different tech")) || !refresh() ||
         !fixture.check((*head)->size() == marker,
@@ -2114,11 +2114,11 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
 
     auto replacement = ImageWidget::create(**context);
     if (!succeeded(replacement, "create the replacement image widget") ||
-        !fixture.check(pane.removeChild("techHead"), "remove the optional head widget") ||
+        !fixture.check(pane.remove_child("techHead"), "remove the optional head widget") ||
         !expect_tooltip(head_position, {}) || !refresh())
         return;
-    (*replacement)->setPosition((*head)->relativePosition());
-    if (!succeeded(pane.addChild("techHead", *replacement), "replace the optional head widget") ||
+    (*replacement)->set_position((*head)->relative_position());
+    if (!succeeded(pane.add_child("techHead", *replacement), "replace the optional head widget") ||
         !refresh() || !expect_icon(**replacement, second_icon) ||
         !fixture.check((*head)->size() == marker, "the detached widget is not touched"))
         return;
@@ -2130,7 +2130,7 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
         return;
 
     auto previous_catalog = root.tech_database();
-    auto body_position = (*body)->screenBoundRect().center();
+    auto body_position = (*body)->screen_bound_rect().center();
     if (!succeeded(previous_catalog, "retain the old catalog through the reload") ||
         !write_icon("two.png", {12, 9}) ||
         !write_tech(shared_head, "Head", second_icon, "Reloaded description") ||
@@ -2141,7 +2141,7 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
         !fixture.check(bool(player->techs().equipped_tech(TechType::Body)),
                        "the player still references the retired tech") ||
         !expect_tooltip(body_position, {}) ||
-        !expect_tooltip((*head)->screenBoundRect().center(), String("Reloaded description")) ||
+        !expect_tooltip((*head)->screen_bound_rect().center(), String("Reloaded description")) ||
         !refresh() || !expect_icon(**head, second_icon) || !expect_icon(**body, "") ||
         !fixture.check((*head)->size() == Vec2I{12, 9},
                        "same-path reload rebuilds the icon from the new PNG"))
@@ -2150,8 +2150,8 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
     player->techs().unequip(legs_name);
     if (!refresh() || !expect_icon(**legs, ""))
         return;
-    (*body)->setSize(marker);
-    (*legs)->setSize(marker);
+    (*body)->set_size(marker);
+    (*legs)->set_size(marker);
     if (refresh())
         fixture.check((*body)->size() == marker && (*legs)->size() == marker,
                       "unknown and unequipped slots clear only once");
@@ -2221,7 +2221,7 @@ void exercise_tooltip_effect_sources(GameTest& fixture, Application const& appli
                            "initialize tooltip bindings"))
             return;
         auto context = GuiContext::create(root, {}, application.appController());
-        if (!fixture.check(context && (*context)->renderInit(application.renderer()),
+        if (!fixture.check(context && (*context)->render_init(application.renderer()),
                            "initialize tooltip renderer"))
             return;
 
@@ -2237,17 +2237,17 @@ void exercise_tooltip_effect_sources(GameTest& fixture, Application const& appli
             auto tooltip = build_tooltip(std::move(effects));
             if (!fixture.check(tooltip && *tooltip, "build effect tooltip"))
                 return;
-            auto rows = (*tooltip)->requireChild<ListWidget>("statusList");
-            if (!fixture.check(rows && (*rows)->listSize() == labels.size(),
+            auto rows = (*tooltip)->require_child<ListWidget>("statusList");
+            if (!fixture.check(rows && (*rows)->list_size() == labels.size(),
                                "match number of visible effect rows"))
                 return;
             std::size_t index = 0;
             for (auto expected_label : labels) {
-                auto row = (*rows)->itemAt(index++);
+                auto row = (*rows)->item_at(index++);
                 if (!fixture.check(bool(row), "locate effect row"))
                     return;
-                auto label = row->requireChild<LabelWidget>("statusLabel");
-                auto image = row->requireChild<ImageWidget>("statusImage");
+                auto label = row->require_child<LabelWidget>("statusLabel");
+                auto image = row->require_child<ImageWidget>("statusImage");
                 if (!fixture.check(label && image, "locate effect label and image"))
                     return;
                 auto path = (*image)->image();
@@ -2306,8 +2306,8 @@ void exercise_crafting(GameTest& fixture, Application const& application) {
     auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2),
                                       application.appController());
     ASSERT_TRUE(context) << context.error().what();
-    (*context)->bindInput(**input);
-    ASSERT_TRUE((*context)->renderInit(application.renderer()));
+    (*context)->bind_input(**input);
+    ASSERT_TRUE((*context)->render_init(application.renderer()));
 
     auto universe = TestUniverse::create(root, {800, 600});
     ASSERT_TRUE(universe) << universe.error().what();
@@ -2335,18 +2335,18 @@ void exercise_crafting(GameTest& fixture, Application const& application) {
         ASSERT_TRUE(created) << created.error().what();
         Pane& pane = **created;
         ASSERT_TRUE(pane.displayed());
-        auto list = pane.requireChild<ListWidget>("scrollArea.itemList");
-        auto count = pane.requireChild<TextBoxWidget>("tbSpinCount");
-        auto button = pane.requireChild<ButtonWidget>("btnCraft");
+        auto list = pane.require_child<ListWidget>("scrollArea.itemList");
+        auto count = pane.require_child<TextBoxWidget>("tbSpinCount");
+        auto button = pane.require_child<ButtonWidget>("btnCraft");
         ASSERT_TRUE(list && count && button);
-        ASSERT_EQ((*list)->listSize(), 1u);
-        ASSERT_TRUE((*list)->setSelected(0));
+        ASSERT_EQ((*list)->list_size(), 1u);
+        ASSERT_TRUE((*list)->set_selected(0));
         ASSERT_TRUE(pane.update(0));
-        ASSERT_TRUE((*count)->setText("5"));
-        ASSERT_EQ((*count)->getText(), "x5");
+        ASSERT_TRUE((*count)->set_text("5"));
+        ASSERT_EQ((*count)->get_text(), "x5");
         auto before = produced();
-        ASSERT_TRUE((*button)->setPressed(true));
-        auto released = (*button)->setPressed(false);
+        ASSERT_TRUE((*button)->set_pressed(true));
+        auto released = (*button)->set_pressed(false);
         ASSERT_TRUE(released) << released.error().what();
         if (duration > 0 && !disable_timer) {
             EXPECT_EQ(produced(), before);
@@ -2354,16 +2354,16 @@ void exercise_crafting(GameTest& fixture, Application const& application) {
             EXPECT_EQ(produced(), before);
             ASSERT_TRUE(pane.update(duration / 2));
             EXPECT_EQ(produced(), before + 6);
-            EXPECT_EQ((*count)->getText(), "x3");
+            EXPECT_EQ((*count)->get_text(), "x3");
             ASSERT_TRUE(pane.update(duration * 8));  // Discard overshoot; only one batch.
             EXPECT_EQ(produced(), before + 12);
-            EXPECT_EQ((*count)->getText(), "x1");
+            EXPECT_EQ((*count)->get_text(), "x1");
             ASSERT_TRUE(pane.update(0));
             EXPECT_EQ(produced(), before + 12);
             ASSERT_TRUE(pane.update(duration));  // Last batch contains only one craft.
         }
         EXPECT_EQ(produced(), before + 15);
-        EXPECT_EQ((*count)->getText(), "x1");
+        EXPECT_EQ((*count)->get_text(), "x1");
         ASSERT_TRUE(pane.update(1));
         EXPECT_EQ(produced(), before + 15);
         ASSERT_TRUE(pane.dismissed());
@@ -2397,8 +2397,8 @@ void exercise_crafting_inventory_refresh(GameTest& fixture, Application const& a
                                       application.appController());
     if (!succeeded(context, "create GUI context"))
         return;
-    (*context)->bindInput(**input);
-    if (!succeeded((*context)->renderInit(application.renderer()),
+    (*context)->bind_input(**input);
+    if (!succeeded((*context)->render_init(application.renderer()),
                    "initialize native GUI renderer"))
         return;
 
@@ -2457,20 +2457,20 @@ void exercise_crafting_inventory_refresh(GameTest& fixture, Application const& a
     if (!succeeded(pane.displayed(), "display native crafting pane"))
         return;
     auto dismiss = make_scope_exit([&] { succeeded(pane.dismissed(), "dismiss crafting pane"); });
-    auto list = pane.requireChild<ListWidget>("scrollArea.itemList");
-    auto count = pane.requireChild<TextBoxWidget>("tbSpinCount");
-    auto craft_button = pane.requireChild<ButtonWidget>("btnCraft");
-    auto materials_button = pane.requireChild<ButtonWidget>("btnFilterHaveMaterials");
+    auto list = pane.require_child<ListWidget>("scrollArea.itemList");
+    auto count = pane.require_child<TextBoxWidget>("tbSpinCount");
+    auto craft_button = pane.require_child<ButtonWidget>("btnCraft");
+    auto materials_button = pane.require_child<ButtonWidget>("btnFilterHaveMaterials");
     if (!succeeded(list, "find recipe list") || !succeeded(count, "find count") ||
         !succeeded(craft_button, "find craft button") ||
         !succeeded(materials_button, "find materials filter") ||
-        !fixture.check((*list)->listSize() == 1,
+        !fixture.check((*list)->list_size() == 1,
                        "the unfiltered pane includes its configured recipe"))
         return;
-    auto row = (*list)->itemAt(0);
-    auto overlay = row->requireChild<ImageWidget>("notcraftableoverlay");
+    auto row = (*list)->item_at(0);
+    auto overlay = row->require_child<ImageWidget>("notcraftableoverlay");
     if (!succeeded(overlay, "find uncraftable overlay") ||
-        !succeeded((*list)->setSelected(0), "select the recipe") ||
+        !succeeded((*list)->set_selected(0), "select the recipe") ||
         !succeeded(pane.update(0), "refresh the selected recipe") ||
         !fixture.check((*overlay)->active(), "the empty inventory is visibly uncraftable"))
         return;
@@ -2483,8 +2483,8 @@ void exercise_crafting_inventory_refresh(GameTest& fixture, Application const& a
         return true;
     };
     auto press = [&](ButtonWidget& button) {
-        return succeeded(button.setPressed(true), "press native button") &&
-               succeeded(button.setPressed(false), "release native button");
+        return succeeded(button.set_pressed(true), "press native button") &&
+               succeeded(button.set_pressed(false), "release native button");
     };
     auto produced = [&] { return inventory->has_count_of_item(*output); };
     auto expect_blocked = [&](std::string_view reason) {
@@ -2507,14 +2507,14 @@ void exercise_crafting_inventory_refresh(GameTest& fixture, Application const& a
         !refresh() || !expect_blocked("an insufficient balance is visibly uncraftable"))
         return;
     if (!succeeded(inventory->add_currency("money", 8), "restore balance") || !refresh() ||
-        !fixture.check((*list)->selectedWidget() == row, "refresh retains the selected row") ||
+        !fixture.check((*list)->selected_widget() == row, "refresh retains the selected row") ||
         !fixture.check(!(*overlay)->active(),
                        "exact stock and sufficient balance hide the overlay") ||
-        !succeeded((*count)->setText("5"), "enter an unaffordable craft count") ||
-        !fixture.check((*count)->getText() == "x2", "quantity is clamped to available batches") ||
+        !succeeded((*count)->set_text("5"), "enter an unaffordable craft count") ||
+        !fixture.check((*count)->get_text() == "x2", "quantity is clamped to available batches") ||
         !press(**materials_button) ||
-        !fixture.check((*materials_button)->isChecked(), "enable the materials filter") ||
-        !fixture.check((*list)->selectedWidget() == row,
+        !fixture.check((*materials_button)->is_checked(), "enable the materials filter") ||
+        !fixture.check((*list)->selected_widget() == row,
                        "filter retains the selected affordable row"))
         return;
 
@@ -2527,8 +2527,8 @@ void exercise_crafting_inventory_refresh(GameTest& fixture, Application const& a
                   "craft consumes only the exact material");
     fixture.check(inventory->has_count_of_item(*wrong_material, true) == 4,
                   "craft retains mismatched stock");
-    fixture.check((*list)->listSize() == 0, "the refresh after debiting removes the filtered row");
-    fixture.check((*count)->getText() == "x1", "craft count resets after production");
+    fixture.check((*list)->list_size() == 0, "the refresh after debiting removes the filtered row");
+    fixture.check((*count)->get_text() == "x1", "craft count resets after production");
 }
 
 const GameTestRegistration crafting_inventory_refresh(
@@ -2556,8 +2556,8 @@ void exercise_crafting_blueprint_reload(GameTest& fixture, Application const& ap
                                       application.appController());
     if (!succeeded(context, "create GUI context"))
         return;
-    (*context)->bindInput(**input);
-    if (!succeeded((*context)->renderInit(application.renderer()),
+    (*context)->bind_input(**input);
+    if (!succeeded((*context)->render_init(application.renderer()),
                    "initialize native GUI renderer"))
         return;
 
@@ -2603,15 +2603,15 @@ void exercise_crafting_blueprint_reload(GameTest& fixture, Application const& ap
     if (!succeeded(pane.displayed(), "display native crafting pane"))
         return;
     auto dismiss = make_scope_exit([&] { succeeded(pane.dismissed(), "dismiss crafting pane"); });
-    auto list = pane.requireChild<ListWidget>("scrollArea.itemList");
-    auto craft = pane.requireChild<ButtonWidget>("btnCraft");
+    auto list = pane.require_child<ListWidget>("scrollArea.itemList");
+    auto craft = pane.require_child<ButtonWidget>("btnCraft");
     if (!succeeded(list, "find recipe list") || !succeeded(craft, "find craft button"))
         return;
 
     auto row_for = [&](ItemDescriptor const& descriptor) -> std::shared_ptr<Widget> {
-        for (std::size_t i = 0; i < (*list)->listSize(); ++i) {
-            auto row = (*list)->itemAt(i);
-            auto icon = row->requireChild<ItemSlotWidget>("itemIcon");
+        for (std::size_t i = 0; i < (*list)->list_size(); ++i) {
+            auto row = (*list)->item_at(i);
+            auto icon = row->require_child<ItemSlotWidget>("itemIcon");
             if (!succeeded(icon, "find row item icon"))
                 return {};
             auto item = (*icon)->item();
@@ -2621,15 +2621,15 @@ void exercise_crafting_blueprint_reload(GameTest& fixture, Application const& ap
         return {};
     };
     auto shared_row = row_for(*shared);
-    if (!fixture.check((*list)->listSize() == 2,
+    if (!fixture.check((*list)->list_size() == 2,
                        "the pane initially lists exactly two blueprints") ||
         !fixture.check(shared_row && row_for(*retired) && !row_for(*incoming),
                        "the open pane lists only the old library's exact blueprints"))
         return;
-    auto shared_unread = shared_row->requireChild<ImageWidget>("newIcon");
+    auto shared_unread = shared_row->require_child<ImageWidget>("newIcon");
     if (!succeeded(shared_unread, "find retained recipe's unread indicator") ||
         !fixture.check((*shared_unread)->active(), "the retained recipe begins unread") ||
-        !succeeded((*list)->setSelectedWidget(shared_row), "select the retained recipe") ||
+        !succeeded((*list)->set_selected_widget(shared_row), "select the retained recipe") ||
         !succeeded(pane.update(0), "update the selected recipe"))
         return;
 
@@ -2652,13 +2652,13 @@ void exercise_crafting_blueprint_reload(GameTest& fixture, Application const& ap
             return;
     }
     auto incoming_row = row_for(*incoming);
-    if (!fixture.check(!pane.isDismissed() && (*list)->listSize() == 2 && !row_for(*retired) &&
+    if (!fixture.check(!pane.is_dismissed() && (*list)->list_size() == 2 && !row_for(*retired) &&
                            incoming_row,
                        "the same open pane filters using the replacement library") ||
-        !fixture.check((*list)->selectedWidget() == shared_row,
+        !fixture.check((*list)->selected_widget() == shared_row,
                        "the common recipe remains selected"))
         return;
-    auto incoming_unread = incoming_row->requireChild<ImageWidget>("newIcon");
+    auto incoming_unread = incoming_row->require_child<ImageWidget>("newIcon");
     if (!succeeded(incoming_unread, "find new recipe's unread indicator") ||
         !fixture.check((*incoming_unread)->active() && (*shared_unread)->active(),
                        "row indicators query the current library"))
@@ -2666,8 +2666,8 @@ void exercise_crafting_blueprint_reload(GameTest& fixture, Application const& ap
 
     auto produced = [&] { return player->inventory()->has_count_of_item(*shared, true); };
     auto before = produced();
-    if (!succeeded((*craft)->setPressed(true), "press the native craft button") ||
-        !succeeded((*craft)->setPressed(false), "release the native craft button"))
+    if (!succeeded((*craft)->set_pressed(true), "press the native craft button") ||
+        !succeeded((*craft)->set_pressed(false), "release the native craft button"))
         return;
     fixture.check(produced() == before + 3,
                   "the open pane actually crafts the retained multi-output recipe");
@@ -2756,8 +2756,8 @@ void exercise_printer_scan_refresh(GameTest& fixture, Application const& applica
                                       application.appController());
     if (!succeeded(context, "create printer GUI context"))
         return;
-    (*context)->bindInput(**input);
-    if (!succeeded((*context)->renderInit(application.renderer()),
+    (*context)->bind_input(**input);
+    if (!succeeded((*context)->render_init(application.renderer()),
                    "initialize the native renderer"))
         return;
 
@@ -2783,25 +2783,25 @@ void exercise_printer_scan_refresh(GameTest& fixture, Application const& applica
     if (!succeeded(pane.displayed(), "display native printer pane"))
         return;
     auto dismiss = make_scope_exit([&] { succeeded(pane.dismissed(), "dismiss printer pane"); });
-    auto list = pane.requireChild<ListWidget>("scrollArea.itemList");
-    auto filter = pane.requireChild<TextBoxWidget>("filter");
+    auto list = pane.require_child<ListWidget>("scrollArea.itemList");
+    auto filter = pane.require_child<TextBoxWidget>("filter");
     if (!succeeded(list, "find the printer recipe list") ||
         !succeeded(filter, "find the printer search box"))
         return;
-    (*filter)->setOverfillMode(true);
-    if (!fixture.check((*list)->listSize() == 0, "unprintable and missing scans create no rows"))
+    (*filter)->set_overfill_mode(true);
+    if (!fixture.check((*list)->list_size() == 0, "unprintable and missing scans create no rows"))
         return;
 
     auto expect_rows = [&](StringList const& names, std::string_view stage) {
-        if (!fixture.check((*list)->listSize() == names.size(),
+        if (!fixture.check((*list)->list_size() == names.size(),
                            Star::format("{}: expected {} rows, got {}", stage, names.size(),
-                                        (*list)->listSize())))
+                                        (*list)->list_size())))
             return false;
         bool matched = true;
         for (std::size_t i = 0; i < names.size(); ++i) {
-            auto row = (*list)->itemAt(i);
-            auto icon = row->requireChild<ItemSlotWidget>("itemIcon");
-            auto label = row->requireChild<LabelWidget>("itemName");
+            auto row = (*list)->item_at(i);
+            auto icon = row->require_child<ItemSlotWidget>("itemIcon");
+            auto label = row->require_child<LabelWidget>("itemName");
             if (!succeeded(icon, "find the printer row item icon") ||
                 !succeeded(label, "find the printer row label"))
                 return false;
@@ -2818,7 +2818,7 @@ void exercise_printer_scan_refresh(GameTest& fixture, Application const& applica
         return matched;
     };
     auto search = [&](String const& text) -> std::expected<void, StarException> {
-        auto result = (*filter)->setText(text);
+        auto result = (*filter)->set_text(text);
         if (!result)
             return std::unexpected(std::move(result.error()));
         if (!*result)
@@ -2941,8 +2941,8 @@ void exercise_merchant_purchase(GameTest& fixture, Application const& applicatio
     auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2),
                                       application.appController());
     ASSERT_TRUE(context) << context.error().what();
-    (*context)->bindInput(**input);
-    ASSERT_TRUE((*context)->renderInit(application.renderer()));
+    (*context)->bind_input(**input);
+    ASSERT_TRUE((*context)->render_init(application.renderer()));
 
     auto universe = TestUniverse::create(root, {800, 600});
     ASSERT_TRUE(universe) << universe.error().what();
@@ -2987,20 +2987,20 @@ void exercise_merchant_purchase(GameTest& fixture, Application const& applicatio
     ASSERT_TRUE(created) << created.error().what();
     Pane& pane = **created;
     ASSERT_TRUE(pane.displayed());
-    auto list = pane.findChild<ListWidget>("itemList");
-    auto count = pane.findChild<TextBoxWidget>("tbCount");
-    auto total = pane.findChild<LabelWidget>("lblBuyTotal");
-    auto button = pane.findChild<ButtonWidget>("btnBuy");
+    auto list = pane.find_child<ListWidget>("itemList");
+    auto count = pane.find_child<TextBoxWidget>("tbCount");
+    auto total = pane.find_child<LabelWidget>("lblBuyTotal");
+    auto button = pane.find_child<ButtonWidget>("btnBuy");
     ASSERT_TRUE(list && *list && count && *count && total && *total && button && *button);
-    ASSERT_EQ((*list)->listSize(), 6u);
+    ASSERT_EQ((*list)->list_size(), 6u);
     auto click_buy = [&] {
-        return (*button)->setPressed(true).and_then([&] { return (*button)->setPressed(false); });
+        return (*button)->set_pressed(true).and_then([&] { return (*button)->set_pressed(false); });
     };
 
-    ASSERT_TRUE((*list)->setSelected(0));
+    ASSERT_TRUE((*list)->set_selected(0));
     ASSERT_TRUE(pane.update(0));
-    ASSERT_TRUE((*count)->setText("3"));
-    ASSERT_EQ((*count)->getText(), "x3");
+    ASSERT_TRUE((*count)->set_text("3"));
+    ASSERT_EQ((*count)->get_text(), "x3");
     ASSERT_EQ((*total)->text(), "4500000000");
     auto bought = click_buy();
     ASSERT_TRUE(bought) << bought.error().what();
@@ -3022,13 +3022,13 @@ void exercise_merchant_purchase(GameTest& fixture, Application const& applicatio
         << (**status).repr().value().utf8();
 
     // Exercise the callback itself even for the invalid rows that disable the button.
-    for (std::size_t row = 1; row < (*list)->listSize(); ++row) {
+    for (std::size_t row = 1; row < (*list)->list_size(); ++row) {
         SCOPED_TRACE(row);
-        ASSERT_TRUE((*list)->setSelected(row));
+        ASSERT_TRUE((*list)->set_selected(row));
         ASSERT_TRUE(pane.update(0));
         bool price_overflow = row == 5;
-        ASSERT_TRUE((*count)->setText(price_overflow ? "3" : "4"));
-        ASSERT_EQ((*count)->getText(), price_overflow ? "x3" : "x4");
+        ASSERT_TRUE((*count)->set_text(price_overflow ? "3" : "4"));
+        ASSERT_EQ((*count)->get_text(), price_overflow ? "x3" : "x4");
         ASSERT_EQ((*total)->text(), row == 1 || price_overflow ? "0" : "4");
         auto rejected = click_buy();
         ASSERT_TRUE(rejected) << rejected.error().what();
@@ -3190,8 +3190,8 @@ const GameTestRegistration keybindingSpecificity(
                   (Set<InterfaceAction>{InterfaceAction::PlayerDown, InterfaceAction::PlayerJump}));
         EXPECT_TRUE(bindings->actions(InputEvent{KeyUpEvent{Key::A}}).empty());
         EXPECT_TRUE(bindings->actions(Key::B).empty());
-        EXPECT_TRUE(bindings->actionsForKey(Key::B).empty());
-        EXPECT_EQ(bindings->actionsForKey(Key::A),
+        EXPECT_TRUE(bindings->actions_for_key(Key::B).empty());
+        EXPECT_EQ(bindings->actions_for_key(Key::A),
                   (Set<InterfaceAction>{InterfaceAction::PlayerLeft, InterfaceAction::PlayerRight,
                                         InterfaceAction::PlayerUp, InterfaceAction::PlayerDown,
                                         InterfaceAction::PlayerJump}));
@@ -3243,10 +3243,10 @@ const GameTestRegistration item_slot_indicator(
         ASSERT_TRUE((*slot)->update(0.75f));
         EXPECT_TRUE((*slot)->indicating_new());
         (*slot)->indicate_new();
-        (*slot)->setItem({});
+        (*slot)->set_item({});
         ASSERT_TRUE((*slot)->update(1.0f));
         EXPECT_FALSE((*slot)->indicating_new());
-        (*slot)->setItem(*item);
+        (*slot)->set_item(*item);
         ASSERT_TRUE((*slot)->update(0.5f));
         EXPECT_TRUE((*slot)->indicating_new());
         ASSERT_TRUE((*slot)->update(0.5f));
@@ -3279,8 +3279,8 @@ void exercise_stale_character_selection(GameTest& fixture, Application const& ap
     auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2),
                                       application.appController());
     ASSERT_TRUE(context) << context.error().what();
-    (*context)->bindInput(**input);
-    ASSERT_TRUE((*context)->renderInit(application.renderer()));
+    (*context)->bind_input(**input);
+    ASSERT_TRUE((*context)->render_init(application.renderer()));
     auto storage = PlayerStorage::create(root, File::relative_to(*directory, "player"));
     ASSERT_TRUE(storage) << storage.error().what();
     auto factory = root.player_factory();
@@ -3314,15 +3314,15 @@ void exercise_stale_character_selection(GameTest& fixture, Application const& ap
         });
     ASSERT_TRUE(pane) << pane.error().what();
     ASSERT_TRUE((*pane)->show());
-    auto first = (*pane)->requireChild<ButtonWidget>("charSelector1");
+    auto first = (*pane)->require_child<ButtonWidget>("charSelector1");
     ASSERT_TRUE(first);
     ASSERT_TRUE((*storage)->delete_player(*removedId));
-    ASSERT_TRUE((*first)->setPressed(true));
-    auto staleClick = (*first)->setPressed(false);
+    ASSERT_TRUE((*first)->set_pressed(true));
+    auto staleClick = (*first)->set_pressed(false);
     ASSERT_TRUE(staleClick) << staleClick.error().what();
     EXPECT_FALSE(selected);
-    ASSERT_TRUE((*first)->setPressed(true));
-    ASSERT_TRUE((*first)->setPressed(false));
+    ASSERT_TRUE((*first)->set_pressed(true));
+    ASSERT_TRUE((*first)->set_pressed(false));
     ASSERT_TRUE(selected);
     EXPECT_EQ(selected->uuid(), *remainingId);
 }
@@ -3374,8 +3374,8 @@ void exercise_character_preview_revisions(GameTest& fixture, Application const& 
     if (!succeeded(input, "create preview input") ||
         !succeeded(context, "create preview GUI context"))
         return;
-    (*context)->bindInput(**input);
-    if (!succeeded((*context)->renderInit(application.renderer()), "initialize preview renderer"))
+    (*context)->bind_input(**input);
+    if (!succeeded((*context)->render_init(application.renderer()), "initialize preview renderer"))
         return;
     auto storage = PlayerStorage::create(root, File::relative_to(*directory, "player"));
     auto factory = root.player_factory();
@@ -3431,25 +3431,25 @@ void exercise_character_preview_revisions(GameTest& fixture, Application const& 
     if (!succeeded(pane, "create real selection pane") ||
         !succeeded((*pane)->displayed(), "display character selection"))
         return;
-    auto first = (*pane)->requireChild<ButtonWidget>("charSelector1");
-    auto second = (*pane)->requireChild<ButtonWidget>("charSelector2");
-    auto fourth = (*pane)->requireChild<ButtonWidget>("charSelector4");
-    auto down = (*pane)->requireChild<ButtonWidget>("playerDownButton");
-    auto create = (*pane)->requireChild<ButtonWidget>("createCharButton");
-    auto search = (*pane)->requireChild<TextBoxWidget>("searchCharacter");
+    auto first = (*pane)->require_child<ButtonWidget>("charSelector1");
+    auto second = (*pane)->require_child<ButtonWidget>("charSelector2");
+    auto fourth = (*pane)->require_child<ButtonWidget>("charSelector4");
+    auto down = (*pane)->require_child<ButtonWidget>("playerDownButton");
+    auto create = (*pane)->require_child<ButtonWidget>("createCharButton");
+    auto search = (*pane)->require_child<TextBoxWidget>("searchCharacter");
     if (!succeeded(first, "find first plate") || !succeeded(second, "find second plate") ||
         !succeeded(fourth, "find last plate") || !succeeded(down, "find scroll control") ||
         !succeeded(create, "find create control") || !succeeded(search, "find pane search"))
         return;
-    auto name = (*first)->requireChild<LabelWidget>("player");
-    auto second_name = (*second)->requireChild<LabelWidget>("player");
-    auto trash = (*first)->requireChild<ButtonWidget>("trashButton");
+    auto name = (*first)->require_child<LabelWidget>("player");
+    auto second_name = (*second)->require_child<LabelWidget>("player");
+    auto trash = (*first)->require_child<ButtonWidget>("trashButton");
     auto click = [&](ButtonWidget& button) {
-        return succeeded(button.setPressed(true), "press a pane control") &&
-               succeeded(button.setPressed(false), "release a pane control");
+        return succeeded(button.set_pressed(true), "press a pane control") &&
+               succeeded(button.set_pressed(false), "release a pane control");
     };
     auto filter = [&](String const& text) {
-        auto result = (*search)->setText(text);
+        auto result = (*search)->set_text(text);
         return succeeded(result, "edit the real search textbox") &&
                fixture.check(*result, "the textbox accepted the filter");
     };
@@ -3465,7 +3465,7 @@ void exercise_character_preview_revisions(GameTest& fixture, Application const& 
         return;
 
     String const unchanged = "unchanged binding";
-    if (!succeeded((*name)->setText(unchanged), "mark the current row binding") ||
+    if (!succeeded((*name)->set_text(unchanged), "mark the current row binding") ||
         !succeeded((*pane)->update_character_plates(), "refresh unchanged snapshots") ||
         !fixture.check((*name)->text() == unchanged, "unchanged snapshot is not rebound") ||
         !click(**first) || !fixture.check(bool(selected), "select the previewed character"))
@@ -3484,14 +3484,14 @@ void exercise_character_preview_revisions(GameTest& fixture, Application const& 
         return;
     selected.reset();
 
-    if (!succeeded((*first)->setPressed(true), "press a row before scrolling") || !click(**down) ||
-        !succeeded((*first)->setPressed(false), "release the displaced row") ||
+    if (!succeeded((*first)->set_pressed(true), "press a row before scrolling") || !click(**down) ||
+        !succeeded((*first)->set_pressed(false), "release the displaced row") ||
         !fixture.check(!selected && (*name)->text() == bravo,
                        "scroll moves a preview without delivering a stale press") ||
         !click(**trash) ||
         !fixture.check(deleted.empty(), "detached trash control cannot delete the new row"))
         return;
-    auto bravo_trash = (*first)->requireChild<ButtonWidget>("trashButton");
+    auto bravo_trash = (*first)->require_child<ButtonWidget>("trashButton");
     if (!succeeded(bravo_trash, "find the rebound row's delete control") || !click(**bravo_trash) ||
         !fixture.check(deleted == List<Uuid>{ids[2]},
                        "new delete control targets the currently visible UUID") ||
@@ -3508,7 +3508,7 @@ void exercise_character_preview_revisions(GameTest& fixture, Application const& 
         !fixture.check(!selected && (*name)->text() == updated_bravo,
                        "a stale click refreshes but does not select the unseen revision"))
         return;
-    auto updated_trash = (*first)->requireChild<ButtonWidget>("trashButton");
+    auto updated_trash = (*first)->require_child<ButtonWidget>("trashButton");
     if (!succeeded(updated_trash, "find the replaced row's delete control") ||
         !succeeded((*pane)->set_read_only(true), "switch the live pane to read-only") ||
         !fixture.check((*name)->text() == updated_bravo && !(*second)->visibility() &&
@@ -3527,17 +3527,17 @@ void exercise_character_preview_revisions(GameTest& fixture, Application const& 
         !fixture.check((*name)->text() == broken_name && (*first)->visibility(),
                        "a replacement for a failed preview can be displayed") ||
         !filter("bravo") ||
-        !succeeded((*name)->setText(unchanged), "mark the pre-reload binding") ||
+        !succeeded((*name)->set_text(unchanged), "mark the pre-reload binding") ||
         !succeeded(root.hot_reload(), "reload native assets") ||
         !succeeded((*pane)->update(0.0f), "update the selection pane after resource reload") ||
         !fixture.check((*name)->text() == updated_bravo,
                        "root reload invalidates an unchanged saved revision") ||
-        !succeeded((*name)->setText(unchanged), "mark the binding before switching tabs") ||
+        !succeeded((*name)->set_text(unchanged), "mark the binding before switching tabs") ||
         !succeeded((*pane)->dismissed(), "leave the selection tab") ||
         !fixture.check(!(*first)->visibility(), "dismissing releases the visible layout") ||
         !succeeded((*pane)->displayed(), "re-enter with the same saved characters"))
         return;
-    fixture.check((*search)->getText().empty() && (*name)->text() == broken_name,
+    fixture.check((*search)->get_text().empty() && (*name)->text() == broken_name,
                   "re-entering the pane resets the search and binds the newest snapshots");
 }
 
@@ -3557,16 +3557,16 @@ const GameTestRegistration
                               auto stack = std::make_shared<StackWidget>(**context);
                               auto first = std::make_shared<Widget>(**context);
                               auto second = std::make_shared<Widget>(**context);
-                              ASSERT_TRUE(stack->addChild("one", first));
-                              ASSERT_TRUE(stack->addChild("two", second));
+                              ASSERT_TRUE(stack->add_child("one", first));
+                              ASSERT_TRUE(stack->add_child("two", second));
                               EXPECT_TRUE(first->active());
                               EXPECT_FALSE(second->active());
-                              ASSERT_TRUE(stack->showPage("two"));
-                              EXPECT_FALSE(stack->showPage("missing"));
-                              EXPECT_FALSE(stack->showPage(3));
+                              ASSERT_TRUE(stack->show_page("two"));
+                              EXPECT_FALSE(stack->show_page("missing"));
+                              EXPECT_FALSE(stack->show_page(3));
                               EXPECT_FALSE(first->active());
                               EXPECT_TRUE(second->active());
-                              ASSERT_TRUE(stack->showPage(std::size_t{0}));
+                              ASSERT_TRUE(stack->show_page(std::size_t{0}));
                               EXPECT_TRUE(first->active());
                               EXPECT_FALSE(second->active());
                           });
@@ -3583,14 +3583,14 @@ const GameTestRegistration
                              auto first = std::make_shared<Widget>(**context);
                              auto second = std::make_shared<Widget>(**context);
                              auto child = std::make_shared<Widget>(**context);
-                             ASSERT_TRUE(first->addChild("old", child));
-                             ASSERT_TRUE(second->addChild("new", child));
-                             auto oldName = first->containsChild("old");
+                             ASSERT_TRUE(first->add_child("old", child));
+                             ASSERT_TRUE(second->add_child("new", child));
+                             auto oldName = first->contains_child("old");
                              ASSERT_TRUE(oldName);
                              EXPECT_FALSE(*oldName);
-                             EXPECT_EQ(second->childPtr(*child), child);
+                             EXPECT_EQ(second->child_ptr(*child), child);
                              ASSERT_TRUE(child->parent());
-                             EXPECT_EQ(child->parent()->get().childPtr(*child), child);
+                             EXPECT_EQ(child->parent()->get().child_ptr(*child), child);
 
                              first.reset();
                              EXPECT_TRUE(child->parent());
@@ -3612,22 +3612,22 @@ const GameTestRegistration
                             ASSERT_TRUE(first) << first.error().what();
                             ASSERT_TRUE(second) << second.error().what();
                             auto group = std::make_shared<ButtonGroup>();
-                            (*first)->setButtonGroup(group, 10);
-                            (*second)->setButtonGroup(group, 20);
+                            (*first)->set_button_group(group, 10);
+                            (*second)->set_button_group(group, 20);
                             ASSERT_TRUE(group->select(10));
-                            EXPECT_TRUE((*first)->isChecked());
-                            EXPECT_FALSE((*second)->isChecked());
+                            EXPECT_TRUE((*first)->is_checked());
+                            EXPECT_FALSE((*second)->is_checked());
 
                             first->reset();
                             EXPECT_FALSE(group->button(10));
-                            EXPECT_EQ(1u, group->buttonCount());
-                            EXPECT_EQ(group->checkedId(), ButtonGroup::NoButton);
+                            EXPECT_EQ(1u, group->button_count());
+                            EXPECT_EQ(group->checked_id(), ButtonGroup::NO_BUTTON);
                             ASSERT_TRUE(group->select(20));
-                            EXPECT_TRUE((*second)->isChecked());
+                            EXPECT_TRUE((*second)->is_checked());
                             second->reset();
                             EXPECT_TRUE(group->buttons().empty());
-                            EXPECT_EQ(0u, group->buttonCount());
-                            EXPECT_EQ(group->checkedId(), ButtonGroup::NoButton);
+                            EXPECT_EQ(0u, group->button_count());
+                            EXPECT_EQ(group->checked_id(), ButtonGroup::NO_BUTTON);
                         });
 
 std::expected<std::shared_ptr<GuiContext>, StarException> textEditorContext(GameTest& fixture) {
@@ -3960,8 +3960,8 @@ TEST(PaneAnchorMath, OddDimensionsAndOversizedPanesKeepIntegerOrigins) {
              {PaneAnchor::Center, {349, 199}, {-1, -2}},
          })) {
         SCOPED_TRACE(std::to_underlying(test.anchor));
-        EXPECT_EQ(paneAnchorBase(test.anchor, {801, 603}, {102, 204}), test.normal);
-        EXPECT_EQ(paneAnchorBase(test.anchor, {801, 603}, {804, 608}), test.oversized);
+        EXPECT_EQ(pane_anchor_base(test.anchor, {801, 603}, {102, 204}), test.normal);
+        EXPECT_EQ(pane_anchor_base(test.anchor, {801, 603}, {804, 608}), test.oversized);
     }
 }
 
@@ -3971,7 +3971,7 @@ const GameTestRegistration panePositionQueryFailure(
         ASSERT_TRUE(context) << context.error().what();
         auto pane = Pane::create(**context);
         ASSERT_TRUE(pane) << pane.error().what();
-        auto callbacks = (*pane)->makePaneCallbacks();
+        auto callbacks = (*pane)->make_pane_callbacks();
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         auto engine = LuaEngine::create();
         ASSERT_TRUE(engine) << engine.error().what();
@@ -3983,15 +3983,15 @@ const GameTestRegistration panePositionQueryFailure(
                             PaneAnchor::CenterTop, PaneAnchor::CenterLeft, PaneAnchor::CenterRight,
                             PaneAnchor::Center}) {
             SCOPED_TRACE(std::to_underlying(anchor));
-            (*pane)->setAnchor(anchor);
-            (*pane)->setSize({102, 204});
-            (*pane)->setAnchorOffset({-23, -17});
-            (*pane)->setPosition({-7, 11});
+            (*pane)->set_anchor(anchor);
+            (*pane)->set_size({102, 204});
+            (*pane)->set_anchor_offset({-23, -17});
+            (*pane)->set_position({-7, 11});
             // Even the zero-base Lua anchors require a live window query.
             EXPECT_FALSE(lua->eval<Json>("return pane.getScreenPosition()"));
             EXPECT_FALSE(lua->eval<Json>("pane.setScreenPosition({-111, -53})"));
-            EXPECT_EQ((*pane)->relativePosition(), (Vec2I{-7, 11}));
-            EXPECT_EQ((*pane)->anchorOffset(), (Vec2I{-23, -17}));
+            EXPECT_EQ((*pane)->relative_position(), (Vec2I{-7, 11}));
+            EXPECT_EQ((*pane)->anchor_offset(), (Vec2I{-23, -17}));
             EXPECT_EQ((*pane)->anchor(), anchor);
         }
     });
@@ -4006,7 +4006,7 @@ const GameTestRegistration
                                InputEvent{MouseButtonDownEvent{MouseButton::Left, {-12.9f, 8.9f}}},
                                InputEvent{MouseButtonUpEvent{MouseButton::Right, {-12.9f, 8.9f}}},
                                InputEvent{MouseWheelEvent{MouseWheel::Down, {-12.9f, 8.9f}}}}) {
-                             EXPECT_EQ((*context)->mousePosition(event, 1.25f), (Vec2I{-10, 7}));
+                             EXPECT_EQ((*context)->mouse_position(event, 1.25f), (Vec2I{-10, 7}));
                          }
                          for (InputEvent const& event :
                               {InputEvent{KeyDownEvent{Key::A, KeyMod::NoMod}},
@@ -4014,7 +4014,7 @@ const GameTestRegistration
                                InputEvent{ControllerAxisEvent{0, ControllerAxis::LeftX, 0.5f}},
                                InputEvent{ControllerButtonDownEvent{0, ControllerButton::A}},
                                InputEvent{ControllerButtonUpEvent{0, ControllerButton::A}}}) {
-                             EXPECT_FALSE((*context)->mousePosition(event, 1.25f));
+                             EXPECT_FALSE((*context)->mouse_position(event, 1.25f));
                          }
                      });
 
@@ -4025,7 +4025,7 @@ std::expected<std::shared_ptr<TextBoxWidget>, StarException> textEditor(GuiConte
 }
 
 void sendEditorEvent(TextBoxWidget& editor, InputEvent const& event) {
-    auto handled = editor.sendEvent(event);
+    auto handled = editor.send_event(event);
     ASSERT_TRUE(handled) << handled.error().what();
     EXPECT_TRUE(*handled);
 }
@@ -4038,22 +4038,22 @@ const GameTestRegistration
                           auto created = textEditor(**context, "A中🙂Z");
                           ASSERT_TRUE(created) << created.error().what();
                           auto& editor = **created;
-                          editor.setEditorRendering(false);
+                          editor.set_editor_rendering(false);
                           ASSERT_TRUE(editor.focus());
-                          auto capture = editor.keyboardCaptureMode();
+                          auto capture = editor.keyboard_capture_mode();
                           ASSERT_TRUE(capture) << capture.error().what();
                           EXPECT_EQ(*capture, KeyboardCaptureMode::TextInput);
-                          EXPECT_EQ(editor.getCursorPosition(), 4);
+                          EXPECT_EQ(editor.get_cursor_position(), 4);
 
                           // Reversed endpoints are codepoint positions, not UTF-8 byte offsets.
-                          ASSERT_TRUE(editor.setSelection(3, 1));
+                          ASSERT_TRUE(editor.set_selection(3, 1));
                           sendEditorEvent(editor, TextInputEvent{"é界"});
-                          EXPECT_EQ(editor.getText(), String("Aé界Z"));
-                          EXPECT_EQ(editor.getCursorPosition(), 3);
+                          EXPECT_EQ(editor.get_text(), String("Aé界Z"));
+                          EXPECT_EQ(editor.get_cursor_position(), 3);
                           // A second commit inserts rather than replacing the former selection.
                           sendEditorEvent(editor, TextInputEvent{"🙂"});
-                          EXPECT_EQ(editor.getText(), String("Aé界🙂Z"));
-                          EXPECT_EQ(editor.getCursorPosition(), 4);
+                          EXPECT_EQ(editor.get_text(), String("Aé界🙂Z"));
+                          EXPECT_EQ(editor.get_cursor_position(), 4);
                       });
 
 const GameTestRegistration text_editor_word_navigation(
@@ -4067,12 +4067,12 @@ const GameTestRegistration text_editor_word_navigation(
         sendEditorEvent(editor, KeyDownEvent{Key::Home, KeyMod::NoMod});
         for (int expected : {3, 5, 5}) {
             sendEditorEvent(editor, KeyDownEvent{Key::Right, KeyMod::LCtrl});
-            EXPECT_EQ(editor.getCursorPosition(), expected);
+            EXPECT_EQ(editor.get_cursor_position(), expected);
         }
         // Backward navigation stops at the preceding word's end, before the separator.
         for (int expected : {2, 0, 0}) {
             sendEditorEvent(editor, KeyDownEvent{Key::Left, KeyMod::LCtrl});
-            EXPECT_EQ(editor.getCursorPosition(), expected);
+            EXPECT_EQ(editor.get_cursor_position(), expected);
         }
     });
 
@@ -4089,20 +4089,20 @@ const GameTestRegistration textEditorSelectionDelete(
         sendEditorEvent(editor, KeyDownEvent{Key::Right, KeyMod::LShift});
         sendEditorEvent(editor, KeyDownEvent{Key::Right, KeyMod::LShift});
         sendEditorEvent(editor, KeyDownEvent{Key::Delete, KeyMod::NoMod});
-        EXPECT_EQ(editor.getText(), String("AZ"));
-        EXPECT_EQ(editor.getCursorPosition(), 1);
+        EXPECT_EQ(editor.get_text(), String("AZ"));
+        EXPECT_EQ(editor.get_cursor_position(), 1);
         sendEditorEvent(editor, TextInputEvent{"界"});
-        EXPECT_EQ(editor.getText(), String("A界Z"));
+        EXPECT_EQ(editor.get_text(), String("A界Z"));
 
-        auto reset = editor.setText("A中🙂Z");
+        auto reset = editor.set_text("A中🙂Z");
         ASSERT_TRUE(reset) << reset.error().what();
         ASSERT_TRUE(*reset);
-        ASSERT_TRUE(editor.setSelection(3, 1));
+        ASSERT_TRUE(editor.set_selection(3, 1));
         sendEditorEvent(editor, KeyDownEvent{Key::Backspace, KeyMod::NoMod});
-        EXPECT_EQ(editor.getText(), String("AZ"));
-        EXPECT_EQ(editor.getCursorPosition(), 1);
+        EXPECT_EQ(editor.get_text(), String("AZ"));
+        EXPECT_EQ(editor.get_cursor_position(), 1);
         sendEditorEvent(editor, TextInputEvent{"🙂"});
-        EXPECT_EQ(editor.getText(), String("A🙂Z"));
+        EXPECT_EQ(editor.get_text(), String("A🙂Z"));
     });
 
 const GameTestRegistration
@@ -4114,38 +4114,38 @@ const GameTestRegistration
                                ASSERT_TRUE(created) << created.error().what();
                                auto& editor = **created;
                                ASSERT_TRUE(editor.focus());
-                               editor.setRegex("[A-Z中🙂]*");
-                               ASSERT_TRUE(editor.setSelection(3, 1));
+                               editor.set_regex("[A-Z中🙂]*");
+                               ASSERT_TRUE(editor.set_selection(3, 1));
                                sendEditorEvent(editor, TextInputEvent{"1"});
-                               EXPECT_EQ(editor.getText(), String("A中🙂Z"));
-                               EXPECT_EQ(editor.getCursorPosition(), 1);
+                               EXPECT_EQ(editor.get_text(), String("A中🙂Z"));
+                               EXPECT_EQ(editor.get_cursor_position(), 1);
                                // This succeeds only if the rejected commit retained both selection endpoints.
                                sendEditorEvent(editor, TextInputEvent{"Q"});
-                               EXPECT_EQ(editor.getText(), String("AQZ"));
-                               EXPECT_EQ(editor.getCursorPosition(), 2);
+                               EXPECT_EQ(editor.get_text(), String("AQZ"));
+                               EXPECT_EQ(editor.get_cursor_position(), 2);
 
-                               editor.setRegex("[A-Z中🙂]{3}");
-                               ASSERT_TRUE(editor.setSelection(1, 2));
+                               editor.set_regex("[A-Z中🙂]{3}");
+                               ASSERT_TRUE(editor.set_selection(1, 2));
                                sendEditorEvent(editor, KeyDownEvent{Key::Delete, KeyMod::NoMod});
-                               EXPECT_EQ(editor.getText(), String("AQZ"));
-                               EXPECT_EQ(editor.getCursorPosition(), 2);
+                               EXPECT_EQ(editor.get_text(), String("AQZ"));
+                               EXPECT_EQ(editor.get_cursor_position(), 2);
                                // A rejected deletion must not turn this replacement into an insertion.
                                sendEditorEvent(editor, TextInputEvent{"中"});
-                               EXPECT_EQ(editor.getText(), String("A中Z"));
-                               EXPECT_EQ(editor.getCursorPosition(), 2);
+                               EXPECT_EQ(editor.get_text(), String("A中Z"));
+                               EXPECT_EQ(editor.get_cursor_position(), 2);
 
                                // A rejected whole-field removal must not create a phantom selection.
                                // The renderer-free fixture has no platform clipboard controller.
-                               editor.setRegex("[A-Z中🙂]{3,4}");
-                               ASSERT_TRUE(editor.setCursorPosition(1));
-                               auto rejected = editor.setText("");
+                               editor.set_regex("[A-Z中🙂]{3,4}");
+                               ASSERT_TRUE(editor.set_cursor_position(1));
+                               auto rejected = editor.set_text("");
                                ASSERT_TRUE(rejected) << rejected.error().what();
                                EXPECT_FALSE(*rejected);
-                               EXPECT_EQ(editor.getText(), String("A中Z"));
-                               EXPECT_EQ(editor.getCursorPosition(), 1);
+                               EXPECT_EQ(editor.get_text(), String("A中Z"));
+                               EXPECT_EQ(editor.get_cursor_position(), 1);
                                sendEditorEvent(editor, TextInputEvent{"Q"});
-                               EXPECT_EQ(editor.getText(), String("AQ中Z"));
-                               EXPECT_EQ(editor.getCursorPosition(), 2);
+                               EXPECT_EQ(editor.get_text(), String("AQ中Z"));
+                               EXPECT_EQ(editor.get_cursor_position(), 2);
                            });
 
 const GameTestRegistration textEditorLegacy(
@@ -4155,38 +4155,38 @@ const GameTestRegistration textEditorLegacy(
         auto created = textEditor(**context, "ab");
         ASSERT_TRUE(created) << created.error().what();
         auto& editor = **created;
-        auto unfocused = editor.sendEvent(TextInputEvent{"ignored"});
+        auto unfocused = editor.send_event(TextInputEvent{"ignored"});
         ASSERT_TRUE(unfocused) << unfocused.error().what();
         EXPECT_FALSE(*unfocused);
-        EXPECT_EQ(editor.getText(), String("ab"));
+        EXPECT_EQ(editor.get_text(), String("ab"));
         ASSERT_TRUE(editor.focus());
 
         sendEditorEvent(editor, TextInputEvent{"中"});
         sendEditorEvent(editor, KeyDownEvent{Key::Left, KeyMod::NoMod});
         sendEditorEvent(editor, KeyDownEvent{Key::Backspace, KeyMod::NoMod});
-        EXPECT_EQ(editor.getText(), String("a中"));
-        EXPECT_EQ(editor.getCursorPosition(), 1);
+        EXPECT_EQ(editor.get_text(), String("a中"));
+        EXPECT_EQ(editor.get_cursor_position(), 1);
         sendEditorEvent(editor, KeyDownEvent{Key::Delete, KeyMod::NoMod});
-        EXPECT_EQ(editor.getText(), String("a"));
-        EXPECT_EQ(editor.getCursorPosition(), 1);
+        EXPECT_EQ(editor.get_text(), String("a"));
+        EXPECT_EQ(editor.get_cursor_position(), 1);
         sendEditorEvent(editor, KeyDownEvent{Key::Home, KeyMod::NoMod});
         sendEditorEvent(editor, TextInputEvent{"b"});
-        EXPECT_EQ(editor.getText(), String("ba"));
+        EXPECT_EQ(editor.get_text(), String("ba"));
         sendEditorEvent(editor, KeyDownEvent{Key::End, KeyMod::NoMod});
-        EXPECT_EQ(editor.getCursorPosition(), 2);
+        EXPECT_EQ(editor.get_cursor_position(), 2);
 
         int submitted = 0;
-        editor.setOnEnterKeyCallback([&](Widget&) -> std::expected<void, StarException> {
+        editor.set_on_enter_key_callback([&](Widget&) -> std::expected<void, StarException> {
             ++submitted;
             return {};
         });
         sendEditorEvent(editor, KeyDownEvent{Key::Return, KeyMod::NoMod});
         EXPECT_EQ(submitted, 1);
-        EXPECT_EQ(editor.getText(), String("ba"));
+        EXPECT_EQ(editor.get_text(), String("ba"));
         sendEditorEvent(editor, KeyDownEvent{Key::Return, KeyMod::LShift});
         EXPECT_EQ(submitted, 1);
-        EXPECT_EQ(editor.getText(), String("ba\n"));
-        EXPECT_EQ(editor.getCursorPosition(), 3);
+        EXPECT_EQ(editor.get_text(), String("ba\n"));
+        EXPECT_EQ(editor.get_cursor_position(), 3);
     });
 
 class ScriptTestPane : public BaseScriptPane {
@@ -4275,8 +4275,8 @@ void exercise_chat_history(GameTest& fixture, Application const& application) {
     ASSERT_TRUE(input);
     auto context = GuiContext::create(root, {}, application.appController());
     ASSERT_TRUE(context) << context.error().what();
-    (*context)->bindInput(**input);
-    ASSERT_TRUE((*context)->renderInit(application.renderer()));
+    (*context)->bind_input(**input);
+    ASSERT_TRUE((*context)->render_init(application.renderer()));
     auto assets = root.assets();
     ASSERT_TRUE(assets);
     auto config = (*assets)->json("/interface/asterbound/chat/chat.config");
@@ -4318,7 +4318,7 @@ void exercise_chat_history(GameTest& fixture, Application const& application) {
         }));
     ASSERT_TRUE((*pane)->add_callbacks("client", std::move(client)));
     PaneManager panes(**context);
-    ASSERT_TRUE(panes.displayPane(PaneLayer::Hud, *pane, {}));
+    ASSERT_TRUE(panes.display_pane(PaneLayer::Hud, *pane, {}));
     auto check = [&](String const& code) {
         auto result = (*pane)->evaluate(code);
         ASSERT_TRUE(result) << result.error().what();
@@ -4378,7 +4378,7 @@ void exercise_chat_history(GameTest& fixture, Application const& application) {
   )LUA");
     auto history = (*metadata)->get_metadata("chatHistory");
     EXPECT_EQ(history, (JsonArray{"sent", "previous", "earlier"}));
-    ASSERT_TRUE(panes.dismissAllPanes());
+    ASSERT_TRUE(panes.dismiss_all_panes());
 }
 
 const GameTestRegistration chat_history_surface(
@@ -4415,8 +4415,8 @@ pane_input_editor(ScriptPaneContext& setup, bool editor_rendering = true) {
     if (!editor)
         return std::unexpected(std::move(editor.error()));
     if (!editor_rendering)
-        (*editor)->setEditorRendering(false);
-    if (auto added = setup.pane->addChild("editor", *editor); !added)
+        (*editor)->set_editor_rendering(false);
+    if (auto added = setup.pane->add_child("editor", *editor); !added)
         return std::unexpected(std::move(added.error()));
     if (auto focused = (*editor)->focus(); !focused)
         return std::unexpected(std::move(focused.error()));
@@ -4437,7 +4437,7 @@ void expect_pane_input_unchanged(ScriptTestPane& pane, TextBoxWidget const& edit
     ASSERT_TRUE(inputs) << inputs.error().what();
     ASSERT_TRUE(*inputs);
     EXPECT_EQ(**inputs, Json(0));
-    EXPECT_EQ(editor.getText(), String("A中"));
+    EXPECT_EQ(editor.get_text(), String("A中"));
 }
 template <typename Function>
 void expectIsolatedPaneError(Function&& operation) {
@@ -4500,7 +4500,7 @@ const GameTestRegistration paneErrorIsolation(
         auto healthy = ScriptTestPane::create(**context);
         ASSERT_TRUE(healthy) << healthy.error().what();
         ASSERT_TRUE((*healthy)->set_lua_root(*luaRoot));
-        (*healthy)->setAnchor(PaneAnchor::BottomLeft);
+        (*healthy)->set_anchor(PaneAnchor::BottomLeft);
         unsigned healthyUpdates = 0;
         LuaCallbacks healthyProbe;
         ASSERT_TRUE(healthyProbe.register_callback("updated", [&] { ++healthyUpdates; }));
@@ -4512,7 +4512,7 @@ const GameTestRegistration paneErrorIsolation(
         ASSERT_TRUE(created) << created.error().what();
         auto pane = *created;
         ASSERT_TRUE(pane->set_lua_root(*luaRoot));
-        pane->setAnchor(PaneAnchor::BottomLeft);
+        pane->set_anchor(PaneAnchor::BottomLeft);
         String failingHook;
         StringList reached;
         List<LuaFunction> retained;
@@ -4528,17 +4528,17 @@ const GameTestRegistration paneErrorIsolation(
         ASSERT_TRUE(pane->add_callbacks("probe", std::move(probe)));
         unsigned dismissals = 0;
         auto display = [&] {
-            return manager.displayPane(PaneLayer::Window, pane,
-                                       [&](std::shared_ptr<Pane> const&)
-                                           -> std::expected<void, StarException> {
-                                           ++dismissals;
-                                           return {};
-                                       });
+            return manager.display_pane(PaneLayer::Window, pane,
+                                        [&](std::shared_ptr<Pane> const&)
+                                            -> std::expected<void, StarException> {
+                                            ++dismissals;
+                                            return {};
+                                        });
         };
 
         // The broken pane ticks before the healthy pane in the same real manager.
         ASSERT_TRUE(display());
-        ASSERT_TRUE(manager.displayPane(PaneLayer::Window, *healthy, {}));
+        ASSERT_TRUE(manager.display_pane(PaneLayer::Window, *healthy, {}));
         ASSERT_TRUE((*healthy)->evaluate("function update() probe.updated() end"));
         failingHook = "update";
         expectIsolatedPaneError([&] { EXPECT_TRUE(manager.update(0.01f)); });
@@ -4548,7 +4548,7 @@ const GameTestRegistration paneErrorIsolation(
         EXPECT_FALSE(retained.back().invoke<bool>());
         ASSERT_TRUE(manager.update(0.01f));
         EXPECT_EQ(healthyUpdates, 2u);
-        ASSERT_TRUE(manager.dismissPane(pane));
+        ASSERT_TRUE(manager.dismiss_pane(pane));
         EXPECT_EQ(dismissals, 1u);
 
         for (std::string_view hook : {"init", "displayed", "dismissed", "uninit"}) {
@@ -4560,7 +4560,7 @@ const GameTestRegistration paneErrorIsolation(
                 expectIsolatedPaneError([&] { EXPECT_TRUE(display()); });
             else
                 ASSERT_TRUE(display());
-            EXPECT_TRUE(manager.isDisplayed(pane));
+            EXPECT_TRUE(manager.is_displayed(pane));
             ASSERT_FALSE(retained.empty());
             auto callback = retained.back();
             pane->dismiss();
@@ -4568,7 +4568,7 @@ const GameTestRegistration paneErrorIsolation(
                 expectIsolatedPaneError([&] { EXPECT_TRUE(manager.update(0.01f)); });
             else
                 ASSERT_TRUE(manager.update(0.01f));
-            EXPECT_FALSE(manager.isDisplayed(pane));
+            EXPECT_FALSE(manager.is_displayed(pane));
             EXPECT_FALSE(pane->scriptsInitialized());
             EXPECT_FALSE(callback.invoke<bool>());
             EXPECT_EQ(dismissals, before + 1);
@@ -4577,10 +4577,10 @@ const GameTestRegistration paneErrorIsolation(
             ASSERT_TRUE(display());
             EXPECT_TRUE(pane->scriptsInitialized());
             ASSERT_TRUE(pane->call("missing", {}));
-            ASSERT_TRUE(manager.dismissPane(pane));
+            ASSERT_TRUE(manager.dismiss_pane(pane));
             EXPECT_FALSE(retained.back().invoke<bool>());
         }
-        ASSERT_TRUE(manager.dismissAllPanes());
+        ASSERT_TRUE(manager.dismiss_all_panes());
     });
 
 const GameTestRegistration paneErrorDefaults(
@@ -4603,19 +4603,19 @@ const GameTestRegistration paneErrorDefaults(
         EXPECT_FALSE(pane.scriptsInitialized());
         prepare("cursorOverride");
         expectIsolatedPaneError([&] {
-            auto result = pane.cursorOverride({});
+            auto result = pane.cursor_override({});
             ASSERT_TRUE(result);
             EXPECT_FALSE(*result);
         });
         prepare("createTooltip");
         expectIsolatedPaneError([&] {
-            auto result = pane.createTooltip({});
+            auto result = pane.create_tooltip({});
             ASSERT_TRUE(result);
             EXPECT_FALSE(*result);
         });
         prepare("onInput");
         expectIsolatedPaneError([&] {
-            auto result = pane.sendEvent(TextInputEvent{"ignored"});
+            auto result = pane.send_event(TextInputEvent{"ignored"});
             ASSERT_TRUE(result);
             EXPECT_FALSE(*result);
         });
@@ -4637,16 +4637,16 @@ const GameTestRegistration paneErrorDefaults(
         return {meter = {type = "progress", background = image, progressSet = {inner = image}}}
       end
     )LUA"));
-        auto tooltip = pane.createTooltip({});
+        auto tooltip = pane.create_tooltip({});
         ASSERT_FALSE(tooltip);
         EXPECT_TRUE(tooltip.error().is<GuiContextException>()) << tooltip.error().what();
         ASSERT_TRUE(pane.dismissed());
 
         auto manager = PaneManager::create(*setup->context);
         ASSERT_TRUE(manager);
-        pane.setAnchor(PaneAnchor::BottomLeft);
-        pane.setSize({32, 32});
-        ASSERT_TRUE((*manager)->displayPane(PaneLayer::Window, setup->pane, {}));
+        pane.set_anchor(PaneAnchor::BottomLeft);
+        pane.set_size({32, 32});
+        ASSERT_TRUE((*manager)->display_pane(PaneLayer::Window, setup->pane, {}));
         ASSERT_TRUE(pane.evaluate(R"LUA(
       storage.hovers = 0
       storage.ticks = 0
@@ -4660,10 +4660,10 @@ const GameTestRegistration paneErrorDefaults(
         auto counts = pane.evaluate("return {storage.hovers, storage.ticks}");
         ASSERT_TRUE(counts && *counts);
         EXPECT_EQ(**counts, (JsonArray{1, 1}));
-        EXPECT_FALSE((*manager)->topPane({PaneLayer::Tooltip}));
-        EXPECT_TRUE((*manager)->isDisplayed(setup->pane));
+        EXPECT_FALSE((*manager)->top_pane({PaneLayer::Tooltip}));
+        EXPECT_TRUE((*manager)->is_displayed(setup->pane));
         EXPECT_TRUE(pane.scriptsInitialized());
-        ASSERT_TRUE((*manager)->dismissAllPanes());
+        ASSERT_TRUE((*manager)->dismiss_all_panes());
     });
 
 const GameTestRegistration scriptStorage(
@@ -4709,9 +4709,9 @@ const GameTestRegistration canvasSessionLifetime(
         auto pane = std::move(setup->pane);
         auto surface = CanvasWidget::create(*context);
         ASSERT_TRUE(surface) << surface.error().what();
-        (*surface)->setSize({31, 17});
+        (*surface)->set_size({31, 17});
         std::weak_ptr<CanvasWidget> ownedSurface = *surface;
-        ASSERT_TRUE(pane->addChild("surface", *surface));
+        ASSERT_TRUE(pane->add_child("surface", *surface));
         List<LuaFunction> retained;
         LuaCallbacks probe;
         ASSERT_TRUE(probe.register_callback("capture", [&](LuaFunction function) {
@@ -4746,7 +4746,7 @@ const GameTestRegistration canvasSessionLifetime(
         ASSERT_TRUE(removed) << removed.error().what();
         EXPECT_TRUE(*removed);
         EXPECT_FALSE(retained[2].invoke<Vec2I>());
-        auto callbacks = lua_bindings::makeWidgetCallbacks(*context, *pane);
+        auto callbacks = lua_bindings::make_widget_callbacks(*context, *pane);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(pane->add_callbacks("widget", std::move(*callbacks)));
         ASSERT_TRUE(pane->evaluate(capture));
@@ -4754,7 +4754,7 @@ const GameTestRegistration canvasSessionLifetime(
         EXPECT_TRUE(retained[3].invoke<Vec2I>());
 
         // Lua still owns the surface after its native parent releases it.
-        EXPECT_TRUE(pane->removeChild("surface"));
+        EXPECT_TRUE(pane->remove_child("surface"));
         surface->reset();
         EXPECT_FALSE(ownedSurface.expired());
         EXPECT_TRUE(retained[3].invoke<Vec2I>());
@@ -4776,8 +4776,8 @@ const GameTestRegistration canvasHostLifetime(
         auto owner = std::make_shared<Widget>(**context);
         auto surface = CanvasWidget::create(**context);
         ASSERT_TRUE(surface) << surface.error().what();
-        ASSERT_TRUE(owner->addChild("surface", *surface));
-        auto callbacks = lua_bindings::makeWidgetCallbacks(**context, *owner);
+        ASSERT_TRUE(owner->add_child("surface", *surface));
+        auto callbacks = lua_bindings::make_widget_callbacks(**context, *owner);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(lua->set_callbacks("widget", *callbacks));
         auto retained = lua->eval<LuaFunction>("local canvas = widget.bindCanvas('surface'); "
@@ -4813,7 +4813,7 @@ const GameTestRegistration widgetMemberLifetime(
         ASSERT_TRUE(schema) << schema.error().what();
         auto list = ListWidget::create(*context, *schema);
         ASSERT_TRUE(list) << list.error().what();
-        ASSERT_TRUE(pane->addChild("list", *list));
+        ASSERT_TRUE(pane->add_child("list", *list));
         int calls = 0;
         std::weak_ptr<int> sentinel;
         LuaCallbacks probe;
@@ -4841,29 +4841,29 @@ const GameTestRegistration widgetMemberLifetime(
     end)
   )LUA";
         ASSERT_TRUE(pane->evaluate(registerMember));
-        auto row = (*list)->addItem();
+        auto row = (*list)->add_item();
         ASSERT_TRUE(row) << row.error().what();
-        auto oldEditor = (*row)->fetchChild<TextBoxWidget>("edit");
+        auto oldEditor = (*row)->fetch_child<TextBoxWidget>("edit");
         ASSERT_TRUE(oldEditor) << oldEditor.error().what();
         ASSERT_TRUE(*oldEditor);
-        ASSERT_TRUE((*oldEditor)->setText("active"));
+        ASSERT_TRUE((*oldEditor)->set_text("active"));
         EXPECT_EQ(calls, 1);
         ASSERT_TRUE(pane->dismissed());
         ASSERT_TRUE(luaRoot->collect_garbage());
         EXPECT_TRUE(sentinel.expired());
-        ASSERT_TRUE((*oldEditor)->setText("retired"));
+        ASSERT_TRUE((*oldEditor)->set_text("retired"));
         EXPECT_EQ(calls, 1);
 
         ASSERT_TRUE(pane->displayed());
         ASSERT_TRUE(pane->evaluate(registerMember));
-        auto freshRow = (*list)->addItem();
+        auto freshRow = (*list)->add_item();
         ASSERT_TRUE(freshRow) << freshRow.error().what();
-        auto freshEditor = (*freshRow)->fetchChild<TextBoxWidget>("edit");
+        auto freshEditor = (*freshRow)->fetch_child<TextBoxWidget>("edit");
         ASSERT_TRUE(freshEditor) << freshEditor.error().what();
         ASSERT_TRUE(*freshEditor);
-        ASSERT_TRUE((*freshEditor)->setText("fresh"));
+        ASSERT_TRUE((*freshEditor)->set_text("fresh"));
         EXPECT_EQ(calls, 2);
-        ASSERT_TRUE((*oldEditor)->setText("still retired"));
+        ASSERT_TRUE((*oldEditor)->set_text("still retired"));
         EXPECT_EQ(calls, 2);
         ASSERT_TRUE(pane->evaluate(R"LUA(
     widget.registerMemberCallback("list", "edit", function()
@@ -4871,14 +4871,14 @@ const GameTestRegistration widgetMemberLifetime(
       probe.retire()
     end)
   )LUA"));
-        auto retiringRow = (*list)->addItem();
+        auto retiringRow = (*list)->add_item();
         ASSERT_TRUE(retiringRow) << retiringRow.error().what();
-        auto retiringEditor = (*retiringRow)->fetchChild<TextBoxWidget>("edit");
+        auto retiringEditor = (*retiringRow)->fetch_child<TextBoxWidget>("edit");
         ASSERT_TRUE(retiringEditor) << retiringEditor.error().what();
         ASSERT_TRUE(*retiringEditor);
-        ASSERT_TRUE((*retiringEditor)->setText("retire inside callback"));
+        ASSERT_TRUE((*retiringEditor)->set_text("retire inside callback"));
         EXPECT_EQ(calls, 3);
-        ASSERT_TRUE((*retiringEditor)->setText("retired inside callback"));
+        ASSERT_TRUE((*retiringEditor)->set_text("retired inside callback"));
         EXPECT_EQ(calls, 3);
         ASSERT_TRUE(luaRoot->collect_garbage());
         EXPECT_TRUE(sentinel.expired());
@@ -4899,10 +4899,10 @@ const GameTestRegistration memberCallbackErrorIsolation(
         ASSERT_TRUE(schema) << schema.error().what();
         auto list = ListWidget::create(*setup->context, *schema);
         ASSERT_TRUE(list) << list.error().what();
-        ASSERT_TRUE((*target)->addChild("list", *list));
+        ASSERT_TRUE((*target)->add_child("list", *list));
         LuaCallbacks probe;
         ASSERT_TRUE(
-            probe.register_callback("target", [&] { return (*target)->makePaneCallbacks(); }));
+            probe.register_callback("target", [&] { return (*target)->make_pane_callbacks(); }));
         ASSERT_TRUE(setup->pane->add_callbacks("probe", std::move(probe)));
         ASSERT_TRUE((*target)->displayed());
         ASSERT_TRUE(setup->pane->displayed());
@@ -4912,17 +4912,17 @@ const GameTestRegistration memberCallbackErrorIsolation(
         error("intentional cross-pane member callback failure")
       end)
     )LUA"));
-        auto row = (*list)->addItem();
+        auto row = (*list)->add_item();
         ASSERT_TRUE(row) << row.error().what();
-        auto editor = (*row)->fetchChild<TextBoxWidget>("edit");
+        auto editor = (*row)->fetch_child<TextBoxWidget>("edit");
         ASSERT_TRUE(editor) << editor.error().what();
         ASSERT_TRUE(*editor);
-        expectIsolatedPaneError([&] { EXPECT_TRUE((*editor)->setText("failure")); });
+        expectIsolatedPaneError([&] { EXPECT_TRUE((*editor)->set_text("failure")); });
         EXPECT_FALSE(setup->pane->scriptsInitialized());
         EXPECT_TRUE((*target)->scriptsInitialized());
-        ASSERT_TRUE((*editor)->setText("retired"));
+        ASSERT_TRUE((*editor)->set_text("retired"));
         setup->pane.reset();
-        ASSERT_TRUE((*editor)->setText("destroyed issuer"));
+        ASSERT_TRUE((*editor)->set_text("destroyed issuer"));
         ASSERT_TRUE((*target)->dismissed());
     });
 
@@ -5172,11 +5172,11 @@ const GameTestRegistration scriptHiddenInput(
         auto editor = pane_input_editor(*setup, false);
         ASSERT_TRUE(editor) << editor.error().what();
         ASSERT_TRUE(pane.hide());
-        EXPECT_TRUE(pane.isDisplayed());
+        EXPECT_TRUE(pane.is_displayed());
         for (InputEvent const& event :
              {InputEvent{MouseButtonDownEvent{MouseButton::Left, {1, 1}}},
               InputEvent{KeyDownEvent{Key::A, KeyMod::NoMod}}, InputEvent{TextInputEvent{"🙂"}}}) {
-            auto consumed = pane.sendEvent(event);
+            auto consumed = pane.send_event(event);
             ASSERT_TRUE(consumed) << consumed.error().what();
             EXPECT_FALSE(*consumed);
         }
@@ -5189,33 +5189,33 @@ const GameTestRegistration scriptTransparentInput(
         auto setup = scriptPaneContext(fixture, false);
         ASSERT_TRUE(setup) << setup.error().what();
         auto& pane = *setup->pane;
-        pane.setAnchor(PaneAnchor::BottomLeft);
-        pane.setSize({100, 100});
+        pane.set_anchor(PaneAnchor::BottomLeft);
+        pane.set_size({100, 100});
         PaneManager manager(*setup->context);
-        ASSERT_TRUE(manager.displayPane(PaneLayer::Background, setup->pane));
-        EXPECT_TRUE(pane.isDisplayed());
-        EXPECT_FALSE(manager.getPaneAt({1, 1}));
-        EXPECT_FALSE(manager.getPaneAt({PaneLayer::Background}, {1, 1}));
+        ASSERT_TRUE(manager.display_pane(PaneLayer::Background, setup->pane));
+        EXPECT_TRUE(pane.is_displayed());
+        EXPECT_FALSE(manager.get_pane_at({1, 1}));
+        EXPECT_FALSE(manager.get_pane_at({PaneLayer::Background}, {1, 1}));
         auto editor = pane_input_editor(*setup);
         ASSERT_TRUE(editor) << editor.error().what();
-        auto captured = manager.keyboardCapturedPane();
+        auto captured = manager.keyboard_captured_pane();
         ASSERT_TRUE(captured) << captured.error().what();
         EXPECT_FALSE(*captured);
-        auto capturedWidget = manager.keyboardCapturedWidget();
+        auto capturedWidget = manager.keyboard_captured_widget();
         ASSERT_TRUE(capturedWidget) << capturedWidget.error().what();
         EXPECT_FALSE(*capturedWidget);
-        auto targets = manager.inputTargetPanes();
+        auto targets = manager.input_target_panes();
         ASSERT_TRUE(targets) << targets.error().what();
         EXPECT_TRUE(targets->empty());
-        pane.setDragActive(true, {1, 1});
+        pane.set_drag_active(true, {1, 1});
         for (InputEvent const& event :
              {InputEvent{MouseButtonDownEvent{MouseButton::Left, {1, 1}}},
               InputEvent{MouseButtonUpEvent{MouseButton::Left, {1, 1}}},
               InputEvent{KeyDownEvent{Key::A, KeyMod::NoMod}}, InputEvent{TextInputEvent{"🙂"}}}) {
-            auto directlyConsumed = pane.sendEvent(event);
+            auto directlyConsumed = pane.send_event(event);
             ASSERT_TRUE(directlyConsumed) << directlyConsumed.error().what();
             EXPECT_FALSE(*directlyConsumed);
-            auto consumed = manager.sendInputEvent(event);
+            auto consumed = manager.send_input_event(event);
             ASSERT_TRUE(consumed) << consumed.error().what();
             EXPECT_FALSE(*consumed);
         }
@@ -5224,22 +5224,22 @@ const GameTestRegistration scriptTransparentInput(
         // A normal pane still participates in hit testing and real keyboard capture.
         auto back = Pane::create(*setup->context);
         ASSERT_TRUE(back) << back.error().what();
-        (*back)->setAnchor(PaneAnchor::BottomLeft);
-        (*back)->setSize({100, 100});
+        (*back)->set_anchor(PaneAnchor::BottomLeft);
+        (*back)->set_size({100, 100});
         auto backEditor = textEditor(*setup->context, "B");
         ASSERT_TRUE(backEditor) << backEditor.error().what();
-        ASSERT_TRUE((*back)->addChild("editor", *backEditor));
-        ASSERT_TRUE(manager.displayPane(PaneLayer::Hud, *back));
+        ASSERT_TRUE((*back)->add_child("editor", *backEditor));
+        ASSERT_TRUE(manager.display_pane(PaneLayer::Hud, *back));
         ASSERT_TRUE((*backEditor)->focus());
-        EXPECT_EQ(manager.getPaneAt({1, 1}), *back);
-        captured = manager.keyboardCapturedPane();
+        EXPECT_EQ(manager.get_pane_at({1, 1}), *back);
+        captured = manager.keyboard_captured_pane();
         ASSERT_TRUE(captured) << captured.error().what();
         EXPECT_EQ(*captured, *back);
-        auto committed = manager.sendInputEvent(TextInputEvent{"界"});
+        auto committed = manager.send_input_event(TextInputEvent{"界"});
         ASSERT_TRUE(committed) << committed.error().what();
         EXPECT_TRUE(*committed);
-        EXPECT_EQ((*backEditor)->getText(), String("B界"));
-        ASSERT_TRUE(manager.dismissAllPanes());
+        EXPECT_EQ((*backEditor)->get_text(), String("B界"));
+        ASSERT_TRUE(manager.dismiss_all_panes());
     });
 
 const GameTestRegistration scriptInputEditor(
@@ -5270,13 +5270,13 @@ const GameTestRegistration scriptInputEditor(
   )LUA"));
         auto editor = textEditor(**context, "A中");
         ASSERT_TRUE(editor) << editor.error().what();
-        (*editor)->setEditorRendering(false);
-        ASSERT_TRUE(pane.addChild("editor", *editor));
+        (*editor)->set_editor_rendering(false);
+        ASSERT_TRUE(pane.add_child("editor", *editor));
         ASSERT_TRUE((*editor)->focus());
-        auto consumed = pane.sendEvent(KeyDownEvent{Key::Backspace, KeyMod::NoMod});
+        auto consumed = pane.send_event(KeyDownEvent{Key::Backspace, KeyMod::NoMod});
         ASSERT_TRUE(consumed) << consumed.error().what();
         EXPECT_TRUE(*consumed);
-        EXPECT_EQ((*editor)->getText(), String("A中"));
+        EXPECT_EQ((*editor)->get_text(), String("A中"));
         auto action = pane.call("read", {});
         ASSERT_TRUE(action) << action.error().what();
         ASSERT_TRUE(*action);
@@ -5288,20 +5288,20 @@ const GameTestRegistration scriptInputEditor(
         auto releaseActions = release->get_array("actions");
         ASSERT_TRUE(releaseActions) << releaseActions.error().what();
         EXPECT_TRUE(releaseActions->empty());
-        auto committed = pane.sendEvent(TextInputEvent{"🙂"});
+        auto committed = pane.send_event(TextInputEvent{"🙂"});
         ASSERT_TRUE(committed) << committed.error().what();
         EXPECT_TRUE(*committed);
-        EXPECT_EQ((*editor)->getText(), String("A中🙂"));
+        EXPECT_EQ((*editor)->get_text(), String("A中🙂"));
         auto forwarded = pane.forward_event(KeyDownEvent{Key::Backspace, KeyMod::NoMod});
         ASSERT_TRUE(forwarded) << forwarded.error().what();
         EXPECT_TRUE(*forwarded);
-        EXPECT_EQ((*editor)->getText(), String("A中"));
+        EXPECT_EQ((*editor)->get_text(), String("A中"));
         ASSERT_TRUE(pane.evaluate("onInput = nil"));
-        EXPECT_FALSE(pane.isDismissed());
-        auto closed = pane.sendEvent(KeyDownEvent{Key::Escape, KeyMod::NoMod});
+        EXPECT_FALSE(pane.is_dismissed());
+        auto closed = pane.send_event(KeyDownEvent{Key::Escape, KeyMod::NoMod});
         ASSERT_TRUE(closed) << closed.error().what();
         EXPECT_TRUE(*closed);
-        EXPECT_TRUE(pane.isDismissed());
+        EXPECT_TRUE(pane.is_dismissed());
         ASSERT_TRUE(pane.dismissed());
     });
 
@@ -5329,7 +5329,7 @@ const GameTestRegistration scriptPaneEstablishedBounds(
         ASSERT_TRUE(pane) << pane.error().what();
         // Background construction establishes root bounds before child layout is
         // considered. Exercise that state without requiring a graphics context.
-        (*pane)->setSize({128, 90});
+        (*pane)->set_size({128, 90});
         auto constructed = (*pane)->construct(
             JsonObject{{"canvas", JsonObject{{"type", "canvas"},
                                              {"position", JsonArray{7, 9}},
@@ -5346,13 +5346,13 @@ public:
     static std::expected<std::shared_ptr<InputOrderPane>, StarException> create(GuiContext& context,
                                                                                 bool consumes) {
         auto pane = std::shared_ptr<InputOrderPane>(new InputOrderPane(context, consumes));
-        if (auto result = pane->initializePane(); !result)
+        if (auto result = pane->initialize_pane(); !result)
             return std::unexpected(std::move(result.error()));
-        pane->setAnchor(PaneAnchor::BottomLeft);
-        pane->setSize({10, 10});
+        pane->set_anchor(PaneAnchor::BottomLeft);
+        pane->set_size({10, 10});
         return pane;
     }
-    std::expected<bool, StarException> sendEvent(InputEvent const& event) override {
+    std::expected<bool, StarException> send_event(InputEvent const& event) override {
         return m_consumes && std::holds_alternative<MouseButtonDownEvent>(event);
     }
 private:
@@ -5370,14 +5370,15 @@ const GameTestRegistration stableHudOrder(
             auto front = InputOrderPane::create(**context, false);
             ASSERT_TRUE(back) << back.error().what();
             ASSERT_TRUE(front) << front.error().what();
-            ASSERT_TRUE(manager.displayPane(layer, *back, {}));
-            ASSERT_TRUE(manager.displayPane(layer, *front, {}));
-            EXPECT_EQ(manager.topPane({layer}), *front);
-            auto consumed = manager.sendInputEvent(MouseButtonDownEvent{MouseButton::Left, {1, 1}});
+            ASSERT_TRUE(manager.display_pane(layer, *back, {}));
+            ASSERT_TRUE(manager.display_pane(layer, *front, {}));
+            EXPECT_EQ(manager.top_pane({layer}), *front);
+            auto consumed =
+                manager.send_input_event(MouseButtonDownEvent{MouseButton::Left, {1, 1}});
             ASSERT_TRUE(consumed) << consumed.error().what();
             EXPECT_TRUE(*consumed);
-            EXPECT_EQ(manager.topPane({layer}), layer == PaneLayer::Window ? *back : *front);
-            ASSERT_TRUE(manager.dismissAllPanes());
+            EXPECT_EQ(manager.top_pane({layer}), layer == PaneLayer::Window ? *back : *front);
+            ASSERT_TRUE(manager.dismiss_all_panes());
         }
     });
 
@@ -5395,11 +5396,11 @@ const GameTestRegistration uiWorldScope(
         ASSERT_TRUE(created) << created.error().what();
         auto worldPane = std::move(*created);
         ASSERT_TRUE(worldPane->set_lua_root(*luaRoot));
-        worldPane->setAnchor(PaneAnchor::BottomLeft);
-        auto displayed = panes.displayPane(PaneLayer::Window, worldPane, {});
+        worldPane->set_anchor(PaneAnchor::BottomLeft);
+        auto displayed = panes.display_pane(PaneLayer::Window, worldPane, {});
         ASSERT_TRUE(displayed) << displayed.error().what();
         std::weak_ptr<Pane> released = worldPane;
-        auto retained = worldPane->makePaneCallbacks();
+        auto retained = worldPane->make_pane_callbacks();
         ASSERT_TRUE(retained) << retained.error().what();
         ASSERT_TRUE(script->set_callbacks("retained", *retained));
         LuaCallbacks callbacks;
@@ -5411,7 +5412,7 @@ const GameTestRegistration uiWorldScope(
                 .register_callback("destroyPane",
                                    [&](String const& id) -> std::expected<void, StarException> {
                                        if ((id == "worldOpen" || id == "playerOpen") && worldPane) {
-                                           if (auto dismissed = panes.dismissPane(worldPane);
+                                           if (auto dismissed = panes.dismiss_pane(worldPane);
                                                !dismissed)
                                                return std::unexpected(std::move(dismissed.error()));
                                            worldPane.reset();
@@ -5426,7 +5427,7 @@ const GameTestRegistration uiWorldScope(
                                                              StarException> {
                                             if (!worldPane)
                                                 return std::optional<LuaCallbacks>{};
-                                            auto bound = worldPane->makePaneCallbacks();
+                                            auto bound = worldPane->make_pane_callbacks();
                                             if (!bound)
                                                 return std::unexpected(std::move(bound.error()));
                                             return std::optional<LuaCallbacks>(std::move(*bound));
@@ -5471,14 +5472,14 @@ const GameTestRegistration uiWorldScope(
                                               true, true, false})));
         EXPECT_EQ(destroyed, 1u);
         EXPECT_TRUE(released.expired());
-        EXPECT_FALSE(panes.topPane());
+        EXPECT_FALSE(panes.top_pane());
 
         created = ScriptTestPane::create(**context);
         ASSERT_TRUE(created) << created.error().what();
         worldPane = std::move(*created);
         ASSERT_TRUE(worldPane->set_lua_root(*luaRoot));
-        worldPane->setAnchor(PaneAnchor::BottomLeft);
-        displayed = panes.displayPane(PaneLayer::Window, worldPane, {});
+        worldPane->set_anchor(PaneAnchor::BottomLeft);
+        displayed = panes.display_pane(PaneLayer::Window, worldPane, {});
         ASSERT_TRUE(displayed) << displayed.error().what();
         released = worldPane;
         // Engine replacement can bypass suspend. Restoring the real Lua checkpoint
@@ -5499,7 +5500,7 @@ const GameTestRegistration uiWorldScope(
         EXPECT_EQ(*restored, (Json(JsonArray{0, true})));
         EXPECT_EQ(destroyed, 2u);
         EXPECT_TRUE(released.expired());
-        EXPECT_FALSE(panes.topPane());
+        EXPECT_FALSE(panes.top_pane());
 
         // Player scope survives a warp (including controller restore) but must drop
         // both direct events and control requests before another player can see them.
@@ -5508,8 +5509,8 @@ const GameTestRegistration uiWorldScope(
             ASSERT_TRUE(created) << created.error().what();
             worldPane = std::move(*created);
             ASSERT_TRUE(worldPane->set_lua_root(*luaRoot));
-            worldPane->setAnchor(PaneAnchor::BottomLeft);
-            ASSERT_TRUE(panes.displayPane(PaneLayer::Window, worldPane, {}));
+            worldPane->set_anchor(PaneAnchor::BottomLeft);
+            ASSERT_TRUE(panes.display_pane(PaneLayer::Window, worldPane, {}));
             released = worldPane;
             auto survived = script->eval<Json>(R"LUA(
       checkpoint = {
@@ -5530,7 +5531,7 @@ const GameTestRegistration uiWorldScope(
             ASSERT_TRUE(survived) << survived.error().what();
             EXPECT_EQ(*survived, (Json(JsonArray{true, 2})));
             EXPECT_FALSE(released.expired());
-            EXPECT_EQ(panes.topPane(), worldPane);
+            EXPECT_EQ(panes.top_pane(), worldPane);
             auto dropped = script->eval<Json>(String(std::string_view(restoreTransition ? R"LUA(
       manager = UiManager.new(checkpoint, definitions,
         {hasPlayer = true, inWorld = true, worldGeneration = 3, playerGeneration = 2})
@@ -5544,7 +5545,7 @@ const GameTestRegistration uiWorldScope(
             ASSERT_TRUE(dropped) << dropped.error().what();
             EXPECT_EQ(*dropped, (Json(JsonArray{true, 0})));
             EXPECT_TRUE(released.expired());
-            EXPECT_FALSE(panes.topPane());
+            EXPECT_FALSE(panes.top_pane());
         }
         auto unavailable = script->eval<bool>(R"LUA(
     manager = UiManager.new({}, definitions, {hasPlayer = false, inWorld = false, playerGeneration = 2})
@@ -5576,7 +5577,7 @@ const GameTestRegistration uiInputAndQueue(
                                             auto instance = instances.find_ref(id);
                                             if (!instance)
                                                 return std::optional<LuaCallbacks>{};
-                                            auto bound = instance->get()->makePaneCallbacks();
+                                            auto bound = instance->get()->make_pane_callbacks();
                                             if (!bound)
                                                 return std::unexpected(std::move(bound.error()));
                                             return std::optional<LuaCallbacks>(std::move(*bound));
@@ -5599,10 +5600,10 @@ const GameTestRegistration uiInputAndQueue(
                                                     if (!instance)
                                                         return std::unexpected(
                                                             GuiException("Missing test pane"));
-                                                    if (panes.isDisplayed(instance->get()))
+                                                    if (panes.is_displayed(instance->get()))
                                                         return instance->get()->show();
-                                                    return panes.displayPane(PaneLayer::Window,
-                                                                             instance->get(), {});
+                                                    return panes.display_pane(PaneLayer::Window,
+                                                                              instance->get(), {});
                                                 }));
         ASSERT_TRUE(
             callbacks
@@ -5611,8 +5612,8 @@ const GameTestRegistration uiInputAndQueue(
                                        auto instance = instances.find_ref(id);
                                        if (!instance)
                                            return {};
-                                       if (panes.isDisplayed(instance->get())) {
-                                           if (auto dismissed = panes.dismissPane(instance->get());
+                                       if (panes.is_displayed(instance->get())) {
+                                           if (auto dismissed = panes.dismiss_pane(instance->get());
                                                !dismissed)
                                                return std::unexpected(std::move(dismissed.error()));
                                        }
@@ -5620,11 +5621,11 @@ const GameTestRegistration uiInputAndQueue(
                                        return {};
                                    }));
         ASSERT_TRUE(callbacks.register_callback("paneLayerOccupied", [&](String const&) {
-            return static_cast<bool>(panes.topPane({PaneLayer::ModalWindow}));
+            return static_cast<bool>(panes.top_pane({PaneLayer::ModalWindow}));
         }));
         ASSERT_TRUE(callbacks.register_callback("paneInputTargets",
                                                 [&]() -> std::expected<JsonArray, StarException> {
-                                                    auto targets = panes.inputTargetPanes();
+                                                    auto targets = panes.input_target_panes();
                                                     if (!targets)
                                                         return std::unexpected(
                                                             std::move(targets.error()));
@@ -5642,7 +5643,7 @@ const GameTestRegistration uiInputAndQueue(
             auto created = ScriptTestPane::create(**context);
             ASSERT_TRUE(created) << created.error().what();
             auto pane = std::move(*created);
-            pane->setAnchor(PaneAnchor::BottomLeft);
+            pane->set_anchor(PaneAnchor::BottomLeft);
             ASSERT_TRUE(pane->set_lua_root(*luaRoot));
             LuaCallbacks host;
             ASSERT_TRUE(
@@ -5658,7 +5659,7 @@ const GameTestRegistration uiInputAndQueue(
                                        }));
             ASSERT_TRUE(host.register_callback("cancelled", [&]() { ++cancellations; }));
             ASSERT_TRUE(pane->add_callbacks("host", std::move(host)));
-            auto displayed = panes.displayPane(PaneLayer::Window, pane, {});
+            auto displayed = panes.display_pane(PaneLayer::Window, pane, {});
             ASSERT_TRUE(displayed) << displayed.error().what();
             ASSERT_TRUE(pane->evaluate(R"LUA(
       function onAction(action, pressed, event)
@@ -5700,8 +5701,8 @@ const GameTestRegistration uiInputAndQueue(
         auto b = instances.value("b");
         ASSERT_TRUE(a);
         ASSERT_TRUE(b);
-        ASSERT_TRUE(panes.dismissPane(a));
-        auto redisplayed = panes.displayPane(PaneLayer::Window, a, {});
+        ASSERT_TRUE(panes.dismiss_pane(a));
+        auto redisplayed = panes.display_pane(PaneLayer::Window, a, {});
         ASSERT_TRUE(redisplayed) << redisplayed.error().what();
         // Native redisplay raises A above B despite the fixed declaration order.
         ASSERT_TRUE(
@@ -5714,18 +5715,18 @@ const GameTestRegistration uiInputAndQueue(
         EXPECT_EQ(**raised, Json("a"));
         auto modal = InputOrderPane::create(**context, false);
         ASSERT_TRUE(modal) << modal.error().what();
-        ASSERT_TRUE(panes.displayPane(PaneLayer::ModalWindow, *modal, {}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::ModalWindow, *modal, {}));
         auto blocked = controller.eval<Json>(
             "return manager:input({type='keyDown', key=3, actions={'Probe'}})");
         ASSERT_TRUE(blocked) << blocked.error().what();
         ASSERT_TRUE(*blocked);
         EXPECT_EQ(**blocked, Json(false));
-        ASSERT_TRUE(panes.dismissPane(*modal));
+        ASSERT_TRUE(panes.dismiss_pane(*modal));
         auto editor = textEditor(**context, "");
         ASSERT_TRUE(editor) << editor.error().what();
-        ASSERT_TRUE(b->addChild("editor", *editor));
+        ASSERT_TRUE(b->add_child("editor", *editor));
         ASSERT_TRUE((*editor)->focus());
-        auto captured = panes.inputTargetPanes();
+        auto captured = panes.input_target_panes();
         ASSERT_TRUE(captured) << captured.error().what();
         EXPECT_EQ(*captured, (List<std::shared_ptr<Pane>>{b}));
         ASSERT_TRUE((*editor)->blur());
@@ -5767,7 +5768,7 @@ const GameTestRegistration uiInputAndQueue(
         ASSERT_TRUE(controller.eval<Json>("manager:shutdown()"));
         ASSERT_TRUE(controller.uninit());
         EXPECT_TRUE(instances.empty());
-        EXPECT_FALSE(panes.topPane());
+        EXPECT_FALSE(panes.top_pane());
     });
 
 const GameTestRegistration statusPresentation(
@@ -5950,28 +5951,28 @@ const GameTestRegistration bookmarkEditor(
         std::shared_ptr<BaseScriptPane> editor;
         auto open = [&](Json bookmark) -> std::expected<void, StarException> {
             if (editor) {
-                if (auto dismissed = panes.dismissPane(editor); !dismissed)
+                if (auto dismissed = panes.dismiss_pane(editor); !dismissed)
                     return std::unexpected(std::move(dismissed.error()));
             }
             auto created = BaseScriptPane::create(**context, *paneConfig);
             if (!created)
                 return std::unexpected(std::move(created.error()));
             editor = std::move(*created);
-            editor->setAnchor(PaneAnchor::BottomLeft);
+            editor->set_anchor(PaneAnchor::BottomLeft);
             if (auto added = editor->set_lua_root(*luaRoot); !added)
                 return std::unexpected(std::move(added.error()));
-            auto textbox = editor->fetchChild<TextBoxWidget>("name");
+            auto textbox = editor->fetch_child<TextBoxWidget>("name");
             if (!textbox)
                 return std::unexpected(std::move(textbox.error()));
             // No glyph measurement is available in this renderer-free input fixture.
-            (*textbox)->setMaxWidth(-1);
+            (*textbox)->set_max_width(-1);
             if (auto added = editor->add_callbacks("player", *player_callbacks); !added)
                 return std::unexpected(std::move(added.error()));
             if (auto added = editor->add_callbacks("interface", interface); !added)
                 return std::unexpected(std::move(added.error()));
             if (auto added = editor->add_callbacks("world", world); !added)
                 return std::unexpected(std::move(added.error()));
-            if (auto displayed = panes.displayPane(PaneLayer::ModalWindow, editor, {}); !displayed)
+            if (auto displayed = panes.display_pane(PaneLayer::ModalWindow, editor, {}); !displayed)
                 return std::unexpected(std::move(displayed.error()));
             auto edited =
                 editor->call("editBookmark", {JsonObject{{"bookmark", std::move(bookmark)},
@@ -5990,14 +5991,14 @@ const GameTestRegistration bookmarkEditor(
         auto first = makeBookmark("first", "Duplicate");
         auto second = makeBookmark("second", "Duplicate");
         ASSERT_TRUE(open(first));
-        auto textbox = editor->fetchChild<TextBoxWidget>("name");
+        auto textbox = editor->fetch_child<TextBoxWidget>("name");
         ASSERT_TRUE(textbox) << textbox.error().what();
-        EXPECT_TRUE((*textbox)->hasFocus().value_or(false));
-        ASSERT_TRUE((*textbox)->setSelection(0, 9));
+        EXPECT_TRUE((*textbox)->has_focus().value_or(false));
+        ASSERT_TRUE((*textbox)->set_selection(0, 9));
         sendEditorEvent(**textbox, TextInputEvent{"Saved"});
         ASSERT_TRUE(fixture.root().reload());
         ASSERT_TRUE(editor->call("name", {}));
-        EXPECT_EQ((*textbox)->getText(), String("Saved"));
+        EXPECT_EQ((*textbox)->get_text(), String("Saved"));
         sendEditorEvent(**textbox, KeyDownEvent{Key::Return, KeyMod::NoMod});
         auto saved = model->teleport_bookmarks();
         ASSERT_TRUE(saved) << saved.error().what();
@@ -6006,10 +6007,10 @@ const GameTestRegistration bookmarkEditor(
         ASSERT_TRUE(open(second));
         ASSERT_TRUE(editor->call("ok", {}));
         ASSERT_TRUE(open(first));  // The stored name wins over the caller's stale name.
-        textbox = editor->fetchChild<TextBoxWidget>("name");
+        textbox = editor->fetch_child<TextBoxWidget>("name");
         ASSERT_TRUE(textbox);
-        EXPECT_EQ((*textbox)->getText(), String("Saved"));
-        ASSERT_TRUE((*textbox)->setText(""));
+        EXPECT_EQ((*textbox)->get_text(), String("Saved"));
+        ASSERT_TRUE((*textbox)->set_text(""));
         sendEditorEvent(**textbox, KeyDownEvent{Key::Return, KeyMod::NoMod});
         saved = model->teleport_bookmarks();
         ASSERT_TRUE(saved);
@@ -6023,9 +6024,9 @@ const GameTestRegistration bookmarkEditor(
                       bookmark == *first_target ? String("Remote Planet") : String("Duplicate"));
         }
         ASSERT_TRUE(open(first));
-        textbox = editor->fetchChild<TextBoxWidget>("name");
+        textbox = editor->fetch_child<TextBoxWidget>("name");
         ASSERT_TRUE(textbox);
-        ASSERT_TRUE((*textbox)->setText("Cancelled"));
+        ASSERT_TRUE((*textbox)->set_text("Cancelled"));
         sendEditorEvent(**textbox, KeyDownEvent{Key::Escape, KeyMod::NoMod});
         auto stored = model->to_json();
         ASSERT_TRUE(stored) << stored.error().what();
@@ -6068,7 +6069,7 @@ const GameTestRegistration bookmarkEditor(
         ASSERT_TRUE(saved);
         ASSERT_EQ(saved->size(), 1u);
         EXPECT_EQ((*saved)[0], *first_target);
-        ASSERT_TRUE(panes.dismissAllPanes());
+        ASSERT_TRUE(panes.dismiss_all_panes());
     });
 
 // Observe only the final speaker boundary; production Lua still chooses the
@@ -6083,8 +6084,8 @@ public:
         return pane;
     }
 
-    std::expected<LuaCallbacks, StarException> makePaneCallbacks() override {
-        auto callbacks = BaseScriptPane::makePaneCallbacks();
+    std::expected<LuaCallbacks, StarException> make_pane_callbacks() override {
+        auto callbacks = BaseScriptPane::make_pane_callbacks();
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         callbacks->remove_callback("playSound");
@@ -6115,7 +6116,7 @@ const GameTestRegistration popupPresentation(
                       JsonObject{{"GuiClose", JsonArray{JsonObject{{"type", "key"},
                                                                    {"value", "Esc"},
                                                                    {"mods", JsonArray{}}}}}}));
-        ASSERT_TRUE((*context)->refreshKeybindings());
+        ASSERT_TRUE((*context)->refresh_keybindings());
         auto luaRoot = LuaRoot::create(fixture.root());
         ASSERT_TRUE(luaRoot) << luaRoot.error().what();
         auto assets = fixture.root().assets();
@@ -6132,36 +6133,36 @@ const GameTestRegistration popupPresentation(
         ASSERT_TRUE(created) << created.error().what();
         auto popup = std::move(*created);
         ASSERT_TRUE(popup->set_lua_root(*luaRoot));
-        popup->setAnchor(PaneAnchor::BottomLeft);
+        popup->set_anchor(PaneAnchor::BottomLeft);
         auto message = textEditor(**context, "");
         ASSERT_TRUE(message) << message.error().what();
-        (*message)->setMaxWidth(-1);
-        ASSERT_TRUE(popup->addChild("message", *message));
+        (*message)->set_max_width(-1);
+        ASSERT_TRUE(popup->add_child("message", *message));
         PaneManager panes(**context);
-        ASSERT_TRUE(panes.displayPane(PaneLayer::Window, popup, {}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::Window, popup, {}));
         ASSERT_TRUE(popup->call("showPopup",
                                 {JsonObject{{"message", "^red;First café Ω^reset;\nSecond line"},
                                             {"title", "Native title"},
                                             {"subtitle", "Native subtitle"},
                                             {"sound", ""}}}));
         EXPECT_EQ(popup->title(), String("Native title"));
-        EXPECT_EQ(popup->subTitle(), String("Native subtitle"));
-        EXPECT_EQ((*message)->getText(), String("^red;First café Ω^reset;\nSecond line"));
+        EXPECT_EQ(popup->sub_title(), String("Native subtitle"));
+        EXPECT_EQ((*message)->get_text(), String("^red;First café Ω^reset;\nSecond line"));
         EXPECT_TRUE(sounds.empty());
 
         auto back = ScriptTestPane::create(**context);
         ASSERT_TRUE(back) << back.error().what();
-        (*back)->setAnchor(PaneAnchor::BottomLeft);
+        (*back)->set_anchor(PaneAnchor::BottomLeft);
         ASSERT_TRUE((*back)->set_lua_root(*luaRoot));
-        ASSERT_TRUE(panes.displayPane(PaneLayer::Window, *back, {}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::Window, *back, {}));
         ASSERT_TRUE(popup->hide());
         ASSERT_TRUE(popup->call("showPopup",
                                 {JsonObject{{"message", "Latest"}, {"sound", "/override.ogg"}}}));
-        EXPECT_EQ((*message)->getText(), String("Latest"));
+        EXPECT_EQ((*message)->get_text(), String("Latest"));
         EXPECT_EQ(popup->title(), String(""));
-        EXPECT_EQ(popup->subTitle(), String(""));
+        EXPECT_EQ(popup->sub_title(), String(""));
         EXPECT_TRUE(popup->visibility());
-        EXPECT_EQ(panes.topPane(), *back);  // Replacing a displayed popup does not raise it.
+        EXPECT_EQ(panes.top_pane(), *back);  // Replacing a displayed popup does not raise it.
         EXPECT_EQ(sounds, (StringList{"/override.ogg"}));
         ASSERT_TRUE(popup->call("showPopup", {JsonObject{{"message", "Random default"}}}));
         auto defaults = (*assets)->json("/interface/windowconfig/popup.config:onShowSound");
@@ -6181,39 +6182,39 @@ const GameTestRegistration popupPresentation(
                                                          {"title", "Reload title"},
                                                          {"subtitle", "Reload subtitle"},
                                                          {"sound", ""}}}));
-        popup->setTitleString("Displaced title", "Displaced subtitle");
-        ASSERT_TRUE((*message)->setText("Displaced text"));
+        popup->set_title_string("Displaced title", "Displaced subtitle");
+        ASSERT_TRUE((*message)->set_text("Displaced text"));
         ASSERT_TRUE(fixture.root().reload());
         ASSERT_TRUE(popup->tick(0));
-        EXPECT_EQ((*message)->getText(), String("Retained latest"));
+        EXPECT_EQ((*message)->get_text(), String("Retained latest"));
         EXPECT_EQ(popup->title(), String("Reload title"));
-        EXPECT_EQ(popup->subTitle(), String("Reload subtitle"));
+        EXPECT_EQ(popup->sub_title(), String("Reload subtitle"));
         EXPECT_EQ(sounds.size(), count);
-        popup->setTitleString("Displaced again", "");
-        ASSERT_TRUE((*message)->setText("Displaced again"));
+        popup->set_title_string("Displaced again", "");
+        ASSERT_TRUE((*message)->set_text("Displaced again"));
         ASSERT_TRUE((*luaRoot)->restart());
         ASSERT_TRUE(popup->tick(0));
-        EXPECT_EQ((*message)->getText(), String("Retained latest"));
+        EXPECT_EQ((*message)->get_text(), String("Retained latest"));
         EXPECT_EQ(popup->title(), String("Reload title"));
         EXPECT_EQ(sounds.size(), count);
 
-        auto escaped = popup->sendEvent(KeyDownEvent{Key::Escape, KeyMod::NoMod});
+        auto escaped = popup->send_event(KeyDownEvent{Key::Escape, KeyMod::NoMod});
         ASSERT_TRUE(escaped) << escaped.error().what();
         EXPECT_TRUE(*escaped);
-        EXPECT_TRUE(popup->isDismissed());
-        ASSERT_TRUE(panes.dismissPane(popup));
-        ASSERT_TRUE(panes.displayPane(PaneLayer::Window, popup, {}));
-        EXPECT_EQ(panes.topPane(), popup);  // A genuine reopen returns to the front.
+        EXPECT_TRUE(popup->is_dismissed());
+        ASSERT_TRUE(panes.dismiss_pane(popup));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::Window, popup, {}));
+        EXPECT_EQ(panes.top_pane(), popup);  // A genuine reopen returns to the front.
         ASSERT_TRUE(popup->call("ok", {}));
-        EXPECT_TRUE(popup->isDismissed());
-        ASSERT_TRUE(panes.dismissPane(popup));
-        ASSERT_TRUE(panes.displayPane(PaneLayer::Window, popup, {}));
+        EXPECT_TRUE(popup->is_dismissed());
+        ASSERT_TRUE(panes.dismiss_pane(popup));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::Window, popup, {}));
         ASSERT_TRUE(
             popup->call("showPopup", {JsonObject{{"message", "Close button"}, {"sound", ""}}}));
         ASSERT_TRUE(popup->call("close", {}));
-        EXPECT_TRUE(popup->isDismissed());
+        EXPECT_TRUE(popup->is_dismissed());
         EXPECT_EQ(sounds.size(), count);
-        ASSERT_TRUE(panes.dismissAllPanes());
+        ASSERT_TRUE(panes.dismiss_all_panes());
     });
 
 const GameTestRegistration songbookPresentation(
@@ -6263,13 +6264,13 @@ const GameTestRegistration songbookPresentation(
         auto created = BaseScriptPane::create(**context, *paneConfig);
         ASSERT_TRUE(created) << created.error().what();
         auto pane = std::move(*created);
-        pane->setAnchor(PaneAnchor::BottomLeft);
+        pane->set_anchor(PaneAnchor::BottomLeft);
         ASSERT_TRUE(pane->set_lua_root(*luaRoot));
         for (auto const& name : {String("group"), String("search")}) {
             auto textbox = textEditor(**context, "");
             ASSERT_TRUE(textbox) << textbox.error().what();
-            (*textbox)->setMaxWidth(-1);
-            ASSERT_TRUE(pane->addChild(name, *textbox));
+            (*textbox)->set_max_width(-1);
+            ASSERT_TRUE(pane->add_child(name, *textbox));
         }
         auto songs = std::make_shared<Widget>(**context);
         auto schema = Json::parse_json(R"JSON({
@@ -6279,103 +6280,103 @@ const GameTestRegistration songbookPresentation(
         ASSERT_TRUE(schema) << schema.error().what();
         auto list = ListWidget::create(**context, *schema);
         ASSERT_TRUE(list) << list.error().what();
-        (*list)->registerMemberCallback("songName",
-                                        [](Widget&) -> std::expected<void, StarException> {
-                                            return {};
-                                        });
-        ASSERT_TRUE(songs->addChild("list", *list));
-        ASSERT_TRUE(pane->addChild("songs", songs));
+        (*list)->register_member_callback("songName",
+                                          [](Widget&) -> std::expected<void, StarException> {
+                                              return {};
+                                          });
+        ASSERT_TRUE(songs->add_child("list", *list));
+        ASSERT_TRUE(pane->add_child("songs", songs));
         auto domain = Songbook::create(root, "human");
         ASSERT_TRUE(domain) << domain.error().what();
         auto callbacks = lua_bindings::make_songbook_callbacks(**domain);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(pane->add_callbacks("songbook", *callbacks));
         PaneManager panes(**context);
-        auto displayed = panes.displayPane(PaneLayer::Window, pane, {});
+        auto displayed = panes.display_pane(PaneLayer::Window, pane, {});
         ASSERT_TRUE(displayed) << displayed.error().what();
         ASSERT_TRUE(pane->call("btnPlay", {}));
-        EXPECT_FALSE(pane->isDismissed());
+        EXPECT_FALSE(pane->is_dismissed());
         EXPECT_FALSE((*domain)->active());
-        auto search = pane->fetchChild<TextBoxWidget>("search");
-        auto group = pane->fetchChild<TextBoxWidget>("group");
+        auto search = pane->fetch_child<TextBoxWidget>("search");
+        auto group = pane->fetch_child<TextBoxWidget>("group");
         ASSERT_TRUE(search) << search.error().what();
         ASSERT_TRUE(group) << group.error().what();
-        ASSERT_TRUE((*search)->setText("zzsongbook"));
+        ASSERT_TRUE((*search)->set_text("zzsongbook"));
         ASSERT_TRUE(pane->call("search", {}));
         StringList visibleResources;
-        for (std::size_t index = 0; index < (*list)->listSize(); ++index) {
-            auto path = (*list)->itemAt(index)->data().to_string();
+        for (std::size_t index = 0; index < (*list)->list_size(); ++index) {
+            auto path = (*list)->item_at(index)->data().to_string();
             ASSERT_TRUE(path) << path.error().what();
             visibleResources.push_back(std::move(*path));
         }
         ASSERT_EQ(visibleResources, (StringList{"/songs/Nested/zzsongbookB.abc", resource,
                                                 "/songs/zzsongbookZ.abc"}));
-        ASSERT_TRUE((*search)->setText("CAFÉ"));
+        ASSERT_TRUE((*search)->set_text("CAFÉ"));
         ASSERT_TRUE(pane->call("search", {}));
-        EXPECT_EQ((*list)->listSize(), 0u);  // Native case folding is not Unicode folding.
-        ASSERT_TRUE((*search)->setText("CAFé"));
+        EXPECT_EQ((*list)->list_size(), 0u);  // Native case folding is not Unicode folding.
+        ASSERT_TRUE((*search)->set_text("CAFé"));
         ASSERT_TRUE(pane->call("search", {}));
-        EXPECT_EQ((*list)->listSize(), 1u);
-        ASSERT_TRUE((*search)->setText("[a]"));
+        EXPECT_EQ((*list)->list_size(), 1u);
+        ASSERT_TRUE((*search)->set_text("[a]"));
         ASSERT_TRUE(pane->call("search", {}));
-        ASSERT_EQ((*list)->listSize(), 1u);
-        auto row = (*list)->itemAt(0);
+        ASSERT_EQ((*list)->list_size(), 1u);
+        auto row = (*list)->item_at(0);
         EXPECT_EQ(row->data(), Json(resource));
-        auto label = row->fetchChild<TextBoxWidget>("songName");
+        auto label = row->fetch_child<TextBoxWidget>("songName");
         ASSERT_TRUE(label) << label.error().what();
-        EXPECT_EQ((*label)->getText(),
+        EXPECT_EQ((*label)->get_text(),
                   String("^#bbb;zzsongbook^#7f7;[A]^#bbb;.Café^#7f7;[A]^#bbb;"));
-        ASSERT_TRUE((*list)->setSelected(0));
-        ASSERT_TRUE((*group)->setText("Band Ω"));
+        ASSERT_TRUE((*list)->set_selected(0));
+        ASSERT_TRUE((*group)->set_text("Band Ω"));
         ASSERT_TRUE(pane->call("btnPlay", {}));
-        EXPECT_TRUE(pane->isDismissed());
+        EXPECT_TRUE(pane->is_dismissed());
         EXPECT_TRUE((*domain)->active());
         EXPECT_EQ((*domain)->song(), (Json(JsonObject{{"resource", resource}, {"abc", abc}})));
         EXPECT_EQ((*domain)->time_source(), std::optional<String>("Band Ω"));
-        ASSERT_TRUE(panes.dismissPane(pane));
-        ASSERT_TRUE(panes.displayPane(PaneLayer::Window, pane, {}));
-        EXPECT_EQ((*search)->getText(), String("[a]"));
-        EXPECT_EQ((*group)->getText(), String("Band Ω"));
-        EXPECT_EQ((*list)->selectedWidget(), row);
-        auto closed = pane->sendEvent(KeyDownEvent{Key::Escape, KeyMod::NoMod});
+        ASSERT_TRUE(panes.dismiss_pane(pane));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::Window, pane, {}));
+        EXPECT_EQ((*search)->get_text(), String("[a]"));
+        EXPECT_EQ((*group)->get_text(), String("Band Ω"));
+        EXPECT_EQ((*list)->selected_widget(), row);
+        auto closed = pane->send_event(KeyDownEvent{Key::Escape, KeyMod::NoMod});
         ASSERT_TRUE(closed) << closed.error().what();
         EXPECT_TRUE(*closed);
-        EXPECT_TRUE(pane->isDismissed());
+        EXPECT_TRUE(pane->is_dismissed());
         EXPECT_TRUE((*domain)->active());
-        ASSERT_TRUE(panes.dismissPane(pane));
-        ASSERT_TRUE(panes.displayPane(PaneLayer::Window, pane, {}));
-        ASSERT_TRUE((*search)->setText("zzsongbook"));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::Window, pane, {}));
+        ASSERT_TRUE((*search)->set_text("zzsongbook"));
         ASSERT_TRUE(pane->call("search", {}));
-        ASSERT_TRUE((*list)->setSelected(0));
+        ASSERT_TRUE((*list)->set_selected(0));
         ASSERT_TRUE(root.reload());
         ASSERT_TRUE(pane->call("update", {}));
-        EXPECT_FALSE((*list)->selectedWidget());
-        EXPECT_EQ((*group)->getText(), String("Band Ω"));
+        EXPECT_FALSE((*list)->selected_widget());
+        EXPECT_EQ((*group)->get_text(), String("Band Ω"));
         ASSERT_TRUE(File::write_file(String("X:5\nK:C\nF|\n"),
                                      File::relative_to(overlay, "songs/zzsongbookNew.abc")));
         ASSERT_TRUE(root.reload());
         ASSERT_TRUE(pane->call("update", {}));
         visibleResources.clear();
-        for (std::size_t index = 0; index < (*list)->listSize(); ++index) {
-            auto path = (*list)->itemAt(index)->data().to_string();
+        for (std::size_t index = 0; index < (*list)->list_size(); ++index) {
+            auto path = (*list)->item_at(index)->data().to_string();
             ASSERT_TRUE(path) << path.error().what();
             visibleResources.push_back(std::move(*path));
         }
         EXPECT_EQ(visibleResources,
                   (StringList{"/songs/Nested/zzsongbookB.abc", resource, "/songs/zzsongbookNew.abc",
                               "/songs/zzsongbookZ.abc"}));
-        EXPECT_FALSE((*list)->selectedWidget());
+        EXPECT_FALSE((*list)->selected_widget());
         EXPECT_EQ((*domain)->song(), (Json(JsonObject{{"resource", resource}, {"abc", abc}})));
         EXPECT_EQ((*domain)->time_source(), std::optional<String>("Band Ω"));
-        ASSERT_TRUE((*list)->setSelected(0));
-        ASSERT_TRUE(panes.dismissPane(pane));
+        ASSERT_TRUE((*list)->set_selected(0));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
         ASSERT_TRUE(File::write_file(String("X:6\nK:C\nG|\n"),
                                      File::relative_to(overlay, "songs/zzsongbookClosed.abc")));
         ASSERT_TRUE(root.reload());
-        ASSERT_TRUE(panes.displayPane(PaneLayer::Window, pane, {}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::Window, pane, {}));
         visibleResources.clear();
-        for (std::size_t index = 0; index < (*list)->listSize(); ++index) {
-            auto path = (*list)->itemAt(index)->data().to_string();
+        for (std::size_t index = 0; index < (*list)->list_size(); ++index) {
+            auto path = (*list)->item_at(index)->data().to_string();
             ASSERT_TRUE(path);
             visibleResources.push_back(std::move(*path));
         }
@@ -6383,11 +6384,11 @@ const GameTestRegistration songbookPresentation(
                   (StringList{"/songs/Nested/zzsongbookB.abc", resource,
                               "/songs/zzsongbookClosed.abc", "/songs/zzsongbookNew.abc",
                               "/songs/zzsongbookZ.abc"}));
-        EXPECT_FALSE((*list)->selectedWidget());
-        EXPECT_EQ((*search)->getText(), String("zzsongbook"));
-        EXPECT_EQ((*group)->getText(), String("Band Ω"));
+        EXPECT_FALSE((*list)->selected_widget());
+        EXPECT_EQ((*search)->get_text(), String("zzsongbook"));
+        EXPECT_EQ((*group)->get_text(), String("Band Ω"));
         EXPECT_EQ((*domain)->song(), (Json(JsonObject{{"resource", resource}, {"abc", abc}})));
-        ASSERT_TRUE(panes.dismissAllPanes());
+        ASSERT_TRUE(panes.dismiss_all_panes());
     });
 
 const GameTestRegistration uiRetainedWindow(
@@ -6414,7 +6415,7 @@ const GameTestRegistration uiRetainedWindow(
                                                              StarException> {
                                             if (!instance)
                                                 return std::optional<LuaCallbacks>{};
-                                            auto bound = instance->makePaneCallbacks();
+                                            auto bound = instance->make_pane_callbacks();
                                             if (!bound)
                                                 return std::unexpected(std::move(bound.error()));
                                             return std::optional<LuaCallbacks>(std::move(*bound));
@@ -6425,16 +6426,16 @@ const GameTestRegistration uiRetainedWindow(
                                             if (!instance)
                                                 return std::unexpected(
                                                     GuiException("Missing retained pane"));
-                                            return panes.displayPane(PaneLayer::Window, instance,
-                                                                     {});
+                                            return panes.display_pane(PaneLayer::Window, instance,
+                                                                      {});
                                         }));
         ASSERT_TRUE(
             callbacks.register_callback("destroyPane",
                                         [&](String const&) -> std::expected<void, StarException> {
                                             if (!instance)
                                                 return {};
-                                            if (panes.isDisplayed(instance)) {
-                                                if (auto dismissed = panes.dismissPane(instance);
+                                            if (panes.is_displayed(instance)) {
+                                                if (auto dismissed = panes.dismiss_pane(instance);
                                                     !dismissed)
                                                     return std::unexpected(
                                                         std::move(dismissed.error()));
@@ -6446,11 +6447,11 @@ const GameTestRegistration uiRetainedWindow(
         auto created = ScriptTestPane::create(**context);
         ASSERT_TRUE(created) << created.error().what();
         instance = std::move(*created);
-        instance->setAnchor(PaneAnchor::BottomLeft);
+        instance->set_anchor(PaneAnchor::BottomLeft);
         ASSERT_TRUE(instance->set_lua_root(*luaRoot));
         auto textbox = textEditor(**context, "Retained band Ω");
         ASSERT_TRUE(textbox) << textbox.error().what();
-        ASSERT_TRUE(instance->addChild("band", *textbox));
+        ASSERT_TRUE(instance->add_child("band", *textbox));
         std::weak_ptr<Pane> released = instance;
         auto opened = script->eval<bool>(R"LUA(
     local definition = root.assetJson("/interface.config:panes.songbook")
@@ -6462,10 +6463,10 @@ const GameTestRegistration uiRetainedWindow(
   )LUA");
         ASSERT_TRUE(opened) << opened.error().what();
         EXPECT_TRUE(*opened);
-        ASSERT_TRUE(panes.dismissPane(instance));
+        ASSERT_TRUE(panes.dismiss_pane(instance));
         ASSERT_TRUE(script->eval<LuaValue>("manager:update()"));
         EXPECT_FALSE(released.expired());
-        EXPECT_FALSE(panes.topPane());
+        EXPECT_FALSE(panes.top_pane());
         auto reopened = script->eval<bool>(R"LUA(
     manager = UiManager.new(checkpoint, definitions,
       {hasPlayer = true, inWorld = true, playerGeneration = 1, worldGeneration = 2})
@@ -6475,9 +6476,9 @@ const GameTestRegistration uiRetainedWindow(
   )LUA");
         ASSERT_TRUE(reopened) << reopened.error().what();
         EXPECT_TRUE(*reopened);
-        EXPECT_EQ((*textbox)->getText(), String("Retained band Ω"));
-        EXPECT_EQ(panes.topPane(), instance);
-        ASSERT_TRUE(panes.dismissPane(instance));
+        EXPECT_EQ((*textbox)->get_text(), String("Retained band Ω"));
+        EXPECT_EQ(panes.top_pane(), instance);
+        ASSERT_TRUE(panes.dismiss_pane(instance));
         ASSERT_TRUE(script->eval<LuaValue>("manager:update()"));
         auto expired = script->eval<bool>(R"LUA(
     manager:enqueue("$ui", "open", {id = "songbook"})
@@ -6610,7 +6611,7 @@ const GameTestRegistration scriptReloadDuringEditorCallback(
         auto created = ScriptTestPane::create(**context);
         ASSERT_TRUE(created) << created.error().what();
         auto pane = std::move(*created);
-        pane->setAnchor(PaneAnchor::BottomLeft);
+        pane->set_anchor(PaneAnchor::BottomLeft);
         ASSERT_TRUE(pane->set_lua_root(*luaRoot));
         std::optional<LuaFunction> escapedGetText;
         LuaCallbacks host;
@@ -6630,10 +6631,10 @@ const GameTestRegistration scriptReloadDuringEditorCallback(
                                       return {};
                                   });
         ASSERT_TRUE(editor) << editor.error().what();
-        (*editor)->setMaxWidth(-1);
-        ASSERT_TRUE(pane->addChild("input", *editor));
+        (*editor)->set_max_width(-1);
+        ASSERT_TRUE(pane->add_child("input", *editor));
         PaneManager panes(**context);
-        ASSERT_TRUE(panes.displayPane(PaneLayer::Window, pane, {}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::Window, pane, {}));
         ASSERT_TRUE(pane->evaluate(R"LUA(
     storage.changes = 0
     function inputChanged()
@@ -6664,8 +6665,8 @@ const GameTestRegistration scriptReloadDuringEditorCallback(
         ASSERT_TRUE(*restored);
         EXPECT_EQ(**restored, (Json(JsonArray{1, "after reload", "after reload"})));
         EXPECT_FALSE(escapedGetText->invoke<String>("input"));
-        EXPECT_EQ((*editor)->getText(), String("after reload"));
-        ASSERT_TRUE(panes.dismissAllPanes());
+        EXPECT_EQ((*editor)->get_text(), String("after reload"));
+        ASSERT_TRUE(panes.dismiss_all_panes());
     });
 
 const GameTestRegistration uiGlobalActions(
@@ -6685,10 +6686,10 @@ const GameTestRegistration uiGlobalActions(
         ASSERT_TRUE(
             callbacks.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         ASSERT_TRUE(callbacks.register_callback("paneLayerOccupied", [&](String const&) {
-            return static_cast<bool>(panes.topPane({PaneLayer::ModalWindow}));
+            return static_cast<bool>(panes.top_pane({PaneLayer::ModalWindow}));
         }));
         ASSERT_TRUE(callbacks.register_callback("paneInputTargets", [&] {
-            if (!instance || panes.topPane() != instance)
+            if (!instance || panes.top_pane() != instance)
                 return JsonArray{};
             return modalMenu ? JsonArray{"EscapeDialog"} : JsonArray{"probe"};
         }));
@@ -6700,7 +6701,7 @@ const GameTestRegistration uiGlobalActions(
                                             if (!result)
                                                 return std::unexpected(std::move(result.error()));
                                             instance = std::move(*result);
-                                            instance->setAnchor(PaneAnchor::BottomLeft);
+                                            instance->set_anchor(PaneAnchor::BottomLeft);
                                             ++created;
                                             return instance->set_lua_root(*luaRoot);
                                         }));
@@ -6711,7 +6712,7 @@ const GameTestRegistration uiGlobalActions(
                                                              StarException> {
                                             if (!instance)
                                                 return std::optional<LuaCallbacks>{};
-                                            auto bound = instance->makePaneCallbacks();
+                                            auto bound = instance->make_pane_callbacks();
                                             if (!bound)
                                                 return std::unexpected(std::move(bound.error()));
                                             return std::optional<LuaCallbacks>(std::move(*bound));
@@ -6720,12 +6721,12 @@ const GameTestRegistration uiGlobalActions(
             callbacks
                 .register_callback("displayRegisteredPane",
                                    [&](String const&) -> std::expected<void, StarException> {
-                                       if (panes.isDisplayed(instance))
+                                       if (panes.is_displayed(instance))
                                            return instance->show();
                                        auto displayed =
-                                           panes.displayPane(modalMenu ? PaneLayer::ModalWindow
-                                                                       : PaneLayer::Window,
-                                                             instance, {});
+                                           panes.display_pane(modalMenu ? PaneLayer::ModalWindow
+                                                                        : PaneLayer::Window,
+                                                              instance, {});
                                        if (!displayed)
                                            return std::unexpected(std::move(displayed.error()));
                                        if (modalMenu) {
@@ -6741,8 +6742,8 @@ const GameTestRegistration uiGlobalActions(
         ASSERT_TRUE(
             callbacks.register_callback("destroyPane",
                                         [&](String const&) -> std::expected<void, StarException> {
-                                            if (instance && panes.isDisplayed(instance)) {
-                                                if (auto dismissed = panes.dismissPane(instance);
+                                            if (instance && panes.is_displayed(instance)) {
+                                                if (auto dismissed = panes.dismiss_pane(instance);
                                                     !dismissed)
                                                     return std::unexpected(
                                                         std::move(dismissed.error()));
@@ -6770,20 +6771,20 @@ const GameTestRegistration uiGlobalActions(
   )LUA"));
         auto modal = InputOrderPane::create(**context, false);
         ASSERT_TRUE(modal) << modal.error().what();
-        ASSERT_TRUE(panes.displayPane(PaneLayer::ModalWindow, *modal, {}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::ModalWindow, *modal, {}));
         auto blocked = script->eval<bool>("return press(false)");
         ASSERT_TRUE(blocked) << blocked.error().what();
         EXPECT_FALSE(*blocked);
         EXPECT_EQ(created, 0u);
-        ASSERT_TRUE(panes.dismissPane(*modal));
+        ASSERT_TRUE(panes.dismiss_pane(*modal));
         auto focused = InputOrderPane::create(**context, false);
         ASSERT_TRUE(focused) << focused.error().what();
         auto editor = textEditor(**context, "");
         ASSERT_TRUE(editor) << editor.error().what();
-        ASSERT_TRUE((*focused)->addChild("editor", *editor));
-        ASSERT_TRUE(panes.displayPane(PaneLayer::Window, *focused, {}));
+        ASSERT_TRUE((*focused)->add_child("editor", *editor));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::Window, *focused, {}));
         ASSERT_TRUE((*editor)->focus());
-        auto captured = panes.keyboardCapturedPane();
+        auto captured = panes.keyboard_captured_pane();
         ASSERT_TRUE(captured) << captured.error().what();
         EXPECT_EQ(*captured, *focused);
         blocked = script->eval<bool>("return press(true)");
@@ -6795,26 +6796,26 @@ const GameTestRegistration uiGlobalActions(
         ASSERT_TRUE(opened) << opened.error().what();
         EXPECT_TRUE(*opened);
         EXPECT_EQ(created, 1u);
-        EXPECT_EQ(panes.topPane(), instance);
+        EXPECT_EQ(panes.top_pane(), instance);
         // Reconstruct the production manager checkpoint while a key remains held.
         auto repeated = script->eval<bool>("manager = UiManager.new(state, definitions, session); "
                                            "manager:restore(); return press(false)");
         ASSERT_TRUE(repeated) << repeated.error().what();
         EXPECT_TRUE(*repeated);
-        EXPECT_FALSE(instance->isDismissed());
+        EXPECT_FALSE(instance->is_dismissed());
         ASSERT_TRUE(script->eval<bool>("return release()"));
         ASSERT_TRUE(script->eval<bool>("return press(false)"));
-        EXPECT_TRUE(instance->isDismissed());
+        EXPECT_TRUE(instance->is_dismissed());
         ASSERT_TRUE(panes.update(0));
         ASSERT_TRUE(script->eval<LuaValue>("manager:update(); release()"));
         ASSERT_TRUE(script->eval<bool>("return press(false)"));
         EXPECT_EQ(created, 1u);
-        EXPECT_FALSE(instance->isDismissed());
+        EXPECT_FALSE(instance->is_dismissed());
         ASSERT_TRUE(script->eval<LuaValue>(
             "release(); manager:suspend({hasPlayer=true, playerGeneration=2})"));
         EXPECT_FALSE(instance);
-        EXPECT_EQ(panes.topPane(), *focused);
-        ASSERT_TRUE(panes.dismissAllPanes());
+        EXPECT_EQ(panes.top_pane(), *focused);
+        ASSERT_TRUE(panes.dismiss_all_panes());
 
         // A remapped opener need not also be GuiClose. Its local action must close
         // its own modal while unrelated modal barriers still block global opening.
@@ -6831,21 +6832,21 @@ const GameTestRegistration uiGlobalActions(
         auto menuOpened = script->eval<bool>("return press(false)");
         ASSERT_TRUE(menuOpened);
         EXPECT_TRUE(*menuOpened);
-        EXPECT_FALSE(instance->isDismissed());
+        EXPECT_FALSE(instance->is_dismissed());
         ASSERT_TRUE(script->eval<bool>("return press(false)"));
-        EXPECT_FALSE(instance->isDismissed());
+        EXPECT_FALSE(instance->is_dismissed());
         ASSERT_TRUE(script->eval<bool>("return release()"));
         auto menuClosed = script->eval<bool>("return press(false)");
         ASSERT_TRUE(menuClosed);
         EXPECT_TRUE(*menuClosed);
-        EXPECT_TRUE(instance->isDismissed());
+        EXPECT_TRUE(instance->is_dismissed());
         ASSERT_TRUE(panes.update(0));
         ASSERT_TRUE(script->eval<LuaValue>("manager:update(); release()"));
         ASSERT_TRUE(script->eval<bool>("return press(false)"));
-        EXPECT_FALSE(instance->isDismissed());
+        EXPECT_FALSE(instance->is_dismissed());
         EXPECT_EQ(created, 2u);
         ASSERT_TRUE(script->eval<LuaValue>("release(); manager:shutdown()"));
-        ASSERT_TRUE(panes.dismissAllPanes());
+        ASSERT_TRUE(panes.dismiss_all_panes());
     });
 
 const GameTestRegistration uiPausePolicy(
@@ -6861,7 +6862,7 @@ const GameTestRegistration uiPausePolicy(
         LuaCallbacks callbacks;
         ASSERT_TRUE(callbacks.register_callback("paneDisplayed", [&](String const& id) {
             auto pane = id == "EscapeDialog" ? escape : id == "Options" ? options : nullptr;
-            return pane && pane->isDisplayed();
+            return pane && pane->is_displayed();
         }));
         ASSERT_TRUE(script->set_callbacks("interface", callbacks));
         auto checkPause = [&](bool expected) {
@@ -6875,7 +6876,7 @@ const GameTestRegistration uiPausePolicy(
             auto pane = Pane::create(**context);
             if (!pane)
                 return std::unexpected(std::move(pane.error()));
-            (*pane)->setAnchor(PaneAnchor::BottomLeft);
+            (*pane)->set_anchor(PaneAnchor::BottomLeft);
             return *pane;
         };
         auto escapePane = createPane();
@@ -6887,30 +6888,30 @@ const GameTestRegistration uiPausePolicy(
         escape = *escapePane;
         options = *optionsPane;
         checkPause(false);
-        ASSERT_TRUE(panes.displayPane(PaneLayer::ModalWindow, *otherModal, {}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::ModalWindow, *otherModal, {}));
         checkPause(false);
 
-        ASSERT_TRUE(panes.displayPane(PaneLayer::ModalWindow, escape, {}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::ModalWindow, escape, {}));
         checkPause(true);
         ASSERT_TRUE(escape->hide());
         checkPause(true);
-        ASSERT_TRUE(panes.dismissPane(escape));
+        ASSERT_TRUE(panes.dismiss_pane(escape));
         checkPause(false);
 
-        ASSERT_TRUE(panes.displayPane(PaneLayer::ModalWindow, options, {}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::ModalWindow, options, {}));
         checkPause(true);
-        ASSERT_TRUE(panes.displayPane(PaneLayer::ModalWindow, escape, {}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::ModalWindow, escape, {}));
         checkPause(true);
-        ASSERT_TRUE(panes.dismissPane(options));
+        ASSERT_TRUE(panes.dismiss_pane(options));
         checkPause(true);
-        ASSERT_TRUE(panes.dismissPane(escape));
+        ASSERT_TRUE(panes.dismiss_pane(escape));
         checkPause(false);
 
-        ASSERT_TRUE(panes.displayPane(PaneLayer::ModalWindow, options, {}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::ModalWindow, options, {}));
         checkPause(true);
-        ASSERT_TRUE(panes.dismissPane(options));
+        ASSERT_TRUE(panes.dismiss_pane(options));
         checkPause(false);
-        ASSERT_TRUE(panes.dismissPane(*otherModal));
+        ASSERT_TRUE(panes.dismiss_pane(*otherModal));
     });
 
 const GameTestRegistration codexPresentation(
@@ -7009,7 +7010,7 @@ const GameTestRegistration codexPresentation(
         auto createdPane = BaseScriptPane::create(**context, *paneConfig);
         ASSERT_TRUE(createdPane) << createdPane.error().what();
         auto pane = std::move(*createdPane);
-        pane->setAnchor(PaneAnchor::BottomLeft);
+        pane->set_anchor(PaneAnchor::BottomLeft);
         ASSERT_TRUE(pane->set_lua_root(*luaRoot));
         ASSERT_TRUE(pane->add_callbacks("player", *player_callbacks));
         // Actual native controls and domain callbacks; only renderer-dependent label
@@ -7018,25 +7019,25 @@ const GameTestRegistration codexPresentation(
                                  String("pageNum"), String("selectLabel")}) {
             auto text = textEditor(**context, "");
             ASSERT_TRUE(text) << text.error().what();
-            (*text)->setMaxWidth(-1);
-            ASSERT_TRUE(pane->addChild(name, *text));
+            (*text)->set_max_width(-1);
+            ASSERT_TRUE(pane->add_child(name, *text));
         }
         for (auto const& name : {String("prevButton"), String("nextButton")}) {
             auto button = ButtonWidget::create(**context);
             ASSERT_TRUE(button) << button.error().what();
-            ASSERT_TRUE(pane->addChild(name, *button));
+            ASSERT_TRUE(pane->add_child(name, *button));
         }
         auto group = std::make_shared<ButtonGroupWidget>(**context);
         for (auto const& entry : {std::pair{-1, String("apex")}, std::pair{5, String("other")}}) {
             auto button = ButtonWidget::create(**context);
             ASSERT_TRUE(button) << button.error().what();
-            (*button)->setData(JsonObject{{"species", entry.second}});
-            (*button)->setButtonGroup(group, entry.first);
-            ASSERT_TRUE(group->addChild(entry.second, *button));
+            (*button)->set_data(JsonObject{{"species", entry.second}});
+            (*button)->set_button_group(group, entry.first);
+            ASSERT_TRUE(group->add_child(entry.second, *button));
         }
         ASSERT_TRUE(group->select(-1));
-        ASSERT_TRUE(pane->addChild("speciesTabs", group));
-        group->setCallback([&](Widget&) -> std::expected<void, StarException> {
+        ASSERT_TRUE(pane->add_child("speciesTabs", group));
+        group->set_callback([&](Widget&) -> std::expected<void, StarException> {
             auto result = pane->call("updateSpecies", {});
             if (!result)
                 return std::unexpected(std::move(result.error()));
@@ -7053,18 +7054,18 @@ const GameTestRegistration codexPresentation(
         ASSERT_TRUE(schema) << schema.error().what();
         auto list = ListWidget::create(**context, *schema);
         ASSERT_TRUE(list) << list.error().what();
-        (*list)->registerMemberCallback("bookName",
-                                        [](Widget&) -> std::expected<void, StarException> {
-                                            return {};
-                                        });
-        (*list)->setCallback([&](Widget&) -> std::expected<void, StarException> {
+        (*list)->register_member_callback("bookName",
+                                          [](Widget&) -> std::expected<void, StarException> {
+                                              return {};
+                                          });
+        (*list)->set_callback([&](Widget&) -> std::expected<void, StarException> {
             auto result = pane->call("selectCodex", {});
             if (!result)
                 return std::unexpected(std::move(result.error()));
             return {};
         });
-        ASSERT_TRUE(scroll->addChild("bookList", *list));
-        ASSERT_TRUE(pane->addChild("scrollArea", scroll));
+        ASSERT_TRUE(scroll->add_child("bookList", *list));
+        ASSERT_TRUE(pane->add_child("scrollArea", scroll));
         PaneManager panes(**context);
         auto rootCallbacks = lua_bindings::make_root_callbacks(root);
         ASSERT_TRUE(rootCallbacks) << rootCallbacks.error().what();
@@ -7133,14 +7134,14 @@ const GameTestRegistration codexPresentation(
         ASSERT_TRUE(
             interface.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         ASSERT_TRUE(interface.register_callback("paneLayerOccupied", [&](String const&) {
-            return static_cast<bool>(panes.topPane({PaneLayer::ModalWindow}));
+            return static_cast<bool>(panes.top_pane({PaneLayer::ModalWindow}));
         }));
         ASSERT_TRUE(
             interface.register_callback("bindRegisteredPane",
                                         [&](String const&)
                                             -> std::expected<std::optional<LuaCallbacks>,
                                                              StarException> {
-                                            auto result = pane->makePaneCallbacks();
+                                            auto result = pane->make_pane_callbacks();
                                             if (!result)
                                                 return std::unexpected(std::move(result.error()));
                                             return std::optional<LuaCallbacks>(std::move(*result));
@@ -7148,9 +7149,9 @@ const GameTestRegistration codexPresentation(
         ASSERT_TRUE(
             interface.register_callback("displayRegisteredPane",
                                         [&](String const&) -> std::expected<void, StarException> {
-                                            if (panes.isDisplayed(pane))
+                                            if (panes.is_displayed(pane))
                                                 return pane->show();
-                                            return panes.displayPane(PaneLayer::Window, pane, {});
+                                            return panes.display_pane(PaneLayer::Window, pane, {});
                                         }));
         ASSERT_TRUE(interface.register_callback("callPane", [&](String const&, String const& method,
                                                                 JsonArray const& args) {
@@ -7168,76 +7169,76 @@ const GameTestRegistration codexPresentation(
         ASSERT_TRUE(initialized) << initialized.error().what();
         auto modal = InputOrderPane::create(**context, false);
         ASSERT_TRUE(modal) << modal.error().what();
-        ASSERT_TRUE(panes.displayPane(PaneLayer::ModalWindow, *modal, {}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::ModalWindow, *modal, {}));
         auto pending_id = domain->first_unread()->id();
         ASSERT_TRUE(controller->eval<LuaValue>("CodexUnread.update(manager)"));
-        EXPECT_FALSE(panes.isDisplayed(pane));
+        EXPECT_FALSE(panes.is_displayed(pane));
         EXPECT_FALSE(domain->is_read(pending_id));
-        ASSERT_TRUE(panes.dismissPane(*modal));
+        ASSERT_TRUE(panes.dismiss_pane(*modal));
         ASSERT_TRUE(controller->eval<LuaValue>("CodexUnread.update(manager)"));
-        EXPECT_TRUE(panes.isDisplayed(pane));
+        EXPECT_TRUE(panes.is_displayed(pane));
         EXPECT_TRUE(domain->is_read(pending_id));
-        ASSERT_TRUE((*list)->selectedWidget());
-        EXPECT_EQ((*list)->selectedWidget()->data(), Json(pending_id));
+        ASSERT_TRUE((*list)->selected_widget());
+        EXPECT_EQ((*list)->selected_widget()->data(), Json(pending_id));
         auto queries = pane->call("codexQueries");
         ASSERT_TRUE(queries && *queries);
         // Initial rows and the first read-state change each need one snapshot;
         // no detail query for the other visible title or the hidden species.
         EXPECT_EQ(**queries, (Json(JsonArray{2, 0, JsonArray{pending_id}})));
-        auto selected_row = (*list)->selectedWidget();
+        auto selected_row = (*list)->selected_widget();
         for (unsigned frame = 0; frame != 8; ++frame)
             ASSERT_TRUE(pane->call("update"));
         auto idle_queries = pane->call("codexQueries");
         ASSERT_TRUE(idle_queries && *idle_queries);
         EXPECT_EQ(**idle_queries, **queries);
-        EXPECT_EQ((*list)->selectedWidget(), selected_row);
+        EXPECT_EQ((*list)->selected_widget(), selected_row);
         // Selecting either identical title must retain ID, even when marking it read
         // changes unread-first domain order and synchronously rebuilds the real list.
         auto remaining_id = domain->first_unread()->id();
-        ASSERT_EQ((*list)->listSize(), 2u);
-        EXPECT_EQ((*list)->itemAt(0)->data(), Json(remaining_id));
-        ASSERT_TRUE((*list)->setSelected(0));
+        ASSERT_EQ((*list)->list_size(), 2u);
+        EXPECT_EQ((*list)->item_at(0)->data(), Json(remaining_id));
+        ASSERT_TRUE((*list)->set_selected(0));
         EXPECT_TRUE(domain->is_read(remaining_id));
-        ASSERT_TRUE((*list)->selectedWidget());
-        EXPECT_EQ((*list)->selectedWidget()->data(), Json(remaining_id));
+        ASSERT_TRUE((*list)->selected_widget());
+        EXPECT_EQ((*list)->selected_widget()->data(), Json(remaining_id));
         ASSERT_TRUE(pane->call("showCodex", {"zzcodex-one"}));
         EXPECT_TRUE(domain->is_read("zzcodex-one"));
-        ASSERT_TRUE((*list)->selectedWidget());
-        EXPECT_EQ((*list)->selectedWidget()->data(), Json("zzcodex-one"));
+        ASSERT_TRUE((*list)->selected_widget());
+        EXPECT_EQ((*list)->selected_widget()->data(), Json("zzcodex-one"));
         ASSERT_TRUE(pane->call("showCodex", {"zzcodex-two"}));
         EXPECT_TRUE(domain->is_read("zzcodex-two"));
-        EXPECT_EQ((*list)->selectedWidget()->data(), Json("zzcodex-two"));
+        EXPECT_EQ((*list)->selected_widget()->data(), Json("zzcodex-two"));
         ASSERT_TRUE(pane->call("showCodex", {"zzcodex-one"}));
         ASSERT_TRUE(pane->call("nextButton", {}));
         ASSERT_TRUE(pane->call("nextButton", {}));
-        auto text = pane->fetchChild<TextBoxWidget>("pageText");
+        auto text = pane->fetch_child<TextBoxWidget>("pageText");
         ASSERT_TRUE(text);
-        EXPECT_EQ((*text)->getText(), String("Second β"));
-        ASSERT_TRUE(panes.dismissPane(pane));
-        ASSERT_TRUE(panes.displayPane(PaneLayer::Window, pane, {}));
-        EXPECT_EQ((*text)->getText(), String("Second β"));
-        EXPECT_EQ((*list)->selectedWidget()->data(), Json("zzcodex-one"));
+        EXPECT_EQ((*text)->get_text(), String("Second β"));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::Window, pane, {}));
+        EXPECT_EQ((*text)->get_text(), String("Second β"));
+        EXPECT_EQ((*list)->selected_widget()->data(), Json("zzcodex-one"));
         // Scope survival on warp/controller reload cannot re-consume any read entry.
         ASSERT_TRUE(controller->eval<LuaValue>(R"LUA(
     manager = UiManager.new(checkpoint, definitions, {hasPlayer=true, playerGeneration=1, worldGeneration=2})
     manager:restore()
     CodexUnread.update(manager)
   )LUA"));
-        EXPECT_EQ((*text)->getText(), String("Second β"));
-        ASSERT_TRUE(panes.dismissPane(pane));
+        EXPECT_EQ((*text)->get_text(), String("Second β"));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
         ASSERT_TRUE(controller->eval<LuaValue>("manager:update(); CodexUnread.update(manager)"));
-        EXPECT_FALSE(panes.isDisplayed(pane));
+        EXPECT_FALSE(panes.is_displayed(pane));
         ASSERT_TRUE(controller->eval<LuaValue>("manager:open('codex')"));
         ASSERT_TRUE(pane->call("showCodex", {"zzcodex-empty"}));
         ASSERT_TRUE(pane->call("nextButton", {}));
         ASSERT_TRUE(pane->call("prevButton", {}));
-        EXPECT_EQ((*text)->getText(), String(""));
-        auto pageNumber = pane->fetchChild<TextBoxWidget>("pageNum");
+        EXPECT_EQ((*text)->get_text(), String(""));
+        auto pageNumber = pane->fetch_child<TextBoxWidget>("pageNum");
         ASSERT_TRUE(pageNumber) << pageNumber.error().what();
-        EXPECT_EQ((*pageNumber)->getText(), String("0 of 0"));
+        EXPECT_EQ((*pageNumber)->get_text(), String("0 of 0"));
         ASSERT_TRUE(group->select(-1));
-        EXPECT_FALSE((*list)->selectedWidget());
-        EXPECT_EQ((*text)->getText(), String(""));
+        EXPECT_FALSE((*list)->selected_widget());
+        EXPECT_EQ((*text)->get_text(), String(""));
         ASSERT_TRUE(pane->call("showCodex", {"zzcodex-one"}));
         ASSERT_TRUE(pane->call("nextButton", {}));
         ASSERT_TRUE(File::write_file(String(R"JSON({
@@ -7249,7 +7250,7 @@ const GameTestRegistration codexPresentation(
         ASSERT_TRUE(pane->call("update", {}));
         // Known content is held by the native player domain, just like the old
         // reader, rather than replaced by a newer database generation on reload.
-        EXPECT_EQ((*text)->getText(), String("Second β"));
+        EXPECT_EQ((*text)->get_text(), String("Second β"));
         EXPECT_TRUE(domain->is_read("zzcodex-one"));
         // Compatibility API still returns title; the additive API returns identity.
         EXPECT_TRUE(domain->set_read("zzcodex-two", false));
@@ -7262,10 +7263,10 @@ const GameTestRegistration codexPresentation(
         ASSERT_TRUE(root.reload());
         ASSERT_TRUE(controller->eval<LuaValue>("CodexUnread.update(manager)"));
         EXPECT_TRUE(domain->is_read("zzcodex-two"));
-        EXPECT_EQ((*text)->getText(), String("Other book"));
+        EXPECT_EQ((*text)->get_text(), String("Other book"));
         ASSERT_TRUE(pane->call("showCodex", {"zzcodex-one"}));
         ASSERT_TRUE(pane->call("nextButton"));
-        EXPECT_EQ((*text)->getText(), String("Second β"));
+        EXPECT_EQ((*text)->get_text(), String("Second β"));
         auto save = (*player)->disk_store();
         ASSERT_TRUE(save) << save.error().what();
         auto flags = save->get("codexes");
@@ -7277,10 +7278,10 @@ const GameTestRegistration codexPresentation(
         auto loaded = (*player)->disk_load(*first_save);
         ASSERT_TRUE(loaded) << loaded.error().what();
         ASSERT_TRUE(pane->call("update"));
-        EXPECT_EQ((*text)->getText(), String("Reloaded only page"));
-        EXPECT_EQ((*pageNumber)->getText(), String("1 of 1"));
-        ASSERT_TRUE((*list)->selectedWidget());
-        EXPECT_EQ((*list)->selectedWidget()->data(), Json("zzcodex-one"));
+        EXPECT_EQ((*text)->get_text(), String("Reloaded only page"));
+        EXPECT_EQ((*pageNumber)->get_text(), String("1 of 1"));
+        ASSERT_TRUE((*list)->selected_widget());
+        EXPECT_EQ((*list)->selected_widget()->data(), Json("zzcodex-one"));
 
         // Same UUID, same initial revision, but the selected ID no longer exists.
         auto replacement = (*player)->codexes();
@@ -7308,9 +7309,9 @@ const GameTestRegistration codexPresentation(
         ASSERT_TRUE(replacement_lists) << replacement_lists.error().what();
         EXPECT_TRUE(*replacement_lists);
         ASSERT_TRUE(pane->call("update"));
-        EXPECT_EQ((*text)->getText(), String(""));
-        EXPECT_FALSE((*list)->selectedWidget());
-        ASSERT_TRUE(panes.dismissAllPanes());
+        EXPECT_EQ((*text)->get_text(), String(""));
+        EXPECT_FALSE((*list)->selected_widget());
+        ASSERT_TRUE(panes.dismiss_all_panes());
     });
 
 const GameTestRegistration questTrackerPresentation(
@@ -7434,7 +7435,7 @@ const GameTestRegistration questTrackerPresentation(
         auto createdPane = ScriptTestPane::create(**context, Json(*paneConfig));
         ASSERT_TRUE(createdPane) << createdPane.error().what();
         auto pane = std::move(*createdPane);
-        pane->setAnchor(PaneAnchor::BottomLeft);
+        pane->set_anchor(PaneAnchor::BottomLeft);
         ASSERT_TRUE(pane->set_lua_root(*luaRoot));
         ASSERT_TRUE(pane->add_callbacks("player", *player_callbacks));
         LuaCallbacks interface;
@@ -7448,30 +7449,30 @@ const GameTestRegistration questTrackerPresentation(
         // Real label wrapping and pixels are covered by the renderer-backed GUI run.
         auto label = textEditor(**context, "");
         ASSERT_TRUE(label) << label.error().what();
-        (*label)->setMaxWidth(-1);
-        (*label)->setPosition({-125, -3});
-        (*label)->setSize({110, 45});
-        ASSERT_TRUE(pane->addChild("lblQuestObjectiveList", *label));
+        (*label)->set_max_width(-1);
+        (*label)->set_position({-125, -3});
+        (*label)->set_size({110, 45});
+        ASSERT_TRUE(pane->add_child("lblQuestObjectiveList", *label));
         PaneManager panes(**context);
-        ASSERT_TRUE(panes.displayPane(PaneLayer::Hud, pane, {}));
-        auto publicCallbacks = pane->makePaneCallbacks();
+        ASSERT_TRUE(panes.display_pane(PaneLayer::Hud, pane, {}));
+        auto publicCallbacks = pane->make_pane_callbacks();
         ASSERT_TRUE(publicCallbacks) << publicCallbacks.error().what();
         ASSERT_TRUE(probe->set_callbacks("tracker", *publicCallbacks));
         ASSERT_TRUE(probe->eval<LuaValue>("cachedWidgets = tracker.toWidget()"));
-        auto frame = pane->fetchChild<ImageWidget>("imgFrame");
-        auto expanded = pane->fetchChild<ImageStretchWidget>("imgFrameExpanded");
-        auto progress = pane->fetchChild<ProgressWidget>("questProgress");
-        auto progressFrame = pane->fetchChild<ImageWidget>("imgProgressFrame");
-        auto compassFrame = pane->fetchChild<ImageWidget>("imgCompassFrame");
+        auto frame = pane->fetch_child<ImageWidget>("imgFrame");
+        auto expanded = pane->fetch_child<ImageStretchWidget>("imgFrameExpanded");
+        auto progress = pane->fetch_child<ProgressWidget>("questProgress");
+        auto progressFrame = pane->fetch_child<ImageWidget>("imgProgressFrame");
+        auto compassFrame = pane->fetch_child<ImageWidget>("imgCompassFrame");
         ASSERT_TRUE(frame && *frame);
         ASSERT_TRUE(expanded && *expanded);
         ASSERT_TRUE(progress && *progress);
         ASSERT_TRUE(progressFrame && *progressFrame);
         ASSERT_TRUE(compassFrame && *compassFrame);
-        EXPECT_EQ((*label)->getText(), String("P[First pending] First pending\n"));
+        EXPECT_EQ((*label)->get_text(), String("P[First pending] First pending\n"));
         EXPECT_TRUE((*progress)->visibility());
         EXPECT_TRUE((*compassFrame)->visibility());
-        EXPECT_EQ((*progress)->drawingOffset(), (Vec2I{0, -(*frame)->size()[1]}));
+        EXPECT_EQ((*progress)->drawing_offset(), (Vec2I{0, -(*frame)->size()[1]}));
         auto frameImage = (*compassFrame)->image();
         ASSERT_TRUE(frameImage) << frameImage.error().what();
         EXPECT_EQ(*frameImage, *style->get_string("expandedCompassFrameImage"));
@@ -7480,18 +7481,18 @@ const GameTestRegistration questTrackerPresentation(
         // real pointer boundaries in the GL smoke, not an undrawn headless widget.
         ASSERT_TRUE(pane->evaluate("storage.expanded = true"));
         ASSERT_TRUE(pane->tick(1.0f / 60));
-        EXPECT_EQ((*label)->getText(), String("C(Done <literal>)\nP[First pending] First "
-                                              "pending\nP[Later pending] Later pending\n"));
+        EXPECT_EQ((*label)->get_text(), String("C(Done <literal>)\nP[First pending] First "
+                                               "pending\nP[Later pending] Later pending\n"));
         EXPECT_FALSE((*frame)->visibility());
         EXPECT_TRUE((*expanded)->visibility());
         EXPECT_EQ((*expanded)->size()[1], 55);
-        EXPECT_EQ((*expanded)->relativePosition(), (Vec2I{-131, -55}));
-        EXPECT_EQ((*progress)->drawingOffset(), (Vec2I{0, -55}));
-        (*label)->setSize({110, 75});
+        EXPECT_EQ((*expanded)->relative_position(), (Vec2I{-131, -55}));
+        EXPECT_EQ((*progress)->drawing_offset(), (Vec2I{0, -55}));
+        (*label)->set_size({110, 75});
         ASSERT_TRUE(pane->tick(1.0f / 60));
         EXPECT_EQ((*expanded)->size()[1], 85);
-        EXPECT_EQ((*expanded)->relativePosition()[1], -85);
-        EXPECT_EQ((*progressFrame)->drawingOffset(), (Vec2I{0, -85}));
+        EXPECT_EQ((*expanded)->relative_position()[1], -85);
+        EXPECT_EQ((*progressFrame)->drawing_offset(), (Vec2I{0, -85}));
         (*quest)->set_objective_list(JsonArray{});
         ASSERT_TRUE(pane->tick(1.0f / 60));
         EXPECT_FALSE((*label)->visibility());
@@ -7500,7 +7501,7 @@ const GameTestRegistration questTrackerPresentation(
         (*quest)->set_progress({});
         (*quest)->set_compass_direction({});
         ASSERT_TRUE(pane->tick(1.0f / 60));
-        EXPECT_EQ((*label)->getText(), String(""));
+        EXPECT_EQ((*label)->get_text(), String(""));
         EXPECT_FALSE((*progress)->visibility());
         EXPECT_FALSE((*compassFrame)->visibility());
         auto absent = probe->eval<Json>("return player.currentQuestView()");
@@ -7511,11 +7512,11 @@ const GameTestRegistration questTrackerPresentation(
         ASSERT_TRUE(pane->tick(1.0f / 60));
         ASSERT_TRUE(pane->evaluate("storage.expanded = false"));
         ASSERT_TRUE(pane->tick(1.0f / 60));
-        EXPECT_EQ((*label)->getText(), String("C(First complete)\n"));
-        auto close = pane->sendEvent(KeyDownEvent{Key::Escape, KeyMod::NoMod});
+        EXPECT_EQ((*label)->get_text(), String("C(First complete)\n"));
+        auto close = pane->send_event(KeyDownEvent{Key::Escape, KeyMod::NoMod});
         ASSERT_TRUE(close) << close.error().what();
         EXPECT_FALSE(*close);
-        EXPECT_FALSE(pane->isDismissed());
+        EXPECT_FALSE(pane->is_dismissed());
         (*quest)->set_compass_direction(0.0f);
         ASSERT_TRUE(pane->tick(1.0f / 60));
         auto compactCompass = (*compassFrame)->image();
@@ -7604,8 +7605,8 @@ const GameTestRegistration questTrackerPresentation(
         ASSERT_TRUE(pane->displayed());
         ASSERT_TRUE(pane->tick(1.0f / 60));
         EXPECT_TRUE(pane->visibility());
-        EXPECT_EQ(pane->fetchChild<ImageWidget>("imgFrame")->get(), frame->get());
-        EXPECT_EQ((*label)->getText(), String("C(First complete)\nC(Second complete)\n"));
+        EXPECT_EQ(pane->fetch_child<ImageWidget>("imgFrame")->get(), frame->get());
+        EXPECT_EQ((*label)->get_text(), String("C(First complete)\nC(Second complete)\n"));
         auto retainedExpanded = probe->eval<bool>("return cachedWidgets.active('imgFrameExpanded') "
                                                   "and not cachedWidgets.active('imgFrame')");
         ASSERT_TRUE(retainedExpanded) << retainedExpanded.error().what();
@@ -7617,7 +7618,7 @@ const GameTestRegistration questTrackerPresentation(
             probe->eval<Json>("return {player.currentQuestId(), player.currentQuestView() == nil}");
         ASSERT_TRUE(finished) << finished.error().what();
         EXPECT_EQ(*finished, (Json(JsonArray{"zztracker", true})));
-        ASSERT_TRUE(panes.dismissAllPanes());
+        ASSERT_TRUE(panes.dismiss_all_panes());
     });
 
 const GameTestRegistration drawableGeometry(
@@ -7676,23 +7677,23 @@ const GameTestRegistration
         ASSERT_TRUE(context) << context.error().what();
         auto widget = ImageWidget::create(**context);
         ASSERT_TRUE(widget) << widget.error().what();
-        ASSERT_TRUE((*widget)->setCentered(true));
+        ASSERT_TRUE((*widget)->set_centered(true));
         EXPECT_EQ((*widget)->size(), (Vec2I{0, 0}));
 
         // This bundled 16x16 icon has a 14x15 nontransparent rectangle.
-        ASSERT_TRUE((*widget)->setImage("/asterbound/modicon.png"));
+        ASSERT_TRUE((*widget)->set_image("/asterbound/modicon.png"));
         EXPECT_EQ((*widget)->size(), (Vec2I{16, 16}));
-        ASSERT_TRUE((*widget)->setTrim(true));
+        ASSERT_TRUE((*widget)->set_trim(true));
         EXPECT_EQ((*widget)->size(), (Vec2I{14, 15}));
-        ASSERT_TRUE((*widget)->setScale(0.5f));
+        ASSERT_TRUE((*widget)->set_scale(0.5f));
         EXPECT_EQ((*widget)->size(), (Vec2I{7, 8}));
-        ASSERT_TRUE((*widget)->setTrim(false));
+        ASSERT_TRUE((*widget)->set_trim(false));
         EXPECT_EQ((*widget)->size(), (Vec2I{8, 8}));
-        ASSERT_TRUE((*widget)->setImage("/asterbound/modicon.png?crop=0;0;1;1"));
+        ASSERT_TRUE((*widget)->set_image("/asterbound/modicon.png?crop=0;0;1;1"));
         EXPECT_EQ((*widget)->size(), (Vec2I{1, 1}));
-        ASSERT_TRUE((*widget)->setTrim(true));
+        ASSERT_TRUE((*widget)->set_trim(true));
         EXPECT_EQ((*widget)->size(), (Vec2I{0, 0}));
-        ASSERT_TRUE((*widget)->setDrawables({}));
+        ASSERT_TRUE((*widget)->set_drawables({}));
         EXPECT_EQ((*widget)->size(), (Vec2I{0, 0}));
     });
 
@@ -7847,26 +7848,26 @@ const GameTestRegistration questLogPresentation(
         auto createdPane = ScriptTestPane::create(**context, *paneConfig);
         ASSERT_TRUE(createdPane) << createdPane.error().what();
         auto pane = std::move(*createdPane);
-        pane->setAnchor(PaneAnchor::BottomLeft);
+        pane->set_anchor(PaneAnchor::BottomLeft);
         ASSERT_TRUE(pane->set_lua_root(*luaRoot));
         ASSERT_TRUE(pane->add_callbacks("player", *player_callbacks));
         for (auto const& name :
              {String("lblQuestTitle"), String("lblQuestBody"), String("lblPortraitTitle")}) {
             auto text = textEditor(**context, "");
             ASSERT_TRUE(text);
-            (*text)->setMaxWidth(-1);
-            ASSERT_TRUE(pane->addChild(name, *text));
+            (*text)->set_max_width(-1);
+            ASSERT_TRUE(pane->add_child(name, *text));
         }
         for (auto const& name : {String("btnToggleTracking"), String("btnAbandon")}) {
             auto button = ButtonWidget::create(**context);
             ASSERT_TRUE(button);
-            ASSERT_TRUE(pane->addChild(name, *button));
+            ASSERT_TRUE(pane->add_child(name, *button));
         }
         for (auto const& name : {String("imgPortrait"), String("imgPolaroid"),
                                  String("imgPolaroidBack"), String("lblRewards")}) {
             auto image = ImageWidget::create(**context, "");
             ASSERT_TRUE(image);
-            ASSERT_TRUE(pane->addChild(name, *image));
+            ASSERT_TRUE(pane->add_child(name, *image));
         }
         // Native ItemGrid construction requires renderInit even with empty slot art.
         // Real grid stacking, capacity and tooltips are exercised by the GL smoke.
@@ -7875,15 +7876,15 @@ const GameTestRegistration questLogPresentation(
              {std::pair{0, String("inProgress")}, std::pair{1, String("completed")}}) {
             auto button = ButtonWidget::create(**context);
             ASSERT_TRUE(button);
-            (*button)->setData(entry.second);
-            (*button)->setButtonGroup(group, entry.first);
-            ASSERT_TRUE(group->addChild(entry.second, *button));
+            (*button)->set_data(entry.second);
+            (*button)->set_button_group(group, entry.first);
+            ASSERT_TRUE(group->add_child(entry.second, *button));
         }
         ASSERT_TRUE(group->select(0));
-        ASSERT_TRUE(pane->addChild("filter", group));
+        ASSERT_TRUE(pane->add_child("filter", group));
         auto scroll = std::make_shared<Widget>(**context);
         auto layout = std::make_shared<VerticalLayout>(**context);
-        layout->setFillDown(true);
+        layout->set_fill_down(true);
         auto schema = Json::parse_json(R"JSON({
     "spacing":[0,1],"memberSize":[150,19],
     "listTemplate":{
@@ -7898,44 +7899,44 @@ const GameTestRegistration questLogPresentation(
         for (auto const& name : {String("mainQuestList"), String("sideQuestList")}) {
             auto list = ListWidget::create(**context, *schema);
             ASSERT_TRUE(list);
-            (*list)->setPosition({0, name == "mainQuestList" ? 3 : 1});
-            (*list)->registerMemberCallback("lblQuestEntry",
-                                            [](Widget&) -> std::expected<void, StarException> {
-                                                return {};
-                                            });
-            (*list)->setCallback([&, name](Widget&) -> std::expected<void, StarException> {
+            (*list)->set_position({0, name == "mainQuestList" ? 3 : 1});
+            (*list)->register_member_callback("lblQuestEntry",
+                                              [](Widget&) -> std::expected<void, StarException> {
+                                                  return {};
+                                              });
+            (*list)->set_callback([&, name](Widget&) -> std::expected<void, StarException> {
                 auto called = pane->call(name, {});
                 if (!called)
                     return std::unexpected(std::move(called.error()));
                 return {};
             });
-            ASSERT_TRUE(layout->addChild(name, *list));
+            ASSERT_TRUE(layout->add_child(name, *list));
         }
         auto mainHeader = std::make_shared<Widget>(**context);
         auto sideHeader = std::make_shared<Widget>(**context);
-        mainHeader->setPosition({0, 4});
-        sideHeader->setPosition({0, 2});
-        mainHeader->setSize({100, 15});
-        sideHeader->setSize({100, 15});
-        ASSERT_TRUE(layout->addChild("mainQuestHeader", mainHeader));
-        ASSERT_TRUE(layout->addChild("sideQuestHeader", sideHeader));
-        ASSERT_TRUE(scroll->addChild("verticalLayout", layout));
-        ASSERT_TRUE(pane->addChild("scrollArea", scroll));
+        mainHeader->set_position({0, 4});
+        sideHeader->set_position({0, 2});
+        mainHeader->set_size({100, 15});
+        sideHeader->set_size({100, 15});
+        ASSERT_TRUE(layout->add_child("mainQuestHeader", mainHeader));
+        ASSERT_TRUE(layout->add_child("sideQuestHeader", sideHeader));
+        ASSERT_TRUE(scroll->add_child("verticalLayout", layout));
+        ASSERT_TRUE(pane->add_child("scrollArea", scroll));
         PaneManager panes(**context);
-        ASSERT_TRUE(panes.displayPane(PaneLayer::Window, pane, {}));
-        auto main = pane->fetchChild<ListWidget>("scrollArea.verticalLayout.mainQuestList");
-        auto side = pane->fetchChild<ListWidget>("scrollArea.verticalLayout.sideQuestList");
-        auto body = pane->fetchChild<TextBoxWidget>("lblQuestBody");
-        auto portraitTitle = pane->fetchChild<TextBoxWidget>("lblPortraitTitle");
+        ASSERT_TRUE(panes.display_pane(PaneLayer::Window, pane, {}));
+        auto main = pane->fetch_child<ListWidget>("scrollArea.verticalLayout.mainQuestList");
+        auto side = pane->fetch_child<ListWidget>("scrollArea.verticalLayout.sideQuestList");
+        auto body = pane->fetch_child<TextBoxWidget>("lblQuestBody");
+        auto portraitTitle = pane->fetch_child<TextBoxWidget>("lblPortraitTitle");
         ASSERT_TRUE(main && *main && side && *side && body && *body && portraitTitle &&
                     *portraitTitle);
-        ASSERT_EQ((*main)->listSize(), 2u);
-        ASSERT_EQ((*side)->listSize(), 1u);
-        EXPECT_EQ((*main)->itemAt(0)->data(), Json("zzlog-a"));
-        EXPECT_EQ((*main)->itemAt(1)->data(), Json("zzlog-b"));
-        ASSERT_TRUE((*main)->selectedWidget());
-        EXPECT_EQ((*main)->selectedWidget()->data(), Json("zzlog-b"));
-        EXPECT_EQ((*body)->getText(), String("zzlog-b"));
+        ASSERT_EQ((*main)->list_size(), 2u);
+        ASSERT_EQ((*side)->list_size(), 1u);
+        EXPECT_EQ((*main)->item_at(0)->data(), Json("zzlog-a"));
+        EXPECT_EQ((*main)->item_at(1)->data(), Json("zzlog-b"));
+        ASSERT_TRUE((*main)->selected_widget());
+        EXPECT_EQ((*main)->selected_widget()->data(), Json("zzlog-b"));
+        EXPECT_EQ((*body)->get_text(), String("zzlog-b"));
         auto selectedQuest = domain->get_quest("zzlog-b");
         auto lockedQuest = domain->get_quest("zzlog-a");
         ASSERT_TRUE(selectedQuest && lockedQuest);
@@ -7948,17 +7949,17 @@ const GameTestRegistration questLogPresentation(
             "; return {s.title == nil,s.rewards == nil,s.portrait == nil,s.active,s.tracked}");
         ASSERT_TRUE(compact) << compact.error().what();
         EXPECT_EQ(*compact, (Json(JsonArray{true, true, true, true, true})));
-        ASSERT_TRUE((*main)->clearSelected());
-        EXPECT_EQ((*body)->getText(), String(""));
-        ASSERT_TRUE((*side)->setSelected(0));
-        EXPECT_FALSE((*main)->selectedWidget());
-        EXPECT_EQ((*body)->getText(), String("zzlog-side"));
+        ASSERT_TRUE((*main)->clear_selected());
+        EXPECT_EQ((*body)->get_text(), String(""));
+        ASSERT_TRUE((*side)->set_selected(0));
+        EXPECT_FALSE((*main)->selected_widget());
+        EXPECT_EQ((*body)->get_text(), String("zzlog-side"));
         ASSERT_TRUE(pane->call("btnToggleTracking", {}));
         EXPECT_EQ(domain->tracked_quest_id(), std::optional<String>("zzlog-side"));
         ASSERT_TRUE(pane->call("btnToggleTracking", {}));
         EXPECT_FALSE(domain->tracked_quest_id());
-        ASSERT_TRUE((*main)->setSelected(0));
-        EXPECT_FALSE((*side)->selectedWidget());
+        ASSERT_TRUE((*main)->set_selected(0));
+        EXPECT_FALSE((*side)->selected_widget());
         EXPECT_FALSE((*lockedQuest)->unread());
         ASSERT_TRUE(pane->call("btnAbandon", {}));
         EXPECT_TRUE(domain->is_active("zzlog-a"));
@@ -7985,8 +7986,8 @@ const GameTestRegistration questLogPresentation(
             ASSERT_TRUE((*lockedQuest)->call_script("mutate", {}));
             EXPECT_NE((*lockedQuest)->presentation_revision(), before);
             ASSERT_TRUE(pane->tick(1.0f / 60));
-            EXPECT_EQ((*body)->getText(), String("Changed body"));
-            EXPECT_EQ((*portraitTitle)->getText(), String("Changed portrait"));
+            EXPECT_EQ((*body)->get_text(), String("Changed body"));
+            EXPECT_EQ((*portraitTitle)->get_text(), String("Changed portrait"));
             auto after = (*lockedQuest)->presentation_revision();
             ASSERT_TRUE((*lockedQuest)->call_script("unchanged", {}));
             EXPECT_EQ((*lockedQuest)->presentation_revision(), after);
@@ -7994,7 +7995,7 @@ const GameTestRegistration questLogPresentation(
             ASSERT_TRUE(probe->eval<LuaValue>("prior = player.questLogDetails('zzlog-a')"));
             ASSERT_TRUE((*lockedQuest)->call_script("textOnly", {}));
             ASSERT_TRUE(pane->tick(1.0f / 60));
-            EXPECT_EQ((*body)->getText(), String("Text-only change"));
+            EXPECT_EQ((*body)->get_text(), String("Text-only change"));
             auto delta = probe->eval<Json>("local "
                                            "q=player.questLogDetails('zzlog-a',prior.revision,"
                                            "prior.portraitRevision,prior.rewardsRevision); return "
@@ -8002,9 +8003,9 @@ const GameTestRegistration questLogPresentation(
             ASSERT_TRUE(delta) << delta.error().what();
             EXPECT_EQ(*delta, (Json(JsonArray{"Text-only change", true, true})));
             ASSERT_TRUE(pane->call("filter", {}));
-            auto row = (*main)->selectedWidget()->fetchChild<TextBoxWidget>("lblQuestEntry");
+            auto row = (*main)->selected_widget()->fetch_child<TextBoxWidget>("lblQuestEntry");
             ASSERT_TRUE(row && *row);
-            EXPECT_EQ((*row)->getText(), String("Changed title"));
+            EXPECT_EQ((*row)->get_text(), String("Changed title"));
             auto parsed = probe->eval<Json>("local q=player.questLogDetails('zzlog-a'); return "
                                             "{q.portrait[1].line,q.portraitTitle}");
             ASSERT_TRUE(parsed) << parsed.error().what();
@@ -8013,10 +8014,10 @@ const GameTestRegistration questLogPresentation(
             ASSERT_TRUE(probe->eval<LuaValue>("prior = player.questLogDetails('zzlog-a')"));
             ASSERT_TRUE((*lockedQuest)->call_script("clearPortrait", {}));
             ASSERT_TRUE(pane->tick(1.0f / 60));
-            auto polaroid = pane->fetchChild("imgPolaroid");
+            auto polaroid = pane->fetch_child("imgPolaroid");
             ASSERT_TRUE(polaroid && *polaroid);
             EXPECT_FALSE((*polaroid)->visibility());
-            EXPECT_EQ((*portraitTitle)->getText(), String(""));
+            EXPECT_EQ((*portraitTitle)->get_text(), String(""));
             auto portraitDelta = probe->eval<Json>(
                 "local "
                 "q=player.questLogDetails('zzlog-a',prior.revision,prior.portraitRevision,prior."
@@ -8047,28 +8048,28 @@ const GameTestRegistration questLogPresentation(
         ASSERT_TRUE(newA);
         EXPECT_NE((*newA)->presentation_revision(), oldRevision);
         ASSERT_TRUE(pane->call("filter", {}));
-        ASSERT_TRUE((*main)->selectedWidget());
-        EXPECT_EQ((*main)->selectedWidget()->data(), Json("zzlog-a"));
-        EXPECT_EQ((*main)->itemAt(0)->data(), Json("zzlog-b"));
-        EXPECT_EQ((*body)->getText(), String("Replacement body"));
-        EXPECT_EQ((*portraitTitle)->getText(), String("Replacement portrait"));
+        ASSERT_TRUE((*main)->selected_widget());
+        EXPECT_EQ((*main)->selected_widget()->data(), Json("zzlog-a"));
+        EXPECT_EQ((*main)->item_at(0)->data(), Json("zzlog-b"));
+        EXPECT_EQ((*body)->get_text(), String("Replacement body"));
+        EXPECT_EQ((*portraitTitle)->get_text(), String("Replacement portrait"));
         auto clearedRewards = probe->eval<bool>(
             "local q=player.questLogDetails('zzlog-a'); return q.rewards~=nil and #q.rewards==0");
         ASSERT_TRUE(clearedRewards) << clearedRewards.error().what();
         EXPECT_TRUE(*clearedRewards);
         ASSERT_TRUE(pane->dismissed());
         ASSERT_TRUE(pane->displayed());
-        EXPECT_EQ((*body)->getText(), String("Replacement body"));
+        EXPECT_EQ((*body)->get_text(), String("Replacement body"));
         ASSERT_TRUE(root.reload());
         ASSERT_TRUE(pane->tick(1.0f / 60));
-        EXPECT_EQ((*body)->getText(), String("Replacement body"));
+        EXPECT_EQ((*body)->get_text(), String("Replacement body"));
         ASSERT_TRUE(group->select(1));
         ASSERT_TRUE(pane->call("filter", {}));
-        EXPECT_EQ((*body)->getText(), String(""));
-        ASSERT_EQ((*side)->listSize(), 1u);
-        EXPECT_EQ((*side)->itemAt(0)->data(), Json("zzlog-complete"));
-        ASSERT_TRUE((*side)->setSelected(0));
-        EXPECT_EQ((*body)->getText(), String("zzlog-complete"));
+        EXPECT_EQ((*body)->get_text(), String(""));
+        ASSERT_EQ((*side)->list_size(), 1u);
+        EXPECT_EQ((*side)->item_at(0)->data(), Json("zzlog-complete"));
+        ASSERT_TRUE((*side)->set_selected(0));
+        EXPECT_EQ((*body)->get_text(), String("zzlog-complete"));
         auto inactive =
             probe->eval<Json>("local q = player.questLogDetails('zzlog-complete'); return "
                               "{q.active,q.canAbandon,player.questLogDetails('missing') == nil}");
@@ -8076,11 +8077,11 @@ const GameTestRegistration questLogPresentation(
         EXPECT_EQ(*inactive, (Json(JsonArray{false, false, true})));
         ASSERT_TRUE(group->select(0));
         ASSERT_TRUE(pane->call("filter", {}));
-        EXPECT_EQ((*main)->selectedWidget()->data(), Json("zzlog-b"));
-        ASSERT_TRUE((*side)->setSelected(0));
+        EXPECT_EQ((*main)->selected_widget()->data(), Json("zzlog-b"));
+        ASSERT_TRUE((*side)->set_selected(0));
         ASSERT_TRUE(pane->call("btnAbandon", {}));
         EXPECT_FALSE(domain->is_active("zzlog-side"));
-        EXPECT_EQ((*main)->selectedWidget()->data(), Json("zzlog-b"));
+        EXPECT_EQ((*main)->selected_widget()->data(), Json("zzlog-b"));
 
         // Production registration and manager retention/scope policy, using the
         // actual consumer pane and native pane stack rather than an echoed service.
@@ -8096,7 +8097,7 @@ const GameTestRegistration questLogPresentation(
                                                              StarException> {
                                             if (!pane)
                                                 return std::optional<LuaCallbacks>{};
-                                            auto bound = pane->makePaneCallbacks();
+                                            auto bound = pane->make_pane_callbacks();
                                             if (!bound)
                                                 return std::unexpected(std::move(bound.error()));
                                             return std::optional<LuaCallbacks>(std::move(*bound));
@@ -8111,8 +8112,8 @@ const GameTestRegistration questLogPresentation(
         ASSERT_TRUE(
             interface.register_callback("destroyPane",
                                         [&](String const&) -> std::expected<void, StarException> {
-                                            if (pane && panes.isDisplayed(pane)) {
-                                                auto dismissed = panes.dismissPane(pane);
+                                            if (pane && panes.is_displayed(pane)) {
+                                                auto dismissed = panes.dismiss_pane(pane);
                                                 if (!dismissed)
                                                     return std::unexpected(
                                                         std::move(dismissed.error()));
@@ -8123,9 +8124,9 @@ const GameTestRegistration questLogPresentation(
         ASSERT_TRUE(
             interface.register_callback("displayRegisteredPane",
                                         [&](String const&) -> std::expected<void, StarException> {
-                                            if (panes.isDisplayed(pane))
+                                            if (panes.is_displayed(pane))
                                                 return pane->show();
-                                            return panes.displayPane(PaneLayer::Window, pane, {});
+                                            return panes.display_pane(PaneLayer::Window, pane, {});
                                         }));
         ASSERT_TRUE(controller->set_callbacks("interface", interface));
         auto rootCallbacks = lua_bindings::make_root_callbacks(root);
@@ -8138,12 +8139,12 @@ const GameTestRegistration questLogPresentation(
     manager = UiManager.new(checkpoint, definitions, session)
     manager:open('QuestLog')
   )LUA"));
-        ASSERT_TRUE(panes.dismissPane(pane));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
         ASSERT_TRUE(controller->eval<LuaValue>("manager:update()"));
         ASSERT_TRUE(pane);
-        EXPECT_FALSE(panes.isDisplayed(pane));
+        EXPECT_FALSE(panes.is_displayed(pane));
         ASSERT_TRUE(controller->eval<LuaValue>("manager:open('QuestLog')"));
-        EXPECT_TRUE(panes.isDisplayed(pane));
+        EXPECT_TRUE(panes.is_displayed(pane));
         ASSERT_TRUE(controller->eval<LuaValue>(
             "manager:suspend({hasPlayer=true,inWorld=true,playerGeneration=1,worldGeneration=2})"));
         ASSERT_TRUE(pane);
@@ -8345,7 +8346,7 @@ const GameTestRegistration questDialogs(
         ASSERT_TRUE(
             interface.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         ASSERT_TRUE(interface.register_callback("paneLayerOccupied", [&](String const&) {
-            return static_cast<bool>(panes.topPane({PaneLayer::ModalWindow}));
+            return static_cast<bool>(panes.top_pane({PaneLayer::ModalWindow}));
         }));
         ASSERT_TRUE(
             interface.register_callback("bindRegisteredPane",
@@ -8354,7 +8355,7 @@ const GameTestRegistration questDialogs(
                                                              StarException> {
                                             if (!pane)
                                                 return std::optional<LuaCallbacks>{};
-                                            auto bound = pane->makePaneCallbacks();
+                                            auto bound = pane->make_pane_callbacks();
                                             if (!bound)
                                                 return std::unexpected(std::move(bound.error()));
                                             return std::optional<LuaCallbacks>(std::move(*bound));
@@ -8382,7 +8383,7 @@ const GameTestRegistration questDialogs(
                                             auto button = ButtonWidget::create(**context);
                                             if (!button)
                                                 return std::unexpected(std::move(button.error()));
-                                            if (auto added = pane->addChild("btnDecline", *button);
+                                            if (auto added = pane->add_child("btnDecline", *button);
                                                 !added)
                                                 return std::unexpected(std::move(added.error()));
                                             if (auto bound = pane->set_lua_root(*luaRoot); !bound)
@@ -8396,8 +8397,8 @@ const GameTestRegistration questDialogs(
         ASSERT_TRUE(
             interface.register_callback("destroyPane",
                                         [&](String const&) -> std::expected<void, StarException> {
-                                            if (pane && panes.isDisplayed(pane)) {
-                                                auto dismissed = panes.dismissPane(pane);
+                                            if (pane && panes.is_displayed(pane)) {
+                                                auto dismissed = panes.dismiss_pane(pane);
                                                 if (!dismissed)
                                                     return std::unexpected(
                                                         std::move(dismissed.error()));
@@ -8408,14 +8409,14 @@ const GameTestRegistration questDialogs(
         ASSERT_TRUE(
             interface.register_callback("displayRegisteredPane",
                                         [&](String const&) -> std::expected<void, StarException> {
-                                            if (panes.isDisplayed(pane)) {
+                                            if (panes.is_displayed(pane)) {
                                                 if (auto shown = pane->show(); !shown)
                                                     return std::unexpected(
                                                         std::move(shown.error()));
                                                 return pane->resume_scripts();
                                             }
-                                            return panes.displayPane(PaneLayer::ModalWindow, pane,
-                                                                     {});
+                                            return panes.display_pane(PaneLayer::ModalWindow, pane,
+                                                                      {});
                                         }));
         auto controller = (*luaRoot)->create_context("/interface/asterbound/ui/manager.lua");
         ASSERT_TRUE(controller);
@@ -8432,9 +8433,9 @@ const GameTestRegistration questDialogs(
             return controller->eval<LuaValue>("manager:update(); QuestDialogs.update(manager)");
         };
         auto text = [&](String const& name) {
-            auto child = pane->fetchChild<TextBoxWidget>(name);
+            auto child = pane->fetch_child<TextBoxWidget>(name);
             EXPECT_TRUE(child && *child);
-            return child && *child ? (*child)->getText() : String{};
+            return child && *child ? (*child)->get_text() : String{};
         };
         auto token = [&]() {
             return pane->config().query("questDialog.token").and_then([](Json const& value) {
@@ -8443,13 +8444,13 @@ const GameTestRegistration questDialogs(
         };
         auto blocker = Pane::create(**context);
         ASSERT_TRUE(blocker);
-        (*blocker)->setAnchor(PaneAnchor::BottomLeft);
-        ASSERT_TRUE(panes.displayPane(PaneLayer::ModalWindow, *blocker, {}));
+        (*blocker)->set_anchor(PaneAnchor::BottomLeft);
+        ASSERT_TRUE(panes.display_pane(PaneLayer::ModalWindow, *blocker, {}));
         ASSERT_TRUE(update());
         EXPECT_FALSE(pane);
         EXPECT_TRUE((*failed)->show_dialog());
         EXPECT_TRUE((*complete)->show_dialog());
-        ASSERT_TRUE(panes.dismissPane(*blocker));
+        ASSERT_TRUE(panes.dismiss_pane(*blocker));
         auto check_result = []<typename T>(std::expected<T, StarException> const& result,
                                            std::string_view operation,
                                            std::source_location at =
@@ -8502,7 +8503,7 @@ const GameTestRegistration questDialogs(
         auto failurePane = pane;
         ASSERT_TRUE(update());
         EXPECT_EQ(pane, failurePane);
-        ASSERT_TRUE(panes.dismissPane(pane));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
         ASSERT_TRUE(update());
         EXPECT_EQ(text("marker"), String("complete"));
         EXPECT_EQ(text("lblMoneyAmount"), String("12345"));
@@ -8531,7 +8532,7 @@ const GameTestRegistration questDialogs(
         EXPECT_EQ(cinemaLoads, 1);
         (*cinematic)->set_time(2);
         EXPECT_FALSE((*cinematic)->suppress_input());
-        ASSERT_TRUE(panes.dismissPane(pane));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
         ASSERT_TRUE(update());
         EXPECT_EQ(text("marker"), String("portrait"));
         auto offerToken = token();
@@ -8539,13 +8540,13 @@ const GameTestRegistration questDialogs(
         auto repeatView = domain->pending_dialog("offer");
         ASSERT_TRUE(repeatView);
         EXPECT_EQ(repeatView->get_uint("token"), *offerToken);
-        auto objective = pane->fetchChild<ImageWidget>("objectivePortraitImage");
+        auto objective = pane->fetch_child<ImageWidget>("objectivePortraitImage");
         ASSERT_TRUE(objective && *objective);
         EXPECT_NE((*objective)->size(), Vec2I{});
         // This is the generic centralized capability-retirement primitive, not a
         // dialog-specific reload path. Native display membership survives it.
         ASSERT_TRUE(pane->stop_scripts());
-        EXPECT_TRUE(panes.isDisplayed(pane));
+        EXPECT_TRUE(panes.is_displayed(pane));
         EXPECT_EQ((*offered)->state(), QuestState::Offer);
         ASSERT_TRUE(pane->remove_callbacks("player"));
         ASSERT_TRUE(pane->add_callbacks("player", *player_callbacks));
@@ -8560,7 +8561,7 @@ const GameTestRegistration questDialogs(
         EXPECT_EQ(**shown, Json(true));
         ASSERT_TRUE(pane->call("btnAccept"));
         EXPECT_EQ((*offered)->state(), QuestState::Offer);
-        ASSERT_TRUE(panes.dismissPane(pane));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
         EXPECT_EQ((*offered)->state(), QuestState::Active);
         auto duplicate = domain->finish_dialog(*offerToken, "cancel");
         ASSERT_TRUE(duplicate);
@@ -8586,9 +8587,9 @@ const GameTestRegistration questDialogs(
         // Native QuestPane centers the background bounds, ignoring parked controls.
         // Empty background art keeps this regression genuinely renderer-independent.
         EXPECT_EQ(pane->size(), Vec2I{});
-        auto unusedMoney = pane->fetchChild<ImageWidget>("unusedMoney");
+        auto unusedMoney = pane->fetch_child<ImageWidget>("unusedMoney");
         ASSERT_TRUE(unusedMoney && *unusedMoney);
-        EXPECT_EQ((*unusedMoney)->relativePosition(), (Vec2I{60, 700}));
+        EXPECT_EQ((*unusedMoney)->relative_position(), (Vec2I{60, 700}));
         auto stale = token();
         ASSERT_TRUE(stale);
         auto oldQuest = domain->get_quest("zzdialog-reused");
@@ -8598,18 +8599,18 @@ const GameTestRegistration questDialogs(
         auto locked = Quest::disk_load(root, *lockedStore);
         ASSERT_TRUE(locked);
         ASSERT_TRUE(domain->offer(*locked));
-        ASSERT_TRUE(panes.dismissPane(pane));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
         auto replacement = domain->get_quest("zzdialog-reused");
         ASSERT_TRUE(replacement);
         EXPECT_EQ((*replacement)->state(), QuestState::Offer);
         EXPECT_EQ((*oldQuest)->state(), QuestState::Offer);
         EXPECT_FALSE(domain->dialog_valid(*stale));
         ASSERT_TRUE(update());
-        auto declineButton = pane->fetchChild<ButtonWidget>("btnDecline");
+        auto declineButton = pane->fetch_child<ButtonWidget>("btnDecline");
         ASSERT_TRUE(declineButton && *declineButton);
         EXPECT_EQ(pane->config().query("questDialog.canDecline"), Json(false));
         ASSERT_TRUE(pane->call("btnDecline"));
-        ASSERT_TRUE(panes.dismissPane(pane));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
         EXPECT_EQ((*replacement)->state(), QuestState::New);
         decision = controller->eval<Json>("return player.getProperty('zzdialogDecision')");
         ASSERT_TRUE(decision);
@@ -8618,7 +8619,7 @@ const GameTestRegistration questDialogs(
         ASSERT_TRUE(update());
         EXPECT_EQ(text("marker"), String("custom"));
         ASSERT_TRUE(pane->call("btnDecline"));
-        ASSERT_TRUE(panes.dismissPane(pane));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
         decision = controller->eval<Json>("return player.getProperty('zzdialogDecision')");
         ASSERT_TRUE(decision);
         EXPECT_EQ(*decision, Json("decline"));
@@ -8635,14 +8636,14 @@ const GameTestRegistration questDialogs(
         EXPECT_EQ((*reoffered)->state(), QuestState::Offer);
         EXPECT_FALSE(domain->dialog_valid(*priorOffer));
         ASSERT_TRUE(pane->call("btnAccept"));
-        ASSERT_TRUE(panes.dismissPane(pane));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
         EXPECT_EQ((*reoffered)->state(), QuestState::Offer);
         ASSERT_TRUE(update());
         auto renewedOffer = token();
         ASSERT_TRUE(renewedOffer);
         EXPECT_NE(*renewedOffer, *priorOffer);
         ASSERT_TRUE(pane->call("btnAccept"));
-        ASSERT_TRUE(panes.dismissPane(pane));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
         EXPECT_EQ((*reoffered)->state(), QuestState::Active);
         for (auto const& state : {String("Complete"), String("Failed")}) {
             ASSERT_TRUE(replace("zzdialog-custom", state));
@@ -8650,7 +8651,7 @@ const GameTestRegistration questDialogs(
             EXPECT_EQ(text("marker"), String("custom"));
             EXPECT_EQ(text("lblQuestBody"),
                       state == "Complete" ? String("Completion body") : String("Failure body"));
-            ASSERT_TRUE(panes.dismissPane(pane));
+            ASSERT_TRUE(panes.dismiss_pane(pane));
         }
         ASSERT_TRUE(replace("zzdialog-offer", "Offer"));
         ASSERT_TRUE(update());
@@ -8664,9 +8665,9 @@ const GameTestRegistration questDialogs(
         ASSERT_TRUE(update());
         auto escapedToken = token();
         ASSERT_TRUE(escapedToken);
-        auto escaped = pane->sendEvent(KeyDownEvent{Key::Escape, KeyMod::NoMod});
+        auto escaped = pane->send_event(KeyDownEvent{Key::Escape, KeyMod::NoMod});
         ASSERT_TRUE(escaped && *escaped);
-        ASSERT_TRUE(panes.dismissPane(pane));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
         EXPECT_FALSE(domain->dialog_valid(*escapedToken));
         EXPECT_EQ(cinemaLoads, 1);
         // Admin previews use the same real Lua layouts but cannot mutate a quest,
@@ -8680,7 +8681,7 @@ const GameTestRegistration questDialogs(
             ASSERT_TRUE(update());
             EXPECT_EQ(text("marker"), String("custom"));
             ASSERT_TRUE(pane->call("btnAccept"));
-            ASSERT_TRUE(panes.dismissPane(pane));
+            ASSERT_TRUE(panes.dismiss_pane(pane));
             EXPECT_EQ((*preview)->state(), QuestState::Offer);
             EXPECT_EQ(cinemaLoads, 1);
         }
@@ -8697,17 +8698,17 @@ const GameTestRegistration questDialogs(
         auto closeError = pane->evaluate("local ok = pcall(close); return ok");
         ASSERT_TRUE(closeError && *closeError);
         EXPECT_EQ(**closeError, Json(false));
-        EXPECT_TRUE(pane->isDisplayed());
+        EXPECT_TRUE(pane->is_displayed());
         EXPECT_TRUE(domain->dialog_valid(*missingToken));
-        ASSERT_TRUE(panes.dismissPane(pane));
+        ASSERT_TRUE(panes.dismiss_pane(pane));
         EXPECT_EQ(cinemaLoads, 1);
         ASSERT_TRUE(replace("zzdialog-malformed", "Complete"));
         ASSERT_TRUE(update());
         closeError = pane->evaluate("local ok = pcall(btnAccept); return ok");
         ASSERT_TRUE(closeError && *closeError);
         EXPECT_EQ(**closeError, Json(false));
-        EXPECT_TRUE(pane->isDisplayed());
-        ASSERT_TRUE(panes.dismissPane(pane));
+        EXPECT_TRUE(pane->is_displayed());
+        ASSERT_TRUE(panes.dismiss_pane(pane));
         EXPECT_EQ(cinemaLoads, 1);
         ASSERT_TRUE(replace("zzdialog-offer", "Offer"));
         auto errorView = domain->pending_dialog("offer");
@@ -8772,11 +8773,11 @@ const GameTestRegistration planetTextPresentation(
         auto createdPane = ScriptTestPane::create(**context, Json(*paneConfig));
         ASSERT_TRUE(createdPane);
         auto pane = *createdPane;
-        pane->setAnchor(PaneAnchor::Center);
+        pane->set_anchor(PaneAnchor::Center);
         auto text = textEditor(**context, "");
         ASSERT_TRUE(text);
-        (*text)->setMaxWidth(-1);
-        ASSERT_TRUE(pane->addChild("planetText", *text));
+        (*text)->set_max_width(-1);
+        ASSERT_TRUE(pane->add_child("planetText", *text));
         auto luaRoot = LuaRoot::create(root);
         ASSERT_TRUE(luaRoot);
         ASSERT_TRUE(pane->set_lua_root(*luaRoot));
@@ -8868,11 +8869,11 @@ const GameTestRegistration planetTextPresentation(
         };
         ASSERT_TRUE(bindWorld(**worldA));
         PaneManager panes(**context);
-        ASSERT_TRUE(panes.displayPane(PaneLayer::Hud, pane, {}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::Hud, pane, {}));
         EXPECT_EQ(pane->size(), (Vec2I{0, 0}));
         EXPECT_FALSE(pane->interactive());
         EXPECT_FALSE(pane->visibility());
-        auto publicCallbacks = pane->makePaneCallbacks();
+        auto publicCallbacks = pane->make_pane_callbacks();
         ASSERT_TRUE(publicCallbacks);
         auto probe = (*luaRoot)->create_context(StringList{});
         ASSERT_TRUE(probe);
@@ -8929,8 +8930,8 @@ const GameTestRegistration planetTextPresentation(
         (*cinematic)->stop();
         ASSERT_TRUE(step(0.1f));
         EXPECT_TRUE(pane->visibility());
-        EXPECT_EQ((*text)->getText(), String("[A <worldName> 中] A <worldName> 中"));
-        EXPECT_EQ(pane->relativePosition(), (Vec2I{-7, 121} * (2.f / scale)));
+        EXPECT_EQ((*text)->get_text(), String("[A <worldName> 中] A <worldName> 中"));
+        EXPECT_EQ(pane->relative_position(), (Vec2I{-7, 121} * (2.f / scale)));
         ASSERT_TRUE(startCinema());
         ASSERT_TRUE(step(2.0f));  // An in-world cinematic does not expire an already visible name.
         EXPECT_TRUE(pane->visibility());
@@ -8938,12 +8939,12 @@ const GameTestRegistration planetTextPresentation(
         ASSERT_TRUE(bindWorld(**worldB));  // Animation-free world change does not reset.
         scale = 3.0f;
         ASSERT_TRUE(step(0.1f));
-        EXPECT_EQ((*text)->getText(), String("[B] B"));
-        EXPECT_EQ(pane->relativePosition(), (Vec2I{-7, 121} * (2.f / scale)));
+        EXPECT_EQ((*text)->get_text(), String("[B] B"));
+        EXPECT_EQ(pane->relative_position(), (Vec2I{-7, 121} * (2.f / scale)));
         ASSERT_TRUE(bindWorld(**emptyWorld));
         ASSERT_TRUE(step(0.1f));  // Empty name retains old displayed text.
         EXPECT_TRUE(pane->visibility());
-        EXPECT_EQ((*text)->getText(), String("[B] B"));
+        EXPECT_EQ((*text)->get_text(), String("[B] B"));
         worldAvailable = false;  // No world capability/template, actor still present.
         ASSERT_TRUE(pane->remove_callbacks("world"));
         ASSERT_TRUE(pane->add_callbacks("world", LuaCallbacks{}));
@@ -8951,7 +8952,7 @@ const GameTestRegistration planetTextPresentation(
         EXPECT_TRUE(pane->visibility());
         ASSERT_TRUE(root.reload());
         ASSERT_TRUE(step(0.01f));  // Reload preserves timer/text/handle, no init-time tick.
-        EXPECT_EQ((*text)->getText(), String("[B] B"));
+        EXPECT_EQ((*text)->get_text(), String("[B] B"));
         ASSERT_TRUE(pane->stop_scripts());
         auto replacement = (*factory)->create();
         ASSERT_TRUE(replacement);
@@ -8981,7 +8982,7 @@ const GameTestRegistration planetTextPresentation(
             probe->eval<Json>("return {planet.isDisplayed(), cached.getText('planetText')}");
         ASSERT_TRUE(retained);
         EXPECT_EQ(*retained, (Json(JsonArray{true, "[A <worldName> 中] A <worldName> 中"})));
-        EXPECT_EQ(pane->fetchChild<TextBoxWidget>("planetText")->get(), text->get());
+        EXPECT_EQ(pane->fetch_child<TextBoxWidget>("planetText")->get(), text->get());
 
         // Cover all signed duration/dt and fade boundaries in fresh consumers of the
         // real asset script. Only duration/fade configuration inputs are injected;
@@ -8995,7 +8996,7 @@ const GameTestRegistration planetTextPresentation(
             ASSERT_TRUE(boundaryPane) << boundaryPane.error().what();
             auto boundaryText = textEditor(**context, "");
             ASSERT_TRUE(boundaryText) << boundaryText.error().what();
-            ASSERT_TRUE((*boundaryPane)->addChild("planetText", *boundaryText));
+            ASSERT_TRUE((*boundaryPane)->add_child("planetText", *boundaryText));
             ASSERT_TRUE((*boundaryPane)->set_lua_root(*luaRoot));
             LuaCallbacks styleInputs;
             ASSERT_TRUE(
@@ -9035,7 +9036,7 @@ const GameTestRegistration planetTextPresentation(
         (*cinematic)->stop();
         for (float dt : {0.0f, -0.1f, 0.1f, 0.2f, 1.0f})
             ASSERT_TRUE(step(dt));
-        ASSERT_TRUE(panes.dismissAllPanes());
+        ASSERT_TRUE(panes.dismiss_all_panes());
     });
 
 const GameTestRegistration notificationPresentation(
@@ -9066,7 +9067,7 @@ const GameTestRegistration notificationPresentation(
         ASSERT_TRUE(interface.register_callback("scale", [] { return 1.25f; }));
         ASSERT_TRUE(pane->add_callbacks("interface", interface));
         PaneManager panes(**context);
-        ASSERT_TRUE(panes.displayPane(PaneLayer::Background, pane, {}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::Background, pane, {}));
 
         ASSERT_TRUE(pane->call("push", {JsonObject{{"text", "expires"}, {"cooldown", 0.5}}}));
         ASSERT_TRUE(pane->tick(0.5f));
@@ -9130,7 +9131,7 @@ const GameTestRegistration notificationPresentation(
         auto renewed = pane->evaluate("return {#storage.messages,storage.messages[1].count}");
         ASSERT_TRUE(renewed && *renewed);
         EXPECT_EQ(**renewed, (JsonArray{1, 2}));
-        ASSERT_TRUE(panes.dismissAllPanes());
+        ASSERT_TRUE(panes.dismiss_all_panes());
     });
 
 const GameTestRegistration mainbarGeometry(

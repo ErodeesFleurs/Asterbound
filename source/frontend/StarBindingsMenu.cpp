@@ -70,20 +70,20 @@ namespace {
 std::expected<void, StarException> set_game_bindings(GuiContext& context, Json const& bindings) {
     // The runtime loader skips malformed descriptors in existing configs. An editor
     // write must reject the whole change instead of saving a partly usable map.
-    if (!InterfaceActionNames)
-        return std::unexpected(InterfaceActionNames.error());
+    if (!INTERFACE_ACTION_NAMES)
+        return std::unexpected(INTERFACE_ACTION_NAMES.error());
     auto actions = bindings.iterate_object();
     if (!actions)
         return std::unexpected(std::move(actions.error()));
     for (auto const& [name, inputs] : *actions) {
-        if (auto action = InterfaceActionNames->get_left(name); !action)
+        if (auto action = INTERFACE_ACTION_NAMES->get_left(name); !action)
             return std::unexpected(std::move(action.error()));
         auto descriptors = inputs.iterate_array();
         if (!descriptors)
             return std::unexpected(
                 descriptors.error().with_context(Star::format("Bindings for {}", name)));
         for (auto const& descriptor : *descriptors) {
-            auto chord = inputDescriptorFromJson(descriptor);
+            auto chord = input_descriptor_from_json(descriptor);
             if (!chord)
                 return std::unexpected(
                     chord.error().with_context(Star::format("Binding for {}", name)));
@@ -107,7 +107,7 @@ std::expected<void, StarException> set_game_bindings(GuiContext& context, Json c
         return std::unexpected(std::move(config.error()));
     if (auto result = (*config)->set("bindings", bindings); !result)
         return std::unexpected(std::move(result.error()));
-    return context.refreshKeybindings();
+    return context.refresh_keybindings();
 }
 
 }  // namespace

@@ -79,10 +79,10 @@ public:
     [[nodiscard]] std::expected<void, StarException> randomize_name();
 
     [[nodiscard]] std::expected<void, StarException> tick(float dt) override;
-    [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
 
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
-    createTooltip(Vec2I const&) override;
+    create_tooltip(Vec2I const&) override;
 private:
     explicit CharCreationPane(GuiContext& guiContext);
     [[nodiscard]] std::expected<void, StarException>

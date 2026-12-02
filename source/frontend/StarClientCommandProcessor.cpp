@@ -962,7 +962,7 @@ std::expected<String, StarException> ClientCommandProcessor::swap_(String const&
             return std::unexpected(
                 StarException("Command processor is detached from its interface"));
         auto displayed =
-            paneManager_->get().displayRegisteredPane(MainInterfacePanes::CharacterSwap);
+            paneManager_->get().display_registered_pane(MainInterfacePanes::CharacterSwap);
         if (!displayed)
             return std::unexpected(std::move(displayed.error()));
         return "";
@@ -1214,7 +1214,8 @@ std::expected<String, StarException> ClientCommandProcessor::render_(String cons
     auto fullPath = File::full_path(outputPath);
     if (!fullPath)
         return std::unexpected(std::move(fullPath.error()));
-    auto copied = context_.setClipboardImage(*image, std::ref(buffer.data()), std::cref(*fullPath));
+    auto copied =
+        context_.set_clipboard_image(*image, std::ref(buffer.data()), std::cref(*fullPath));
     if (!copied)
         return std::unexpected(std::move(copied.error()));
     return Star::format("Saved '{}.png' ({}x{}) and copied to clipboard", outputName,

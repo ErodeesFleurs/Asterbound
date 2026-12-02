@@ -58,17 +58,17 @@ public:
 
     [[nodiscard]] static std::expected<std::shared_ptr<ImageStretchWidget>, StarException>
     create(GuiContext& context, ImageStretchSet const& imageStretchSet, GuiDirection direction);
-    void setImageStretchSet(String const& beginImage, String const& innerImage,
-                            String const& endImage);
+    void set_image_stretch_set(String const& beginImage, String const& innerImage,
+                               String const& endImage);
 
     ~ImageStretchWidget() override = default;
 protected:
-    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
+    [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
     ImageStretchWidget(GuiContext& context, ImageStretchSet const& imageStretchSet,
                        GuiDirection direction);
-    ImageStretchSet m_imageStretchSet;
-    GuiDirection m_direction;
+    ImageStretchSet imageStretchSet_;
+    GuiDirection direction_;
 };
 
 }  // namespace Star

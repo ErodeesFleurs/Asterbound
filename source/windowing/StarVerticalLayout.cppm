@@ -64,21 +64,21 @@ public:
 
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
     Vec2I size() const override;
-    RectI relativeBoundRect() const override;
+    RectI relative_bound_rect() const override;
 
-    void setHorizontalAnchor(HorizontalAnchor horizontalAnchor);
-    void setVerticalAnchor(VerticalAnchor verticalAnchor);
-    void setVerticalSpacing(int verticalSpacing);
-    void setFillDown(bool fillDown);
+    void set_horizontal_anchor(HorizontalAnchor horizontalAnchor);
+    void set_vertical_anchor(VerticalAnchor verticalAnchor);
+    void set_vertical_spacing(int verticalSpacing);
+    void set_fill_down(bool fillDown);
 private:
-    RectI contentBoundRect() const;
-    void updateLayout();
+    RectI content_bound_rect_() const;
+    void update_layout_();
 
-    HorizontalAnchor m_horizontalAnchor;
-    VerticalAnchor m_verticalAnchor;
-    int m_verticalSpacing;
-    bool m_fillDown;
-    Vec2I m_size;
+    HorizontalAnchor horizontalAnchor_;
+    VerticalAnchor verticalAnchor_;
+    int verticalSpacing_;
+    bool fillDown_;
+    Vec2I size_;
 };
 
 }  // namespace Star

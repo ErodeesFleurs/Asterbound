@@ -61,7 +61,7 @@ public:
     ~WirePane() override = default;
 
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
-    [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
 
     [[nodiscard]] std::expected<SwingResult, StarException>
     swing(WorldGeometry const& geometry, Vec2F position, FireMode mode) override;
@@ -69,7 +69,7 @@ public:
 
     virtual void reset();
 protected:
-    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
+    [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
     WirePane(GuiContext& guiContext, std::shared_ptr<WorldClient> worldClient,
              std::shared_ptr<Player> player, std::shared_ptr<WorldPainter> worldPainter);

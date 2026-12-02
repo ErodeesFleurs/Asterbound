@@ -59,11 +59,11 @@ public:
     GuiReader(GuiContext& context);
 protected:
     [[nodiscard]] std::expected<WidgetConstructResult, StarException>
-    titleHandler(String const& _unused, Json const& config);
+    title_handler(String const& unused, Json const& config);
     [[nodiscard]] std::expected<WidgetConstructResult, StarException>
-    paneFeatureHandler(String const& _unused, Json const& config);
+    pane_feature_handler(String const& unused, Json const& config);
     [[nodiscard]] std::expected<WidgetConstructResult, StarException>
-    backgroundHandler(String const& _unused, Json const& config);
+    background_handler(String const& unused, Json const& config);
 };
 
 }  // namespace Star

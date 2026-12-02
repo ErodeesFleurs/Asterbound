@@ -232,8 +232,8 @@ std::expected<void, StarException> QuestIndicatorPainter::render(WorldClient con
             return std::unexpected(std::move(drawable.error()));
         drawable->fullbright = true;
         auto position = indicator.worldPosition + world.sample_entity(*entity, presentation).offset;
-        auto drawn = context.drawDrawable(*drawable, camera.world_to_screen(position), 1,
-                                          Vec4B(255, 255, 255, 255));
+        auto drawn = context.draw_drawable(*drawable, camera.world_to_screen(position), 1,
+                                           Vec4B(255, 255, 255, 255));
         if (!drawn)
             return std::unexpected(std::move(drawn.error()));
     }

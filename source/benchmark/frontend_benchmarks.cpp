@@ -80,8 +80,8 @@ std::expected<bool, StarException> keybindingPreflight(Root& root) {
         bindings->actions(InputEvent{KeyDownEvent{Key::A, both | KeyMod::LAlt}}) !=
             Set<InterfaceAction>{InterfaceAction::PlayerDown, InterfaceAction::PlayerJump} ||
         !bindings->actions(InputEvent{KeyUpEvent{Key::A}}).empty() ||
-        !bindings->actions(Key::B).empty() || !bindings->actionsForKey(Key::B).empty() ||
-        bindings->actionsForKey(Key::A) !=
+        !bindings->actions(Key::B).empty() || !bindings->actions_for_key(Key::B).empty() ||
+        bindings->actions_for_key(Key::A) !=
             Set<InterfaceAction>{InterfaceAction::PlayerLeft, InterfaceAction::PlayerRight,
                                  InterfaceAction::PlayerUp, InterfaceAction::PlayerDown,
                                  InterfaceAction::PlayerJump})

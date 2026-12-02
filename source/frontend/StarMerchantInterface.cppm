@@ -72,7 +72,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> displayed() override;
     [[nodiscard]] std::expected<void, StarException> dismissed() override;
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
-    createTooltip(Vec2I const& screenPosition) override;
+    create_tooltip(Vec2I const& screenPosition) override;
 
     EntityId source_entity_id() const;
 

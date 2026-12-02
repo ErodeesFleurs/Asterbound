@@ -64,40 +64,40 @@ public:
            std::optional<unsigned> wrapWidth = {}, std::optional<float> lineSpacing = {});
 
     String const& text() const;
-    std::optional<unsigned> getTextCharLimit() const;
-    [[nodiscard]] std::expected<void, StarException> setText(String newText);
-    [[nodiscard]] std::expected<void, StarException> setFontSize(int fontSize);
-    void setFontMode(FontMode fontMode);
-    void setColor(Color newColor);
-    [[nodiscard]] std::expected<void, StarException> setAnchor(HorizontalAnchor hAnchor,
-                                                               VerticalAnchor vAnchor);
+    std::optional<unsigned> get_text_char_limit() const;
+    [[nodiscard]] std::expected<void, StarException> set_text(String newText);
+    [[nodiscard]] std::expected<void, StarException> set_font_size(int fontSize);
+    void set_font_mode(FontMode fontMode);
+    void set_color(Color newColor);
+    [[nodiscard]] std::expected<void, StarException> set_anchor(HorizontalAnchor hAnchor,
+                                                                VerticalAnchor vAnchor);
     [[nodiscard]] std::expected<void, StarException>
-    setWrapWidth(std::optional<unsigned> wrapWidth);
+    set_wrap_width(std::optional<unsigned> wrapWidth);
     [[nodiscard]] std::expected<void, StarException>
-    setLineSpacing(std::optional<float> lineSpacing);
-    [[nodiscard]] std::expected<void, StarException> setDirectives(String const& directives);
+    set_line_spacing(std::optional<float> lineSpacing);
+    [[nodiscard]] std::expected<void, StarException> set_directives(String const& directives);
     [[nodiscard]] std::expected<void, StarException>
-    setTextCharLimit(std::optional<unsigned> charLimit);
-    [[nodiscard]] std::expected<void, StarException> setTextStyle(TextStyle const& style);
-    [[nodiscard]] std::expected<void, StarException> setFont(String const& font);
+    set_text_char_limit(std::optional<unsigned> charLimit);
+    [[nodiscard]] std::expected<void, StarException> set_text_style(TextStyle const& style);
+    [[nodiscard]] std::expected<void, StarException> set_font(String const& font);
 
-    RectI relativeBoundRect() const override;
+    RectI relative_bound_rect() const override;
 protected:
-    RectI getScissorRect() const override;
-    [[nodiscard]] std::expected<void, StarException> renderImpl() override;
+    RectI get_scissor_rect() const override;
+    [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
     LabelWidget(GuiContext& context, HorizontalAnchor hAnchor, VerticalAnchor vAnchor,
                 std::optional<unsigned> wrapWidth);
-    [[nodiscard]] std::expected<void, StarException> updateTextRegion();
+    [[nodiscard]] std::expected<void, StarException> update_text_region_();
 
-    String m_text;
-    TextStyle m_style;
-    HorizontalAnchor m_hAnchor;
-    VerticalAnchor m_vAnchor;
-    std::optional<unsigned> m_wrapWidth;
-    std::optional<float> m_lineSpacing;
-    std::optional<unsigned> m_textCharLimit;
-    RectI m_textRegion;
+    String text_;
+    TextStyle style_;
+    HorizontalAnchor hAnchor_;
+    VerticalAnchor vAnchor_;
+    std::optional<unsigned> wrapWidth_;
+    std::optional<float> lineSpacing_;
+    std::optional<unsigned> textCharLimit_;
+    RectI textRegion_;
 };
 
 }  // namespace Star

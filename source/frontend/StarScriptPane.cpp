@@ -271,18 +271,18 @@ std::expected<void, StarException> ScriptPane::tick(float dt) {
 }
 
 std::expected<std::shared_ptr<Pane>, StarException>
-ScriptPane::createTooltip(Vec2I const& screenPosition) {
+ScriptPane::create_tooltip(Vec2I const& screenPosition) {
     auto result = recover_lua_script_error(script.invoke<Json>("createTooltip", screenPosition));
     if (!result)
         return std::unexpected(std::move(result.error()));
     if (*result && !(**result).is_null())
         return build_script_tooltip(**result);
     std::shared_ptr<Item> item;
-    if (auto child = getChildAt(screenPosition)) {
+    if (auto child = get_child_at(screenPosition)) {
         if (auto itemSlot = as<ItemSlotWidget>(child))
             item = itemSlot->item();
         if (auto itemGrid = as<ItemGridWidget>(child)) {
-            auto selected = itemGrid->itemAt(screenPosition);
+            auto selected = itemGrid->item_at(screenPosition);
             if (!selected)
                 return std::unexpected(std::move(selected.error()));
             item = std::move(*selected);
@@ -293,8 +293,8 @@ ScriptPane::createTooltip(Vec2I const& screenPosition) {
     return std::shared_ptr<Pane>{};
 }
 
-std::expected<LuaCallbacks, StarException> ScriptPane::makePaneCallbacks() {
-    auto callbacks = BaseScriptPane::makePaneCallbacks();
+std::expected<LuaCallbacks, StarException> ScriptPane::make_pane_callbacks() {
+    auto callbacks = BaseScriptPane::make_pane_callbacks();
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     auto registered =

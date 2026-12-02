@@ -384,25 +384,25 @@ std::expected<void, StarException> NameplatePainter::render(WorldClient const& w
             bubble.sample_offset(nametag.presentationEpoch == entity->presentation_epoch()
                                      ? presentation.interpolation()
                                      : 1.0f);
-        auto style = context.setTextStyle(textStyle_);
+        auto style = context.set_text_style(textStyle_);
         if (!style)
             return std::unexpected(std::move(style.error()));
         auto color = Color::rgb(nametag.color);
         color.set_alpha_f(nametag.opacity);
         style->get().color = color.to_rgba();
-        auto name = context.renderText(nametag.name, name_position_(position));
+        auto name = context.render_text(nametag.name, name_position_(position));
         if (!name)
             return std::unexpected(std::move(name.error()));
         if (nametag.statusText) {
-            auto status = context.setTextStyle(statusTextStyle_);
+            auto status = context.set_text_style(statusTextStyle_);
             if (!status)
                 return std::unexpected(std::move(status.error()));
             status->get().color[3] *= nametag.opacity;
-            auto drawn = context.renderText(*nametag.statusText, status_position_(position));
+            auto drawn = context.render_text(*nametag.statusText, status_position_(position));
             if (!drawn)
                 return std::unexpected(std::move(drawn.error()));
         }
-        return context.clearTextStyle();
+        return context.clear_text_style();
     });
 }
 
@@ -411,30 +411,30 @@ TextPositioning NameplatePainter::name_position_(Vec2F position) const {
 }
 
 TextPositioning NameplatePainter::status_position_(Vec2F position) const {
-    return TextPositioning(position + statusOffset_ * guiContext_.get().interfaceScale(),
+    return TextPositioning(position + statusOffset_ * guiContext_.get().interface_scale(),
                            HorizontalAnchor::HMidAnchor, VerticalAnchor::BottomAnchor);
 }
 
 std::expected<RectF, StarException>
 NameplatePainter::determine_bound_box_(Vec2F position, Nametag const& nametag) const {
     auto& context = guiContext_.get();
-    auto style = context.setTextStyle(textStyle_);
+    auto style = context.set_text_style(textStyle_);
     if (!style)
         return std::unexpected(std::move(style.error()));
-    auto bounds = context.determineTextSize(nametag.name, name_position_(position));
+    auto bounds = context.determine_text_size(nametag.name, name_position_(position));
     if (!bounds)
         return std::unexpected(std::move(bounds.error()));
     if (nametag.statusText) {
-        auto status = context.setTextStyle(statusTextStyle_);
+        auto status = context.set_text_style(statusTextStyle_);
         if (!status)
             return std::unexpected(std::move(status.error()));
         auto statusBounds =
-            context.determineTextSize(*nametag.statusText, status_position_(position));
+            context.determine_text_size(*nametag.statusText, status_position_(position));
         if (!statusBounds)
             return std::unexpected(std::move(statusBounds.error()));
         bounds->combine(*statusBounds);
     }
-    auto cleared = context.clearTextStyle();
+    auto cleared = context.clear_text_style();
     if (!cleared)
         return std::unexpected(std::move(cleared.error()));
     return *bounds;

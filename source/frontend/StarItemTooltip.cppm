@@ -159,7 +159,7 @@ item_tooltip_builder::build_item_tooltip(GuiContext& context, std::shared_ptr<It
         if (!createResult770)
             return std::unexpected(std::move(createResult770.error()));
         std::shared_ptr<Pane> tooltip = std::move(*createResult770);
-        tooltip->removeAllChildren();
+        tooltip->remove_all_children();
 
         String title;
         String subTitle;
@@ -187,9 +187,9 @@ item_tooltip_builder::build_item_tooltip(GuiContext& context, std::shared_ptr<It
         if (!createResult773)
             return std::unexpected(std::move(createResult773.error()));
         auto titleIcon = std::move(*createResult773);
-        titleIcon->setBackingImageAffinity(true, true);
-        titleIcon->showRarity(false);
-        auto setTitleResult774 = tooltip->setTitle(titleIcon, title, subTitle);
+        titleIcon->set_backing_image_affinity(true, true);
+        titleIcon->show_rarity(false);
+        auto setTitleResult774 = tooltip->set_title(titleIcon, title, subTitle);
         if (!setTitleResult774)
             return std::unexpected(std::move(setTitleResult774.error()));
 
@@ -261,18 +261,18 @@ describe_persistent_effects(Root& root, Assets const& assets, ListWidget& status
         if (!*stat)
             return {};
 
-        auto row = statusList.addItem();
+        auto row = statusList.add_item();
         if (!row)
             return std::unexpected(std::move(row.error()));
-        auto image = (*row)->requireChild<ImageWidget>("statusImage");
+        auto image = (*row)->require_child<ImageWidget>("statusImage");
         if (!image)
             return std::unexpected(std::move(image.error()));
         auto icon = (*stat)->get().get_string("icon");
         if (!icon)
             return std::unexpected(std::move(icon.error()));
-        if (auto setImage = (*image)->setImage(*icon); !setImage)
+        if (auto setImage = (*image)->set_image(*icon); !setImage)
             return setImage;
-        if (auto setLabel = (*row)->setLabel("statusLabel", makeLabel()); !setLabel)
+        if (auto setLabel = (*row)->set_label("statusLabel", makeLabel()); !setLabel)
             return std::unexpected(std::move(setLabel.error()));
         return {};
     };
@@ -293,15 +293,15 @@ describe_persistent_effects(Root& root, Assets const& assets, ListWidget& status
             if (!config.icon)
                 continue;
 
-            auto row = statusList.addItem();
+            auto row = statusList.add_item();
             if (!row)
                 return std::unexpected(std::move(row.error()));
-            if (auto setLabel = (*row)->setLabel("statusLabel", config.label); !setLabel)
+            if (auto setLabel = (*row)->set_label("statusLabel", config.label); !setLabel)
                 return std::unexpected(std::move(setLabel.error()));
-            auto image = (*row)->requireChild<ImageWidget>("statusImage");
+            auto image = (*row)->require_child<ImageWidget>("statusImage");
             if (!image)
                 return std::unexpected(std::move(image.error()));
-            if (auto setImage = (*image)->setImage(*config.icon); !setImage)
+            if (auto setImage = (*image)->set_image(*config.icon); !setImage)
                 return setImage;
         } else if (std::holds_alternative<StatModifier>(effect)) {
             auto appended = std::visit(
@@ -361,21 +361,21 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
         return std::unexpected(std::move(constructResult783.error()));
 
     {
-        auto containsChildResult784 = container->containsChild("icon");
+        auto containsChildResult784 = container->contains_child("icon");
         if (!containsChildResult784)
             return std::unexpected(std::move(containsChildResult784.error()));
         if (std::move(*containsChildResult784)) {
-            auto fetchChildResult785 = container->fetchChild<ItemSlotWidget>("icon");
+            auto fetchChildResult785 = container->fetch_child<ItemSlotWidget>("icon");
             if (!fetchChildResult785)
                 return std::unexpected(std::move(fetchChildResult785.error()));
-            std::move(*fetchChildResult785)->setItem(item);
+            std::move(*fetchChildResult785)->set_item(item);
         }
     }
 
-    auto setLabelResult786 = container->setLabel("nameLabel", item->name());
+    auto setLabelResult786 = container->set_label("nameLabel", item->name());
     if (!setLabelResult786)
         return std::unexpected(std::move(setLabelResult786.error()));
-    auto setLabelResult787 = container->setLabel("countLabel", Star::to_string(item->count()));
+    auto setLabelResult787 = container->set_label("countLabel", Star::to_string(item->count()));
     if (!setLabelResult787)
         return std::unexpected(std::move(setLabelResult787.error()));
 
@@ -385,17 +385,17 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
     auto rarityTitle = String(*rarityName).title_case();
     if (!rarityTitle)
         return std::unexpected(std::move(rarityTitle.error()));
-    auto rarityLabel = container->setLabel("rarityLabel", std::move(*rarityTitle));
+    auto rarityLabel = container->set_label("rarityLabel", std::move(*rarityTitle));
     if (!rarityLabel)
         return std::unexpected(std::move(rarityLabel.error()));
 
     if (item->two_handed()) {
-        auto setLabelResult792 = container->setLabel("handednessLabel", "2-Handed");
+        auto setLabelResult792 = container->set_label("handednessLabel", "2-Handed");
         if (!setLabelResult792)
             return std::unexpected(std::move(setLabelResult792.error()));
 
     } else {
-        auto setLabelResult793 = container->setLabel("handednessLabel", "1-Handed");
+        auto setLabelResult793 = container->set_label("handednessLabel", "1-Handed");
         if (!setLabelResult793)
             return std::unexpected(std::move(setLabelResult793.error()));
     }
@@ -407,12 +407,12 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
     if (!toUIntResult795)
         return std::unexpected(std::move(toUIntResult795.error()));
     auto setLabelResult796 =
-        container->setLabel("countLabel",
-                            Star::to_string(std::move(*toUIntResult795) * item->count()));
+        container->set_label("countLabel",
+                             Star::to_string(std::move(*toUIntResult795) * item->count()));
     if (!setLabelResult796)
         return std::unexpected(std::move(setLabelResult796.error()));
     auto priceLabelUpdated =
-        container->setLabel("priceLabel", Star::to_string(static_cast<int>(item->price())));
+        container->set_label("priceLabel", Star::to_string(static_cast<int>(item->price())));
     if (!priceLabelUpdated)
         return std::unexpected(std::move(priceLabelUpdated.error()));
 
@@ -434,7 +434,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
             auto object = std::move(*createObjectResult799);
 
             {
-                auto containsChildResult800 = container->containsChild("objectImage");
+                auto containsChildResult800 = container->contains_child("objectImage");
                 if (!containsChildResult800)
                     return std::unexpected(std::move(containsChildResult800.error()));
                 if (std::move(*containsChildResult800)) {
@@ -442,11 +442,11 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                     if (!cursorHintDrawablesResult801)
                         return std::unexpected(std::move(cursorHintDrawablesResult801.error()));
                     auto drawables = std::move(*cursorHintDrawablesResult801);
-                    auto fetchChildResult802 = container->fetchChild<ImageWidget>("objectImage");
+                    auto fetchChildResult802 = container->fetch_child<ImageWidget>("objectImage");
                     if (!fetchChildResult802)
                         return std::unexpected(std::move(fetchChildResult802.error()));
                     auto setDrawablesResult803 =
-                        std::move(*fetchChildResult802)->setDrawables(drawables);
+                        std::move(*fetchChildResult802)->set_drawables(drawables);
                     if (!setDrawablesResult803)
                         return std::unexpected(std::move(setDrawablesResult803.error()));
                 }
@@ -460,8 +460,8 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                 if (!reprResult805)
                     return std::unexpected(std::move(reprResult805.error()));
                 auto setLabelResult806 =
-                    container->setLabel("slotCountLabel",
-                                        Star::format("Holds {} Items", std::move(*reprResult805)));
+                    container->set_label("slotCountLabel",
+                                         Star::format("Holds {} Items", std::move(*reprResult805)));
                 if (!setLabelResult806)
                     return std::unexpected(std::move(setLabelResult806.error()));
             }
@@ -492,17 +492,17 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
         }
     } else {
         {
-            auto containsChildResult810 = container->containsChild("objectImage");
+            auto containsChildResult810 = container->contains_child("objectImage");
             if (!containsChildResult810)
                 return std::unexpected(std::move(containsChildResult810.error()));
             if (std::move(*containsChildResult810)) {
-                auto fetchChildResult811 = container->fetchChild<ImageWidget>("objectImage");
+                auto fetchChildResult811 = container->fetch_child<ImageWidget>("objectImage");
                 if (!fetchChildResult811)
                     return std::unexpected(std::move(fetchChildResult811.error()));
                 auto objectImage = std::move(*fetchChildResult811);
                 if (auto previewable = as<PreviewableItem>(item)) {
                     if (is<ArmorItem>(previewable)) {
-                        objectImage->disableScissoring();
+                        objectImage->disable_scissoring();
                         std::shared_ptr<Player> armorViewer;
                         {
                             auto jsonResult812 =
@@ -516,19 +516,19 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                                 armorViewer = viewer;
                         }
                         auto previewResult814 =
-                            previewable->preview(context.tileDrawer(), armorViewer);
+                            previewable->preview(context.tile_drawer(), armorViewer);
                         if (!previewResult814)
                             return std::unexpected(std::move(previewResult814.error()));
                         auto setDrawablesResult815 =
-                            objectImage->setDrawables(std::move(*previewResult814));
+                            objectImage->set_drawables(std::move(*previewResult814));
                         if (!setDrawablesResult815)
                             return std::unexpected(std::move(setDrawablesResult815.error()));
                     } else {
-                        auto previewResult816 = previewable->preview(context.tileDrawer(), viewer);
+                        auto previewResult816 = previewable->preview(context.tile_drawer(), viewer);
                         if (!previewResult816)
                             return std::unexpected(std::move(previewResult816.error()));
                         auto setDrawablesResult817 =
-                            objectImage->setDrawables(std::move(*previewResult816));
+                            objectImage->set_drawables(std::move(*previewResult816));
                         if (!setDrawablesResult817)
                             return std::unexpected(std::move(setDrawablesResult817.error()));
                     }
@@ -537,7 +537,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                     if (!iconDrawablesResult818)
                         return std::unexpected(std::move(iconDrawablesResult818.error()));
                     auto drawables = std::move(*iconDrawablesResult818);
-                    auto setDrawablesResult819 = objectImage->setDrawables(drawables);
+                    auto setDrawablesResult819 = objectImage->set_drawables(drawables);
                     if (!setDrawablesResult819)
                         return std::unexpected(std::move(setDrawablesResult819.error()));
                 }
@@ -583,7 +583,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                         conditional827.emplace(std::move(*reprResult826));
                     }
                     auto setLabelResult828 =
-                        container->setLabel(pair.first, std::move(*conditional827));
+                        container->set_label(pair.first, std::move(*conditional827));
                     if (!setLabelResult828)
                         return std::unexpected(std::move(setLabelResult828.error()));
                 }
@@ -594,21 +594,21 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                     return std::unexpected(std::move(endsWithResult829.error()));
                 bool condition831 = static_cast<bool>(std::move(*endsWithResult829));
                 if (condition831) {
-                    auto containsChildResult830 = container->containsChild(pair.first);
+                    auto containsChildResult830 = container->contains_child(pair.first);
                     if (!containsChildResult830)
                         return std::unexpected(std::move(containsChildResult830.error()));
                     condition831 = static_cast<bool>(std::move(*containsChildResult830));
                 }
                 if (condition831) {
                     if (pair.second.is_type(Json::Type::String)) {
-                        auto fetchChildResult832 = container->fetchChild<ImageWidget>(pair.first);
+                        auto fetchChildResult832 = container->fetch_child<ImageWidget>(pair.first);
                         if (!fetchChildResult832)
                             return std::unexpected(std::move(fetchChildResult832.error()));
                         auto toStringResult833 = pair.second.to_string();
                         if (!toStringResult833)
                             return std::unexpected(std::move(toStringResult833.error()));
                         auto setImageResult834 = std::move(*fetchChildResult832)
-                                                     ->setImage(std::move(*toStringResult833));
+                                                     ->set_image(std::move(*toStringResult833));
                         if (!setImageResult834)
                             return std::unexpected(std::move(setImageResult834.error()));
 
@@ -629,11 +629,11 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                                 drawables.push_back(std::move(*decodedDrawable));
                             }
                         }
-                        auto fetchChildResult838 = container->fetchChild<ImageWidget>(pair.first);
+                        auto fetchChildResult838 = container->fetch_child<ImageWidget>(pair.first);
                         if (!fetchChildResult838)
                             return std::unexpected(std::move(fetchChildResult838.error()));
                         auto setDrawablesResult839 =
-                            std::move(*fetchChildResult838)->setDrawables(drawables);
+                            std::move(*fetchChildResult838)->set_drawables(drawables);
                         if (!setDrawablesResult839)
                             return std::unexpected(std::move(setDrawablesResult839.error()));
                     }
@@ -644,45 +644,47 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
 
     if (auto fireable = as<FireableItem>(item)) {
         auto setLabelResult840 =
-            container->setLabel("cooldownTimeLabel",
-                                Star::format("{:.2f}", fireable->cooldown_time()));
+            container->set_label("cooldownTimeLabel",
+                                 Star::format("{:.2f}", fireable->cooldown_time()));
         if (!setLabelResult840)
             return std::unexpected(std::move(setLabelResult840.error()));
         auto setLabelResult841 =
-            container->setLabel("windupTimeLabel", Star::format("{:.2f}", fireable->windup_time()));
+            container->set_label("windupTimeLabel",
+                                 Star::format("{:.2f}", fireable->windup_time()));
         if (!setLabelResult841)
             return std::unexpected(std::move(setLabelResult841.error()));
         auto setLabelResult842 =
-            container->setLabel("speedLabel",
-                                Star::format("{:.2f}", 1.0f / (fireable->cooldown_time() +
-                                                               fireable->windup_time())));
+            container->set_label("speedLabel",
+                                 Star::format("{:.2f}", 1.0f / (fireable->cooldown_time() +
+                                                                fireable->windup_time())));
         if (!setLabelResult842)
             return std::unexpected(std::move(setLabelResult842.error()));
     }
 
     {
-        auto containsChildResult843 = container->containsChild("largeImage");
+        auto containsChildResult843 = container->contains_child("largeImage");
         if (!containsChildResult843)
             return std::unexpected(std::move(containsChildResult843.error()));
         if (std::move(*containsChildResult843)) {
-            auto fetchChildResult844 = container->fetchChild<ImageWidget>("largeImage");
+            auto fetchChildResult844 = container->fetch_child<ImageWidget>("largeImage");
             if (!fetchChildResult844)
                 return std::unexpected(std::move(fetchChildResult844.error()));
-            auto setImageResult845 = std::move(*fetchChildResult844)->setImage(item->large_image());
+            auto setImageResult845 =
+                std::move(*fetchChildResult844)->set_image(item->large_image());
             if (!setImageResult845)
                 return std::unexpected(std::move(setImageResult845.error()));
         }
     }
 
-    auto setLabelResult846 = container->setLabel("descriptionLabel", description);
+    auto setLabelResult846 = container->set_label("descriptionLabel", description);
     if (!setLabelResult846)
         return std::unexpected(std::move(setLabelResult846.error()));
-    auto setLabelResult847 = container->setLabel("friendlyNameLabel", title);
+    auto setLabelResult847 = container->set_label("friendlyNameLabel", title);
     if (!setLabelResult847)
         return std::unexpected(std::move(setLabelResult847.error()));
 
     {
-        auto hasStatusList = container->containsChild("statusList");
+        auto hasStatusList = container->contains_child("statusList");
         if (!hasStatusList)
             return std::unexpected(std::move(hasStatusList.error()));
         if (*hasStatusList) {
@@ -691,7 +693,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                 if (!effects)
                     return std::unexpected(std::move(effects.error()));
                 if (!effects->empty()) {
-                    auto statusList = container->requireChild<ListWidget>("statusList");
+                    auto statusList = container->require_child<ListWidget>("statusList");
                     if (!statusList)
                         return std::unexpected(std::move(statusList.error()));
                     if (auto described =
@@ -709,7 +711,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
             return std::unexpected(std::move(instanceValueResult851.error()));
         if (std::move(*instanceValueResult851)) {
             {
-                auto fetchChildResult852 = container->fetchChild<LabelWidget>("augmentNameLabel");
+                auto fetchChildResult852 = container->fetch_child<LabelWidget>("augmentNameLabel");
                 if (!fetchChildResult852)
                     return std::unexpected(std::move(fetchChildResult852.error()));
                 if (auto augmentLabel = std::move(*fetchChildResult852)) {
@@ -723,13 +725,13 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                             if (!getStringResult854)
                                 return std::unexpected(std::move(getStringResult854.error()));
                             auto setLabelResult855 =
-                                container->setLabel("augmentNameLabel",
-                                                    std::move(*getStringResult854));
+                                container->set_label("augmentNameLabel",
+                                                     std::move(*getStringResult854));
                             if (!setLabelResult855)
                                 return std::unexpected(std::move(setLabelResult855.error()));
                             {
                                 auto fetchChildResult856 =
-                                    container->fetchChild<ImageWidget>("augmentIconImage");
+                                    container->fetch_child<ImageWidget>("augmentIconImage");
                                 if (!fetchChildResult856)
                                     return std::unexpected(std::move(fetchChildResult856.error()));
                                 if (auto augmentIcon = std::move(*fetchChildResult856)) {
@@ -739,31 +741,31 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                                         return std::unexpected(
                                             std::move(getStringResult857.error()));
                                     auto setImageResult858 =
-                                        augmentIcon->setImage(std::move(*getStringResult857));
+                                        augmentIcon->set_image(std::move(*getStringResult857));
                                     if (!setImageResult858)
                                         return std::unexpected(
                                             std::move(setImageResult858.error()));
                                 }
                             }
-                            augmentLabel->setColor(Color::PALETTE_WHITE);
+                            augmentLabel->set_color(Color::PALETTE_WHITE);
                         } else {
                             auto setLabelResult859 =
-                                container->setLabel("augmentNameLabel", "NO AUGMENT INSERTED");
+                                container->set_label("augmentNameLabel", "NO AUGMENT INSERTED");
                             if (!setLabelResult859)
                                 return std::unexpected(std::move(setLabelResult859.error()));
                             {
                                 auto fetchChildResult860 =
-                                    container->fetchChild<ImageWidget>("augmentIconImage");
+                                    container->fetch_child<ImageWidget>("augmentIconImage");
                                 if (!fetchChildResult860)
                                     return std::unexpected(std::move(fetchChildResult860.error()));
                                 if (auto augmentIcon = std::move(*fetchChildResult860)) {
-                                    auto setImageResult861 = augmentIcon->setImage("");
+                                    auto setImageResult861 = augmentIcon->set_image("");
                                     if (!setImageResult861)
                                         return std::unexpected(
                                             std::move(setImageResult861.error()));
                                 }
                             }
-                            augmentLabel->setColor(Color::PALETTE_GRAY);
+                            augmentLabel->set_color(Color::PALETTE_GRAY);
                         }
                     }
                 }
@@ -771,22 +773,22 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
         }
     }
 
-    auto setLabelResult862 = container->setLabel("title", title);
+    auto setLabelResult862 = container->set_label("title", title);
     if (!setLabelResult862)
         return std::unexpected(std::move(setLabelResult862.error()));
-    auto setLabelResult863 = container->setLabel("subTitle", subTitle);
+    auto setLabelResult863 = container->set_label("subTitle", subTitle);
     if (!setLabelResult863)
         return std::unexpected(std::move(setLabelResult863.error()));
     {
-        auto containsChildResult864 = container->containsChild("titleIcon");
+        auto containsChildResult864 = container->contains_child("titleIcon");
         if (!containsChildResult864)
             return std::unexpected(std::move(containsChildResult864.error()));
         if (std::move(*containsChildResult864)) {
-            auto fetchChildResult865 = container->fetchChild<ItemSlotWidget>("titleIcon");
+            auto fetchChildResult865 = container->fetch_child<ItemSlotWidget>("titleIcon");
             if (!fetchChildResult865)
                 return std::unexpected(std::move(fetchChildResult865.error()));
             auto titleIcon = std::move(*fetchChildResult865);
-            titleIcon->setItem(item);
+            titleIcon->set_item(item);
         }
     }
     return {};

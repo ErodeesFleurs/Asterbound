@@ -72,7 +72,7 @@ ConfirmationDialog::ConfirmationDialog(GuiContext& guiContext)
 std::expected<std::shared_ptr<ConfirmationDialog>, StarException>
 ConfirmationDialog::create(GuiContext& guiContext) {
     auto pane = std::shared_ptr<ConfirmationDialog>(new ConfirmationDialog(guiContext));
-    auto initialized = pane->initializePane();
+    auto initialized = pane->initialize_pane();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return pane;
@@ -103,19 +103,19 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
             return std::unexpected(std::move(loaded.error()));
         config = std::move(*loaded);
     }
-    removeAllChildren();
+    remove_all_children();
     GuiReader reader(context());
     okCallback_ = std::move(okCallback);
     cancelCallback_ = std::move(cancelCallback);
-    reader.registerCallback("close", [this](Widget&) -> std::expected<void, StarException> {
+    reader.register_callback("close", [this](Widget&) -> std::expected<void, StarException> {
         dismiss();
         return {};
     });
-    reader.registerCallback("cancel", [this](Widget&) -> std::expected<void, StarException> {
+    reader.register_callback("cancel", [this](Widget&) -> std::expected<void, StarException> {
         dismiss();
         return {};
     });
-    reader.registerCallback("ok", [this](Widget&) { return ok_(); });
+    reader.register_callback("ok", [this](Widget&) { return ok_(); });
     confirmed_ = false;
     auto layoutPath = config.opt_string("paneLayout");
     if (!layoutPath)
@@ -143,41 +143,41 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
     auto subtitle = config.get_string("subtitle", "");
     if (!subtitle)
         return std::unexpected(std::move(subtitle.error()));
-    auto titled = setTitle(titleIcon, *title, *subtitle);
+    auto titled = set_title(titleIcon, *title, *subtitle);
     if (!titled)
         return std::unexpected(std::move(titled.error()));
     auto message = config.get_string("message");
     if (!message)
         return std::unexpected(std::move(message.error()));
-    auto label = fetchChild<LabelWidget>("message");
+    auto label = fetch_child<LabelWidget>("message");
     if (!label)
         return std::unexpected(std::move(label.error()));
     if (!*label)
         return std::unexpected(GUIBuilderException("Missing confirmation message label"));
-    auto text = (*label)->setText(*message);
+    auto text = (*label)->set_text(*message);
     if (!text)
         return std::unexpected(std::move(text.error()));
     auto okCaption = config.opt_string("okCaption");
     if (!okCaption)
         return std::unexpected(std::move(okCaption.error()));
     if (*okCaption) {
-        auto button = fetchChild<ButtonWidget>("ok");
+        auto button = fetch_child<ButtonWidget>("ok");
         if (!button)
             return std::unexpected(std::move(button.error()));
         if (!*button)
             return std::unexpected(GUIBuilderException("Missing confirmation OK button"));
-        (*button)->setText(**okCaption);
+        (*button)->set_text(**okCaption);
     }
     auto cancelCaption = config.opt_string("cancelCaption");
     if (!cancelCaption)
         return std::unexpected(std::move(cancelCaption.error()));
     if (*cancelCaption) {
-        auto button = fetchChild<ButtonWidget>("cancel");
+        auto button = fetch_child<ButtonWidget>("cancel");
         if (!button)
             return std::unexpected(std::move(button.error()));
         if (!*button)
             return std::unexpected(GUIBuilderException("Missing confirmation cancel button"));
-        (*button)->setText(**cancelCaption);
+        (*button)->set_text(**cancelCaption);
     }
     auto source = config.opt_int("sourceEntityId");
     if (!source)
@@ -188,7 +188,7 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
         return std::unexpected(std::move(images.error()));
     if (*images) {
         for (auto const& image : **images) {
-            auto widget = fetchChild<ImageWidget>(image.first);
+            auto widget = fetch_child<ImageWidget>(image.first);
             if (!widget)
                 return std::unexpected(std::move(widget.error()));
             if (!*widget)
@@ -198,7 +198,7 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
                 auto path = image.second.to_string();
                 if (!path)
                     return std::unexpected(std::move(path.error()));
-                auto set = (*widget)->setImage(*path);
+                auto set = (*widget)->set_image(*path);
                 if (!set)
                     return std::unexpected(std::move(set.error()));
             } else {
@@ -215,7 +215,7 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
                         return std::unexpected(std::move(drawable.error()));
                     drawables.push_back(std::move(*drawable));
                 }
-                auto set = (*widget)->setDrawables(std::move(drawables));
+                auto set = (*widget)->set_drawables(std::move(drawables));
                 if (!set)
                     return std::unexpected(std::move(set.error()));
             }
@@ -226,7 +226,7 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
         return std::unexpected(std::move(labels.error()));
     if (*labels) {
         for (auto const& entry : **labels) {
-            auto widget = fetchChild<LabelWidget>(entry.first);
+            auto widget = fetch_child<LabelWidget>(entry.first);
             if (!widget)
                 return std::unexpected(std::move(widget.error()));
             if (!*widget)
@@ -235,7 +235,7 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
             auto value = entry.second.to_string();
             if (!value)
                 return std::unexpected(std::move(value.error()));
-            auto set = (*widget)->setText(*value);
+            auto set = (*widget)->set_text(*value);
             if (!set)
                 return std::unexpected(std::move(set.error()));
         }
@@ -256,7 +256,7 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
     if (!sound)
         return std::unexpected(std::move(sound.error()));
     if (!sound->empty()) {
-        auto played = context().playAudio(*sound);
+        auto played = context().play_audio(*sound);
         if (!played)
             return std::unexpected(std::move(played.error()));
     }

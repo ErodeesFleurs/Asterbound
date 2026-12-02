@@ -186,7 +186,7 @@ std::expected<std::shared_ptr<OptionsMenu>, StarException>
 OptionsMenu::create(GuiContext& guiContext, PaneManager& manager,
                     std::shared_ptr<UniverseClient> client) {
     auto menu = std::shared_ptr<OptionsMenu>(new OptionsMenu(guiContext, manager));
-    if (auto result = menu->initializePane(); !result)
+    if (auto result = menu->initialize_pane(); !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = menu->init_(std::move(client)); !result)
         return std::unexpected(std::move(result.error()));
@@ -210,11 +210,11 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
                      &OptionsMenu::sfxSlider_, &OptionsMenu::sfxLabel_},
           std::tuple{std::string_view("musicSlider"), std::string_view("musicVol"),
                      &OptionsMenu::musicSlider_, &OptionsMenu::musicLabel_}}) {
-        reader.registerCallback(callback, [this, key = String(key), slider, label](Widget&) {
+        reader.register_callback(callback, [this, key = String(key), slider, label](Widget&) {
             return update_volume_(key, *(this->*slider), *(this->*label));
         });
     }
-    reader.registerCallback("acceptButton", [this](Widget&) -> std::expected<void, StarException> {
+    reader.register_callback("acceptButton", [this](Widget&) -> std::expected<void, StarException> {
         auto configuration = context().root().configuration();
         if (!configuration)
             return std::unexpected(std::move(configuration.error()));
@@ -238,22 +238,22 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
           std::tuple{std::string_view("allowAssetsMismatchCheckbox"),
                      std::string_view("allowAssetsMismatch"),
                      &OptionsMenu::allowAssetsMismatchButton_}}) {
-        reader.registerCallback(callback, [this, key = String(key), button](Widget&) {
+        reader.register_callback(callback, [this, key = String(key), button](Widget&) {
             return update_bool_(key, *(this->*button));
         });
     }
-    reader.registerCallback("headRotationCheckbox",
-                            [this](Widget&) { return update_head_rotation_(); });
-    reader.registerCallback("backButton", [this](Widget&) -> std::expected<void, StarException> {
+    reader.register_callback("headRotationCheckbox",
+                             [this](Widget&) { return update_head_rotation_(); });
+    reader.register_callback("backButton", [this](Widget&) -> std::expected<void, StarException> {
         dismiss();
         return {};
     });
-    reader.registerCallback("showKeybindings", [this](Widget&) { return display_controls_(); });
-    reader.registerCallback("showVoiceSettings",
-                            [this](Widget&) { return display_voice_settings_(); });
-    reader.registerCallback("showVoicePlayers",
-                            [](Widget&) -> std::expected<void, StarException> { return {}; });
-    reader.registerCallback("showGraphics", [this](Widget&) { return display_graphics_(); });
+    reader.register_callback("showKeybindings", [this](Widget&) { return display_controls_(); });
+    reader.register_callback("showVoiceSettings",
+                             [this](Widget&) { return display_voice_settings_(); });
+    reader.register_callback("showVoicePlayers",
+                             [](Widget&) -> std::expected<void, StarException> { return {}; });
+    reader.register_callback("showGraphics", [this](Widget&) { return display_graphics_(); });
     auto config = (*assets)->json("/interface/optionsmenu/optionsmenu.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
@@ -266,7 +266,7 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
          {std::pair{std::string_view("instrumentSlider"), &OptionsMenu::instrumentSlider_},
           std::pair{std::string_view("sfxSlider"), &OptionsMenu::sfxSlider_},
           std::pair{std::string_view("musicSlider"), &OptionsMenu::musicSlider_}}) {
-        auto child = requireChild<SliderBarWidget>(name);
+        auto child = require_child<SliderBarWidget>(name);
         if (!child)
             return std::unexpected(std::move(child.error()));
         this->*member = std::move(*child);
@@ -281,7 +281,7 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
           std::pair{std::string_view("allowAssetsMismatchCheckbox"),
                     &OptionsMenu::allowAssetsMismatchButton_},
           std::pair{std::string_view("headRotationCheckbox"), &OptionsMenu::headRotationButton_}}) {
-        auto child = requireChild<ButtonWidget>(name);
+        auto child = require_child<ButtonWidget>(name);
         if (!child)
             return std::unexpected(std::move(child.error()));
         this->*member = std::move(*child);
@@ -291,7 +291,7 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
           std::pair{std::string_view("sfxValueLabel"), &OptionsMenu::sfxLabel_},
           std::pair{std::string_view("musicValueLabel"), &OptionsMenu::musicLabel_},
           std::pair{std::string_view("clientP2PJoinableLabel"), &OptionsMenu::p2pJoinableLabel_}}) {
-        auto child = requireChild<LabelWidget>(name);
+        auto child = require_child<LabelWidget>(name);
         if (!child)
             return std::unexpected(std::move(child.error()));
         this->*member = std::move(*child);
@@ -302,9 +302,9 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
     auto sfxDelta = sfxDeltaJson->to_int();
     if (!sfxDelta)
         return std::unexpected(std::move(sfxDelta.error()));
-    if (auto result = instrumentSlider_->setRange(sfxRange_, *sfxDelta); !result)
+    if (auto result = instrumentSlider_->set_range(sfxRange_, *sfxDelta); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = sfxSlider_->setRange(sfxRange_, *sfxDelta); !result)
+    if (auto result = sfxSlider_->set_range(sfxRange_, *sfxDelta); !result)
         return std::unexpected(std::move(result.error()));
     auto musicDeltaJson = (*assets)->json("/interface/optionsmenu/optionsmenu.config:musicDelta");
     if (!musicDeltaJson)
@@ -312,7 +312,7 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
     auto musicDelta = musicDeltaJson->to_int();
     if (!musicDelta)
         return std::unexpected(std::move(musicDelta.error()));
-    if (auto result = musicSlider_->setRange(musicRange_, *musicDelta); !result)
+    if (auto result = musicSlider_->set_range(musicRange_, *musicDelta); !result)
         return std::unexpected(std::move(result.error()));
     auto voicePath = config->get_string("voiceSettingsPanePath",
                                         "/interface/asterbound/voicechat/voicechat.config");
@@ -387,26 +387,26 @@ OptionsMenu::update_volume_(String const& key, SliderBarWidget& slider, LabelWid
         return std::unexpected(std::move(configuration.error()));
     if (auto result = (*configuration)->set(key, slider.val()); !result)
         return std::unexpected(std::move(result.error()));
-    return label.setText(Star::to_string(slider.val()));
+    return label.set_text(Star::to_string(slider.val()));
 }
 
 std::expected<void, StarException> OptionsMenu::update_bool_(String const& key,
                                                              ButtonWidget& button) {
-    localChanges_.set(key, button.isChecked());
+    localChanges_.set(key, button.is_checked());
     auto configuration = context().root().configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
-    return (*configuration)->set(key, button.isChecked());
+    return (*configuration)->set(key, button.is_checked());
 }
 
 std::expected<void, StarException> OptionsMenu::update_head_rotation_() {
-    bool const enabled = headRotationButton_->isChecked();
+    bool const enabled = headRotationButton_->is_checked();
     auto result = context().root().configuration().and_then(
         [enabled](std::shared_ptr<Configuration> const& configuration) {
             return configuration->set("humanoidHeadRotation", enabled);
         });
     if (!result)
-        headRotationButton_->setChecked(!enabled);
+        headRotationButton_->set_checked(!enabled);
     return result;
 }
 
@@ -423,9 +423,9 @@ std::expected<void, StarException> OptionsMenu::sync_gui_to_conf_() {
         auto value = setting->get().to_int();
         if (!value)
             return std::unexpected(std::move(value.error()));
-        if (auto result = slider.get().setVal(*value, false); !result)
+        if (auto result = slider.get().set_val(*value, false); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = label.get().setText(Star::to_string(slider.get().val())); !result)
+        if (auto result = label.get().set_text(Star::to_string(slider.get().val())); !result)
             return std::unexpected(std::move(result.error()));
     }
     for (auto const& [key, button] :
@@ -438,7 +438,7 @@ std::expected<void, StarException> OptionsMenu::sync_gui_to_conf_() {
         auto value = setting->get().to_bool();
         if (!value)
             return std::unexpected(std::move(value.error()));
-        button.get().setChecked(*value);
+        button.get().set_checked(*value);
     }
     // Only explicit permission enables an incoming connection.
     for (auto const& [key, button] :
@@ -447,16 +447,16 @@ std::expected<void, StarException> OptionsMenu::sync_gui_to_conf_() {
         auto setting = localChanges_.get(key);
         if (!setting)
             return std::unexpected(std::move(setting.error()));
-        button.get().setChecked(setting->get() == Json(true));
+        button.get().set_checked(setting->get() == Json(true));
     }
     auto headRotation = context().root().humanoid_head_rotation_enabled();
     if (!headRotation)
         return std::unexpected(std::move(headRotation.error()));
-    headRotationButton_->setChecked(*headRotation);
-    if (!context().applicationController()->p2pNetworkingService()) {
-        p2pJoinableLabel_->setColor(Color::PALETTE_DARK_GRAY);
-        clientP2PJoinableButton_->setEnabled(false);
-        clientP2PJoinableButton_->setChecked(false);
+    headRotationButton_->set_checked(*headRotation);
+    if (!context().application_controller()->p2pNetworkingService()) {
+        p2pJoinableLabel_->set_color(Color::PALETTE_DARK_GRAY);
+        clientP2PJoinableButton_->set_enabled(false);
+        clientP2PJoinableButton_->set_checked(false);
     }
     return {};
 }
@@ -464,19 +464,19 @@ std::expected<void, StarException> OptionsMenu::sync_gui_to_conf_() {
 std::expected<void, StarException> OptionsMenu::display_controls_() {
     if (!paneManager_)
         return std::unexpected(GuiException("Options menu is detached from its pane manager"));
-    return paneManager_->get().displayPane(PaneLayer::ModalWindow, bindingsMenu_);
+    return paneManager_->get().display_pane(PaneLayer::ModalWindow, bindingsMenu_);
 }
 
 std::expected<void, StarException> OptionsMenu::display_voice_settings_() {
     if (!paneManager_)
         return std::unexpected(GuiException("Options menu is detached from its pane manager"));
-    return paneManager_->get().displayPane(PaneLayer::ModalWindow, voiceSettingsMenu_);
+    return paneManager_->get().display_pane(PaneLayer::ModalWindow, voiceSettingsMenu_);
 }
 
 std::expected<void, StarException> OptionsMenu::display_graphics_() {
     if (!paneManager_)
         return std::unexpected(GuiException("Options menu is detached from its pane manager"));
-    return paneManager_->get().displayPane(PaneLayer::ModalWindow, graphicsMenu_);
+    return paneManager_->get().display_pane(PaneLayer::ModalWindow, graphicsMenu_);
 }
 
 }  // namespace Star

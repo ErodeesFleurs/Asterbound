@@ -58,13 +58,13 @@ public:
 
     explicit StackWidget(GuiContext& context) : Widget(context) {}
 
-    [[nodiscard]] std::expected<void, StarException> showPage(std::size_t page);
-    [[nodiscard]] std::expected<void, StarException> showPage(String const& name);
+    [[nodiscard]] std::expected<void, StarException> show_page(std::size_t page);
+    [[nodiscard]] std::expected<void, StarException> show_page(String const& name);
 
     [[nodiscard]] std::expected<void, StarException>
-    addChild(String const& name, std::shared_ptr<Widget> member) override;
+    add_child(String const& name, std::shared_ptr<Widget> member) override;
 private:
-    std::shared_ptr<Widget> m_shownPage;
+    std::shared_ptr<Widget> shownPage_;
 };
 
 }  // namespace Star

@@ -78,25 +78,25 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<TabSetWidget>, StarException>
     create(GuiContext& context, TabSetConfig const& tabSetConfig);
 
-    void setSize(Vec2I const& size) override;
+    void set_size(Vec2I const& size) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    addTab(String const& widgetName, std::shared_ptr<Widget> widget, String const& title);
+    add_tab(String const& widgetName, std::shared_ptr<Widget> widget, String const& title);
 
-    std::size_t tabCount() const;
-    [[nodiscard]] std::expected<void, StarException> tabSelect(std::size_t page);
-    std::size_t selectedTab() const;
+    std::size_t tab_count() const;
+    [[nodiscard]] std::expected<void, StarException> tab_select(std::size_t page);
+    std::size_t selected_tab() const;
 
     // Callback is called when the tab changes
-    void setCallback(WidgetCallbackFunc callback);
+    void set_callback(WidgetCallbackFunc callback);
 private:
     explicit TabSetWidget(GuiContext& context, TabSetConfig const& config);
-    int m_tabHeight = 0;
-    TabSetConfig m_tabSetConfig;
-    std::shared_ptr<FlowLayout> m_tabBar;
-    std::shared_ptr<StackWidget> m_stack;
-    WidgetCallbackFunc m_callback;
-    std::optional<std::size_t> m_lastSelected;
+    int tabHeight_ = 0;
+    TabSetConfig tabSetConfig_;
+    std::shared_ptr<FlowLayout> tabBar_;
+    std::shared_ptr<StackWidget> stack_;
+    WidgetCallbackFunc callback_;
+    std::optional<std::size_t> lastSelected_;
 };
 
 }  // namespace Star

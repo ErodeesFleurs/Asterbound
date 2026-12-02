@@ -66,29 +66,29 @@ namespace Star {
 
 SliderBarWidget::SliderBarWidget(GuiContext& context)
     : Widget(context),
-      m_low(0),
-      m_high(1),
-      m_delta(1),
-      m_val(0),
-      m_updateJog(true),
-      m_jogDragActive(false),
-      m_enabled(true) {}
+      low_(0),
+      high_(1),
+      delta_(1),
+      sliderValue_(0),
+      updateJog_(true),
+      jogDragActive_(false),
+      enabled_(true) {}
 
 std::expected<std::shared_ptr<SliderBarWidget>, StarException>
 SliderBarWidget::create(GuiContext& context, String const& grid, bool showSpinner) {
     auto slider = std::shared_ptr<SliderBarWidget>(new SliderBarWidget(context));
-    auto initialized = slider->initialize(grid, showSpinner);
+    auto initialized = slider->initialize_(grid, showSpinner);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return slider;
 }
 
-std::expected<void, StarException> SliderBarWidget::initialize(String const& grid,
-                                                               bool showSpinner) {
+std::expected<void, StarException> SliderBarWidget::initialize_(String const& grid,
+                                                                bool showSpinner) {
     auto image = ImageWidget::create(context(), grid);
     if (!image)
         return std::unexpected(std::move(image.error()));
-    m_grid = *image;
+    grid_ = *image;
     auto assets = context().root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -104,33 +104,33 @@ std::expected<void, StarException> SliderBarWidget::initialize(String const& gri
     auto jog = ButtonWidget::create(context());
     if (!jog)
         return std::unexpected(std::move(jog.error()));
-    m_jog = *jog;
-    auto images = m_jog->setImages(*jogImage);
+    jog_ = *jog;
+    auto images = jog_->set_images(*jogImage);
     if (!images)
         return std::unexpected(std::move(images.error()));
-    m_jog->setPressedOffset({0, 0});
+    jog_->set_pressed_offset({0, 0});
     if (showSpinner) {
         GuiReader reader(context());
-        reader.registerCallback("spinner.down",
-                                [owner = std::weak_ptr<SliderBarWidget>(
-                                     as<SliderBarWidget>(shared_from_this()))](
-                                    Widget&) -> std::expected<void, StarException> {
-                                    auto slider = owner.lock();
-                                    if (!slider)
-                                        return std::unexpected(GuiException(
-                                            "Slider callback target no longer exists"));
-                                    return slider->leftCallback();
-                                });
-        reader.registerCallback("spinner.up",
-                                [owner = std::weak_ptr<SliderBarWidget>(
-                                     as<SliderBarWidget>(shared_from_this()))](
-                                    Widget&) -> std::expected<void, StarException> {
-                                    auto slider = owner.lock();
-                                    if (!slider)
-                                        return std::unexpected(GuiException(
-                                            "Slider callback target no longer exists"));
-                                    return slider->rightCallback();
-                                });
+        reader.register_callback("spinner.down",
+                                 [owner = std::weak_ptr<SliderBarWidget>(
+                                      as<SliderBarWidget>(shared_from_this()))](
+                                     Widget&) -> std::expected<void, StarException> {
+                                     auto slider = owner.lock();
+                                     if (!slider)
+                                         return std::unexpected(GuiException(
+                                             "Slider callback target no longer exists"));
+                                     return slider->left_callback_();
+                                 });
+        reader.register_callback("spinner.up",
+                                 [owner = std::weak_ptr<SliderBarWidget>(
+                                      as<SliderBarWidget>(shared_from_this()))](
+                                     Widget&) -> std::expected<void, StarException> {
+                                     auto slider = owner.lock();
+                                     if (!slider)
+                                         return std::unexpected(GuiException(
+                                             "Slider callback target no longer exists"));
+                                     return slider->right_callback_();
+                                 });
         auto leftBase = config->get_string("leftBase");
         if (!leftBase)
             return std::unexpected(std::move(leftBase.error()));
@@ -146,14 +146,14 @@ std::expected<void, StarException> SliderBarWidget::initialize(String const& gri
         auto padding = config->get_int("defaultPadding");
         if (!padding)
             return std::unexpected(std::move(padding.error()));
-        auto left_size = (*metadata)->image_size(*leftBase);
-        if (!left_size)
-            return std::unexpected(std::move(left_size.error()));
-        auto grid_size = (*metadata)->image_size(grid);
-        if (!grid_size)
-            return std::unexpected(std::move(grid_size.error()));
-        float gridOffset = (*left_size)[0] + *padding;
-        float rightOffset = gridOffset + (*grid_size)[0] + *padding;
+        auto leftSize = (*metadata)->image_size(*leftBase);
+        if (!leftSize)
+            return std::unexpected(std::move(leftSize.error()));
+        auto gridSize = (*metadata)->image_size(grid);
+        if (!gridSize)
+            return std::unexpected(std::move(gridSize.error()));
+        float gridOffset = (*leftSize)[0] + *padding;
+        float rightOffset = gridOffset + (*gridSize)[0] + *padding;
         Json spinner = JsonObject{{"spinner", JsonObject{{"type", "spinner"},
                                                          {"leftBase", *leftBase},
                                                          {"leftHover", *leftHover},
@@ -164,143 +164,143 @@ std::expected<void, StarException> SliderBarWidget::initialize(String const& gri
         auto constructed = reader.construct(spinner, *this);
         if (!constructed)
             return std::unexpected(std::move(constructed.error()));
-        m_grid->setPosition(Vec2I(gridOffset, 0));
-        auto left = fetchChild<ButtonWidget>("spinner.down");
+        grid_->set_position(Vec2I(gridOffset, 0));
+        auto left = fetch_child<ButtonWidget>("spinner.down");
         if (!left)
             return std::unexpected(std::move(left.error()));
-        auto right = fetchChild<ButtonWidget>("spinner.up");
+        auto right = fetch_child<ButtonWidget>("spinner.up");
         if (!right)
             return std::unexpected(std::move(right.error()));
-        m_leftButton = *left;
-        m_rightButton = *right;
+        leftButton_ = *left;
+        rightButton_ = *right;
     }
-    auto addedGrid = addChild("grid", m_grid);
+    auto addedGrid = add_child("grid", grid_);
     if (!addedGrid)
         return std::unexpected(std::move(addedGrid.error()));
-    auto addedJog = addChild("jog", m_jog);
+    auto addedJog = add_child("jog", jog_);
     if (!addedJog)
         return std::unexpected(std::move(addedJog.error()));
-    markAsContainer();
-    disableScissoring();
+    mark_as_container();
+    disable_scissoring();
     return {};
 }
 
-std::expected<void, StarException> SliderBarWidget::setJogImages(String const& baseImage,
-                                                                 String const& hoverImage,
-                                                                 String const& pressedImage,
-                                                                 String const& disabledImage) {
-    return m_jog->setImages(baseImage, hoverImage, pressedImage, disabledImage);
+std::expected<void, StarException> SliderBarWidget::set_jog_images(String const& baseImage,
+                                                                   String const& hoverImage,
+                                                                   String const& pressedImage,
+                                                                   String const& disabledImage) {
+    return jog_->set_images(baseImage, hoverImage, pressedImage, disabledImage);
 }
 
-std::expected<void, StarException> SliderBarWidget::setRange(int low, int high, int delta) {
-    m_low = low;
-    m_high = high;
-    m_high = std::max(m_low + 1, m_high);
+std::expected<void, StarException> SliderBarWidget::set_range(int low, int high, int delta) {
+    low_ = low;
+    high_ = high;
+    high_ = std::max(low_ + 1, high_);
     if (delta <= 0)
-        m_delta = 1;
+        delta_ = 1;
     else
-        m_delta = delta;
-    return setVal(m_val);
+        delta_ = delta;
+    return set_val(sliderValue_);
 }
 
-std::expected<void, StarException> SliderBarWidget::setRange(Vec2I const& range, int delta) {
-    return setRange(range[0], range[1], delta);
+std::expected<void, StarException> SliderBarWidget::set_range(Vec2I const& range, int delta) {
+    return set_range(range[0], range[1], delta);
 }
 
-std::expected<void, StarException> SliderBarWidget::setVal(int val, bool callbackIfChanged) {
+std::expected<void, StarException> SliderBarWidget::set_val(int val, bool callbackIfChanged) {
     bool doCallback = false;
-    if (m_callback && callbackIfChanged && m_val != val)
+    if (callback_ && callbackIfChanged && sliderValue_ != val)
         doCallback = true;
 
-    if (m_val != val)
-        m_updateJog = true;
+    if (sliderValue_ != val)
+        updateJog_ = true;
 
-    m_val = val;
-    m_val = std::clamp(m_val, m_low, m_high);
+    sliderValue_ = val;
+    sliderValue_ = std::clamp(sliderValue_, low_, high_);
 
     if (doCallback)
-        return m_callback(*this);
+        return callback_(*this);
     return {};
 }
 
 int SliderBarWidget::val() const {
-    return m_val;
+    return sliderValue_;
 }
 
-void SliderBarWidget::setEnabled(bool enabled) {
-    if (m_enabled != enabled) {
-        m_enabled = enabled;
-        m_jogDragActive = false;
-        m_jog->setEnabled(enabled);
-        if (m_rightButton)
-            m_rightButton->setEnabled(enabled);
-        if (m_leftButton)
-            m_leftButton->setEnabled(enabled);
+void SliderBarWidget::set_enabled(bool enabled) {
+    if (enabled_ != enabled) {
+        enabled_ = enabled;
+        jogDragActive_ = false;
+        jog_->set_enabled(enabled);
+        if (rightButton_)
+            rightButton_->set_enabled(enabled);
+        if (leftButton_)
+            leftButton_->set_enabled(enabled);
     }
 }
 
-void SliderBarWidget::setCallback(WidgetCallbackFunc callback) {
-    m_callback = std::move(callback);
+void SliderBarWidget::set_callback(WidgetCallbackFunc callback) {
+    callback_ = std::move(callback);
 }
 
 std::expected<void, StarException> SliderBarWidget::update(float dt) {
-    float gridLow = m_grid->position()[0];
-    float gridHigh = gridLow + m_grid->size()[0];
+    float gridLow = grid_->position()[0];
+    float gridHigh = gridLow + grid_->size()[0];
 
-    if (m_jogDragActive) {
-        auto clampedPos = clamp<float>(m_jogDragPos[0], gridLow, gridHigh);
+    if (jogDragActive_) {
+        auto clampedPos = clamp<float>(jogDragPos_[0], gridLow, gridHigh);
         float clampedPercent = (clampedPos - gridLow) / (gridHigh - gridLow);
-        auto changed = setVal(clampedPercent * (m_high - m_low), true);
+        auto changed = set_val(clampedPercent * (high_ - low_), true);
         if (!changed)
             return std::unexpected(std::move(changed.error()));
     }
 
-    if (m_updateJog) {
-        float percent = static_cast<float>(m_val) / (m_high - m_low);
+    if (updateJog_) {
+        float percent = static_cast<float>(sliderValue_) / (high_ - low_);
 
-        float jogPos = (gridHigh - gridLow) * percent + gridLow - m_jog->size()[0] * 0.5;
+        float jogPos = (gridHigh - gridLow) * percent + gridLow - jog_->size()[0] * 0.5;
 
-        m_jog->setPosition(Vec2I(jogPos, 0));
-        m_updateJog = false;
+        jog_->set_position(Vec2I(jogPos, 0));
+        updateJog_ = false;
     }
 
     return Widget::update(dt);
 }
 
-std::expected<bool, StarException> SliderBarWidget::sendEvent(InputEvent const& event) {
+std::expected<bool, StarException> SliderBarWidget::send_event(InputEvent const& event) {
     if (std::holds_alternative<MouseButtonUpEvent>(event)) {
         auto blurred = blur();
         if (!blurred)
             return std::unexpected(std::move(blurred.error()));
-        m_jogDragActive = false;
+        jogDragActive_ = false;
     }
 
-    if (m_enabled) {
+    if (enabled_) {
         if (std::holds_alternative<MouseButtonDownEvent>(event)) {
-            if (m_jog->inMember(*context().mousePosition(event))) {
+            if (jog_->in_member(*context().mouse_position(event))) {
                 auto focused = focus();
                 if (!focused)
                     return std::unexpected(std::move(focused.error()));
-                m_jogDragPos = *context().mousePosition(event) - screenPosition();
-                m_jogDragActive = true;
+                jogDragPos_ = *context().mouse_position(event) - screen_position();
+                jogDragActive_ = true;
             }
         }
 
         if (std::holds_alternative<MouseMoveEvent>(event)) {
-            if (m_jogDragActive)
-                m_jogDragPos = *context().mousePosition(event) - screenPosition();
+            if (jogDragActive_)
+                jogDragPos_ = *context().mouse_position(event) - screen_position();
         }
     }
 
-    return Widget::sendEvent(event);
+    return Widget::send_event(event);
 }
 
-std::expected<void, StarException> SliderBarWidget::leftCallback() {
-    return setVal(std::max(m_low, m_val - m_delta), true);
+std::expected<void, StarException> SliderBarWidget::left_callback_() {
+    return set_val(std::max(low_, sliderValue_ - delta_), true);
 }
 
-std::expected<void, StarException> SliderBarWidget::rightCallback() {
-    return setVal(std::min(m_high, m_val + m_delta), true);
+std::expected<void, StarException> SliderBarWidget::right_callback_() {
+    return set_val(std::min(high_, sliderValue_ + delta_), true);
 }
 
 }  // namespace Star

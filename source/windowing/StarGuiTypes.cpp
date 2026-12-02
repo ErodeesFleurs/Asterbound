@@ -7,11 +7,11 @@ import star.gui_types;
 
 namespace Star {
 
-bool ImageStretchSet::fullyPopulated() const {
+bool ImageStretchSet::fully_populated() const {
     return !inner.empty() && !begin.empty() && !end.empty();
 }
 
-GuiDirection otherDirection(GuiDirection direction) {
+GuiDirection other_direction(GuiDirection direction) {
     switch (direction) {
         case GuiDirection::Horizontal:
             return GuiDirection::Vertical;
@@ -25,13 +25,13 @@ GuiDirection otherDirection(GuiDirection direction) {
     }
 }
 
-extern std::expected<EnumMap<GuiDirection>, StarException> const GuiDirectionNames =
+extern std::expected<EnumMap<GuiDirection>, StarException> const GUI_DIRECTION_NAMES =
     EnumMap<GuiDirection>::create({
         {GuiDirection::Horizontal, "horizontal"},
         {GuiDirection::Vertical, "vertical"},
     });
 
-std::expected<String, StarException> rarityBorder(String rarity) {
+std::expected<String, StarException> rarity_border(String rarity) {
     auto absolute = rarity.starts_with("/");
     if (!absolute)
         return std::unexpected(std::move(absolute.error()));

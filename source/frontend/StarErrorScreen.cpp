@@ -88,12 +88,12 @@ ErrorScreen::create(GuiContext& context) {
         return std::unexpected(std::move(pane.error()));
     screen->errorPane_ = std::move(*pane);
     GuiReader reader(context);
-    reader.registerCallback("btnOk",
-                            [screenRef =
-                                 std::ref(*screen)](Widget&) -> std::expected<void, StarException> {
-                                screenRef.get().accepted_ = true;
-                                return {};
-                            });
+    reader.register_callback("btnOk",
+                             [screenRef = std::ref(*screen)](
+                                 Widget&) -> std::expected<void, StarException> {
+                                 screenRef.get().accepted_ = true;
+                                 return {};
+                             });
     auto layout = (*assets)->json("/interface/windowconfig/error.config:paneLayout");
     if (!layout)
         return std::unexpected(std::move(layout.error()));
@@ -104,22 +104,22 @@ ErrorScreen::create(GuiContext& context) {
 }
 
 std::expected<void, StarException> ErrorScreen::set_message(String const& errorMessage) {
-    auto label = errorPane_->fetchChild<LabelWidget>("labelError");
+    auto label = errorPane_->fetch_child<LabelWidget>("labelError");
     if (!label)
         return std::unexpected(std::move(label.error()));
     if (!*label)
         return std::unexpected(GUIBuilderException("Missing error message label"));
-    auto text = (*label)->setText(errorMessage);
+    auto text = (*label)->set_text(errorMessage);
     if (!text)
         return std::unexpected(std::move(text.error()));
     accepted_ = false;
-    if (!paneManager_->isDisplayed(errorPane_)) {
-        return paneManager_->displayPane(PaneLayer::Window, errorPane_,
-                                         [this](std::shared_ptr<Pane> const&)
-                                             -> std::expected<void, StarException> {
-                                             accepted_ = true;
-                                             return {};
-                                         });
+    if (!paneManager_->is_displayed(errorPane_)) {
+        return paneManager_->display_pane(PaneLayer::Window, errorPane_,
+                                          [this](std::shared_ptr<Pane> const&)
+                                              -> std::expected<void, StarException> {
+                                              accepted_ = true;
+                                              return {};
+                                          });
     }
     return {};
 }
@@ -136,7 +136,7 @@ std::expected<bool, StarException> ErrorScreen::handle_input_event(InputEvent co
     if (std::holds_alternative<MouseMoveEvent>(event))
         cursorScreenPos_ = Vec2I(std::get<MouseMoveEvent>(event).mousePosition);
 
-    return paneManager_->sendInputEvent(event);
+    return paneManager_->send_input_event(event);
 }
 
 std::expected<void, StarException> ErrorScreen::update(float dt) {
@@ -156,24 +156,24 @@ std::expected<void, StarException> ErrorScreen::render_cursor_() {
         return std::unexpected(std::move(cursorDrawable.error()));
     cursorPos[0] -= cursorOffset[0] * cursorScale;
     cursorPos[1] -= (cursorSize[1] - cursorOffset[1]) * cursorScale;
-    auto setCursor = guiContext_.get().trySetCursor(*cursorDrawable, cursorOffset, cursorScale);
+    auto setCursor = guiContext_.get().try_set_cursor(*cursorDrawable, cursorOffset, cursorScale);
     if (!setCursor)
         return std::unexpected(std::move(setCursor.error()));
     if (!*setCursor)
-        return guiContext_.get().drawDrawable(*cursorDrawable, cursorPos, cursorScale);
+        return guiContext_.get().draw_drawable(*cursorDrawable, cursorPos, cursorScale);
     return {};
 }
 
 float ErrorScreen::interface_scale_() const {
-    return guiContext_.get().interfaceScale();
+    return guiContext_.get().interface_scale();
 }
 
 std::expected<unsigned, StarException> ErrorScreen::window_height_() const {
-    return guiContext_.get().windowHeight();
+    return guiContext_.get().window_height();
 }
 
 std::expected<unsigned, StarException> ErrorScreen::window_width_() const {
-    return guiContext_.get().windowWidth();
+    return guiContext_.get().window_width();
 }
 
 }  // namespace Star

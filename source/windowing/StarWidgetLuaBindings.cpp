@@ -126,13 +126,13 @@ namespace Star {
 namespace {
 
 template <typename T, typename Function>
-[[nodiscard]] auto withWidget(std::weak_ptr<Widget> const& parent, String const& name,
-                              Function&& function)
+[[nodiscard]] auto with_widget(std::weak_ptr<Widget> const& parent, String const& name,
+                               Function&& function)
     -> std::invoke_result_t<Function, std::shared_ptr<T>> {
     auto owner = parent.lock();
     if (!owner)
         return std::unexpected(GuiException("Widget callback target no longer exists"));
-    auto widget = owner->fetchChild<T>(name);
+    auto widget = owner->fetch_child<T>(name);
     if (!widget)
         return std::unexpected(std::move(widget.error()));
     if (!*widget)
@@ -140,11 +140,11 @@ template <typename T, typename Function>
     return std::invoke(std::forward<Function>(function), std::move(*widget));
 }
 
-std::expected<TextStyle, StarException> canvasTextStyle(Json const& sizeOrStyle,
-                                                        std::optional<Color> const& color,
-                                                        std::optional<float> spacing,
-                                                        std::optional<String> const& font,
-                                                        std::optional<String> const& directives) {
+std::expected<TextStyle, StarException> canvas_text_style(Json const& sizeOrStyle,
+                                                          std::optional<Color> const& color,
+                                                          std::optional<float> spacing,
+                                                          std::optional<String> const& font,
+                                                          std::optional<String> const& directives) {
     if (sizeOrStyle.is_type(Json::Type::Object))
         return TextStyle::create(sizeOrStyle);
     auto size = sizeOrStyle.to_uint();
@@ -221,7 +221,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
         return std::unexpected(std::move(registered.error()));
     if (auto registered = registerCanvasMethod("mousePosition",
                                                [](std::shared_ptr<CanvasWidget> canvas) {
-                                                   return canvas->mousePosition();
+                                                   return canvas->mouse_position();
                                                });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -233,13 +233,13 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
     if (auto registered =
             registerCanvasMethod("pushClipRect",
                                  [](std::shared_ptr<CanvasWidget> canvas, RectF const& rect) {
-                                     canvas->pushClipRect(rect);
+                                     canvas->push_clip_rect(rect);
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered = registerCanvasMethod("popClipRect",
                                                [](std::shared_ptr<CanvasWidget> canvas) {
-                                                   return canvas->popClipRect();
+                                                   return canvas->pop_clip_rect();
                                                });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -249,11 +249,11 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                     std::optional<Vec2F> position, std::optional<float> scale,
                                     std::optional<Vec2F> translation,
                                     std::optional<float> finalScale) {
-                                     canvas->drawDrawable(std::move(drawable),
-                                                          position.value_or(Vec2F()),
-                                                          scale.value_or(1),
-                                                          translation.value_or(Vec2F()),
-                                                          finalScale.value_or(1));
+                                     canvas->draw_drawable(std::move(drawable),
+                                                           position.value_or(Vec2F()),
+                                                           scale.value_or(1),
+                                                           translation.value_or(Vec2F()),
+                                                           finalScale.value_or(1));
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -263,11 +263,11 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                     std::optional<Vec2F> position, std::optional<float> scale,
                                     std::optional<Vec2F> translation,
                                     std::optional<float> finalScale) {
-                                     canvas->drawDrawables(std::move(drawables),
-                                                           position.value_or(Vec2F()),
-                                                           scale.value_or(1),
-                                                           translation.value_or(Vec2F()),
-                                                           finalScale.value_or(1));
+                                     canvas->draw_drawables(std::move(drawables),
+                                                            position.value_or(Vec2F()),
+                                                            scale.value_or(1),
+                                                            translation.value_or(Vec2F()),
+                                                            finalScale.value_or(1));
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -283,8 +283,8 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                      auto drawable = Drawable::create(**metadata, config);
                                      if (!drawable)
                                          return std::unexpected(std::move(drawable.error()));
-                                     canvas->drawDrawable(std::move(*drawable),
-                                                          position.value_or(Vec2F()));
+                                     canvas->draw_drawable(std::move(*drawable),
+                                                           position.value_or(Vec2F()));
                                      return {};
                                  });
         !registered)
@@ -302,8 +302,8 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                          auto drawable = Drawable::create(**metadata, config);
                                          if (!drawable)
                                              return std::unexpected(std::move(drawable.error()));
-                                         canvas->drawDrawable(std::move(*drawable),
-                                                              position.value_or(Vec2F()));
+                                         canvas->draw_drawable(std::move(*drawable),
+                                                               position.value_or(Vec2F()));
                                      }
                                      return {};
                                  });
@@ -315,16 +315,16 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                     Vec2F position, std::optional<float> scale,
                                     std::optional<Color> color, std::optional<bool> centered) {
                                      if (centered.value_or(false))
-                                         canvas->drawImageCentered(image, position,
-                                                                   scale.value_or(1.0f),
-                                                                   color
-                                                                       .value_or(
-                                                                           Color::PALETTE_WHITE)
-                                                                       .to_rgba());
+                                         canvas->draw_image_centered(image, position,
+                                                                     scale.value_or(1.0f),
+                                                                     color
+                                                                         .value_or(
+                                                                             Color::PALETTE_WHITE)
+                                                                         .to_rgba());
                                      else
-                                         canvas->drawImage(image, position, scale.value_or(1.0f),
-                                                           color.value_or(Color::PALETTE_WHITE)
-                                                               .to_rgba());
+                                         canvas->draw_image(image, position, scale.value_or(1.0f),
+                                                            color.value_or(Color::PALETTE_WHITE)
+                                                                .to_rgba());
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -353,7 +353,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                              Mat3F::scaling(std::get<float>(scale)));
                                      if (rotation)
                                          drawable->rotate(*rotation);
-                                     canvas->drawDrawable(std::move(*drawable), position);
+                                     canvas->draw_drawable(std::move(*drawable), position);
                                      return {};
                                  });
         !registered)
@@ -362,9 +362,9 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
             registerCanvasMethod("drawImageRect",
                                  [](std::shared_ptr<CanvasWidget> canvas, String image,
                                     RectF texture, RectF screen, std::optional<Color> color) {
-                                     canvas->drawImageRect(std::move(image), texture, screen,
-                                                           color.value_or(Color::PALETTE_WHITE)
-                                                               .to_rgba());
+                                     canvas->draw_image_rect(std::move(image), texture, screen,
+                                                             color.value_or(Color::PALETTE_WHITE)
+                                                                 .to_rgba());
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -373,10 +373,10 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                  [](std::shared_ptr<CanvasWidget> canvas, String image,
                                     Vec2D offset, RectF screen, std::optional<float> scale,
                                     std::optional<Color> color) {
-                                     canvas->drawTiledImage(std::move(image), scale.value_or(1.0f),
-                                                            offset, screen,
-                                                            color.value_or(Color::PALETTE_WHITE)
-                                                                .to_rgba());
+                                     canvas->draw_tiled_image(std::move(image),
+                                                              scale.value_or(1.0f), offset, screen,
+                                                              color.value_or(Color::PALETTE_WHITE)
+                                                                  .to_rgba());
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -385,9 +385,9 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                  [](std::shared_ptr<CanvasWidget> canvas, Vec2F begin, Vec2F end,
                                     std::optional<Color> color, std::optional<float> width) {
                                      canvas
-                                         ->drawLine(begin, end,
-                                                    color.value_or(Color::PALETTE_WHITE).to_rgba(),
-                                                    width.value_or(1.0f));
+                                         ->draw_line(begin, end,
+                                                     color.value_or(Color::PALETTE_WHITE).to_rgba(),
+                                                     width.value_or(1.0f));
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -395,8 +395,8 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
             registerCanvasMethod("drawRect",
                                  [](std::shared_ptr<CanvasWidget> canvas, RectF rect,
                                     std::optional<Color> color) {
-                                     canvas->drawRect(rect, color.value_or(Color::PALETTE_WHITE)
-                                                                .to_rgba());
+                                     canvas->draw_rect(rect, color.value_or(Color::PALETTE_WHITE)
+                                                                 .to_rgba());
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -405,9 +405,9 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                  [](std::shared_ptr<CanvasWidget> canvas, PolyF poly,
                                     std::optional<Color> color, std::optional<float> width) {
                                      canvas
-                                         ->drawPoly(poly,
-                                                    color.value_or(Color::PALETTE_WHITE).to_rgba(),
-                                                    width.value_or(1.0f));
+                                         ->draw_poly(poly,
+                                                     color.value_or(Color::PALETTE_WHITE).to_rgba(),
+                                                     width.value_or(1.0f));
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -426,9 +426,9 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                                                 polygon.vertex(1),
                                                                 polygon.vertex(2));
                                      }
-                                     canvas->drawTriangles(triangles,
-                                                           color.value_or(Color::PALETTE_WHITE)
-                                                               .to_rgba());
+                                     canvas->draw_triangles(triangles,
+                                                            color.value_or(Color::PALETTE_WHITE)
+                                                                .to_rgba());
                                      return {};
                                  });
         !registered)
@@ -443,12 +443,12 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                      auto positioning = TextPositioning::create(config);
                                      if (!positioning)
                                          return std::unexpected(std::move(positioning.error()));
-                                     auto style = canvasTextStyle(sizeOrStyle, color, spacing, font,
-                                                                  directives);
+                                     auto style = canvas_text_style(sizeOrStyle, color, spacing,
+                                                                    font, directives);
                                      if (!style)
                                          return std::unexpected(std::move(style.error()));
-                                     canvas->drawText(std::move(text), *positioning,
-                                                      std::move(*style));
+                                     canvas->draw_text(std::move(text), *positioning,
+                                                       std::move(*style));
                                      return {};
                                  });
         !registered)
@@ -463,11 +463,11 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                      auto positioning = TextPositioning::create(config);
                                      if (!positioning)
                                          return std::unexpected(std::move(positioning.error()));
-                                     auto style = canvasTextStyle(sizeOrStyle, color, spacing, font,
-                                                                  directives);
+                                     auto style = canvas_text_style(sizeOrStyle, color, spacing,
+                                                                    font, directives);
                                      if (!style)
                                          return std::unexpected(std::move(style.error()));
-                                     return canvas->measureText(text, *positioning, *style);
+                                     return canvas->measure_text(text, *positioning, *style);
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -476,8 +476,8 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
 
 namespace lua_bindings {
 
-std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& context, Widget& widget,
-                                                               std::shared_ptr<GuiReader> reader) {
+std::expected<LuaCallbacks, StarException>
+make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiReader> reader) {
     auto parentWidget = widget.weak_from_this();
     if (!reader)
         reader = std::make_shared<GuiReader>(context);
@@ -493,8 +493,9 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                 return std::unexpected(GuiException(
                                                     "Widget callback target no longer exists"));
                                             auto played =
-                                                owner->context().playAudio(audio, loops.value_or(0),
-                                                                           volume.value_or(1.0f));
+                                                owner->context().play_audio(audio,
+                                                                            loops.value_or(0),
+                                                                            volume.value_or(1.0f));
                                             if (!played)
                                                 return std::unexpected(std::move(played.error()));
                                             return {};
@@ -505,16 +506,16 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             "bindCanvas",
             [parentWidget](LuaEngine& engine, String const& widgetName)
                 -> std::expected<std::optional<LuaCanvas>, StarException> {
-                return withWidget<CanvasWidget>(parentWidget, widgetName,
-                                                [&](std::shared_ptr<CanvasWidget> widget)
-                                                    -> std::expected<std::optional<LuaCanvas>,
-                                                                     StarException> {
-                                                    return LuaCanvas{.canvas = std::move(widget),
-                                                                     .lifetime =
-                                                                         engine.promise_lifetime(),
-                                                                     .hostLifetime = {},
-                                                                     .owner = parentWidget};
-                                                });
+                return with_widget<CanvasWidget>(parentWidget, widgetName,
+                                                 [&](std::shared_ptr<CanvasWidget> widget)
+                                                     -> std::expected<std::optional<LuaCanvas>,
+                                                                      StarException> {
+                                                     return LuaCanvas{.canvas = std::move(widget),
+                                                                      .lifetime =
+                                                                          engine.promise_lifetime(),
+                                                                      .hostLifetime = {},
+                                                                      .owner = parentWidget};
+                                                 });
             });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -522,12 +523,12 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("getPosition",
                                         [parentWidget](String const& widgetName)
                                             -> std::expected<std::optional<Vec2I>, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<std::optional<Vec2I>,
                                                                              StarException> {
-                                                            return widget->relativePosition();
+                                                            return widget->relative_position();
                                                         });
                                         });
         !registered)
@@ -537,11 +538,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                         [parentWidget](String const& widgetName,
                                                        Vec2I const& position)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
-                                                            widget->setPosition(position);
+                                                            widget->set_position(position);
                                                             return {};
                                                         });
                                         });
@@ -551,7 +552,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("getSize",
                                         [parentWidget](String const& widgetName)
                                             -> std::expected<std::optional<Vec2I>, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<std::optional<Vec2I>,
@@ -565,11 +566,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("setSize",
                                         [parentWidget](String const& widgetName, Vec2I const& size)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
-                                                            widget->setSize(size);
+                                                            widget->set_size(size);
                                                             return {};
                                                         });
                                         });
@@ -580,11 +581,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                         [parentWidget](String const& widgetName,
                                                        Vec2I const& offset)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
-                                                            widget->setDrawingOffset(offset);
+                                                            widget->set_drawing_offset(offset);
                                                             return {};
                                                         });
                                         });
@@ -594,14 +595,14 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("setScissoringEnabled",
                                         [parentWidget](String const& widgetName, bool enabled)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
                                                             if (enabled)
-                                                                widget->enableScissoring();
+                                                                widget->enable_scissoring();
                                                             else
-                                                                widget->disableScissoring();
+                                                                widget->disable_scissoring();
                                                             return {};
                                                         });
                                         });
@@ -611,11 +612,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("setVisible",
                                         [parentWidget](String const& widgetName, bool visible)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
-                                                            return widget->setVisibility(visible);
+                                                            return widget->set_visibility(visible);
                                                         });
                                         });
         !registered)
@@ -624,7 +625,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("active",
                                         [parentWidget](String const& widgetName)
                                             -> std::expected<std::optional<bool>, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<std::optional<bool>,
@@ -638,7 +639,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("focus",
                                         [parentWidget](String const& widgetName)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
@@ -651,12 +652,12 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("hasFocus",
                                         [parentWidget](String const& widgetName)
                                             -> std::expected<std::optional<bool>, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<std::optional<bool>,
                                                                              StarException> {
-                                                            auto focused = widget->hasFocus();
+                                                            auto focused = widget->has_focus();
                                                             if (!focused)
                                                                 return std::unexpected(
                                                                     std::move(focused.error()));
@@ -669,7 +670,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("blur",
                                         [parentWidget](String const& widgetName)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
@@ -682,7 +683,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("getData",
                                         [parentWidget](String const& widgetName)
                                             -> std::expected<Json, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<Json, StarException> {
@@ -695,11 +696,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("setData",
                                         [parentWidget](String const& widgetName, Json const& data)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
-                                                            widget->setData(data);
+                                                            widget->set_data(data);
                                                             return {};
                                                         });
                                         });
@@ -713,8 +714,8 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                             if (!owner)
                                                 return std::unexpected(GuiException(
                                                     "Widget callback target no longer exists"));
-                                            if (auto widget = owner->getChildAt(position))
-                                                return widget->fullName();
+                                            if (auto widget = owner->get_child_at(position))
+                                                return widget->full_name();
                                             return {};
                                         });
         !registered)
@@ -724,12 +725,12 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                         [parentWidget](String const& widgetName,
                                                        Vec2I const& position)
                                             -> std::expected<std::optional<bool>, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<std::optional<bool>,
                                                                              StarException> {
-                                                            return widget->inMember(position);
+                                                            return widget->in_member(position);
                                                         });
                                         });
         !registered)
@@ -740,7 +741,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                          reader](String const& widgetName, Json const& config,
                                                  std::optional<String> const& childName)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
@@ -750,14 +751,14 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                                                     .random()
                                                                                     .next_u64()));
                                                             auto child =
-                                                                reader->makeSingle(name, config);
+                                                                reader->make_single(name, config);
                                                             if (!child)
                                                                 return std::unexpected(
                                                                     std::move(child.error()));
                                                             if (*child)
                                                                 return widget
-                                                                    ->addChild(name,
-                                                                               std::move(*child));
+                                                                    ->add_child(name,
+                                                                                std::move(*child));
                                                             return {};
                                                         });
                                         });
@@ -767,11 +768,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("removeAllChildren",
                                         [parentWidget](String const& widgetName)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
-                                                            widget->removeAllChildren();
+                                                            widget->remove_all_children();
                                                             return {};
                                                         });
                                         });
@@ -782,11 +783,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                         [parentWidget](String const& widgetName,
                                                        String const& childName)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
-                                                            widget->removeChild(childName);
+                                                            widget->remove_child(childName);
                                                             return {};
                                                         });
                                         });
@@ -797,12 +798,12 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setHint",
                                    [parentWidget](String const& widgetName, String const& hint)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            TextBoxWidget>(parentWidget, widgetName,
                                                           [&](std::shared_ptr<TextBoxWidget> widget)
                                                               -> std::expected<void,
                                                                                StarException> {
-                                                              widget->setHint(hint);
+                                                              widget->set_hint(hint);
                                                               return {};
                                                           });
                                    });
@@ -813,13 +814,13 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("getHint",
                                    [parentWidget](String const& widgetName)
                                        -> std::expected<std::optional<String>, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            TextBoxWidget>(parentWidget, widgetName,
                                                           [&](std::shared_ptr<TextBoxWidget> widget)
                                                               -> std::expected<
                                                                   std::optional<String>,
                                                                   StarException> {
-                                                              return widget->getHint();
+                                                              return widget->get_hint();
                                                           });
                                    });
         !registered)
@@ -829,12 +830,12 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setCursorPosition",
                                    [parentWidget](String const& widgetName, int position)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            TextBoxWidget>(parentWidget, widgetName,
                                                           [&](std::shared_ptr<TextBoxWidget> widget)
                                                               -> std::expected<void,
                                                                                StarException> {
-                                                              return widget->setCursorPosition(
+                                                              return widget->set_cursor_position(
                                                                   position);
                                                           });
                                    });
@@ -845,12 +846,12 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("getCursorPosition",
                                    [parentWidget](String const& widgetName)
                                        -> std::expected<std::optional<int>, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            TextBoxWidget>(parentWidget, widgetName,
                                                           [&](std::shared_ptr<TextBoxWidget> widget)
                                                               -> std::expected<std::optional<int>,
                                                                                StarException> {
-                                                              return widget->getCursorPosition();
+                                                              return widget->get_cursor_position();
                                                           });
                                    });
         !registered)
@@ -860,12 +861,12 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setTextEditorRendering",
                                    [parentWidget](String const& name, bool enabled)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            TextBoxWidget>(parentWidget, name,
                                                           [&](std::shared_ptr<TextBoxWidget> editor)
                                                               -> std::expected<void,
                                                                                StarException> {
-                                                              editor->setEditorRendering(enabled);
+                                                              editor->set_editor_rendering(enabled);
                                                               return {};
                                                           });
                                    });
@@ -875,11 +876,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("getTextEditorState",
                                         [parentWidget](String const& name)
                                             -> std::expected<Json, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 TextBoxWidget>(parentWidget, name,
                                                                [&](std::shared_ptr<TextBoxWidget>
                                                                        editor) {
-                                                                   return editor->editorState();
+                                                                   return editor->editor_state();
                                                                });
                                         });
         !registered)
@@ -888,13 +889,13 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("setTextSelection",
                                         [parentWidget](String const& name, int anchor, int cursor)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 TextBoxWidget>(parentWidget, name,
                                                                [&](std::shared_ptr<TextBoxWidget>
                                                                        editor) {
                                                                    return editor
-                                                                       ->setSelection(anchor,
-                                                                                      cursor);
+                                                                       ->set_selection(anchor,
+                                                                                       cursor);
                                                                });
                                         });
         !registered)
@@ -906,16 +907,17 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                             auto style = TextStyle::create(config);
                                             if (!style)
                                                 return std::unexpected(std::move(style.error()));
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, name,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
                                                             if (auto label =
                                                                     as<LabelWidget>(widget))
-                                                                return label->setTextStyle(*style);
+                                                                return label->set_text_style(
+                                                                    *style);
                                                             if (auto editor =
                                                                     as<TextBoxWidget>(widget))
-                                                                editor->setTextStyle(*style);
+                                                                editor->set_text_style(*style);
                                                             return {};
                                                         });
                                         });
@@ -925,7 +927,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("getText",
                                         [parentWidget](String const& widgetName)
                                             -> std::expected<std::optional<String>, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<std::optional<String>,
@@ -935,10 +937,10 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                                 return label->text();
                                                             if (auto button =
                                                                     as<ButtonWidget>(widget))
-                                                                return button->getText();
+                                                                return button->get_text();
                                                             if (auto textBox =
                                                                     as<TextBoxWidget>(widget))
-                                                                return textBox->getText();
+                                                                return textBox->get_text();
                                                             return {};
                                                         });
                                         });
@@ -949,17 +951,17 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setText",
                                    [parentWidget](String const& widgetName, String const& text)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            Widget>(parentWidget, widgetName,
                                                    [&](std::shared_ptr<Widget> widget)
                                                        -> std::expected<void, StarException> {
                                                        if (auto label = as<LabelWidget>(widget))
-                                                           return label->setText(text);
+                                                           return label->set_text(text);
                                                        if (auto button = as<ButtonWidget>(widget))
-                                                           button->setText(text);
+                                                           button->set_text(text);
                                                        else if (auto textBox =
                                                                     as<TextBoxWidget>(widget)) {
-                                                           auto changed = textBox->setText(text);
+                                                           auto changed = textBox->set_text(text);
                                                            if (!changed)
                                                                return std::unexpected(
                                                                    std::move(changed.error()));
@@ -974,10 +976,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setTextCharLimit",
                                    [parentWidget](String const& name, std::optional<unsigned> limit)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            LabelWidget>(parentWidget, name,
                                                         [&](std::shared_ptr<LabelWidget> label) {
-                                                            return label->setTextCharLimit(limit);
+                                                            return label->set_text_char_limit(
+                                                                limit);
                                                         });
                                    });
         !registered)
@@ -989,13 +992,13 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                   std::optional<Color> mix,
                                                   std::optional<float> amount)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ProgressWidget>(parentWidget, name,
                                                            [&](std::shared_ptr<ProgressWidget>
                                                                    progress)
                                                                -> std::expected<void,
                                                                                 StarException> {
-                                                               progress->setColor(
+                                                               progress->set_color(
                                                                    mix ? color.mix(*mix,
                                                                                    amount.value_or(
                                                                                        0))
@@ -1009,13 +1012,13 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("setProgressOverlay",
                                         [parentWidget](String const& name, String const& image)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 ProgressWidget>(parentWidget, name,
                                                                 [&](std::shared_ptr<ProgressWidget>
                                                                         progress)
                                                                     -> std::expected<
                                                                         void, StarException> {
-                                                                    progress->setOverlay(image);
+                                                                    progress->set_overlay(image);
                                                                     return {};
                                                                 });
                                         });
@@ -1027,7 +1030,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                    [parentWidget](String const& name,
                                                   std::optional<LuaUserData> const& handle)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            PortraitWidget>(parentWidget, name,
                                                            [&](std::shared_ptr<PortraitWidget>
                                                                    portrait)
@@ -1045,7 +1048,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                                                value.error()));
                                                                    entity = value->get();
                                                                }
-                                                               return portrait->setEntity(
+                                                               return portrait->set_entity(
                                                                    std::move(entity));
                                                            });
                                    });
@@ -1058,19 +1061,19 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                             -> std::expected<void, StarException> {
                                             if (alpha)
                                                 color.set_alpha_f(*alpha);
-                                            return withWidget<
+                                            return with_widget<
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
                                                             if (auto label =
                                                                     as<LabelWidget>(widget))
-                                                                label->setColor(color);
+                                                                label->set_color(color);
                                                             else if (auto button =
                                                                          as<ButtonWidget>(widget))
-                                                                button->setFontColor(color);
+                                                                button->set_font_color(color);
                                                             else if (auto textBox =
                                                                          as<TextBoxWidget>(widget))
-                                                                textBox->setColor(color);
+                                                                textBox->set_color(color);
                                                             return {};
                                                         });
                                         });
@@ -1081,11 +1084,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setImage",
                                    [parentWidget](String const& widgetName, String const& image)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ImageWidget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<ImageWidget> widget)
                                                             -> std::expected<void, StarException> {
-                                                            return widget->setImage(image);
+                                                            return widget->set_image(image);
                                                         });
                                    });
         !registered)
@@ -1095,11 +1098,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setImageScale",
                                    [parentWidget](String const& widgetName, float scale)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ImageWidget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<ImageWidget> widget)
                                                             -> std::expected<void, StarException> {
-                                                            return widget->setScale(scale);
+                                                            return widget->set_scale(scale);
                                                         });
                                    });
         !registered)
@@ -1109,11 +1112,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setImageRotation",
                                    [parentWidget](String const& widgetName, float rotation)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ImageWidget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<ImageWidget> widget)
                                                             -> std::expected<void, StarException> {
-                                                            return widget->setRotation(rotation);
+                                                            return widget->set_rotation(rotation);
                                                         });
                                    });
         !registered)
@@ -1123,11 +1126,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setButtonEnabled",
                                    [parentWidget](String const& widgetName, bool enabled)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ButtonWidget>(parentWidget, widgetName,
                                                          [&](std::shared_ptr<ButtonWidget> widget)
                                                              -> std::expected<void, StarException> {
-                                                             widget->setEnabled(enabled);
+                                                             widget->set_enabled(enabled);
                                                              return {};
                                                          });
                                    });
@@ -1138,11 +1141,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setButtonImage",
                                    [parentWidget](String const& widgetName, String const& image)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ButtonWidget>(parentWidget, widgetName,
                                                          [&](std::shared_ptr<ButtonWidget> widget)
                                                              -> std::expected<void, StarException> {
-                                                             return widget->setImages(image);
+                                                             return widget->set_images(image);
                                                          });
                                    });
         !registered)
@@ -1152,7 +1155,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setButtonImages",
                                    [parentWidget](String const& widgetName, Json const& images)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ButtonWidget>(parentWidget, widgetName,
                                                          [&](std::shared_ptr<ButtonWidget> widget)
                                                              -> std::expected<void, StarException> {
@@ -1175,9 +1178,10 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                              if (!disabled)
                                                                  return std::unexpected(
                                                                      std::move(disabled.error()));
-                                                             return widget->setImages(*base, *hover,
-                                                                                      *pressed,
-                                                                                      *disabled);
+                                                             return widget->set_images(*base,
+                                                                                       *hover,
+                                                                                       *pressed,
+                                                                                       *disabled);
                                                          });
                                    });
         !registered)
@@ -1187,7 +1191,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setButtonCheckedImages",
                                    [parentWidget](String const& widgetName, Json const& images)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ButtonWidget>(parentWidget, widgetName,
                                                          [&](std::shared_ptr<ButtonWidget> widget)
                                                              -> std::expected<void, StarException> {
@@ -1211,9 +1215,9 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                                  return std::unexpected(
                                                                      std::move(disabled.error()));
                                                              return widget
-                                                                 ->setCheckedImages(*base, *hover,
-                                                                                    *pressed,
-                                                                                    *disabled);
+                                                                 ->set_checked_images(*base, *hover,
+                                                                                      *pressed,
+                                                                                      *disabled);
                                                          });
                                    });
         !registered)
@@ -1223,11 +1227,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setButtonOverlayImage",
                                    [parentWidget](String const& widgetName, String const& image)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ButtonWidget>(parentWidget, widgetName,
                                                          [&](std::shared_ptr<ButtonWidget> widget)
                                                              -> std::expected<void, StarException> {
-                                                             widget->setOverlayImage(image);
+                                                             widget->set_overlay_image(image);
                                                              return {};
                                                          });
                                    });
@@ -1238,12 +1242,12 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("getChecked",
                                    [parentWidget](String const& widgetName)
                                        -> std::expected<std::optional<bool>, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ButtonWidget>(parentWidget, widgetName,
                                                          [&](std::shared_ptr<ButtonWidget> widget)
                                                              -> std::expected<std::optional<bool>,
                                                                               StarException> {
-                                                             return widget->isChecked();
+                                                             return widget->is_checked();
                                                          });
                                    });
         !registered)
@@ -1253,11 +1257,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setChecked",
                                    [parentWidget](String const& widgetName, bool checked)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ButtonWidget>(parentWidget, widgetName,
                                                          [&](std::shared_ptr<ButtonWidget> widget)
                                                              -> std::expected<void, StarException> {
-                                                             widget->setChecked(checked);
+                                                             widget->set_checked(checked);
                                                              return {};
                                                          });
                                    });
@@ -1268,14 +1272,14 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("getSelectedOption",
                                    [parentWidget](String const& widgetName)
                                        -> std::expected<std::optional<int>, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ButtonGroupWidget>(parentWidget, widgetName,
                                                               [&](std::shared_ptr<ButtonGroupWidget>
                                                                       widget)
                                                                   -> std::expected<
                                                                       std::optional<int>,
                                                                       StarException> {
-                                                                  return widget->checkedId();
+                                                                  return widget->checked_id();
                                                               });
                                    });
         !registered)
@@ -1285,14 +1289,14 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("getSelectedData",
                                    [parentWidget](String const& widgetName)
                                        -> std::expected<Json, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ButtonGroupWidget>(parentWidget, widgetName,
                                                               [&](std::shared_ptr<ButtonGroupWidget>
                                                                       widget)
                                                                   -> std::expected<Json,
                                                                                    StarException> {
                                                                   if (auto button =
-                                                                          widget->checkedButton())
+                                                                          widget->checked_button())
                                                                       return button->get().data();
                                                                   return {};
                                                               });
@@ -1305,7 +1309,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                    [parentWidget](String const& widgetName,
                                                   std::optional<int> index)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ButtonGroupWidget>(parentWidget, widgetName,
                                                               [&](std::shared_ptr<ButtonGroupWidget>
                                                                       widget)
@@ -1313,7 +1317,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                                                    StarException> {
                                                                   return widget->select(
                                                                       index.value_or(
-                                                                          ButtonGroup::NoButton));
+                                                                          ButtonGroup::NO_BUTTON));
                                                               });
                                    });
         !registered)
@@ -1323,7 +1327,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setOptionEnabled",
                                    [parentWidget](String const& widgetName, int index, bool enabled)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ButtonGroupWidget>(parentWidget, widgetName,
                                                               [&](std::shared_ptr<ButtonGroupWidget>
                                                                       widget)
@@ -1331,7 +1335,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                                                    StarException> {
                                                                   if (auto button =
                                                                           widget->button(index))
-                                                                      button->get().setEnabled(
+                                                                      button->get().set_enabled(
                                                                           enabled);
                                                                   return {};
                                                               });
@@ -1343,7 +1347,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setOptionVisible",
                                    [parentWidget](String const& widgetName, int index, bool visible)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ButtonGroupWidget>(parentWidget, widgetName,
                                                               [&](std::shared_ptr<ButtonGroupWidget>
                                                                       widget)
@@ -1352,27 +1356,28 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                                   if (auto button =
                                                                           widget->button(index))
                                                                       return button->get()
-                                                                          .setVisibility(visible);
+                                                                          .set_visibility(visible);
                                                                   return {};
                                                               });
                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setProgress",
-                                        [parentWidget](String const& widgetName, float value)
-                                            -> std::expected<void, StarException> {
-                                            return withWidget<
-                                                ProgressWidget>(parentWidget, widgetName,
-                                                                [&](std::shared_ptr<ProgressWidget>
-                                                                        widget)
-                                                                    -> std::expected<
-                                                                        void, StarException> {
-                                                                    widget->setCurrentProgressLevel(
-                                                                        value);
-                                                                    return {};
-                                                                });
-                                        });
+            callbacks
+                .register_callback("setProgress",
+                                   [parentWidget](String const& widgetName, float value)
+                                       -> std::expected<void, StarException> {
+                                       return with_widget<
+                                           ProgressWidget>(parentWidget, widgetName,
+                                                           [&](std::shared_ptr<ProgressWidget>
+                                                                   widget)
+                                                               -> std::expected<void,
+                                                                                StarException> {
+                                                               widget->set_current_progress_level(
+                                                                   value);
+                                                               return {};
+                                                           });
+                                   });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
@@ -1380,13 +1385,13 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setSliderEnabled",
                                    [parentWidget](String const& widgetName, bool enabled)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            SliderBarWidget>(parentWidget, widgetName,
                                                             [&](std::shared_ptr<SliderBarWidget>
                                                                     widget)
                                                                 -> std::expected<void,
                                                                                  StarException> {
-                                                                widget->setEnabled(enabled);
+                                                                widget->set_enabled(enabled);
                                                                 return {};
                                                             });
                                    });
@@ -1397,7 +1402,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("getSliderValue",
                                    [parentWidget](String const& widgetName)
                                        -> std::expected<std::optional<int>, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            SliderBarWidget>(parentWidget, widgetName,
                                                             [&](std::shared_ptr<SliderBarWidget>
                                                                     widget)
@@ -1413,13 +1418,13 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setSliderValue",
                                    [parentWidget](String const& widgetName,
                                                   int value) -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            SliderBarWidget>(parentWidget, widgetName,
                                                             [&](std::shared_ptr<SliderBarWidget>
                                                                     widget)
                                                                 -> std::expected<void,
                                                                                  StarException> {
-                                                                return widget->setVal(value);
+                                                                return widget->set_val(value);
                                                             });
                                    });
         !registered)
@@ -1430,15 +1435,15 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                    [parentWidget](String const& widgetName, int min, int max,
                                                   std::optional<int> delta)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            SliderBarWidget>(parentWidget, widgetName,
                                                             [&](std::shared_ptr<SliderBarWidget>
                                                                     widget)
                                                                 -> std::expected<void,
                                                                                  StarException> {
                                                                 return widget
-                                                                    ->setRange(min, max,
-                                                                               delta.value_or(1));
+                                                                    ->set_range(min, max,
+                                                                                delta.value_or(1));
                                                             });
                                    });
         !registered)
@@ -1448,7 +1453,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("clearListItems",
                                    [parentWidget](String const& widgetName)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ListWidget>(parentWidget, widgetName,
                                                        [&](std::shared_ptr<ListWidget> widget)
                                                            -> std::expected<void, StarException> {
@@ -1462,12 +1467,12 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("addListItem",
                                    [parentWidget](String const& widgetName)
                                        -> std::expected<std::optional<String>, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ListWidget>(parentWidget, widgetName,
                                                        [&](std::shared_ptr<ListWidget> widget)
                                                            -> std::expected<std::optional<String>,
                                                                             StarException> {
-                                                           auto item = widget->addItem();
+                                                           auto item = widget->add_item();
                                                            if (!item)
                                                                return std::unexpected(
                                                                    std::move(item.error()));
@@ -1481,11 +1486,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("removeListItem",
                                    [parentWidget](String const& widgetName, std::size_t index)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ListWidget>(parentWidget, widgetName,
                                                        [&](std::shared_ptr<ListWidget> widget)
                                                            -> std::expected<void, StarException> {
-                                                           return widget->removeItem(index);
+                                                           return widget->remove_item(index);
                                                        });
                                    });
         !registered)
@@ -1495,13 +1500,13 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("getListSelected",
                                    [parentWidget](String const& widgetName)
                                        -> std::expected<std::optional<String>, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ListWidget>(parentWidget, widgetName,
                                                        [&](std::shared_ptr<ListWidget> widget)
                                                            -> std::expected<std::optional<String>,
                                                                             StarException> {
-                                                           if (widget->selectedItem() != npos)
-                                                               return widget->selectedWidget()
+                                                           if (widget->selected_item() != npos)
+                                                               return widget->selected_widget()
                                                                    ->name();
                                                            return {};
                                                        });
@@ -1513,16 +1518,17 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setListSelected",
                                    [parentWidget](String const& widgetName, String const& name)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ListWidget>(parentWidget, widgetName,
                                                        [&](std::shared_ptr<ListWidget> widget)
                                                            -> std::expected<void, StarException> {
-                                                           auto selected = widget->fetchChild(name);
+                                                           auto selected =
+                                                               widget->fetch_child(name);
                                                            if (!selected)
                                                                return std::unexpected(
                                                                    std::move(selected.error()));
                                                            if (*selected)
-                                                               return widget->setSelectedWidget(
+                                                               return widget->set_selected_widget(
                                                                    *selected);
                                                            return {};
                                                        });
@@ -1534,11 +1540,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("clearListSelected",
                                    [parentWidget](String const& widgetName)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ListWidget>(parentWidget, widgetName,
                                                        [&](std::shared_ptr<ListWidget> widget)
                                                            -> std::expected<void, StarException> {
-                                                           return widget->clearSelected();
+                                                           return widget->clear_selected();
                                                        });
                                    });
         !registered)
@@ -1547,7 +1553,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             "registerMemberCallback",
             [parentWidget](LuaEngine& engine, String const& widgetName, String const& name,
                            LuaFunction callback) -> std::expected<void, StarException> {
-                return withWidget<
+                return with_widget<
                     ListWidget>(parentWidget, widgetName,
                                 [&](std::shared_ptr<ListWidget> widget)
                                     -> std::expected<void, StarException> {
@@ -1555,7 +1561,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                         ScopedMemberCallback>(std::move(callback),
                                                               engine.promise_lifetime(),
                                                               LuaBaseComponent::active_component());
-                                    widget->registerMemberCallback(
+                                    widget->register_member_callback(
                                         name,
                                         [scoped = std::move(scoped)](
                                             Widget& member) -> std::expected<void, StarException> {
@@ -1587,11 +1593,11 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("refreshLayout",
                                         [parentWidget](String const& widgetName)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<Layout>(parentWidget, widgetName,
-                                                                      [](std::shared_ptr<Layout>
-                                                                             widget) {
-                                                                          return widget->update(0);
-                                                                      });
+                                            return with_widget<Layout>(parentWidget, widgetName,
+                                                                       [](std::shared_ptr<Layout>
+                                                                              widget) {
+                                                                           return widget->update(0);
+                                                                       });
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -1602,69 +1608,52 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                   List<Drawable> drawables,
                                                   std::optional<Vec2F> scale)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ImageWidget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<ImageWidget> widget)
                                                             -> std::expected<void, StarException> {
                                                             if (scale)
                                                                 Drawable::scale_all(drawables,
                                                                                     *scale);
-                                                            return widget->setDrawables(
+                                                            return widget->set_drawables(
                                                                 std::move(drawables));
                                                         });
                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setItemGridItems",
-                                   [parentWidget](String const& widgetName, JsonArray const& items,
-                                                  std::optional<std::size_t> size)
-                                       -> std::expected<void, StarException> {
-                                       return withWidget<
-                                           ItemGridWidget>(parentWidget, widgetName,
-                                                           [&](std::shared_ptr<ItemGridWidget>
-                                                                   widget)
-                                                               -> std::expected<void,
-                                                                                StarException> {
-                                                               auto database = widget->context()
-                                                                                   .root()
-                                                                                   .item_database();
-                                                               if (!database)
-                                                                   return std::unexpected(
-                                                                       std::move(database.error()));
-                                                               auto bag = std::make_shared<
-                                                                   ItemBag>(widget->context()
-                                                                                .root(),
-                                                                            size.value_or(
-                                                                                widget
-                                                                                    ->itemSlots()));
-                                                               for (auto const& descriptor :
-                                                                    items) {
-                                                                   auto item =
-                                                                       (*database)->from_json(
-                                                                           descriptor);
-                                                                   if (!item)
-                                                                       return std::unexpected(
-                                                                           std::move(item.error()));
-                                                                   auto added = bag->add_items(
-                                                                       std::move(*item));
-                                                                   if (!added)
-                                                                       return std::unexpected(
-                                                                           std::move(
-                                                                               added.error()));
-                                                               }
-                                                               return widget->setItemBag(
-                                                                   std::move(bag));
-                                                           });
-                                   });
+    if (auto registered = callbacks.register_callback(
+            "setItemGridItems",
+            [parentWidget](String const& widgetName, JsonArray const& items,
+                           std::optional<std::size_t> size) -> std::expected<void, StarException> {
+                return with_widget<
+                    ItemGridWidget>(parentWidget, widgetName,
+                                    [&](std::shared_ptr<ItemGridWidget> widget)
+                                        -> std::expected<void, StarException> {
+                                        auto database = widget->context().root().item_database();
+                                        if (!database)
+                                            return std::unexpected(std::move(database.error()));
+                                        auto bag =
+                                            std::make_shared<ItemBag>(widget->context().root(),
+                                                                      size.value_or(
+                                                                          widget->item_slots()));
+                                        for (auto const& descriptor : items) {
+                                            auto item = (*database)->from_json(descriptor);
+                                            if (!item)
+                                                return std::unexpected(std::move(item.error()));
+                                            auto added = bag->add_items(std::move(*item));
+                                            if (!added)
+                                                return std::unexpected(std::move(added.error()));
+                                        }
+                                        return widget->set_item_bag(std::move(bag));
+                                    });
+            });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             callbacks.register_callback("itemGridItems",
                                         [parentWidget](String const& widgetName)
                                             -> std::expected<Json, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 ItemGridWidget>(parentWidget, widgetName,
                                                                 [&](std::shared_ptr<ItemGridWidget>
                                                                         widget)
@@ -1680,7 +1669,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("itemSlotItem",
                                    [parentWidget](String const& widgetName)
                                        -> std::expected<std::optional<Json>, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ItemSlotWidget>(parentWidget, widgetName,
                                                            [&](std::shared_ptr<ItemSlotWidget>
                                                                    widget)
@@ -1700,7 +1689,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                    [parentWidget](String const& name,
                                                   std::optional<LuaUserData> const& handle)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ItemSlotWidget>(parentWidget, name,
                                                            [&](std::shared_ptr<ItemSlotWidget> slot)
                                                                -> std::expected<void,
@@ -1715,7 +1704,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                                                value.error()));
                                                                    item = value->get();
                                                                }
-                                                               slot->setItem(item);
+                                                               slot->set_item(item);
                                                                return {};
                                                            });
                                    });
@@ -1725,17 +1714,17 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             "setItemSlotDisplay",
             [parentWidget](String const& name,
                            Json const& display) -> std::expected<void, StarException> {
-                return withWidget<
+                return with_widget<
                     ItemSlotWidget>(parentWidget, name,
                                     [&](std::shared_ptr<ItemSlotWidget> slot)
                                         -> std::expected<void, StarException> {
                                         static auto const fields = std::
                                             array{std::pair{String("durability"),
-                                                            &ItemSlotWidget::showDurability},
+                                                            &ItemSlotWidget::show_durability},
                                                   std::pair{String("count"),
-                                                            &ItemSlotWidget::showCount},
+                                                            &ItemSlotWidget::show_count},
                                                   std::pair{String("secondaryIcon"),
-                                                            &ItemSlotWidget::showSecondaryIcon},
+                                                            &ItemSlotWidget::show_secondary_icon},
                                                   std::
                                                       pair{String("highlight"),
                                                            &ItemSlotWidget::set_highlight_enabled}};
@@ -1761,7 +1750,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                             auto position = TextPositioning::create(*config);
                                             if (!position)
                                                 return std::unexpected(std::move(position.error()));
-                                            slot->setCountPosition(*position);
+                                            slot->set_count_position(*position);
                                         }
                                         return {};
                                     });
@@ -1773,7 +1762,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setItemSlotItem",
                                    [parentWidget](String const& widgetName, Json const& config)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ItemSlotWidget>(parentWidget, widgetName,
                                                            [&](std::shared_ptr<ItemSlotWidget>
                                                                    widget)
@@ -1790,7 +1779,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                                if (!item)
                                                                    return std::unexpected(
                                                                        std::move(item.error()));
-                                                               widget->setItem(*item);
+                                                               widget->set_item(*item);
                                                                return {};
                                                            });
                                    });
@@ -1800,13 +1789,13 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
             callbacks.register_callback("setItemSlotProgress",
                                         [parentWidget](String const& widgetName, float progress)
                                             -> std::expected<void, StarException> {
-                                            return withWidget<
+                                            return with_widget<
                                                 ItemSlotWidget>(parentWidget, widgetName,
                                                                 [&](std::shared_ptr<ItemSlotWidget>
                                                                         widget)
                                                                     -> std::expected<
                                                                         void, StarException> {
-                                                                    widget->setProgress(progress);
+                                                                    widget->set_progress(progress);
                                                                     return {};
                                                                 });
                                         });
@@ -1818,7 +1807,7 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                    [parentWidget](String const& widgetName, String const& name,
                                                   String const& image)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            FlowLayout>(parentWidget, widgetName,
                                                        [&](std::shared_ptr<FlowLayout> widget)
                                                            -> std::expected<void, StarException> {
@@ -1829,9 +1818,9 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                                                            if (!child)
                                                                return std::unexpected(
                                                                    std::move(child.error()));
-                                                           return widget->addChild(name,
-                                                                                   std::move(
-                                                                                       *child));
+                                                           return widget->add_child(name,
+                                                                                    std::move(
+                                                                                        *child));
                                                        });
                                    });
         !registered)
@@ -1841,38 +1830,22 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setImageStretchSet",
                                    [parentWidget](String const& widgetName, Json const& images)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
-                                           ImageStretchWidget>(parentWidget, widgetName,
-                                                               [&](std::shared_ptr<
-                                                                   ImageStretchWidget>
-                                                                       widget)
-                                                                   -> std::expected<void,
-                                                                                    StarException> {
-                                                                   auto begin =
-                                                                       images.get_string("begin",
-                                                                                         "");
-                                                                   if (!begin)
-                                                                       return std::unexpected(
-                                                                           std::move(
-                                                                               begin.error()));
-                                                                   auto inner =
-                                                                       images.get_string("inner",
-                                                                                         "");
-                                                                   if (!inner)
-                                                                       return std::unexpected(
-                                                                           std::move(
-                                                                               inner.error()));
-                                                                   auto end =
-                                                                       images.get_string("end", "");
-                                                                   if (!end)
-                                                                       return std::unexpected(
-                                                                           std::move(end.error()));
-                                                                   widget
-                                                                       ->setImageStretchSet(*begin,
-                                                                                            *inner,
-                                                                                            *end);
-                                                                   return {};
-                                                               });
+                                       return with_widget<ImageStretchWidget>(
+                                           parentWidget, widgetName,
+                                           [&](std::shared_ptr<ImageStretchWidget> widget)
+                                               -> std::expected<void, StarException> {
+                                               auto begin = images.get_string("begin", "");
+                                               if (!begin)
+                                                   return std::unexpected(std::move(begin.error()));
+                                               auto inner = images.get_string("inner", "");
+                                               if (!inner)
+                                                   return std::unexpected(std::move(inner.error()));
+                                               auto end = images.get_string("end", "");
+                                               if (!end)
+                                                   return std::unexpected(std::move(end.error()));
+                                               widget->set_image_stretch_set(*begin, *inner, *end);
+                                               return {};
+                                           });
                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -1881,12 +1854,12 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("getScrollOffset",
                                    [parentWidget](String const& widgetName)
                                        -> std::expected<std::optional<Vec2I>, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ScrollArea>(parentWidget, widgetName,
                                                        [&](std::shared_ptr<ScrollArea> widget)
                                                            -> std::expected<std::optional<Vec2I>,
                                                                             StarException> {
-                                                           return widget->scrollOffset();
+                                                           return widget->scroll_offset();
                                                        });
                                    });
         !registered)
@@ -1896,12 +1869,12 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("setScrollOffset",
                                    [parentWidget](String const& widgetName, Vec2I const& offset)
                                        -> std::expected<void, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ScrollArea>(parentWidget, widgetName,
                                                        [&](std::shared_ptr<ScrollArea> widget)
                                                            -> std::expected<void, StarException> {
-                                                           widget->scrollAreaBy(
-                                                               offset - widget->scrollOffset());
+                                                           widget->scroll_area_by(
+                                                               offset - widget->scroll_offset());
                                                            return {};
                                                        });
                                    });
@@ -1912,12 +1885,12 @@ std::expected<LuaCallbacks, StarException> makeWidgetCallbacks(GuiContext& conte
                 .register_callback("getMaxScrollPosition",
                                    [parentWidget](String const& widgetName)
                                        -> std::expected<std::optional<Vec2I>, StarException> {
-                                       return withWidget<
+                                       return with_widget<
                                            ScrollArea>(parentWidget, widgetName,
                                                        [&](std::shared_ptr<ScrollArea> widget)
                                                            -> std::expected<std::optional<Vec2I>,
                                                                             StarException> {
-                                                           return widget->maxScrollPosition();
+                                                           return widget->max_scroll_position();
                                                        });
                                    });
         !registered)
