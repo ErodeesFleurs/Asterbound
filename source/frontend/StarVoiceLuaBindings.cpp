@@ -28,19 +28,19 @@ module star.voice_lua_bindings;
 namespace Star {
 
 using SpeakerId = Voice::SpeakerId;
-std::expected<LuaCallbacks, StarException> lua_bindings::makeVoiceCallbacks(Voice& voice) {
+std::expected<LuaCallbacks, StarException> lua_bindings::make_voice_callbacks(Voice& voice) {
     LuaCallbacks callbacks;
-    if (auto r =
-            callbacks.register_callback("devices", [&voice]() { return voice.availableDevices(); });
+    if (auto r = callbacks.register_callback("devices",
+                                             [&voice]() { return voice.available_devices(); });
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r =
-            callbacks.register_callback("getSettings", [&voice]() { return voice.saveJson(); });
+            callbacks.register_callback("getSettings", [&voice]() { return voice.save_json(); });
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = callbacks.register_callback("mergeSettings",
                                              [&voice](Json const& settings) {
-                                                 return voice.loadJson(settings);
+                                                 return voice.load_json(settings);
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -106,11 +106,11 @@ std::expected<LuaCallbacks, StarException> lua_bindings::makeVoiceCallbacks(Voic
                                         [&voice](std::optional<SpeakerId> id)
                                             -> std::expected<Json, StarException> {
                                             if (!id)
-                                                return voice.localSpeaker()->toJson();
+                                                return voice.local_speaker()->to_json();
                                             auto speaker = voice.speaker(*id);
                                             if (!speaker)
                                                 return std::unexpected(std::move(speaker.error()));
-                                            return (*speaker)->toJson();
+                                            return (*speaker)->to_json();
                                         });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -119,8 +119,8 @@ std::expected<LuaCallbacks, StarException> lua_bindings::makeVoiceCallbacks(Voic
                                         [&voice](std::optional<bool> onlyPlaying) -> List<Json> {
                                             List<Json> list;
                                             for (auto& speaker :
-                                                 voice.sortedSpeakers(onlyPlaying.value_or(true)))
-                                                list.push_back(speaker->toJson());
+                                                 voice.sorted_speakers(onlyPlaying.value_or(true)))
+                                                list.push_back(speaker->to_json());
                                             return list;
                                         });
         !r)

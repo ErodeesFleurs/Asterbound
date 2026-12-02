@@ -68,13 +68,13 @@ public:
     [[nodiscard]] std::expected<bool, StarException> remove_callbacks(String const& name);
     [[nodiscard]] std::expected<void, StarException> set_lua_root(std::shared_ptr<LuaRoot> root);
     // Retire borrowed script capabilities without dismissing the presentation.
-    [[nodiscard]] std::expected<void, StarException> stopScripts();
-    [[nodiscard]] std::expected<void, StarException> resumeScripts();
+    [[nodiscard]] std::expected<void, StarException> stop_scripts();
+    [[nodiscard]] std::expected<void, StarException> resume_scripts();
     [[nodiscard]] std::expected<std::optional<Json>, StarException>
     call(String const& method, JsonArray const& args = {});
-    [[nodiscard]] std::expected<bool, StarException> hasMethod(String const& method);
-    [[nodiscard]] std::expected<Json, StarException> inputJson(InputEvent const& event) const;
-    [[nodiscard]] std::expected<bool, StarException> forwardEvent(InputEvent const& event);
+    [[nodiscard]] std::expected<bool, StarException> has_method(String const& method);
+    [[nodiscard]] std::expected<Json, StarException> input_json(InputEvent const& event) const;
+    [[nodiscard]] std::expected<bool, StarException> forward_event(InputEvent const& event);
 
     [[nodiscard]] std::expected<void, StarException> show() override;
     [[nodiscard]] std::expected<void, StarException> displayed() override;
@@ -85,7 +85,7 @@ public:
     [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
 
     Json const& config() const;
-    Json const& rawConfig() const;
+    Json const& raw_config() const;
 
     bool interactive() const override;
 
@@ -102,21 +102,21 @@ protected:
     std::shared_ptr<GuiReader> reader() override;
     [[nodiscard]] std::expected<void, StarException> construct(Json config);
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
-    buildScriptTooltip(Json const& value);
+    build_script_tooltip(Json const& value);
     [[nodiscard]] std::expected<void, StarException> renderImpl() override;
 
-    Json m_config;
-    Json m_rawConfig;
+    Json resolvedConfig;
+    Json rawConfig;
 
-    std::shared_ptr<GuiReader> m_reader;
+    std::shared_ptr<GuiReader> guiReader;
 
-    Map<std::shared_ptr<CanvasWidget>, String> m_canvasClickCallbacks;
-    Map<std::shared_ptr<CanvasWidget>, String> m_canvasKeyCallbacks;
+    Map<std::shared_ptr<CanvasWidget>, String> canvasClickCallbacks;
+    Map<std::shared_ptr<CanvasWidget>, String> canvasKeyCallbacks;
 
-    bool m_interactive;
+    bool paneInteractive;
 
-    bool m_callbacksAdded;
-    mutable LuaUpdateScript m_script;
+    bool callbacksAdded;
+    mutable LuaUpdateScript script;
 };
 
 }  // namespace Star

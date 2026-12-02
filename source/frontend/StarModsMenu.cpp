@@ -71,41 +71,41 @@ std::expected<std::shared_ptr<ModsMenu>, StarException> ModsMenu::create(GuiCont
     auto menu = std::shared_ptr<ModsMenu>(new ModsMenu(guiContext));
     if (auto result = menu->initializePane(); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = menu->init(); !result)
+    if (auto result = menu->init_(); !result)
         return std::unexpected(std::move(result.error()));
     return menu;
 }
 
-std::expected<void, StarException> ModsMenu::init() {
+std::expected<void, StarException> ModsMenu::init_() {
     auto assets = context().root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
 
     GuiReader reader(context());
-    reader.registerCallback("linkbutton", [this](Widget&) { return openLink(); });
-    reader.registerCallback("workshopbutton", [this](Widget&) { return openWorkshop(); });
+    reader.registerCallback("linkbutton", [this](Widget&) { return open_link_(); });
+    reader.registerCallback("workshopbutton", [this](Widget&) { return open_workshop_(); });
     auto layout = (*assets)->json("/interface/modsmenu/modsmenu.config:paneLayout");
     if (!layout)
         return std::unexpected(std::move(layout.error()));
     if (auto result = reader.construct(*layout, *this); !result)
         return std::unexpected(std::move(result.error()));
 
-    m_assetsSources = (*assets)->asset_sources();
+    assetsSources_ = (*assets)->asset_sources();
     auto modList = requireChild<ListWidget>("mods.list");
     if (!modList)
         return std::unexpected(std::move(modList.error()));
-    m_modList = std::move(*modList);
-    for (auto const& assetsSource : m_assetsSources) {
+    modList_ = std::move(*modList);
+    for (auto const& assetsSource : assetsSources_) {
         auto metadata = (*assets)->asset_source_metadata(assetsSource);
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
-        auto listItem = m_modList->addItem();
+        auto listItem = modList_->addItem();
         if (!listItem)
             return std::unexpected(std::move(listItem.error()));
         auto modName = (*listItem)->requireChild<LabelWidget>("name");
         if (!modName)
             return std::unexpected(std::move(modName.error()));
-        auto name = bestModName(*metadata, assetsSource);
+        auto name = best_mod_name_(*metadata, assetsSource);
         if (!name)
             return std::unexpected(std::move(name.error()));
         if (auto result = (*modName)->setText(*name); !result)
@@ -123,11 +123,11 @@ std::expected<void, StarException> ModsMenu::init() {
     }
 
     for (auto const& [name, member] :
-         {std::pair{String("modname"), &ModsMenu::m_modName},
-          std::pair{String("modauthor"), &ModsMenu::m_modAuthor},
-          std::pair{String("modversion"), &ModsMenu::m_modVersion},
-          std::pair{String("modpath"), &ModsMenu::m_modPath},
-          std::pair{String("moddescription"), &ModsMenu::m_modDescription}}) {
+         {std::pair{String("modname"), &ModsMenu::modName_},
+          std::pair{String("modauthor"), &ModsMenu::modAuthor_},
+          std::pair{String("modversion"), &ModsMenu::modVersion_},
+          std::pair{String("modpath"), &ModsMenu::modPath_},
+          std::pair{String("moddescription"), &ModsMenu::modDescription_}}) {
         auto label = findChild<LabelWidget>(name);
         if (!label)
             return std::unexpected(std::move(label.error()));
@@ -139,11 +139,11 @@ std::expected<void, StarException> ModsMenu::init() {
     auto linkButton = requireChild<ButtonWidget>("linkbutton");
     if (!linkButton)
         return std::unexpected(std::move(linkButton.error()));
-    m_linkButton = std::move(*linkButton);
+    linkButton_ = std::move(*linkButton);
     auto copyLinkButton = requireChild<ButtonWidget>("copylinkbutton");
     if (!copyLinkButton)
         return std::unexpected(std::move(copyLinkButton.error()));
-    m_copyLinkButton = std::move(*copyLinkButton);
+    copyLinkButton_ = std::move(*copyLinkButton);
     auto linkLabel = requireChild<LabelWidget>("linklabel");
     if (!linkLabel)
         return std::unexpected(std::move(linkLabel.error()));
@@ -155,12 +155,12 @@ std::expected<void, StarException> ModsMenu::init() {
         return std::unexpected(std::move(workshopLinkButton.error()));
     bool hasDesktopService = static_cast<bool>(context().applicationController()->desktopService());
     (*workshopLinkButton)->setEnabled(hasDesktopService);
-    if (auto result = m_linkButton->setVisibility(hasDesktopService); !result)
+    if (auto result = linkButton_->setVisibility(hasDesktopService); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = m_copyLinkButton->setVisibility(!hasDesktopService); !result)
+    if (auto result = copyLinkButton_->setVisibility(!hasDesktopService); !result)
         return std::unexpected(std::move(result.error()));
-    m_linkButton->setEnabled(false);
-    m_copyLinkButton->setEnabled(false);
+    linkButton_->setEnabled(false);
+    copyLinkButton_->setEnabled(false);
     if (auto result = (*linkLabel)->setVisibility(hasDesktopService); !result)
         return std::unexpected(std::move(result.error()));
     return (*copyLinkLabel)->setVisibility(!hasDesktopService);
@@ -170,15 +170,15 @@ std::expected<void, StarException> ModsMenu::update(float dt) {
     if (auto result = Pane::update(dt); !result)
         return std::unexpected(std::move(result.error()));
 
-    std::size_t selectedItem = m_modList->selectedItem();
+    std::size_t selectedItem = modList_->selectedItem();
     if (selectedItem == npos) {
-        for (auto label : {std::ref(*m_modName), std::ref(*m_modAuthor), std::ref(*m_modVersion),
-                           std::ref(*m_modPath), std::ref(*m_modDescription)}) {
+        for (auto label : {std::ref(*modName_), std::ref(*modAuthor_), std::ref(*modVersion_),
+                           std::ref(*modPath_), std::ref(*modDescription_)}) {
             if (auto result = label.get().setText(""); !result)
                 return std::unexpected(std::move(result.error()));
         }
     } else {
-        auto source = m_assetsSources.at(selectedItem);
+        auto source = assetsSources_.at(selectedItem);
         if (!source)
             return std::unexpected(std::move(source.error()));
         auto assets = context().root().assets();
@@ -187,7 +187,7 @@ std::expected<void, StarException> ModsMenu::update(float dt) {
         auto metadata = (*assets)->asset_source_metadata(source->get());
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
-        auto name = bestModName(*metadata, source->get());
+        auto name = best_mod_name_(*metadata, source->get());
         if (!name)
             return std::unexpected(std::move(name.error()));
         auto author = metadata->value("author", "No Author Set").to_string();
@@ -202,24 +202,24 @@ std::expected<void, StarException> ModsMenu::update(float dt) {
         auto link = metadata->value("link", "").to_string();
         if (!link)
             return std::unexpected(std::move(link.error()));
-        if (auto result = m_modName->setText(*name); !result)
+        if (auto result = modName_->setText(*name); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = m_modAuthor->setText(*author); !result)
+        if (auto result = modAuthor_->setText(*author); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = m_modVersion->setText(*version); !result)
+        if (auto result = modVersion_->setText(*version); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = m_modPath->setText(source->get()); !result)
+        if (auto result = modPath_->setText(source->get()); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = m_modDescription->setText(*description); !result)
+        if (auto result = modDescription_->setText(*description); !result)
             return std::unexpected(std::move(result.error()));
-        m_linkButton->setEnabled(!link->empty());
-        m_copyLinkButton->setEnabled(!link->empty());
+        linkButton_->setEnabled(!link->empty());
+        copyLinkButton_->setEnabled(!link->empty());
     }
     return {};
 }
 
-std::expected<String, StarException> ModsMenu::bestModName(JsonObject const& metadata,
-                                                           String const& sourcePath) {
+std::expected<String, StarException> ModsMenu::best_mod_name_(JsonObject const& metadata,
+                                                              String const& sourcePath) {
     if (auto value = metadata.find_ref("friendlyName"))
         return value->get().to_string();
     if (auto value = metadata.find_ref("name"))
@@ -235,11 +235,11 @@ std::expected<String, StarException> ModsMenu::bestModName(JsonObject const& met
     return baseName;
 }
 
-std::expected<void, StarException> ModsMenu::openLink() {
-    std::size_t selectedItem = m_modList->selectedItem();
+std::expected<void, StarException> ModsMenu::open_link_() {
+    std::size_t selectedItem = modList_->selectedItem();
     if (selectedItem == npos)
         return {};
-    auto source = m_assetsSources.at(selectedItem);
+    auto source = assetsSources_.at(selectedItem);
     if (!source)
         return std::unexpected(std::move(source.error()));
     auto assets = context().root().assets();
@@ -260,7 +260,7 @@ std::expected<void, StarException> ModsMenu::openLink() {
     return {};
 }
 
-std::expected<void, StarException> ModsMenu::openWorkshop() {
+std::expected<void, StarException> ModsMenu::open_workshop_() {
     if (auto desktopService = context().applicationController()->desktopService()) {
         auto assets = context().root().assets();
         if (!assets)

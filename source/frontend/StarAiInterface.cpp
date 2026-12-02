@@ -37,48 +37,48 @@ import star.widget_parsing;
 
 namespace Star {
 
-AiInterface::AiInterface(ConstructionKey, GuiContext& gui_context,
+AiInterface::AiInterface(ConstructionKey, GuiContext& guiContext,
                          std::shared_ptr<UniverseClient> client,
-                         std::shared_ptr<AiDatabase const> database, Animation static_animation,
-                         Animation scanline_animation, Animation face_animation)
-    : Pane(gui_context),
-      m_current_page(AiPages::StatusPage),
-      m_client(std::move(client)),
-      m_ai_database(std::move(database)),
-      m_static_animation(std::move(static_animation)),
-      m_scanline_animation(std::move(scanline_animation)),
-      m_face_animation("", std::move(face_animation)) {}
+                         std::shared_ptr<AiDatabase const> database, Animation staticAnimation,
+                         Animation scanlineAnimation, Animation faceAnimation)
+    : Pane(guiContext),
+      currentPage_(AiPages::StatusPage),
+      client_(std::move(client)),
+      aiDatabase_(std::move(database)),
+      staticAnimation_(std::move(staticAnimation)),
+      scanlineAnimation_(std::move(scanlineAnimation)),
+      faceAnimation_("", std::move(faceAnimation)) {}
 
 std::expected<std::shared_ptr<AiInterface>, StarException>
-AiInterface::create(GuiContext& gui_context, std::shared_ptr<UniverseClient> client) {
-    auto database = gui_context.root().ai_database();
+AiInterface::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> client) {
+    auto database = guiContext.root().ai_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto static_animation = (*database)->static_animation(client->main_player()->ship_species());
-    if (!static_animation)
-        return std::unexpected(std::move(static_animation.error()));
-    auto face_animation = Animation::create(gui_context.root());
-    if (!face_animation)
-        return std::unexpected(std::move(face_animation.error()));
-    auto scanline_animation = (*database)->scanline_animation();
+    auto staticAnimation = (*database)->static_animation(client->main_player()->ship_species());
+    if (!staticAnimation)
+        return std::unexpected(std::move(staticAnimation.error()));
+    auto faceAnimation = Animation::create(guiContext.root());
+    if (!faceAnimation)
+        return std::unexpected(std::move(faceAnimation.error()));
+    auto scanlineAnimation = (*database)->scanline_animation();
     auto pane =
-        std::make_shared<AiInterface>(ConstructionKey{}, gui_context, std::move(client),
-                                      std::move(*database), std::move(*static_animation),
-                                      std::move(scanline_animation), std::move(*face_animation));
+        std::make_shared<AiInterface>(ConstructionKey{}, guiContext, std::move(client),
+                                      std::move(*database), std::move(*staticAnimation),
+                                      std::move(scanlineAnimation), std::move(*faceAnimation));
     auto initialized = pane->initializePane();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    initialized = pane->initialize();
+    initialized = pane->initialize_();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return pane;
 }
 
-std::expected<void, StarException> AiInterface::initialize() {
-    auto assets_result = context().root().assets();
-    if (!assets_result)
-        return std::unexpected(std::move(assets_result.error()));
-    auto const& assets = *assets_result;
+std::expected<void, StarException> AiInterface::initialize_() {
+    auto assetsResult = context().root().assets();
+    if (!assetsResult)
+        return std::unexpected(std::move(assetsResult.error()));
+    auto const& assets = *assetsResult;
     auto config = assets->json("/interface/ai/ai.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
@@ -87,19 +87,19 @@ std::expected<void, StarException> AiInterface::initialize() {
         dismiss();
         return {};
     });
-    reader.registerCallback("missionItemList", [this](Widget&) { return select_mission(); });
-    reader.registerCallback("startMission", [this](Widget&) { return start_mission(); });
+    reader.registerCallback("missionItemList", [this](Widget&) { return select_mission_(); });
+    reader.registerCallback("startMission", [this](Widget&) { return start_mission_(); });
     reader.registerCallback("crewItemList", [this](Widget&) -> std::expected<void, StarException> {
-        if (m_current_page != AiPages::CrewList ||
-            m_crew_list_widget->selectedItem() >= m_crew_list_widget->listSize())
+        if (currentPage_ != AiPages::CrewList ||
+            crewListWidget_->selectedItem() >= crewListWidget_->listSize())
             return {};
-        return show_crew(ListAction::Refresh);
+        return show_crew_(ListAction::Refresh);
     });
-    reader.registerCallback("dismissRecruit", [this](Widget&) { return dismiss_recruit(); });
+    reader.registerCallback("dismissRecruit", [this](Widget&) { return dismiss_recruit_(); });
     reader.registerCallback("showMissions",
-                            [this](Widget&) { return show_missions(ListAction::Open); });
-    reader.registerCallback("showCrew", [this](Widget&) { return show_crew(ListAction::Open); });
-    reader.registerCallback("goBack", [this](Widget&) { return go_back(); });
+                            [this](Widget&) { return show_missions_(ListAction::Open); });
+    reader.registerCallback("showCrew", [this](Widget&) { return show_crew_(ListAction::Open); });
+    reader.registerCallback("goBack", [this](Widget&) { return go_back_(); });
     auto layout = config->get("guiConfig");
     if (!layout)
         return std::unexpected(std::move(layout.error()));
@@ -107,134 +107,134 @@ std::expected<void, StarException> AiInterface::initialize() {
     if (!constructed)
         return std::unexpected(std::move(constructed.error()));
 
-    auto main_stack = fetchChild<StackWidget>("mainStack");
-    if (!main_stack)
-        return std::unexpected(std::move(main_stack.error()));
-    m_main_stack = std::move(*main_stack);
-    auto mission_stack = findChild<StackWidget>("missionStack");
-    if (!mission_stack)
-        return std::unexpected(std::move(mission_stack.error()));
-    m_mission_stack = std::move(*mission_stack);
-    auto crew_stack = findChild<StackWidget>("crewStack");
-    if (!crew_stack)
-        return std::unexpected(std::move(crew_stack.error()));
-    m_crew_stack = std::move(*crew_stack);
-    auto left_padding = config->get_int("breadcrumbLeftPadding");
-    if (!left_padding)
-        return std::unexpected(std::move(left_padding.error()));
-    m_breadcrumb_left_padding = *left_padding;
-    auto right_padding = config->get_int("breadcrumbRightPadding");
-    if (!right_padding)
-        return std::unexpected(std::move(right_padding.error()));
-    m_breadcrumb_right_padding = *right_padding;
-    auto home_bg = fetchChild<ImageStretchWidget>("homeBreadcrumbBg");
-    if (!home_bg)
-        return std::unexpected(std::move(home_bg.error()));
-    m_home_breadcrumb_background = std::move(*home_bg);
-    auto page_bg = fetchChild<ImageStretchWidget>("pageBreadcrumbBg");
-    if (!page_bg)
-        return std::unexpected(std::move(page_bg.error()));
-    m_page_breadcrumb_background = std::move(*page_bg);
-    auto item_bg = fetchChild<ImageStretchWidget>("itemBreadcrumbBg");
-    if (!item_bg)
-        return std::unexpected(std::move(item_bg.error()));
-    m_item_breadcrumb_background = std::move(*item_bg);
+    auto mainStack = fetchChild<StackWidget>("mainStack");
+    if (!mainStack)
+        return std::unexpected(std::move(mainStack.error()));
+    mainStack_ = std::move(*mainStack);
+    auto missionStack = findChild<StackWidget>("missionStack");
+    if (!missionStack)
+        return std::unexpected(std::move(missionStack.error()));
+    missionStack_ = std::move(*missionStack);
+    auto crewStack = findChild<StackWidget>("crewStack");
+    if (!crewStack)
+        return std::unexpected(std::move(crewStack.error()));
+    crewStack_ = std::move(*crewStack);
+    auto leftPadding = config->get_int("breadcrumbLeftPadding");
+    if (!leftPadding)
+        return std::unexpected(std::move(leftPadding.error()));
+    breadcrumbLeftPadding_ = *leftPadding;
+    auto rightPadding = config->get_int("breadcrumbRightPadding");
+    if (!rightPadding)
+        return std::unexpected(std::move(rightPadding.error()));
+    breadcrumbRightPadding_ = *rightPadding;
+    auto homeBg = fetchChild<ImageStretchWidget>("homeBreadcrumbBg");
+    if (!homeBg)
+        return std::unexpected(std::move(homeBg.error()));
+    homeBreadcrumbBackground_ = std::move(*homeBg);
+    auto pageBg = fetchChild<ImageStretchWidget>("pageBreadcrumbBg");
+    if (!pageBg)
+        return std::unexpected(std::move(pageBg.error()));
+    pageBreadcrumbBackground_ = std::move(*pageBg);
+    auto itemBg = fetchChild<ImageStretchWidget>("itemBreadcrumbBg");
+    if (!itemBg)
+        return std::unexpected(std::move(itemBg.error()));
+    itemBreadcrumbBackground_ = std::move(*itemBg);
     auto home = fetchChild<LabelWidget>("homeBreadcrumb");
     if (!home)
         return std::unexpected(std::move(home.error()));
-    m_home_breadcrumb_widget = std::move(*home);
+    homeBreadcrumbWidget_ = std::move(*home);
     auto page = fetchChild<LabelWidget>("pageBreadcrumb");
     if (!page)
         return std::unexpected(std::move(page.error()));
-    m_page_breadcrumb_widget = std::move(*page);
+    pageBreadcrumbWidget_ = std::move(*page);
     auto item = fetchChild<LabelWidget>("itemBreadcrumb");
     if (!item)
         return std::unexpected(std::move(item.error()));
-    m_item_breadcrumb_widget = std::move(*item);
+    itemBreadcrumbWidget_ = std::move(*item);
     auto canvas = findChild<CanvasWidget>("aiFaceCanvas");
     if (!canvas)
         return std::unexpected(std::move(canvas.error()));
-    m_ai_face_canvas_widget = std::move(*canvas);
+    aiFaceCanvasWidget_ = std::move(*canvas);
     auto missions = findChild<ListWidget>("missionItemList");
     if (!missions)
         return std::unexpected(std::move(missions.error()));
-    m_mission_list_widget = std::move(*missions);
+    missionListWidget_ = std::move(*missions);
     auto crew = findChild<ListWidget>("crewItemList");
     if (!crew)
         return std::unexpected(std::move(crew.error()));
-    m_crew_list_widget = std::move(*crew);
-    auto show_missions = findChild<ButtonWidget>("showMissions");
-    if (!show_missions)
-        return std::unexpected(std::move(show_missions.error()));
-    m_show_missions_button = std::move(*show_missions);
-    auto show_crew = findChild<ButtonWidget>("showCrew");
-    if (!show_crew)
-        return std::unexpected(std::move(show_crew.error()));
-    m_show_crew_button = std::move(*show_crew);
+    crewListWidget_ = std::move(*crew);
+    auto showMissions = findChild<ButtonWidget>("showMissions");
+    if (!showMissions)
+        return std::unexpected(std::move(showMissions.error()));
+    showMissionsButton_ = std::move(*showMissions);
+    auto showCrew = findChild<ButtonWidget>("showCrew");
+    if (!showCrew)
+        return std::unexpected(std::move(showCrew.error()));
+    showCrewButton_ = std::move(*showCrew);
     auto back = findChild<ButtonWidget>("backButton");
     if (!back)
         return std::unexpected(std::move(back.error()));
-    m_back_button = std::move(*back);
-    auto mission_name = findChild<LabelWidget>("missionName");
-    if (!mission_name)
-        return std::unexpected(std::move(mission_name.error()));
-    m_mission_name_label = std::move(*mission_name);
-    auto mission_icon = findChild<ImageWidget>("missionIcon");
-    if (!mission_icon)
-        return std::unexpected(std::move(mission_icon.error()));
-    m_mission_icon = std::move(*mission_icon);
+    backButton_ = std::move(*back);
+    auto missionName = findChild<LabelWidget>("missionName");
+    if (!missionName)
+        return std::unexpected(std::move(missionName.error()));
+    missionNameLabel_ = std::move(*missionName);
+    auto missionIcon = findChild<ImageWidget>("missionIcon");
+    if (!missionIcon)
+        return std::unexpected(std::move(missionIcon.error()));
+    missionIcon_ = std::move(*missionIcon);
     auto start = findChild<ButtonWidget>("startMission");
     if (!start)
         return std::unexpected(std::move(start.error()));
-    auto recruit_name = findChild<LabelWidget>("recruitName");
-    if (!recruit_name)
-        return std::unexpected(std::move(recruit_name.error()));
-    m_recruit_name_label = std::move(*recruit_name);
-    auto recruit_icon = findChild<ImageWidget>("recruitIcon");
-    if (!recruit_icon)
-        return std::unexpected(std::move(recruit_icon.error()));
-    m_recruit_icon = std::move(*recruit_icon);
-    auto dismiss_recruit = findChild<ButtonWidget>("dismissRecruit");
-    if (!dismiss_recruit)
-        return std::unexpected(std::move(dismiss_recruit.error()));
-    m_species = m_client->main_player()->ship_species();
-    auto mission_breadcrumb = config->get_string("missionBreadcrumbText");
-    if (!mission_breadcrumb)
-        return std::unexpected(std::move(mission_breadcrumb.error()));
-    m_mission_breadcrumb_text = std::move(*mission_breadcrumb);
-    auto mission_deploy = config->get_string("missionDeployText");
-    if (!mission_deploy)
-        return std::unexpected(std::move(mission_deploy.error()));
-    m_mission_deploy_text = std::move(*mission_deploy);
-    auto crew_breadcrumb = config->get_string("crewBreadcrumbText");
-    if (!crew_breadcrumb)
-        return std::unexpected(std::move(crew_breadcrumb.error()));
-    m_crew_breadcrumb_text = std::move(*crew_breadcrumb);
-    auto recruit_name_text = config->get_string("defaultRecruitName");
-    if (!recruit_name_text)
-        return std::unexpected(std::move(recruit_name_text.error()));
-    m_default_recruit_name = std::move(*recruit_name_text);
+    auto recruitName = findChild<LabelWidget>("recruitName");
+    if (!recruitName)
+        return std::unexpected(std::move(recruitName.error()));
+    recruitNameLabel_ = std::move(*recruitName);
+    auto recruitIcon = findChild<ImageWidget>("recruitIcon");
+    if (!recruitIcon)
+        return std::unexpected(std::move(recruitIcon.error()));
+    recruitIcon_ = std::move(*recruitIcon);
+    auto dismissRecruit = findChild<ButtonWidget>("dismissRecruit");
+    if (!dismissRecruit)
+        return std::unexpected(std::move(dismissRecruit.error()));
+    species_ = client_->main_player()->ship_species();
+    auto missionBreadcrumb = config->get_string("missionBreadcrumbText");
+    if (!missionBreadcrumb)
+        return std::unexpected(std::move(missionBreadcrumb.error()));
+    missionBreadcrumbText_ = std::move(*missionBreadcrumb);
+    auto missionDeploy = config->get_string("missionDeployText");
+    if (!missionDeploy)
+        return std::unexpected(std::move(missionDeploy.error()));
+    missionDeployText_ = std::move(*missionDeploy);
+    auto crewBreadcrumb = config->get_string("crewBreadcrumbText");
+    if (!crewBreadcrumb)
+        return std::unexpected(std::move(crewBreadcrumb.error()));
+    crewBreadcrumbText_ = std::move(*crewBreadcrumb);
+    auto recruitNameText = config->get_string("defaultRecruitName");
+    if (!recruitNameText)
+        return std::unexpected(std::move(recruitNameText.error()));
+    defaultRecruitName_ = std::move(*recruitNameText);
     auto description = config->get_string("defaultRecruitDescription");
     if (!description)
         return std::unexpected(std::move(description.error()));
-    m_default_recruit_description = std::move(*description);
+    defaultRecruitDescription_ = std::move(*description);
     return {};
 }
 
 std::expected<void, StarException> AiInterface::update(float dt) {
-    if (!m_client->player_on_own_ship())
+    if (!client_->player_on_own_ship())
         dismiss();
     auto result = Pane::update(dt);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    m_static_animation.update(dt);
-    m_scanline_animation.update(dt);
+    staticAnimation_.update(dt);
+    scanlineAnimation_.update(dt);
 
     static String const idle("idle");
-    if (m_speech) {
-        auto& speech = *m_speech;
+    if (speech_) {
+        auto& speech = *speech_;
         if (speech.progress < speech.length)
-            speech.progress += speech.speed_modifier * m_ai_database->characters_per_second() * dt;
+            speech.progress += speech.speedModifier * aiDatabase_->characters_per_second() * dt;
         bool speaking = speech.progress < speech.length;
         unsigned visible =
             speaking ? static_cast<unsigned>(std::max(0.0f, speech.progress)) : speech.length;
@@ -243,236 +243,229 @@ std::expected<void, StarException> AiInterface::update(float dt) {
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
-        result = set_face_animation(speaking ? speech.animation : idle);
+        result = set_face_animation_(speaking ? speech.animation : idle);
         if (!result)
             return std::unexpected(std::move(result.error()));
         if (speaking) {
-            if (!m_chatter_sound || m_chatter_sound->finished()) {
+            if (!chatterSound_ || chatterSound_->finished()) {
                 auto assets = context().root().assets();
                 if (!assets)
                     return std::unexpected(std::move(assets.error()));
-                auto sound_config = (*assets)->json("/interface/ai/ai.config:chatterSound");
-                if (!sound_config)
-                    return std::unexpected(std::move(sound_config.error()));
-                auto sound_name = sound_config->to_string();
-                if (!sound_name)
-                    return std::unexpected(std::move(sound_name.error()));
-                auto sound = (*assets)->audio(*sound_name);
+                auto soundConfig = (*assets)->json("/interface/ai/ai.config:chatterSound");
+                if (!soundConfig)
+                    return std::unexpected(std::move(soundConfig.error()));
+                auto soundName = soundConfig->to_string();
+                if (!soundName)
+                    return std::unexpected(std::move(soundName.error()));
+                auto sound = (*assets)->audio(*soundName);
                 if (!sound)
                     return std::unexpected(std::move(sound.error()));
                 auto chatter = AudioInstance::create(**sound);
                 if (!chatter)
                     return std::unexpected(std::move(chatter.error()));
-                m_chatter_sound = std::move(*chatter);
-                m_chatter_sound->set_loops(-1);
-                auto played = context().playAudio(m_chatter_sound);
+                chatterSound_ = std::move(*chatter);
+                chatterSound_->set_loops(-1);
+                auto played = context().playAudio(chatterSound_);
                 if (!played)
                     return std::unexpected(std::move(played.error()));
             }
-        } else if (m_chatter_sound) {
-            m_chatter_sound->stop();
-            m_chatter_sound.reset();
+        } else if (chatterSound_) {
+            chatterSound_->stop();
+            chatterSound_.reset();
         }
-        m_face_animation.second.update(dt * speech.speed_modifier);
+        faceAnimation_.second.update(dt * speech.speedModifier);
     } else {
-        result = set_face_animation(idle);
+        result = set_face_animation_(idle);
         if (!result)
             return std::unexpected(std::move(result.error()));
-        m_face_animation.second.update(dt);
-        if (m_chatter_sound) {
-            m_chatter_sound->stop();
-            m_chatter_sound.reset();
+        faceAnimation_.second.update(dt);
+        if (chatterSound_) {
+            chatterSound_->stop();
+            chatterSound_.reset();
         }
     }
 
-    if (m_current_page == AiPages::MissionList || m_current_page == AiPages::MissionPage)
-        result = show_missions(ListAction::Refresh);
-    else if (m_current_page == AiPages::CrewList || m_current_page == AiPages::CrewPage)
-        result = show_crew(ListAction::Refresh);
+    if (currentPage_ == AiPages::MissionList || currentPage_ == AiPages::MissionPage)
+        result = show_missions_(ListAction::Refresh);
+    else if (currentPage_ == AiPages::CrewList || currentPage_ == AiPages::CrewPage)
+        result = show_crew_(ListAction::Refresh);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    m_ai_face_canvas_widget->clear();
-    auto face = m_face_animation.second.drawable(1.0f);
+    aiFaceCanvasWidget_->clear();
+    auto face = faceAnimation_.second.drawable(1.0f);
     if (!face)
         return std::unexpected(std::move(face.error()));
-    m_ai_face_canvas_widget->drawDrawable(std::move(*face), Vec2F(0, 0));
-    auto static_drawable = m_static_animation.drawable(1.0f);
-    if (!static_drawable)
-        return std::unexpected(std::move(static_drawable.error()));
-    m_ai_face_canvas_widget->drawDrawable(std::move(*static_drawable), Vec2F(0, 0));
-    auto scanline = m_scanline_animation.drawable(1.0f);
+    aiFaceCanvasWidget_->drawDrawable(std::move(*face), Vec2F(0, 0));
+    auto staticDrawable = staticAnimation_.drawable(1.0f);
+    if (!staticDrawable)
+        return std::unexpected(std::move(staticDrawable.error()));
+    aiFaceCanvasWidget_->drawDrawable(std::move(*staticDrawable), Vec2F(0, 0));
+    auto scanline = scanlineAnimation_.drawable(1.0f);
     if (!scanline)
         return std::unexpected(std::move(scanline.error()));
-    m_ai_face_canvas_widget->drawDrawable(std::move(*scanline), Vec2F(0, 0));
+    aiFaceCanvasWidget_->drawDrawable(std::move(*scanline), Vec2F(0, 0));
     return {};
 }
 
-std::expected<void, StarException> AiInterface::update_breadcrumbs(AiPages page) {
+std::expected<void, StarException> AiInterface::update_breadcrumbs_(AiPages page) {
     // Home breadcrumb
-    auto width = m_home_breadcrumb_widget->size()[0];
-    width += m_breadcrumb_left_padding + m_breadcrumb_right_padding;
-    m_home_breadcrumb_background->setSize(Vec2I(width, m_home_breadcrumb_background->size()[1]));
+    auto width = homeBreadcrumbWidget_->size()[0];
+    width += breadcrumbLeftPadding_ + breadcrumbRightPadding_;
+    homeBreadcrumbBackground_->setSize(Vec2I(width, homeBreadcrumbBackground_->size()[1]));
 
     // Middle breadcrumb
     bool detail = page == AiPages::MissionPage || page == AiPages::CrewPage;
     bool home = page == AiPages::StatusPage;
     if (!home) {
-        Vec2I page_position = m_home_breadcrumb_background->position() + Vec2I(width, 0);
-        m_page_breadcrumb_widget->setPosition(Vec2I(page_position[0] + m_breadcrumb_left_padding,
-                                                    m_home_breadcrumb_widget->position()[1]));
-        m_page_breadcrumb_background->setPosition(page_position -
-                                                  Vec2I(m_breadcrumb_right_padding, 0));
+        Vec2I pagePosition = homeBreadcrumbBackground_->position() + Vec2I(width, 0);
+        pageBreadcrumbWidget_->setPosition(
+            Vec2I(pagePosition[0] + breadcrumbLeftPadding_, homeBreadcrumbWidget_->position()[1]));
+        pageBreadcrumbBackground_->setPosition(pagePosition - Vec2I(breadcrumbRightPadding_, 0));
         width =
-            m_page_breadcrumb_widget->size()[0] + (2 * m_breadcrumb_right_padding) +
-            m_breadcrumb_left_padding;  // Add right padding twice because of the overlap to the left
-        m_page_breadcrumb_background->setSize(
-            Vec2I(width, m_page_breadcrumb_background->size()[1]));
+            pageBreadcrumbWidget_->size()[0] + (2 * breadcrumbRightPadding_) +
+            breadcrumbLeftPadding_;  // Add right padding twice because of the overlap to the left
+        pageBreadcrumbBackground_->setSize(Vec2I(width, pageBreadcrumbBackground_->size()[1]));
 
         // End breadcrumb
         if (detail) {
-            Vec2I item_position = m_page_breadcrumb_background->position() + Vec2I(width, 0);
-            m_item_breadcrumb_widget->setPosition(
-                Vec2I(item_position[0] + m_breadcrumb_left_padding,
-                      m_home_breadcrumb_widget->position()[1]));
-            m_item_breadcrumb_background->setPosition(item_position -
-                                                      Vec2I(m_breadcrumb_right_padding, 0));
-            width = m_item_breadcrumb_widget->size()[0] + (2 * m_breadcrumb_right_padding) +
-                    m_breadcrumb_left_padding;
-            m_item_breadcrumb_background->setSize(
-                Vec2I(width, m_item_breadcrumb_background->size()[1]));
+            Vec2I itemPosition = pageBreadcrumbBackground_->position() + Vec2I(width, 0);
+            itemBreadcrumbWidget_->setPosition(Vec2I(itemPosition[0] + breadcrumbLeftPadding_,
+                                                     homeBreadcrumbWidget_->position()[1]));
+            itemBreadcrumbBackground_->setPosition(itemPosition -
+                                                   Vec2I(breadcrumbRightPadding_, 0));
+            width = itemBreadcrumbWidget_->size()[0] + (2 * breadcrumbRightPadding_) +
+                    breadcrumbLeftPadding_;
+            itemBreadcrumbBackground_->setSize(Vec2I(width, itemBreadcrumbBackground_->size()[1]));
         }
     }
 
-    auto result = m_show_crew_button->setVisibility(home);
+    auto result = showCrewButton_->setVisibility(home);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_show_missions_button->setVisibility(home);
+    result = showMissionsButton_->setVisibility(home);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_back_button->setVisibility(!home);
+    result = backButton_->setVisibility(!home);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_page_breadcrumb_background->setVisibility(!home);
+    result = pageBreadcrumbBackground_->setVisibility(!home);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_page_breadcrumb_widget->setVisibility(!home);
+    result = pageBreadcrumbWidget_->setVisibility(!home);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_item_breadcrumb_background->setVisibility(detail);
+    result = itemBreadcrumbBackground_->setVisibility(detail);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    return m_item_breadcrumb_widget->setVisibility(detail);
+    return itemBreadcrumbWidget_->setVisibility(detail);
 }
 
 std::expected<void, StarException> AiInterface::displayed() {
-    if (!m_client->player_on_own_ship())
+    if (!client_->player_on_own_ship())
         return {};
     auto result = Pane::displayed();
     if (!result)
         return std::unexpected(std::move(result.error()));
-    return show_status();
+    return show_status_();
 }
 
 std::expected<void, StarException> AiInterface::dismissed() {
-    if (m_chatter_sound) {
-        m_chatter_sound->stop();
-        m_chatter_sound.reset();
+    if (chatterSound_) {
+        chatterSound_->stop();
+        chatterSound_.reset();
     }
-    m_speech.reset();
-    m_selected_mission = {};
-    m_selected_recruit.reset();
+    speech_.reset();
+    selectedMission_ = {};
+    selectedRecruit_.reset();
     return Pane::dismissed();
 }
 
-std::expected<void, StarException> AiInterface::show_status() {
-    auto speech = m_ai_database->ship_status(m_client->client_context()->ship_level());
+std::expected<void, StarException> AiInterface::show_status_() {
+    auto speech = aiDatabase_->ship_status(client_->client_context()->ship_level());
     if (!speech)
         return std::unexpected(std::move(speech.error()));
-    m_current_page = AiPages::StatusPage;
-    auto result = set_current_speech("shipStatusText", std::move(*speech));
+    currentPage_ = AiPages::StatusPage;
+    auto result = set_current_speech_("shipStatusText", std::move(*speech));
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_main_stack->showPage(0);
+    result = mainStack_->showPage(0);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    return update_breadcrumbs(m_current_page);
+    return update_breadcrumbs_(currentPage_);
 }
 
-std::expected<void, StarException> AiInterface::show_missions(ListAction action) {
-    auto const& state = m_client->main_player()->ai_state();
-    if (action == ListAction::Refresh && m_current_page == AiPages::MissionPage &&
-        m_selected_mission &&
-        (state.availableMissions.contains(*m_selected_mission) ||
-         state.completedMissions.contains(*m_selected_mission)))
+std::expected<void, StarException> AiInterface::show_missions_(ListAction action) {
+    auto const& state = client_->main_player()->ai_state();
+    if (action == ListAction::Refresh && currentPage_ == AiPages::MissionPage && selectedMission_ &&
+        (state.availableMissions.contains(*selectedMission_) ||
+         state.completedMissions.contains(*selectedMission_)))
         return {};
-    if (!m_mission_rows ||
-        !std::ranges::equal(state.availableMissions, m_mission_rows->available) ||
-        !std::ranges::equal(state.completedMissions, m_mission_rows->completed)) {
-        m_mission_rows.reset();
-        auto populated = populate_missions(state);
+    if (!missionRows_ || !std::ranges::equal(state.availableMissions, missionRows_->available) ||
+        !std::ranges::equal(state.completedMissions, missionRows_->completed)) {
+        missionRows_.reset();
+        auto populated = populate_missions_(state);
         if (!populated)
             return std::unexpected(std::move(populated.error()));
-        m_mission_rows.emplace(state.availableMissions.values(), state.completedMissions.values());
-    } else if (action == ListAction::Refresh && m_current_page == AiPages::MissionList) {
+        missionRows_.emplace(state.availableMissions.values(), state.completedMissions.values());
+    } else if (action == ListAction::Refresh && currentPage_ == AiPages::MissionList) {
         return {};
     }
-    m_current_page = AiPages::MissionList;
-    m_speech.reset();
-    auto result = m_page_breadcrumb_widget->setText(m_mission_breadcrumb_text);
+    currentPage_ = AiPages::MissionList;
+    speech_.reset();
+    auto result = pageBreadcrumbWidget_->setText(missionBreadcrumbText_);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_mission_list_widget->clearSelected();
+    result = missionListWidget_->clearSelected();
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_main_stack->showPage(1);
+    result = mainStack_->showPage(1);
     if (!result)
         return std::unexpected(std::move(result.error()));
     if (state.availableMissions.empty() && state.completedMissions.empty()) {
-        result = m_mission_stack->showPage(0);
+        result = missionStack_->showPage(0);
         if (!result)
             return std::unexpected(std::move(result.error()));
-        result = set_current_speech("noMissionsText", m_ai_database->no_missions_speech());
+        result = set_current_speech_("noMissionsText", aiDatabase_->no_missions_speech());
     } else {
-        result = m_mission_stack->showPage(1);
+        result = missionStack_->showPage(1);
     }
     if (!result)
         return std::unexpected(std::move(result.error()));
-    return update_breadcrumbs(m_current_page);
+    return update_breadcrumbs_(currentPage_);
 }
 
-std::expected<void, StarException> AiInterface::select_mission() {
-    std::size_t selected_item = m_mission_list_widget->selectedItem();
-    m_selected_mission = {};
-    if (!m_mission_rows)
+std::expected<void, StarException> AiInterface::select_mission_() {
+    std::size_t selectedItem = missionListWidget_->selectedItem();
+    selectedMission_ = {};
+    if (!missionRows_)
         return {};
-    if (selected_item < m_mission_rows->available.size())
-        m_selected_mission = m_mission_rows->available[selected_item];
-    else if (selected_item - m_mission_rows->available.size() < m_mission_rows->completed.size())
-        m_selected_mission =
-            m_mission_rows->completed[selected_item - m_mission_rows->available.size()];
-    if (!m_selected_mission)
+    if (selectedItem < missionRows_->available.size())
+        selectedMission_ = missionRows_->available[selectedItem];
+    else if (selectedItem - missionRows_->available.size() < missionRows_->completed.size())
+        selectedMission_ = missionRows_->completed[selectedItem - missionRows_->available.size()];
+    if (!selectedMission_)
         return {};
-    auto mission = m_ai_database->mission(*m_selected_mission);
+    auto mission = aiDatabase_->mission(*selectedMission_);
     if (!mission)
         return std::unexpected(std::move(mission.error()));
-    auto const& mission_text = m_ai_database->mission_text(mission->get(), m_species);
-    m_current_page = AiPages::MissionPage;
-    auto result = set_current_speech("missionText", mission_text.selectSpeech);
+    auto const& missionText = aiDatabase_->mission_text(mission->get(), species_);
+    currentPage_ = AiPages::MissionPage;
+    auto result = set_current_speech_("missionText", missionText.selectSpeech);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_mission_name_label->setText(mission_text.buttonText);
+    result = missionNameLabel_->setText(missionText.buttonText);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_mission_icon->setImage(mission->get().icon);
+    result = missionIcon_->setImage(mission->get().icon);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_item_breadcrumb_widget->setText(m_mission_deploy_text);
+    result = itemBreadcrumbWidget_->setText(missionDeployText_);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_mission_stack->showPage(2);
+    result = missionStack_->showPage(2);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    return update_breadcrumbs(m_current_page);
+    return update_breadcrumbs_(currentPage_);
 }
 
 namespace {
@@ -482,114 +475,113 @@ bool same_recruit(std::shared_ptr<Companion const> const& left,
 }
 }  // namespace
 
-std::expected<void, StarException> AiInterface::show_crew(ListAction action) {
-    auto crew = m_client->main_player()->companions()->category_snapshot("crew");
-    if (action == ListAction::Refresh && m_current_page == AiPages::CrewPage &&
-        m_selected_recruit) {
-        if (crew == m_selected_recruit->snapshot)
+std::expected<void, StarException> AiInterface::show_crew_(ListAction action) {
+    auto crew = client_->main_player()->companions()->category_snapshot("crew");
+    if (action == ListAction::Refresh && currentPage_ == AiPages::CrewPage && selectedRecruit_) {
+        if (crew == selectedRecruit_->snapshot)
             return {};
-        auto const& previous = (*m_selected_recruit->snapshot)[m_selected_recruit->index];
+        auto const& previous = (*selectedRecruit_->snapshot)[selectedRecruit_->index];
         auto selected = std::ranges::find_if(*crew, [&](auto const& recruit) {
             return same_recruit(recruit, previous);
         });
         if (selected != crew->end()) {
             // The list is hidden. Keep the detail and reconcile its rows when reopened.
             auto index = static_cast<std::size_t>(selected - crew->begin());
-            m_selected_recruit.emplace(std::move(crew), index);
+            selectedRecruit_.emplace(std::move(crew), index);
             return {};
         }
     }
 
-    bool rows_changed = m_crew_rows != crew &&
-                        (!m_crew_rows || !std::ranges::equal(*m_crew_rows, *crew, same_recruit));
-    if (!rows_changed && action == ListAction::Refresh && m_current_page == AiPages::CrewList) {
-        if (m_crew_rows != crew)
-            m_crew_rows = std::move(crew);
+    bool rowsChanged =
+        crewRows_ != crew && (!crewRows_ || !std::ranges::equal(*crewRows_, *crew, same_recruit));
+    if (!rowsChanged && action == ListAction::Refresh && currentPage_ == AiPages::CrewList) {
+        if (crewRows_ != crew)
+            crewRows_ = std::move(crew);
         // A failed selection callback leaves the row selected. Retry the detail.
-        return select_recruit();
+        return select_recruit_();
     }
-    m_crew_rows.reset();
-    if (rows_changed) {
-        auto populated = populate_crew(*crew);
+    crewRows_.reset();
+    if (rowsChanged) {
+        auto populated = populate_crew_(*crew);
         if (!populated)
             return std::unexpected(std::move(populated.error()));
     }
-    auto result = m_page_breadcrumb_widget->setText(m_crew_breadcrumb_text);
+    auto result = pageBreadcrumbWidget_->setText(crewBreadcrumbText_);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_crew_list_widget->clearSelected();
+    result = crewListWidget_->clearSelected();
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_main_stack->showPage(2);
+    result = mainStack_->showPage(2);
     if (!result)
         return std::unexpected(std::move(result.error()));
     if (crew->empty()) {
-        result = m_crew_stack->showPage(0);
+        result = crewStack_->showPage(0);
         if (!result)
             return std::unexpected(std::move(result.error()));
-        result = set_current_speech("noCrewText", m_ai_database->no_crew_speech());
+        result = set_current_speech_("noCrewText", aiDatabase_->no_crew_speech());
     } else {
-        result = m_crew_stack->showPage(1);
+        result = crewStack_->showPage(1);
     }
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = update_breadcrumbs(AiPages::CrewList);
+    result = update_breadcrumbs_(AiPages::CrewList);
     if (!result)
         return std::unexpected(std::move(result.error()));
     if (!crew->empty())
-        m_speech.reset();
-    m_current_page = AiPages::CrewList;
-    m_crew_rows = std::move(crew);
-    m_selected_recruit.reset();
+        speech_.reset();
+    currentPage_ = AiPages::CrewList;
+    crewRows_ = std::move(crew);
+    selectedRecruit_.reset();
     return {};
 }
 
-std::expected<void, StarException> AiInterface::select_recruit() {
-    auto selected_item = m_crew_list_widget->selectedItem();
-    if (m_current_page != AiPages::CrewList || !m_crew_rows || selected_item >= m_crew_rows->size())
+std::expected<void, StarException> AiInterface::select_recruit_() {
+    auto selectedItem = crewListWidget_->selectedItem();
+    if (currentPage_ != AiPages::CrewList || !crewRows_ || selectedItem >= crewRows_->size())
         return {};
-    auto const& recruit = *(*m_crew_rows)[selected_item];
+    auto const& recruit = *(*crewRows_)[selectedItem];
     auto description = recruit.description();
     if (!description)
         return std::unexpected(std::move(description.error()));
     auto name = recruit.name();
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto const& recruit_name = *name ? **name : m_default_recruit_name;
-    auto result = m_recruit_name_label->setText(recruit_name);
+    auto const& recruitName = *name ? **name : defaultRecruitName_;
+    auto result = recruitNameLabel_->setText(recruitName);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_recruit_icon->setDrawables(recruit.portrait());
+    result = recruitIcon_->setDrawables(recruit.portrait());
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_item_breadcrumb_widget->setText(recruit_name);
+    result = itemBreadcrumbWidget_->setText(recruitName);
     if (!result)
         return std::unexpected(std::move(result.error()));
     result =
-        set_current_speech("recruitText",
-                           {.animation = m_ai_database->default_animation(),
-                            .text = std::move(*description).value_or(m_default_recruit_description),
-                            .speedModifier = 1.0f});
+        set_current_speech_("recruitText",
+                            {.animation = aiDatabase_->default_animation(),
+                             .text = std::move(*description).value_or(defaultRecruitDescription_),
+                             .speedModifier = 1.0f});
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = m_crew_stack->showPage(2);
+    result = crewStack_->showPage(2);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    result = update_breadcrumbs(AiPages::CrewPage);
+    result = update_breadcrumbs_(AiPages::CrewPage);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    m_current_page = AiPages::CrewPage;
-    m_selected_recruit.emplace(m_crew_rows, selected_item);
+    currentPage_ = AiPages::CrewPage;
+    selectedRecruit_.emplace(crewRows_, selectedItem);
     return {};
 }
 
-std::expected<void, StarException> AiInterface::populate_missions(AiState const& state) {
-    auto result = m_mission_list_widget->clear();
+std::expected<void, StarException> AiInterface::populate_missions_(AiState const& state) {
+    auto result = missionListWidget_->clear();
     if (!result)
         return std::unexpected(std::move(result.error()));
-    auto add_mission = [this](String const& mission_name,
-                              bool completed) -> std::expected<void, StarException> {
-        auto widget = m_mission_list_widget->addItem();
+    auto addMission = [this](String const& missionName,
+                             bool completed) -> std::expected<void, StarException> {
+        auto widget = missionListWidget_->addItem();
         if (!widget)
             return std::unexpected(std::move(widget.error()));
         auto label = (*widget)->fetchChild<LabelWidget>("itemName");
@@ -598,53 +590,52 @@ std::expected<void, StarException> AiInterface::populate_missions(AiState const&
         auto icon = (*widget)->fetchChild<ImageWidget>("itemIcon");
         if (!icon)
             return std::unexpected(std::move(icon.error()));
-        auto mission = m_ai_database->mission(mission_name);
+        auto mission = aiDatabase_->mission(missionName);
         if (!mission)
             return std::unexpected(std::move(mission.error()));
         auto image = (*icon)->setImage(mission->get().icon);
         if (!image)
             return std::unexpected(std::move(image.error()));
-        auto const& mission_text = m_ai_database->mission_text(mission->get(), m_species);
-        return (*label)->setText(completed ? mission_text.repeatButtonText
-                                           : mission_text.buttonText);
+        auto const& missionText = aiDatabase_->mission_text(mission->get(), species_);
+        return (*label)->setText(completed ? missionText.repeatButtonText : missionText.buttonText);
     };
-    for (auto const& mission_name : state.availableMissions) {
-        result = add_mission(mission_name, false);
+    for (auto const& missionName : state.availableMissions) {
+        result = addMission(missionName, false);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
-    for (auto const& mission_name : state.completedMissions) {
-        result = add_mission(mission_name, true);
+    for (auto const& missionName : state.completedMissions) {
+        result = addMission(missionName, true);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
     return {};
 }
 
-std::expected<void, StarException> AiInterface::start_mission() {
-    if (!m_selected_mission)
+std::expected<void, StarException> AiInterface::start_mission_() {
+    if (!selectedMission_)
         return {};
-    auto mission = m_ai_database->mission(*m_selected_mission);
+    auto mission = aiDatabase_->mission(*selectedMission_);
     if (!mission)
         return std::unexpected(std::move(mission.error()));
     auto result =
-        m_client->warp_player(WarpToWorld{InstanceWorldId(mission->get().missionUniqueWorld,
-                                                          m_client->team_uuid()),
-                                          {}},
-                              true, mission->get().warpAnimation.value_or("default"),
-                              mission->get().warpDeploy.value_or(false));
+        client_->warp_player(WarpToWorld{InstanceWorldId(mission->get().missionUniqueWorld,
+                                                         client_->team_uuid()),
+                                         {}},
+                             true, mission->get().warpAnimation.value_or("default"),
+                             mission->get().warpDeploy.value_or(false));
     if (!result)
         return std::unexpected(std::move(result.error()));
     dismiss();
     return {};
 }
 
-std::expected<void, StarException> AiInterface::populate_crew(CompanionGroup const& crew) {
-    auto result = m_crew_list_widget->clear();
+std::expected<void, StarException> AiInterface::populate_crew_(CompanionGroup const& crew) {
+    auto result = crewListWidget_->clear();
     if (!result)
         return std::unexpected(std::move(result.error()));
     for (auto const& recruit : crew) {
-        auto widget = m_crew_list_widget->addItem();
+        auto widget = crewListWidget_->addItem();
         if (!widget)
             return std::unexpected(std::move(widget.error()));
         auto label = (*widget)->fetchChild<LabelWidget>("itemName");
@@ -659,54 +650,54 @@ std::expected<void, StarException> AiInterface::populate_crew(CompanionGroup con
         auto name = recruit->name();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        result = (*label)->setText(std::move(*name).value_or(m_default_recruit_name));
+        result = (*label)->setText(std::move(*name).value_or(defaultRecruitName_));
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
     return {};
 }
 
-std::expected<void, StarException> AiInterface::dismiss_recruit() {
-    if (m_current_page != AiPages::CrewPage || !m_selected_recruit)
+std::expected<void, StarException> AiInterface::dismiss_recruit_() {
+    if (currentPage_ != AiPages::CrewPage || !selectedRecruit_)
         return {};
-    auto refreshed = show_crew(ListAction::Refresh);
+    auto refreshed = show_crew_(ListAction::Refresh);
     if (!refreshed)
         return std::unexpected(std::move(refreshed.error()));
-    if (!m_selected_recruit)
+    if (!selectedRecruit_)
         return {};
-    auto const& recruit = *(*m_selected_recruit->snapshot)[m_selected_recruit->index];
-    auto pod_uuid = recruit.pod_uuid();
-    if (!pod_uuid)
-        return std::unexpected(std::move(pod_uuid.error()));
-    auto result = m_client->main_player()->companions()->dismiss_companion("crew", *pod_uuid);
+    auto const& recruit = *(*selectedRecruit_->snapshot)[selectedRecruit_->index];
+    auto podUuid = recruit.pod_uuid();
+    if (!podUuid)
+        return std::unexpected(std::move(podUuid.error()));
+    auto result = client_->main_player()->companions()->dismiss_companion("crew", *podUuid);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    return show_crew(ListAction::Open);
+    return show_crew_(ListAction::Open);
 }
 
-std::expected<void, StarException> AiInterface::go_back() {
-    if (m_current_page == AiPages::MissionPage)
-        return show_missions(ListAction::Open);
-    if (m_current_page == AiPages::CrewPage)
-        return show_crew(ListAction::Open);
-    if (m_current_page == AiPages::MissionList || m_current_page == AiPages::CrewList)
-        return show_status();
+std::expected<void, StarException> AiInterface::go_back_() {
+    if (currentPage_ == AiPages::MissionPage)
+        return show_missions_(ListAction::Open);
+    if (currentPage_ == AiPages::CrewPage)
+        return show_crew_(ListAction::Open);
+    if (currentPage_ == AiPages::MissionList || currentPage_ == AiPages::CrewList)
+        return show_status_();
     return {};
 }
 
-std::expected<void, StarException> AiInterface::set_face_animation(String const& name) {
-    if (m_face_animation.first != name) {
-        auto animation = m_ai_database->animation(m_species, name);
+std::expected<void, StarException> AiInterface::set_face_animation_(String const& name) {
+    if (faceAnimation_.first != name) {
+        auto animation = aiDatabase_->animation(species_, name);
         if (!animation)
             return std::unexpected(std::move(animation.error()));
-        m_face_animation = {name, std::move(*animation)};
+        faceAnimation_ = {name, std::move(*animation)};
     }
     return {};
 }
 
-std::expected<void, StarException> AiInterface::set_current_speech(String const& text_widget,
-                                                                   AiSpeech speech) {
-    auto widget = findChild<LabelWidget>(text_widget);
+std::expected<void, StarException> AiInterface::set_current_speech_(String const& textWidget,
+                                                                    AiSpeech speech) {
+    auto widget = findChild<LabelWidget>(textWidget);
     if (!widget)
         return std::unexpected(std::move(widget.error()));
     auto length = text::visible_length(speech.text);
@@ -722,7 +713,7 @@ std::expected<void, StarException> AiInterface::set_current_speech(String const&
         return std::unexpected(std::move(result.error()));
     auto limit =
         static_cast<unsigned>(std::min<std::size_t>(*length, std::numeric_limits<unsigned>::max()));
-    m_speech.emplace(std::move(*widget), std::move(speech.animation), speech.speedModifier, limit);
+    speech_.emplace(std::move(*widget), std::move(speech.animation), speech.speedModifier, limit);
     return {};
 }
 

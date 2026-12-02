@@ -46,10 +46,10 @@ import star.weighted_pool;
 import star.data_stream_devices;
 
 import star.lexical_cast;
-typedef struct ZSTD_CCtx_s ZSTD_CCtx;
-typedef struct ZSTD_DCtx_s ZSTD_DCtx;
-typedef ZSTD_DCtx ZSTD_DStream;
-typedef ZSTD_CCtx ZSTD_CStream;
+typedef struct ZSTD_CCtx_s ZSTD_CCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef struct ZSTD_DCtx_s ZSTD_DCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_DCtx ZSTD_DStream;        // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_CCtx ZSTD_CStream;        // NOLINT(readability-identifier-naming): zstd C API.
 import star.zstd_compression;
 import star.net_compatibility;
 import star.id_map;
@@ -209,51 +209,52 @@ ClientCommandProcessor::ClientCommandProcessor(GuiContext& context,
                                                std::shared_ptr<Cinematic> cinematicOverlay,
                                                MainInterfacePaneManager& paneManager,
                                                StringMap<StringList> macroCommands)
-    : m_context(context),
-      m_universeClient(std::move(universeClient)),
-      m_cinematicOverlay(std::move(cinematicOverlay)),
-      m_paneManager(paneManager),
-      m_macro_commands(std::move(macroCommands)) {}
+    : context_(context),
+      universeClient_(std::move(universeClient)),
+      cinematicOverlay_(std::move(cinematicOverlay)),
+      paneManager_(paneManager),
+      macroCommands_(std::move(macroCommands)) {}
 
 std::expected<CaseInsensitiveStringMap<ClientCommandProcessor::BuiltinCommand>, StarException>
-ClientCommandProcessor::makeBuiltinCommands() {
+ClientCommandProcessor::make_builtin_commands_() {
     std::pair<std::string_view, BuiltinCommand> const entries[] =
-        {{"reload", invoke_builtin<&ClientCommandProcessor::reload>},
-         {"hotReload", invoke_builtin<&ClientCommandProcessor::hotReload>},
-         {"whoami", invoke_builtin<&ClientCommandProcessor::whoami>},
-         {"gravity", invoke_builtin<&ClientCommandProcessor::gravity>},
-         {"debug", invoke_builtin<&ClientCommandProcessor::debug>},
-         {"boxes", invoke_builtin<&ClientCommandProcessor::boxes>},
-         {"fullbright", invoke_builtin<&ClientCommandProcessor::fullbright>},
-         {"asyncLighting", invoke_builtin<&ClientCommandProcessor::asyncLighting>},
-         {"setGravity", invoke_builtin<&ClientCommandProcessor::setGravity>},
-         {"resetGravity", invoke_builtin<&ClientCommandProcessor::resetGravity>},
-         {"fixedCamera", invoke_builtin<&ClientCommandProcessor::fixedCamera>},
-         {"monochromeLighting", invoke_builtin<&ClientCommandProcessor::monochromeLighting>},
-         {"radioMessage", invoke_builtin<&ClientCommandProcessor::radio_message>},
-         {"clearRadioMessages", invoke_builtin<&ClientCommandProcessor::clear_radio_messages>},
-         {"clearCinematics", invoke_builtin<&ClientCommandProcessor::clear_cinematics>},
-         {"startQuest", invoke_builtin<&ClientCommandProcessor::startQuest>},
-         {"completeQuest", invoke_builtin<&ClientCommandProcessor::completeQuest>},
-         {"failQuest", invoke_builtin<&ClientCommandProcessor::failQuest>},
-         {"previewNewQuest", invoke_builtin<&ClientCommandProcessor::previewNewQuest>},
-         {"previewQuestComplete", invoke_builtin<&ClientCommandProcessor::previewQuestComplete>},
-         {"previewQuestFailed", invoke_builtin<&ClientCommandProcessor::previewQuestFailed>},
-         {"clearScannedObjects", invoke_builtin<&ClientCommandProcessor::clear_scanned_objects>},
-         {"played", invoke_builtin<&ClientCommandProcessor::play_time>},
-         {"deaths", invoke_builtin<&ClientCommandProcessor::death_count>},
-         {"cinema", invoke_builtin<&ClientCommandProcessor::cinema>},
-         {"suicide", invoke_builtin<&ClientCommandProcessor::suicide>},
-         {"naked", invoke_builtin<&ClientCommandProcessor::naked>},
-         {"resetAchievements", invoke_builtin<&ClientCommandProcessor::resetAchievements>},
-         {"statistic", invoke_builtin<&ClientCommandProcessor::statistic>},
-         {"giveessentialitem", invoke_builtin<&ClientCommandProcessor::giveEssentialItem>},
-         {"maketechavailable", invoke_builtin<&ClientCommandProcessor::make_tech_available>},
-         {"enabletech", invoke_builtin<&ClientCommandProcessor::enable_tech>},
-         {"upgradeship", invoke_builtin<&ClientCommandProcessor::upgradeShip>},
-         {"swap", invoke_builtin<&ClientCommandProcessor::swap>},
-         {"respawnInWorld", invoke_builtin<&ClientCommandProcessor::respawnInWorld>},
-         {"render", invoke_builtin<&ClientCommandProcessor::render>}};
+        {{"reload", invoke_builtin_<&ClientCommandProcessor::reload_>},
+         {"hotReload", invoke_builtin_<&ClientCommandProcessor::hot_reload_>},
+         {"whoami", invoke_builtin_<&ClientCommandProcessor::whoami_>},
+         {"gravity", invoke_builtin_<&ClientCommandProcessor::gravity_>},
+         {"debug", invoke_builtin_<&ClientCommandProcessor::debug_>},
+         {"boxes", invoke_builtin_<&ClientCommandProcessor::boxes_>},
+         {"fullbright", invoke_builtin_<&ClientCommandProcessor::fullbright_>},
+         {"asyncLighting", invoke_builtin_<&ClientCommandProcessor::async_lighting_>},
+         {"setGravity", invoke_builtin_<&ClientCommandProcessor::set_gravity_>},
+         {"resetGravity", invoke_builtin_<&ClientCommandProcessor::reset_gravity_>},
+         {"fixedCamera", invoke_builtin_<&ClientCommandProcessor::fixed_camera_>},
+         {"monochromeLighting", invoke_builtin_<&ClientCommandProcessor::monochrome_lighting_>},
+         {"radioMessage", invoke_builtin_<&ClientCommandProcessor::radio_message_>},
+         {"clearRadioMessages", invoke_builtin_<&ClientCommandProcessor::clear_radio_messages_>},
+         {"clearCinematics", invoke_builtin_<&ClientCommandProcessor::clear_cinematics_>},
+         {"startQuest", invoke_builtin_<&ClientCommandProcessor::start_quest_>},
+         {"completeQuest", invoke_builtin_<&ClientCommandProcessor::complete_quest_>},
+         {"failQuest", invoke_builtin_<&ClientCommandProcessor::fail_quest_>},
+         {"previewNewQuest", invoke_builtin_<&ClientCommandProcessor::preview_new_quest_>},
+         {"previewQuestComplete",
+          invoke_builtin_<&ClientCommandProcessor::preview_quest_complete_>},
+         {"previewQuestFailed", invoke_builtin_<&ClientCommandProcessor::preview_quest_failed_>},
+         {"clearScannedObjects", invoke_builtin_<&ClientCommandProcessor::clear_scanned_objects_>},
+         {"played", invoke_builtin_<&ClientCommandProcessor::play_time_>},
+         {"deaths", invoke_builtin_<&ClientCommandProcessor::death_count_>},
+         {"cinema", invoke_builtin_<&ClientCommandProcessor::cinema_>},
+         {"suicide", invoke_builtin_<&ClientCommandProcessor::suicide_>},
+         {"naked", invoke_builtin_<&ClientCommandProcessor::naked_>},
+         {"resetAchievements", invoke_builtin_<&ClientCommandProcessor::reset_achievements_>},
+         {"statistic", invoke_builtin_<&ClientCommandProcessor::statistic_>},
+         {"giveessentialitem", invoke_builtin_<&ClientCommandProcessor::give_essential_item_>},
+         {"maketechavailable", invoke_builtin_<&ClientCommandProcessor::make_tech_available_>},
+         {"enabletech", invoke_builtin_<&ClientCommandProcessor::enable_tech_>},
+         {"upgradeship", invoke_builtin_<&ClientCommandProcessor::upgrade_ship_>},
+         {"swap", invoke_builtin_<&ClientCommandProcessor::swap_>},
+         {"respawnInWorld", invoke_builtin_<&ClientCommandProcessor::respawn_in_world_>},
+         {"render", invoke_builtin_<&ClientCommandProcessor::render_>}};
     CaseInsensitiveStringMap<BuiltinCommand> commands;
     for (auto const& entry : entries) {
         auto key = CaseInsensitiveString::create(String(entry.first));
@@ -265,10 +266,10 @@ ClientCommandProcessor::makeBuiltinCommands() {
 }
 
 const std::expected<CaseInsensitiveStringMap<ClientCommandProcessor::BuiltinCommand>, StarException>
-    ClientCommandProcessor::s_builtinCommands = makeBuiltinCommands();
+    ClientCommandProcessor::BUILTIN_COMMANDS = make_builtin_commands_();
 
-std::expected<bool, StarException> ClientCommandProcessor::adminCommandAllowed() const {
-    auto config = m_context.root().configuration();
+std::expected<bool, StarException> ClientCommandProcessor::admin_command_allowed_() const {
+    auto config = context_.root().configuration();
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto allow = (*config)->get("allowAdminCommandsFromAnyone");
@@ -277,19 +278,19 @@ std::expected<bool, StarException> ClientCommandProcessor::adminCommandAllowed()
     auto enabled = allow->to_bool();
     if (!enabled)
         return std::unexpected(std::move(enabled.error()));
-    return *enabled || m_universeClient->main_player()->is_admin();
+    return *enabled || universeClient_->main_player()->is_admin();
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::previewQuestDialog(StringList const& arguments, String const& kind) {
+ClientCommandProcessor::preview_quest_dialog_(StringList const& arguments, String const& kind) {
     if (arguments.size() < 3)
         return std::unexpected(StarException("Quest preview requires a template, title, and text"));
-    auto quest = create_preview_quest(m_context.root(), arguments[0], arguments[1], arguments[2],
-                                      *m_universeClient->main_player());
+    auto quest = create_preview_quest(context_.root(), arguments[0], arguments[1], arguments[2],
+                                      *universeClient_->main_player());
     if (!quest)
         return std::unexpected(std::move(quest.error()));
     if (*quest) {
-        auto previewed = m_universeClient->quest_manager()->preview_dialog(std::move(*quest), kind);
+        auto previewed = universeClient_->quest_manager()->preview_dialog(std::move(*quest), kind);
         if (!previewed)
             return std::unexpected(std::move(previewed.error()));
         return "Previewed quest";
@@ -310,67 +311,67 @@ std::expected<void, StarException> append_command_result(StringList& output, Jso
 }  // namespace
 
 std::expected<StringList, StarException>
-ClientCommandProcessor::handle_command(String const& command_line) {
+ClientCommandProcessor::handle_command(String const& commandLine) {
     StringList output;
     MacroPath path;
-    auto handled = append_command(command_line, output, path);
+    auto handled = append_command_(commandLine, output, path);
     if (!handled)
         return std::unexpected(std::move(handled.error()));
     return output;
 }
 
 std::expected<void, StarException>
-ClientCommandProcessor::append_command(String const& command_line, StringList& output,
-                                       MacroPath& path) {
-    auto result = execute_command(command_line, output, path);
+ClientCommandProcessor::append_command_(String const& commandLine, StringList& output,
+                                        MacroPath& path) {
+    auto result = execute_command_(commandLine, output, path);
     if (result)
         return {};
     if (result.error().is<ShellParsingException>()) {
-        auto logged = m_context.root().logger().error("Shell parsing exception: {}",
-                                                      Star::output_exception(ExceptionDiagnostic(
-                                                                                 result.error()),
-                                                                             false));
+        auto logged = context_.root().logger().error("Shell parsing exception: {}",
+                                                     Star::output_exception(ExceptionDiagnostic(
+                                                                                result.error()),
+                                                                            false));
         if (!logged)
             return std::unexpected(std::move(logged.error()));
         output.push_back("Shell parsing exception");
     } else {
-        auto logged = m_context.root()
+        auto logged = context_.root()
                           .logger()
-                          .error("Exception caught handling client command {}: {}", command_line,
+                          .error("Exception caught handling client command {}: {}", commandLine,
                                  Star::output_exception(ExceptionDiagnostic(result.error()), true));
         if (!logged)
             return std::unexpected(std::move(logged.error()));
-        output.push_back(Star::format("Exception caught handling client command {}", command_line));
+        output.push_back(Star::format("Exception caught handling client command {}", commandLine));
     }
     return {};
 }
 
 std::expected<void, StarException>
-ClientCommandProcessor::execute_command(String const& command_line, StringList& output,
-                                        MacroPath& path) {
-    auto prefixed = command_line.starts_with("/");
+ClientCommandProcessor::execute_command_(String const& commandLine, StringList& output,
+                                         MacroPath& path) {
+    auto prefixed = commandLine.starts_with("/");
     if (!prefixed)
         return std::unexpected(std::move(prefixed.error()));
     if (!*prefixed)
         return std::unexpected(
             StarException("ClientCommandProcessor expected command, does not start with '/'"));
-    auto arguments = command_line.substr(1);
+    auto arguments = commandLine.substr(1);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
     auto command = arguments->extract();
     if (!command)
         return std::unexpected(std::move(command.error()));
-    if (!s_builtinCommands)
-        return std::unexpected(s_builtinCommands.error());
+    if (!BUILTIN_COMMANDS)
+        return std::unexpected(BUILTIN_COMMANDS.error());
     auto key = CaseInsensitiveStringView::create(*command);
     if (!key)
         return std::unexpected(std::move(key.error()));
-    if (auto builtin = s_builtinCommands->maybe(*key)) {
+    if (auto builtin = BUILTIN_COMMANDS->maybe(*key)) {
         auto reply = (*builtin)(*this, *arguments);
         if (!reply)
             return std::unexpected(std::move(reply.error()));
         output.push_back(std::move(*reply));
-    } else if (auto macro = m_macro_commands.find_ref(*command)) {
+    } else if (auto macro = macroCommands_.find_ref(*command)) {
         std::string_view name(command->utf8());
         if (std::ranges::find(path, name) != path.end()) {
             output.push_back(Star::format("Recursive client command macro: {}", *command));
@@ -379,11 +380,11 @@ ClientCommandProcessor::execute_command(String const& command_line, StringList& 
         path.push_back(name);
         auto pop = make_scope_exit([&] { path.pop_back(); });
         for (auto const& entry : macro->get()) {
-            auto is_command = entry.starts_with("/");
-            if (!is_command)
-                return std::unexpected(std::move(is_command.error()));
-            if (*is_command) {
-                auto handled = append_command(entry, output, path);
+            auto isCommand = entry.starts_with("/");
+            if (!isCommand)
+                return std::unexpected(std::move(isCommand.error()));
+            if (*isCommand) {
+                auto handled = append_command_(entry, output, path);
                 if (!handled)
                     return std::unexpected(std::move(handled.error()));
             } else {
@@ -391,7 +392,7 @@ ClientCommandProcessor::execute_command(String const& command_line, StringList& 
             }
         }
     } else {
-        auto player = m_universeClient->main_player();
+        auto player = universeClient_->main_player();
         auto owner = connection_for_entity(player->entity_id());
         if (!owner)
             return std::unexpected(StarException("Command player has no owning connection"));
@@ -401,8 +402,8 @@ ClientCommandProcessor::execute_command(String const& command_line, StringList& 
         if (*response) {
             if (std::holds_alternative<Json>(**response))
                 return append_command_result(output, std::get<Json>(**response));
-            m_pending.push(std::move(std::get<RpcPromise<Json>>(**response)));
-        } else if (auto sent = m_universeClient->send_chat(command_line, ChatSendMode::Broadcast);
+            pending_.push(std::move(std::get<RpcPromise<Json>>(**response)));
+        } else if (auto sent = universeClient_->send_chat(commandLine, ChatSendMode::Broadcast);
                    !sent) {
             return std::unexpected(std::move(sent.error()));
         }
@@ -443,77 +444,77 @@ std::expected<bool, StarException> poll_command(RpcPromise<Json> const& promise,
 }  // namespace
 
 std::expected<void, StarException> PendingClientCommands::poll(StringList& replies) {
-    if (m_pending.empty() || m_polling)
+    if (pending_.empty() || polling_)
         return {};
-    m_polling = true;
+    polling_ = true;
     std::size_t kept = 0;
     std::size_t next = 0;
     auto finish = make_scope_exit([&] {
         // Keep the unobserved suffix, including any new submissions, in order.
         if (kept != next)
-            m_pending.erase(m_pending.begin() + kept, m_pending.begin() + next);
-        m_polling = false;
+            pending_.erase(pending_.begin() + kept, pending_.begin() + next);
+        polling_ = false;
     });
-    auto const count = m_pending.size();
+    auto const count = pending_.size();
     while (next != count) {
-        // Lazy transforms can enqueue commands and reallocate m_pending.
-        auto promise = std::move(m_pending[next++]);
+        // Lazy transforms can enqueue commands and reallocate pending_.
+        auto promise = std::move(pending_[next++]);
         auto done = poll_command(promise, replies);
         if (!done || !*done)
-            m_pending[kept++] = std::move(promise);
+            pending_[kept++] = std::move(promise);
         if (!done)
             return std::unexpected(std::move(done.error()));
     }
     return {};
 }
 
-bool ClientCommandProcessor::debugDisplayEnabled() const {
-    return m_debugDisplayEnabled;
+bool ClientCommandProcessor::debug_display_enabled() const {
+    return debugDisplayEnabled_;
 }
 
-bool ClientCommandProcessor::debugHudEnabled() const {
-    return m_debugHudEnabled;
+bool ClientCommandProcessor::debug_hud_enabled() const {
+    return debugHudEnabled_;
 }
 
-bool ClientCommandProcessor::fixedCameraEnabled() const {
-    return m_fixedCameraEnabled;
+bool ClientCommandProcessor::fixed_camera_enabled() const {
+    return fixedCameraEnabled_;
 }
 
-std::expected<String, StarException> ClientCommandProcessor::reload() {
-    if (auto r = m_context.root().reload(); !r)
+std::expected<String, StarException> ClientCommandProcessor::reload_() {
+    if (auto r = context_.root().reload(); !r)
         return std::unexpected(std::move(r.error()));
     return "Client Star::Root reloaded";
 }
 
-std::expected<String, StarException> ClientCommandProcessor::hotReload() {
-    if (auto r = m_context.root().hot_reload(); !r)
+std::expected<String, StarException> ClientCommandProcessor::hot_reload_() {
+    if (auto r = context_.root().hot_reload(); !r)
         return std::unexpected(std::move(r.error()));
     return "Hot-reloaded assets";
 }
 
-std::expected<String, StarException> ClientCommandProcessor::whoami() {
-    auto name = m_universeClient->main_player()->name();
+std::expected<String, StarException> ClientCommandProcessor::whoami_() {
+    auto name = universeClient_->main_player()->name();
     if (!name)
         return std::unexpected(std::move(name.error()));
     return Star::format("Client: You are {}. You are {}an Admin.", *name,
-                        m_universeClient->main_player()->is_admin() ? std::string_view("")
-                                                                    : std::string_view("not "));
+                        universeClient_->main_player()->is_admin() ? std::string_view("")
+                                                                   : std::string_view("not "));
 }
 
-std::expected<String, StarException> ClientCommandProcessor::gravity() {
-    auto allowed = adminCommandAllowed();
+std::expected<String, StarException> ClientCommandProcessor::gravity_() {
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
         return "You must be an admin to use this command.";
     auto gravity =
-        m_universeClient->world_client()->gravity(m_universeClient->main_player()->position());
+        universeClient_->world_client()->gravity(universeClient_->main_player()->position());
     if (!gravity)
         return std::unexpected(std::move(gravity.error()));
     return Star::to_string(*gravity);
 }
 
-std::expected<String, StarException> ClientCommandProcessor::debug(String const& argumentsString) {
+std::expected<String, StarException> ClientCommandProcessor::debug_(String const& argumentsString) {
     auto parsed = split_shell_words(argumentsString);
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
@@ -525,33 +526,33 @@ std::expected<String, StarException> ClientCommandProcessor::debug(String const&
         hud = *matches;
     }
     if (hud) {
-        m_debugHudEnabled = !m_debugHudEnabled;
-        return Star::format("Debug HUD {}", m_debugHudEnabled ? std::string_view("enabled")
-                                                              : std::string_view("disabled"));
+        debugHudEnabled_ = !debugHudEnabled_;
+        return Star::format("Debug HUD {}", debugHudEnabled_ ? std::string_view("enabled")
+                                                             : std::string_view("disabled"));
     }
-    m_debugDisplayEnabled = !m_debugDisplayEnabled;
-    return Star::format("Debug display {}", m_debugDisplayEnabled ? std::string_view("enabled")
-                                                                  : std::string_view("disabled"));
+    debugDisplayEnabled_ = !debugDisplayEnabled_;
+    return Star::format("Debug display {}", debugDisplayEnabled_ ? std::string_view("enabled")
+                                                                 : std::string_view("disabled"));
 }
 
-std::expected<String, StarException> ClientCommandProcessor::boxes() {
-    auto worldClient = m_universeClient->world_client();
+std::expected<String, StarException> ClientCommandProcessor::boxes_() {
+    auto worldClient = universeClient_->world_client();
     bool state = !worldClient->collision_debug();
     worldClient->set_collision_debug(state);
     return Star::format("Geometry debug display {}",
                         state ? std::string_view("enabled") : std::string_view("disabled"));
 }
 
-std::expected<String, StarException> ClientCommandProcessor::fullbright() {
-    auto worldClient = m_universeClient->world_client();
+std::expected<String, StarException> ClientCommandProcessor::fullbright_() {
+    auto worldClient = universeClient_->world_client();
     bool state = !worldClient->full_bright();
     worldClient->set_full_bright(state);
     return Star::format("Fullbright render lighting {}",
                         state ? std::string_view("enabled") : std::string_view("disabled"));
 }
 
-std::expected<String, StarException> ClientCommandProcessor::asyncLighting() {
-    auto worldClient = m_universeClient->world_client();
+std::expected<String, StarException> ClientCommandProcessor::async_lighting_() {
+    auto worldClient = universeClient_->world_client();
     bool state = !worldClient->async_lighting();
     worldClient->set_async_lighting(state);
     return Star::format("Asynchronous render lighting {}",
@@ -559,11 +560,11 @@ std::expected<String, StarException> ClientCommandProcessor::asyncLighting() {
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::setGravity(String const& argumentsString) {
+ClientCommandProcessor::set_gravity_(String const& argumentsString) {
     auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto allowed = adminCommandAllowed();
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
@@ -574,28 +575,28 @@ ClientCommandProcessor::setGravity(String const& argumentsString) {
     auto value = lexical_cast<float>(argument->get());
     if (!value)
         return std::unexpected(std::move(value.error()));
-    m_universeClient->world_client()->override_gravity(*value);
+    universeClient_->world_client()->override_gravity(*value);
     return Star::format("Gravity set to {} (This is client-side!)", argument->get());
 }
 
-std::expected<String, StarException> ClientCommandProcessor::resetGravity() {
-    auto allowed = adminCommandAllowed();
+std::expected<String, StarException> ClientCommandProcessor::reset_gravity_() {
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
         return "You must be an admin to use this command.";
-    m_universeClient->world_client()->reset_gravity();
+    universeClient_->world_client()->reset_gravity();
     return "Gravity reset";
 }
 
-std::expected<String, StarException> ClientCommandProcessor::fixedCamera() {
-    m_fixedCameraEnabled = !m_fixedCameraEnabled;
-    return Star::format("Fixed camera {}", m_fixedCameraEnabled ? std::string_view("enabled")
-                                                                : std::string_view("disabled"));
+std::expected<String, StarException> ClientCommandProcessor::fixed_camera_() {
+    fixedCameraEnabled_ = !fixedCameraEnabled_;
+    return Star::format("Fixed camera {}", fixedCameraEnabled_ ? std::string_view("enabled")
+                                                               : std::string_view("disabled"));
 }
 
-std::expected<String, StarException> ClientCommandProcessor::monochromeLighting() {
-    auto config = m_context.root().configuration();
+std::expected<String, StarException> ClientCommandProcessor::monochrome_lighting_() {
+    auto config = context_.root().configuration();
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto value = (*config)->get("monochromeLighting");
@@ -612,49 +613,48 @@ std::expected<String, StarException> ClientCommandProcessor::monochromeLighting(
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::radio_message(String const& arguments_string) {
-    auto arguments = split_shell_words(arguments_string);
+ClientCommandProcessor::radio_message_(String const& argumentsString) {
+    auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto allowed = adminCommandAllowed();
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
         return "You must be an admin to use this command.";
     if (arguments->size() != 1)
         return "Must provide one argument";
-    if (auto queued = m_universeClient->main_player()->queue_radio_message((*arguments)[0]);
-        !queued)
+    if (auto queued = universeClient_->main_player()->queue_radio_message((*arguments)[0]); !queued)
         return std::unexpected(std::move(queued.error()));
     return "Queued radio message";
 }
 
-std::expected<String, StarException> ClientCommandProcessor::clear_radio_messages() {
-    auto allowed = adminCommandAllowed();
+std::expected<String, StarException> ClientCommandProcessor::clear_radio_messages_() {
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
         return "You must be an admin to use this command.";
-    m_universeClient->main_player()->log().clear_radio_messages();
+    universeClient_->main_player()->log().clear_radio_messages();
     return "Player radio message records cleared!";
 }
 
-std::expected<String, StarException> ClientCommandProcessor::clear_cinematics() {
-    auto allowed = adminCommandAllowed();
+std::expected<String, StarException> ClientCommandProcessor::clear_cinematics_() {
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
         return "You must be an admin to use this command.";
-    m_universeClient->main_player()->log().clear_cinematics();
+    universeClient_->main_player()->log().clear_cinematics();
     return "Player cinematic records cleared!";
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::startQuest(String const& argumentsString) {
+ClientCommandProcessor::start_quest_(String const& argumentsString) {
     auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto allowed = adminCommandAllowed();
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
@@ -668,24 +668,24 @@ ClientCommandProcessor::startQuest(String const& argumentsString) {
     auto descriptor = parsed->get(0);
     if (!descriptor)
         return std::unexpected(std::move(descriptor.error()));
-    auto arc = QuestArcDescriptor::from_json(m_context.root(), *descriptor);
+    auto arc = QuestArcDescriptor::from_json(context_.root(), *descriptor);
     if (!arc)
         return std::unexpected(std::move(arc.error()));
     auto quest =
-        Quest::create(m_context.root(), std::move(*arc), 0, *m_universeClient->main_player());
+        Quest::create(context_.root(), std::move(*arc), 0, *universeClient_->main_player());
     if (!quest)
         return std::unexpected(std::move(quest.error()));
-    if (auto offered = m_universeClient->quest_manager()->offer(std::move(*quest)); !offered)
+    if (auto offered = universeClient_->quest_manager()->offer(std::move(*quest)); !offered)
         return std::unexpected(std::move(offered.error()));
     return "Quest started";
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::completeQuest(String const& argumentsString) {
+ClientCommandProcessor::complete_quest_(String const& argumentsString) {
     auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto allowed = adminCommandAllowed();
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
@@ -693,7 +693,7 @@ ClientCommandProcessor::completeQuest(String const& argumentsString) {
     auto argument = arguments->at(0);
     if (!argument)
         return std::unexpected(std::move(argument.error()));
-    auto quest = m_universeClient->quest_manager()->get_quest(argument->get());
+    auto quest = universeClient_->quest_manager()->get_quest(argument->get());
     if (!quest)
         return std::unexpected(std::move(quest.error()));
     if (auto complete = (*quest)->complete(); !complete)
@@ -702,11 +702,11 @@ ClientCommandProcessor::completeQuest(String const& argumentsString) {
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::failQuest(String const& argumentsString) {
+ClientCommandProcessor::fail_quest_(String const& argumentsString) {
     auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto allowed = adminCommandAllowed();
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
@@ -714,7 +714,7 @@ ClientCommandProcessor::failQuest(String const& argumentsString) {
     auto argument = arguments->at(0);
     if (!argument)
         return std::unexpected(std::move(argument.error()));
-    auto quest = m_universeClient->quest_manager()->get_quest(argument->get());
+    auto quest = universeClient_->quest_manager()->get_quest(argument->get());
     if (!quest)
         return std::unexpected(std::move(quest.error()));
     if (auto failed = (*quest)->fail(); !failed)
@@ -723,69 +723,70 @@ ClientCommandProcessor::failQuest(String const& argumentsString) {
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::previewNewQuest(String const& argumentsString) {
+ClientCommandProcessor::preview_new_quest_(String const& argumentsString) {
     auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto allowed = adminCommandAllowed();
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
         return "You must be an admin to use this command.";
-    return previewQuestDialog(*arguments, "offer");
+    return preview_quest_dialog_(*arguments, "offer");
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::previewQuestComplete(String const& argumentsString) {
+ClientCommandProcessor::preview_quest_complete_(String const& argumentsString) {
     auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto allowed = adminCommandAllowed();
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
         return "You must be an admin to use this command.";
-    return previewQuestDialog(*arguments, "complete");
+    return preview_quest_dialog_(*arguments, "complete");
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::previewQuestFailed(String const& argumentsString) {
+ClientCommandProcessor::preview_quest_failed_(String const& argumentsString) {
     auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto allowed = adminCommandAllowed();
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
         return "You must be an admin to use this command.";
-    return previewQuestDialog(*arguments, "failed");
+    return preview_quest_dialog_(*arguments, "failed");
 }
 
-std::expected<String, StarException> ClientCommandProcessor::clear_scanned_objects() {
-    auto allowed = adminCommandAllowed();
+std::expected<String, StarException> ClientCommandProcessor::clear_scanned_objects_() {
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
         return "You must be an admin to use this command.";
-    m_universeClient->main_player()->log().clear_scanned_objects();
+    universeClient_->main_player()->log().clear_scanned_objects();
     return "Player scanned objects cleared!";
 }
 
-std::expected<String, StarException> ClientCommandProcessor::play_time() {
+std::expected<String, StarException> ClientCommandProcessor::play_time_() {
     return Star::format("Total play time: {}",
-                        time::print_duration(m_universeClient->main_player()->log().play_time()));
+                        time::print_duration(universeClient_->main_player()->log().play_time()));
 }
 
-std::expected<String, StarException> ClientCommandProcessor::death_count() {
-    auto deaths = m_universeClient->main_player()->log().death_count();
+std::expected<String, StarException> ClientCommandProcessor::death_count_() {
+    auto deaths = universeClient_->main_player()->log().death_count();
     return deaths ? Star::format("Total deaths: {}", deaths) : "Total deaths: 0. Well done!";
 }
 
-std::expected<String, StarException> ClientCommandProcessor::cinema(String const& argumentsString) {
+std::expected<String, StarException>
+ClientCommandProcessor::cinema_(String const& argumentsString) {
     auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto allowed = adminCommandAllowed();
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
@@ -793,32 +794,32 @@ std::expected<String, StarException> ClientCommandProcessor::cinema(String const
     auto argument = arguments->at(0);
     if (!argument)
         return std::unexpected(std::move(argument.error()));
-    auto assets = m_context.root().assets();
+    auto assets = context_.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json(argument->get());
     if (!config)
         return std::unexpected(std::move(config.error()));
-    if (auto loaded = m_cinematicOverlay->load(*config); !loaded)
+    if (auto loaded = cinematicOverlay_->load(*config); !loaded)
         return std::unexpected(std::move(loaded.error()));
     if (arguments->size() > 1) {
         auto time = lexical_cast<float>((*arguments)[1]);
         if (!time)
             return std::unexpected(std::move(time.error()));
-        m_cinematicOverlay->setTime(*time);
+        cinematicOverlay_->set_time(*time);
     }
     return Star::format("Started cinematic {} at {}", argument->get(),
                         arguments->size() > 1 ? (*arguments)[1] : "beginning");
 }
 
-std::expected<String, StarException> ClientCommandProcessor::suicide() {
-    if (auto killed = m_universeClient->main_player()->kill(); !killed)
+std::expected<String, StarException> ClientCommandProcessor::suicide_() {
+    if (auto killed = universeClient_->main_player()->kill(); !killed)
         return std::unexpected(std::move(killed.error()));
     return "You are now dead";
 }
 
-std::expected<String, StarException> ClientCommandProcessor::naked() {
-    auto inventory = m_universeClient->main_player()->inventory();
+std::expected<String, StarException> ClientCommandProcessor::naked_() {
+    auto inventory = universeClient_->main_player()->inventory();
     for (auto const& [slot, name] : EQUIPMENT_SLOT_NAMES) {
         auto item = inventory->take_slot(slot);
         if (!item)
@@ -832,29 +833,29 @@ std::expected<String, StarException> ClientCommandProcessor::naked() {
     return "You are now naked";
 }
 
-std::expected<String, StarException> ClientCommandProcessor::resetAchievements() {
-    auto allowed = adminCommandAllowed();
+std::expected<String, StarException> ClientCommandProcessor::reset_achievements_() {
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
         return "You must be an admin to use this command.";
-    return m_universeClient->statistics()->reset() ? String("Achievements reset")
-                                                   : String("Unable to reset achievements");
+    return universeClient_->statistics()->reset() ? String("Achievements reset")
+                                                  : String("Unable to reset achievements");
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::statistic(String const& argumentsString) {
+ClientCommandProcessor::statistic_(String const& argumentsString) {
     auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto allowed = adminCommandAllowed();
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
         return "You must be an admin to use this command.";
     StringList values;
     for (auto const& name : *arguments) {
-        auto value = m_universeClient->statistics()->stat(name);
+        auto value = universeClient_->statistics()->stat(name);
         auto printed = value.repr();
         if (!printed)
             return std::unexpected(std::move(printed.error()));
@@ -864,18 +865,18 @@ ClientCommandProcessor::statistic(String const& argumentsString) {
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::giveEssentialItem(String const& argumentsString) {
+ClientCommandProcessor::give_essential_item_(String const& argumentsString) {
     auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto allowed = adminCommandAllowed();
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
         return "You must be an admin to use this command.";
     if (arguments->size() < 2)
         return "Not enough arguments to /giveessentialitem";
-    auto database = m_context.root().item_database();
+    auto database = context_.root().item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto descriptor = ItemDescriptor::create((*arguments)[0]);
@@ -890,39 +891,39 @@ ClientCommandProcessor::giveEssentialItem(String const& argumentsString) {
             return Star::format("Invalid essential item slot {}.", (*arguments)[1]);
         return std::unexpected(std::move(slot.error()));
     }
-    m_universeClient->main_player()->inventory()->set_essential_item(*slot, *item);
+    universeClient_->main_player()->inventory()->set_essential_item(*slot, *item);
     return Star::format("Put {} in player slot {}", (*item)->name(), (*arguments)[1]);
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::make_tech_available(String const& arguments_string) {
-    auto arguments = split_shell_words(arguments_string);
+ClientCommandProcessor::make_tech_available_(String const& argumentsString) {
+    auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto allowed = adminCommandAllowed();
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
         return "You must be an admin to use this command.";
     if (arguments->empty())
         return "Not enough arguments to /maketechavailable";
-    m_universeClient->main_player()->techs().make_available((*arguments)[0]);
+    universeClient_->main_player()->techs().make_available((*arguments)[0]);
     return Star::format("Added {} to player's visible techs", (*arguments)[0]);
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::enable_tech(String const& arguments_string) {
-    auto arguments = split_shell_words(arguments_string);
+ClientCommandProcessor::enable_tech_(String const& argumentsString) {
+    auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto allowed = adminCommandAllowed();
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
         return "You must be an admin to use this command.";
     if (arguments->empty())
         return "Not enough arguments to /enabletech";
-    auto player = m_universeClient->main_player();
+    auto player = universeClient_->main_player();
     auto& techs = player->techs();
     techs.make_available((*arguments)[0]);
     if (auto enabled = techs.enable((*arguments)[0]); !enabled)
@@ -931,11 +932,11 @@ ClientCommandProcessor::enable_tech(String const& arguments_string) {
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::upgradeShip(String const& argumentsString) {
+ClientCommandProcessor::upgrade_ship_(String const& argumentsString) {
     auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto allowed = adminCommandAllowed();
+    auto allowed = admin_command_allowed_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
     if (!*allowed)
@@ -945,39 +946,39 @@ ClientCommandProcessor::upgradeShip(String const& argumentsString) {
     auto upgrades = Json::parse_json((*arguments)[0]);
     if (!upgrades)
         return std::unexpected(std::move(upgrades.error()));
-    auto invoked = m_universeClient->rpc_interface()->invoke_remote("ship.applyShipUpgrades",
-                                                                    std::move(*upgrades));
+    auto invoked = universeClient_->rpc_interface()->invoke_remote("ship.applyShipUpgrades",
+                                                                   std::move(*upgrades));
     if (!invoked)
         return std::unexpected(std::move(invoked.error()));
     return "Upgraded ship";
 }
 
-std::expected<String, StarException> ClientCommandProcessor::swap(String const& argumentsString) {
+std::expected<String, StarException> ClientCommandProcessor::swap_(String const& argumentsString) {
     auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
     if (arguments->empty()) {
-        if (!m_paneManager)
+        if (!paneManager_)
             return std::unexpected(
                 StarException("Command processor is detached from its interface"));
         auto displayed =
-            m_paneManager->get().displayRegisteredPane(MainInterfacePanes::CharacterSwap);
+            paneManager_->get().displayRegisteredPane(MainInterfacePanes::CharacterSwap);
         if (!displayed)
             return std::unexpected(std::move(displayed.error()));
         return "";
     }
-    auto switched = m_universeClient->switch_player((*arguments)[0]);
+    auto switched = universeClient_->switch_player((*arguments)[0]);
     if (!switched)
         return std::unexpected(std::move(switched.error()));
     return *switched ? String("Successfully swapped player") : String("Failed to swap player");
 }
 
 std::expected<String, StarException>
-ClientCommandProcessor::respawnInWorld(String const& argumentsString) {
+ClientCommandProcessor::respawn_in_world_(String const& argumentsString) {
     auto arguments = split_shell_words(argumentsString);
     if (!arguments)
         return std::unexpected(std::move(arguments.error()));
-    auto worldClient = m_universeClient->world_client();
+    auto worldClient = universeClient_->world_client();
     if (arguments->empty())
         return Star::format("Respawn in this world is currently {}",
                             worldClient->respawn_in_world() ? std::string_view("true")
@@ -994,7 +995,7 @@ ClientCommandProcessor::respawnInWorld(String const& argumentsString) {
 }
 
 // Hardcoded render command, future version will write to the clipboard and possibly be implemented in Lua
-std::expected<String, StarException> ClientCommandProcessor::render(String const& path) {
+std::expected<String, StarException> ClientCommandProcessor::render_(String const& path) {
     if (path.empty()) {
         return "Specify a path to render an image, or for worn armor: "
                "^cyan;hat^reset;/^cyan;chest^reset;/^cyan;legs^reset;/^cyan;back^reset; "
@@ -1006,7 +1007,7 @@ std::expected<String, StarException> ClientCommandProcessor::render(String const
     AssetPath assetPath;
     bool outputSheet = false;
     String outputName = "render";
-    auto player = m_universeClient->main_player();
+    auto player = universeClient_->main_player();
     if (player && path.utf8_size() < 100) {
         auto parsedArgs = split_shell_words(path);
         if (!parsedArgs)
@@ -1117,7 +1118,7 @@ std::expected<String, StarException> ClientCommandProcessor::render(String const
         if (!*absolute)
             assetPath.basePath = "/assetmissing.png" + assetPath.basePath;
     }
-    auto assets = m_context.root().assets();
+    auto assets = context_.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     std::shared_ptr<Image const> image;
@@ -1185,7 +1186,7 @@ std::expected<String, StarException> ClientCommandProcessor::render(String const
     }
     if (image->size().min() == 0)
         return "^red;Resulting image is empty^reset;";
-    auto outputDirectory = m_context.root().to_storage_path("output");
+    auto outputDirectory = context_.root().to_storage_path("output");
     auto outputPath = File::relative_to(outputDirectory, Star::format("{}.png", outputName));
     auto directoryExists = File::is_directory(outputDirectory);
     if (!directoryExists)
@@ -1195,7 +1196,7 @@ std::expected<String, StarException> ClientCommandProcessor::render(String const
             return std::unexpected(std::move(created.error()));
     }
     Buffer buffer;
-    if (auto written = image->write_png(m_context.root().logger(), buffer); !written)
+    if (auto written = image->write_png(context_.root().logger(), buffer); !written)
         return std::unexpected(std::move(written.error()));
     File file(outputPath);
     if (auto opened = file.open(IOMode::Write | IOMode::Truncate); !opened)
@@ -1213,8 +1214,7 @@ std::expected<String, StarException> ClientCommandProcessor::render(String const
     auto fullPath = File::full_path(outputPath);
     if (!fullPath)
         return std::unexpected(std::move(fullPath.error()));
-    auto copied =
-        m_context.setClipboardImage(*image, std::ref(buffer.data()), std::cref(*fullPath));
+    auto copied = context_.setClipboardImage(*image, std::ref(buffer.data()), std::cref(*fullPath));
     if (!copied)
         return std::unexpected(std::move(copied.error()));
     return Star::format("Saved '{}.png' ({}x{}) and copied to clipboard", outputName,

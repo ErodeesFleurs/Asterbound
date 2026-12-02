@@ -40,30 +40,30 @@ TEST(BubblePresentationTest, DisplayVisitsSampleOffsetsWithoutSolvingOrTweening)
     separator.update(1.0f / 60.0f);
     auto before = bubble(separator, 2);
     ASSERT_TRUE(before);
-    EXPECT_NE(before->previous_offset, before->current_offset);
+    EXPECT_NE(before->previousOffset, before->currentOffset);
     for (float alpha : {0.0f, 0.25f, 0.75f, 1.0f, 0.25f}) {
         auto rendered = separator.for_each(
             [&](BubbleState<int> const& state, int) -> std::expected<void, StarException> {
                 EXPECT_EQ(state.sample_offset(alpha),
-                          before->previous_offset +
-                              alpha * (before->current_offset - before->previous_offset));
+                          before->previousOffset +
+                              alpha * (before->currentOffset - before->previousOffset));
                 return {};
             });
         ASSERT_TRUE(rendered);
         auto after = bubble(separator, 2);
         ASSERT_TRUE(after);
-        EXPECT_EQ(after->previous_offset, before->previous_offset);
-        EXPECT_EQ(after->current_offset, before->current_offset);
-        EXPECT_EQ(after->separated_offset, before->separated_offset);
-        EXPECT_EQ(after->separated_box, before->separated_box);
-        EXPECT_EQ(after->current_destination, before->current_destination);
+        EXPECT_EQ(after->previousOffset, before->previousOffset);
+        EXPECT_EQ(after->currentOffset, before->currentOffset);
+        EXPECT_EQ(after->separatedOffset, before->separatedOffset);
+        EXPECT_EQ(after->separatedBox, before->separatedBox);
+        EXPECT_EQ(after->currentDestination, before->currentDestination);
     }
-    EXPECT_EQ(before->sample_offset(-1), before->previous_offset);
-    EXPECT_EQ(before->sample_offset(2), before->current_offset);
+    EXPECT_EQ(before->sample_offset(-1), before->previousOffset);
+    EXPECT_EQ(before->sample_offset(2), before->currentOffset);
     separator.update(1.0f / 60.0f);
     auto next = bubble(separator, 2);
     ASSERT_TRUE(next);
-    EXPECT_EQ(next->previous_offset, before->current_offset);
+    EXPECT_EQ(next->previousOffset, before->currentOffset);
 }
 
 TEST(BubblePresentationTest, BirthResetRemovalAndReusedContentsDoNotBlendHistories) {
@@ -74,12 +74,12 @@ TEST(BubblePresentationTest, BirthResetRemovalAndReusedContentsDoNotBlendHistori
     separator.add_bubble({5, 5}, RectF{0, 0, 10, 10}, 2);
     auto born = bubble(separator, 2);
     ASSERT_TRUE(born);
-    EXPECT_EQ(born->sample_offset(0), born->current_offset);
+    EXPECT_EQ(born->sample_offset(0), born->currentOffset);
     ASSERT_TRUE(solve(separator));
     separator.update(1.0f / 60.0f);
     born = bubble(separator, 2);
     ASSERT_TRUE(born);
-    EXPECT_EQ(born->sample_offset(0), born->current_offset);
+    EXPECT_EQ(born->sample_offset(0), born->currentOffset);
     separator.filter([](BubbleState<int> const&, int id) { return id == 2; });
     ASSERT_TRUE(solve(separator));
     separator.update(1.0f / 60.0f);
@@ -90,7 +90,7 @@ TEST(BubblePresentationTest, BirthResetRemovalAndReusedContentsDoNotBlendHistori
     auto reset = bubble(separator, 2);
     ASSERT_TRUE(reset);
     for (float alpha : {0.0f, 0.25f, 0.75f, 1.0f})
-        EXPECT_EQ(reset->sample_offset(alpha), reset->current_offset);
+        EXPECT_EQ(reset->sample_offset(alpha), reset->currentOffset);
     ASSERT_TRUE(solve(separator));
     separator.update(1.0f / 60.0f);
     reset = bubble(separator, 2);
@@ -109,5 +109,5 @@ TEST(BubblePresentationTest, BirthResetRemovalAndReusedContentsDoNotBlendHistori
     separator.add_bubble({5, 5}, RectF{0, 0, 10, 10}, 2);
     reused = bubble(separator, 2);
     ASSERT_TRUE(reused);
-    EXPECT_EQ(reused->current_offset, Vec2F());
+    EXPECT_EQ(reused->currentOffset, Vec2F());
 }

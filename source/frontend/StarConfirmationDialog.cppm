@@ -55,25 +55,25 @@ public:
     ~ConfirmationDialog() override = default;
 
     [[nodiscard]] std::expected<void, StarException>
-    displayConfirmation(Json const& dialogConfig, RpcPromiseKeeper<Json> resultPromise);
+    display_confirmation(Json const& dialogConfig, RpcPromiseKeeper<Json> resultPromise);
     [[nodiscard]] std::expected<void, StarException>
-    displayConfirmation(Json const& dialogConfig, WidgetCallbackFunc okCallback,
-                        WidgetCallbackFunc cancelCallback);
+    display_confirmation(Json const& dialogConfig, WidgetCallbackFunc okCallback,
+                         WidgetCallbackFunc cancelCallback);
 
-    std::optional<EntityId> sourceEntityId();
+    std::optional<EntityId> source_entity_id();
 
     [[nodiscard]] std::expected<void, StarException> dismissed() override;
 private:
     explicit ConfirmationDialog(GuiContext& guiContext);
-    [[nodiscard]] std::expected<void, StarException> ok();
+    [[nodiscard]] std::expected<void, StarException> ok_();
 
-    WidgetCallbackFunc m_okCallback;
-    WidgetCallbackFunc m_cancelCallback;
-    bool m_confirmed;
+    WidgetCallbackFunc okCallback_;
+    WidgetCallbackFunc cancelCallback_;
+    bool confirmed_;
 
-    std::optional<EntityId> m_sourceEntityId;
+    std::optional<EntityId> sourceEntityId_;
 
-    std::optional<RpcPromiseKeeper<Json>> m_resultPromise;
+    std::optional<RpcPromiseKeeper<Json>> resultPromise_;
 };
 
 }  // namespace Star

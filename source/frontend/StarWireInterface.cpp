@@ -188,23 +188,23 @@ namespace Star {
 WirePane::WirePane(GuiContext& guiContext, std::shared_ptr<WorldClient> worldClient,
                    std::shared_ptr<Player> player, std::shared_ptr<WorldPainter> worldPainter)
     : Pane(guiContext),
-      m_worldClient(std::move(worldClient)),
-      m_player(std::move(player)),
-      m_worldPainter(std::move(worldPainter)),
-      m_connecting(false) {}
+      worldClient_(std::move(worldClient)),
+      player_(std::move(player)),
+      worldPainter_(std::move(worldPainter)),
+      connecting_(false) {}
 
 std::expected<std::shared_ptr<WirePane>, StarException>
 WirePane::create(GuiContext& guiContext, std::shared_ptr<WorldClient> worldClient,
                  std::shared_ptr<Player> player, std::shared_ptr<WorldPainter> worldPainter) {
     auto pane = std::shared_ptr<WirePane>(new WirePane(guiContext, std::move(worldClient),
                                                        std::move(player), std::move(worldPainter)));
-    auto initialized = pane->initialize();
+    auto initialized = pane->initialize_();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return pane;
 }
 
-std::expected<void, StarException> WirePane::initialize() {
+std::expected<void, StarException> WirePane::initialize_() {
     auto base = initializePane();
     if (!base)
         return std::unexpected(std::move(base.error()));
@@ -218,7 +218,7 @@ std::expected<void, StarException> WirePane::initialize() {
     auto constructed = reader.construct(*gui, *this);
     if (!constructed)
         return std::unexpected(std::move(constructed.error()));
-    m_nodeSize = Vec2F(1.8f, 1.8f);
+    nodeSize_ = Vec2F(1.8f, 1.8f);
     auto config = (*assets)->json("/player.config:wireConfig");
     if (!config)
         return std::unexpected(std::move(config.error()));
@@ -226,55 +226,55 @@ std::expected<void, StarException> WirePane::initialize() {
         auto value = config->get_float("minWireWidth");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        m_minBeamWidth = *value;
+        minBeamWidth_ = *value;
     }
     {
         auto value = config->get_float("maxWireWidth");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        m_maxBeamWidth = *value;
+        maxBeamWidth_ = *value;
     }
     {
-        auto value = config->get_float("wireWidthDev", (m_maxBeamWidth - m_minBeamWidth) / 3);
+        auto value = config->get_float("wireWidthDev", (maxBeamWidth_ - minBeamWidth_) / 3);
         if (!value)
             return std::unexpected(std::move(value.error()));
-        m_beamWidthDev = *value;
+        beamWidthDev_ = *value;
     }
     {
         auto value = config->get_float("minWireTrans");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        m_minBeamTrans = *value;
+        minBeamTrans_ = *value;
     }
     {
         auto value = config->get_float("maxWireTrans");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        m_maxBeamTrans = *value;
+        maxBeamTrans_ = *value;
     }
     {
-        auto value = config->get_float("wireTransDev", (m_maxBeamTrans - m_minBeamTrans) / 3);
+        auto value = config->get_float("wireTransDev", (maxBeamTrans_ - minBeamTrans_) / 3);
         if (!value)
             return std::unexpected(std::move(value.error()));
-        m_beamTransDev = *value;
+        beamTransDev_ = *value;
     }
     {
         auto value = config->get_float("innerBrightnessScale");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        m_innerBrightnessScale = *value;
+        innerBrightnessScale_ = *value;
     }
     {
         auto value = config->get_float("firstStripeThickness");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        m_firstStripeThickness = *value;
+        firstStripeThickness_ = *value;
     }
     {
         auto value = config->get_float("secondStripeThickness");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        m_secondStripeThickness = *value;
+        secondStripeThickness_ = *value;
     }
     auto titled = setTitle({}, "", "Wire you looking at me like that?");
     if (!titled)
@@ -285,37 +285,37 @@ std::expected<void, StarException> WirePane::initialize() {
 }
 
 void WirePane::reset() {
-    m_connecting = false;
+    connecting_ = false;
 }
 
 std::expected<void, StarException> WirePane::update(float) {
     if (!active())
         return {};
-    if (!m_worldClient->in_world()) {
+    if (!worldClient_->in_world()) {
         dismiss();
         return {};
     }
-    if (m_connecting) {
-        auto entities = m_worldClient->at_tile<WireEntity>(m_sourceConnector.entityLocation);
+    if (connecting_) {
+        auto entities = worldClient_->at_tile<WireEntity>(sourceConnector_.entityLocation);
         if (!entities)
             return std::unexpected(std::move(entities.error()));
         for (auto const& entity : *entities) {
-            if (m_sourceConnector.nodeIndex < entity->node_count(m_sourceDirection))
+            if (sourceConnector_.nodeIndex < entity->node_count(sourceDirection_))
                 return {};
         }
         // Cancel a pending connection when its source node disappears.
-        m_connecting = false;
+        connecting_ = false;
     }
     return {};
 }
 
-std::expected<void, StarException> WirePane::renderWire(Vec2F from, Vec2F to, Color baseColor) {
-    if (m_worldClient->is_tile_protected(Vec2I::floor(from)) ||
-        m_worldClient->is_tile_protected(Vec2I::floor(to)))
+std::expected<void, StarException> WirePane::render_wire_(Vec2F from, Vec2F to, Color baseColor) {
+    if (worldClient_->is_tile_protected(Vec2I::floor(from)) ||
+        worldClient_->is_tile_protected(Vec2I::floor(to)))
         return {};
 
-    from = m_worldPainter->camera().world_to_screen(from);
-    to = m_worldPainter->camera().world_to_screen(to);
+    from = worldPainter_->camera().world_to_screen(from);
+    to = worldPainter_->camera().world_to_screen(to);
 
     auto rangeRand = [&](float dev, float min, float max) -> std::expected<float, StarException> {
         auto value = context().root().presentation_random().normal_float(dev, max);
@@ -324,21 +324,21 @@ std::expected<void, StarException> WirePane::renderWire(Vec2F from, Vec2F to, Co
         return clamp<float>(*value, min, max);
     };
 
-    auto width = rangeRand(m_beamWidthDev, m_minBeamWidth, m_maxBeamWidth);
+    auto width = rangeRand(beamWidthDev_, minBeamWidth_, maxBeamWidth_);
     if (!width)
         return std::unexpected(std::move(width.error()));
-    float lineThickness = m_worldPainter->camera().pixel_ratio() * *width;
-    auto transparency = rangeRand(m_beamTransDev, m_minBeamTrans, m_maxBeamTrans);
+    float lineThickness = worldPainter_->camera().pixel_ratio() * *width;
+    auto transparency = rangeRand(beamTransDev_, minBeamTrans_, maxBeamTrans_);
     if (!transparency)
         return std::unexpected(std::move(transparency.error()));
     float beamTransparency = *transparency;
     baseColor.set_alpha_f(baseColor.alpha_f() * beamTransparency);
     Color innerStripe = baseColor;
-    innerStripe.set_value(1 - (1 - innerStripe.value()) / m_innerBrightnessScale);
-    innerStripe.set_saturation(innerStripe.saturation() / m_innerBrightnessScale);
+    innerStripe.set_value(1 - (1 - innerStripe.value()) / innerBrightnessScale_);
+    innerStripe.set_saturation(innerStripe.saturation() / innerBrightnessScale_);
     Color firstStripe = innerStripe;
-    innerStripe.set_value(1 - (1 - innerStripe.value()) / m_innerBrightnessScale);
-    innerStripe.set_saturation(innerStripe.saturation() / m_innerBrightnessScale);
+    innerStripe.set_value(1 - (1 - innerStripe.value()) / innerBrightnessScale_);
+    innerStripe.set_saturation(innerStripe.saturation() / innerBrightnessScale_);
     Color secondStripe = innerStripe;
 
     {
@@ -348,13 +348,13 @@ std::expected<void, StarException> WirePane::renderWire(Vec2F from, Vec2F to, Co
     }
     {
         auto drawn = context().drawLine(from, to, firstStripe.to_rgba(),
-                                        lineThickness * m_firstStripeThickness);
+                                        lineThickness * firstStripeThickness_);
         if (!drawn)
             return std::unexpected(std::move(drawn.error()));
     }
     {
         auto drawn = context().drawLine(from, to, secondStripe.to_rgba(),
-                                        lineThickness * m_secondStripeThickness);
+                                        lineThickness * secondStripeThickness_);
         if (!drawn)
             return std::unexpected(std::move(drawn.error()));
     }
@@ -362,10 +362,10 @@ std::expected<void, StarException> WirePane::renderWire(Vec2F from, Vec2F to, Co
 }
 
 std::expected<void, StarException> WirePane::renderImpl() {
-    if (!m_worldClient->in_world())
+    if (!worldClient_->in_world())
         return {};
-    auto const& camera = m_worldPainter->camera();
-    auto entities = m_worldClient->query<WireEntity>(RectF(m_worldClient->client_window()));
+    auto const& camera = worldPainter_->camera();
+    auto entities = worldClient_->query<WireEntity>(RectF(worldClient_->client_window()));
     if (!entities)
         return std::unexpected(std::move(entities.error()));
     auto badWire = Color::rgb_f(0.6f + static_cast<float>(std::sin(time::monotonic_time() *
@@ -383,7 +383,7 @@ std::expected<void, StarException> WirePane::renderImpl() {
                 if (!offset)
                     return std::unexpected(std::move(offset.error()));
                 Vec2I position = entity->tile_position() + *offset;
-                if (m_worldClient->is_tile_protected(position))
+                if (worldClient_->is_tile_protected(position))
                     continue;
                 auto icon = entity->node_icon(node);
                 if (!icon)
@@ -438,7 +438,7 @@ std::expected<void, StarException> WirePane::renderImpl() {
                                  {connection, {.entityLocation = tile, .nodeIndex = i}}))
                         continue;
                     Vec2I otherPosition = connection.entityLocation;
-                    auto sources = m_worldClient->at_tile<WireEntity>(connection.entityLocation);
+                    auto sources = worldClient_->at_tile<WireEntity>(connection.entityLocation);
                     if (!sources)
                         return std::unexpected(std::move(sources.error()));
                     if (auto source = sources->get(0)) {
@@ -467,21 +467,21 @@ std::expected<void, StarException> WirePane::renderImpl() {
                             wire = badWire;
                     }
                     auto drawn =
-                        renderWire(center_of_tile(position), center_of_tile(otherPosition), wire);
+                        render_wire_(center_of_tile(position), center_of_tile(otherPosition), wire);
                     if (!drawn)
                         return std::unexpected(std::move(drawn.error()));
                 }
             }
         }
     }
-    if (m_connecting) {
-        Vec2F aimPos = camera.screen_to_world(Vec2F(m_mousePos) * context().interfaceScale());
-        Vec2I sourcePosition = m_sourceConnector.entityLocation;
-        auto sources = m_worldClient->at_tile<WireEntity>(m_sourceConnector.entityLocation);
+    if (connecting_) {
+        Vec2F aimPos = camera.screen_to_world(Vec2F(mousePos_) * context().interfaceScale());
+        Vec2I sourcePosition = sourceConnector_.entityLocation;
+        auto sources = worldClient_->at_tile<WireEntity>(sourceConnector_.entityLocation);
         if (!sources)
             return std::unexpected(std::move(sources.error()));
         if (auto source = sources->get(0)) {
-            WireNode node{.direction = m_sourceDirection, .nodeIndex = m_sourceConnector.nodeIndex};
+            WireNode node{.direction = sourceDirection_, .nodeIndex = sourceConnector_.nodeIndex};
             auto offset = source->node_position(node);
             if (!offset)
                 return std::unexpected(std::move(offset.error()));
@@ -491,7 +491,7 @@ std::expected<void, StarException> WirePane::renderImpl() {
             sourcePosition += *offset;
             drawLineColor = color->mix(Color::PALETTE_WHITE, phase);
         }
-        return renderWire(center_of_tile(sourcePosition), aimPos, drawLineColor);
+        return render_wire_(center_of_tile(sourcePosition), aimPos, drawLineColor);
     }
     return {};
 }
@@ -499,26 +499,26 @@ std::expected<void, StarException> WirePane::renderImpl() {
 std::expected<bool, StarException> WirePane::sendEvent(InputEvent const& event) {
     if (std::holds_alternative<MouseMoveEvent>(event) ||
         std::holds_alternative<MouseButtonDownEvent>(event))
-        m_mousePos = *context().mousePosition(event);
+        mousePos_ = *context().mousePosition(event);
     return false;
 }
 
 std::expected<WireConnector::SwingResult, StarException>
 WirePane::swing(WorldGeometry const& geometry, Vec2F pos, FireMode mode) {
     pos = geometry.xwrap(pos);
-    if (m_worldClient->is_tile_protected(Vec2I(pos))) {
-        m_connecting = false;
+    if (worldClient_->is_tile_protected(Vec2I(pos))) {
+        connecting_ = false;
         return Protected;
     }
     RectF bounds = {pos - Vec2F(16, 16), pos + Vec2F(16, 16)};
-    auto entities = m_worldClient->query<WireEntity>(bounds);
+    auto entities = worldClient_->query<WireEntity>(bounds);
     if (!entities)
         return std::unexpected(std::move(entities.error()));
     std::optional<WireConnection> matchNode;
     WireDirection matchDirection = WireDirection::Output;
     float bestDist = 10000;
     if (mode != FireMode::Primary)
-        m_connecting = false;
+        connecting_ = false;
     for (auto const& entity : *entities) {
         for (auto direction : {WireDirection::Input, WireDirection::Output}) {
             for (std::size_t i = 0; i < entity->node_count(direction); ++i) {
@@ -527,7 +527,7 @@ WirePane::swing(WorldGeometry const& geometry, Vec2F pos, FireMode mode) {
                 if (!offset)
                     return std::unexpected(std::move(offset.error()));
                 Vec2F center = center_of_tile(entity->tile_position() + *offset);
-                auto nodeBounds = RectF::with_size(center - m_nodeSize / 2.0f, m_nodeSize);
+                auto nodeBounds = RectF::with_size(center - nodeSize_ / 2.0f, nodeSize_);
                 auto contains = geometry.rect_contains(nodeBounds, pos);
                 if (!contains)
                     return std::unexpected(std::move(contains.error()));
@@ -553,30 +553,30 @@ WirePane::swing(WorldGeometry const& geometry, Vec2F pos, FireMode mode) {
     if (!matchNode)
         return Nothing;
     if (mode != FireMode::Primary) {
-        m_worldClient->disconnect_all_wires(matchNode->entityLocation,
-                                            WireNode{.direction = matchDirection,
-                                                     .nodeIndex = matchNode->nodeIndex});
+        worldClient_->disconnect_all_wires(matchNode->entityLocation,
+                                           WireNode{.direction = matchDirection,
+                                                    .nodeIndex = matchNode->nodeIndex});
         return Connect;
     }
-    if (m_connecting) {
-        if (m_sourceDirection == matchDirection ||
-            m_sourceConnector.entityLocation == matchNode->entityLocation)
+    if (connecting_) {
+        if (sourceDirection_ == matchDirection ||
+            sourceConnector_.entityLocation == matchNode->entityLocation)
             return Mismatch;
         if (matchDirection == WireDirection::Output) {
-            m_worldClient->connect_wire(*matchNode, m_sourceConnector);
+            worldClient_->connect_wire(*matchNode, sourceConnector_);
         } else {
-            m_worldClient->connect_wire(m_sourceConnector, *matchNode);
+            worldClient_->connect_wire(sourceConnector_, *matchNode);
         }
     } else {
-        m_connecting = true;
-        m_sourceDirection = matchDirection;
-        m_sourceConnector = *matchNode;
+        connecting_ = true;
+        sourceDirection_ = matchDirection;
+        sourceConnector_ = *matchNode;
     }
     return Connect;
 }
 
 bool WirePane::connecting() {
-    return m_connecting;
+    return connecting_;
 }
 
 }  // namespace Star

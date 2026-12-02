@@ -63,7 +63,7 @@ import star.image_metadata_database;
 namespace Star {
 
 std::expected<std::unique_ptr<MainInterfaceConfig>, StarException>
-MainInterfaceConfig::loadFromAssets(GuiContext& context) {
+MainInterfaceConfig::load_from_assets(GuiContext& context) {
     auto& root = context.root();
     auto assets = root.assets();
     if (!assets)
@@ -141,7 +141,7 @@ MainInterfaceConfig::loadFromAssets(GuiContext& context) {
         auto value = json->to_float();
         if (!value)
             return std::unexpected(std::move(value.error()));
-        config->debug_spatial_clear_time = std::move(*value);
+        config->debugSpatialClearTime = std::move(*value);
     }
     {
         auto json = (*assets)->json("/interface.config:debugMapClearTime");
@@ -150,7 +150,7 @@ MainInterfaceConfig::loadFromAssets(GuiContext& context) {
         auto value = json->to_float();
         if (!value)
             return std::unexpected(std::move(value.error()));
-        config->debug_map_clear_time = std::move(*value);
+        config->debugMapClearTime = std::move(*value);
     }
     {
         auto json = (*assets)->json("/interface.config:debugBackgroundColor");

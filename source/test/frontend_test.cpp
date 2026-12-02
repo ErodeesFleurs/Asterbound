@@ -1131,13 +1131,13 @@ void exercise_unavailable_audio(GameTest& fixture, Application const& applicatio
     auto created = Voice::create(fixture.root(), controller);
     ASSERT_TRUE(created) << created.error().what();
     auto& voice = **created;
-    ASSERT_TRUE(voice.availableDevices().empty());
+    ASSERT_TRUE(voice.available_devices().empty());
     Json settings =
         JsonObject{{"enabled", true}, {"inputEnabled", true}, {"deviceName", "absent microphone"}};
-    ASSERT_TRUE(voice.loadJson(settings, true));
+    ASSERT_TRUE(voice.load_json(settings, true));
     ASSERT_TRUE(voice.init());
     ASSERT_TRUE(voice.update(0));
-    auto saved = voice.saveJson();
+    auto saved = voice.save_json();
     EXPECT_TRUE(saved.get_bool("enabled").value_or(false));
     EXPECT_TRUE(saved.get_bool("inputEnabled").value_or(false));
     EXPECT_EQ(saved.get_string("deviceName").value_or(String()), "absent microphone");
@@ -1155,22 +1155,22 @@ void exercise_unavailable_microphone(GameTest& fixture, Application const& appli
     auto created = Voice::create(fixture.root(), controller);
     ASSERT_TRUE(created) << created.error().what();
     auto& voice = **created;
-    auto devices = voice.availableDevices();
+    auto devices = voice.available_devices();
     ASSERT_FALSE(devices.empty());
     Json prefs = JsonObject{{"inputEnabled", true}, {"deviceName", devices.front()}};
-    ASSERT_TRUE(voice.loadJson(prefs, true));
+    ASSERT_TRUE(voice.load_json(prefs, true));
     ASSERT_TRUE(voice.init());
     EXPECT_FALSE(controller->closeAudioInputDevice());
-    auto saved = voice.saveJson();
+    auto saved = voice.save_json();
     EXPECT_TRUE(saved.get_bool("inputEnabled").value_or(false));
     EXPECT_EQ(saved.get_string("deviceName").value_or(String()), devices.front());
 
     ASSERT_TRUE(
         SDL_SetHintWithPriority(SDL_HINT_AUDIO_DISK_INPUT_FILE, "/dev/zero", SDL_HINT_OVERRIDE));
-    ASSERT_TRUE(voice.loadJson(saved, true));
+    ASSERT_TRUE(voice.load_json(saved, true));
     ASSERT_TRUE(voice.update(0));
     EXPECT_FALSE(controller->closeAudioInputDevice());
-    ASSERT_TRUE(voice.setDeviceName(std::nullopt));
+    ASSERT_TRUE(voice.set_device_name(std::nullopt));
     EXPECT_TRUE(controller->closeAudioInputDevice());
 }
 
@@ -1225,8 +1225,8 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
     auto cursor = InterfaceCursor::create(**context);
     ASSERT_TRUE(cursor);
     auto size = (*cursor)->size();
-    ASSERT_TRUE((*cursor)->setCursor("invalid/path"));
-    ASSERT_TRUE((*cursor)->setCursor("invalid/path"));
+    ASSERT_TRUE((*cursor)->set_cursor("invalid/path"));
+    ASSERT_TRUE((*cursor)->set_cursor("invalid/path"));
     EXPECT_EQ(warnings->count.load(), 1u);
     EXPECT_EQ((*cursor)->size(), size);
     ASSERT_TRUE((*cursor)->drawable());
@@ -1244,21 +1244,21 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
                                  {"muteSfx", true},
                                  {"muteMusic", true}};
     ASSERT_TRUE(cinema.load(definition));
-    cinema.setTime(0);
+    cinema.set_time(0);
     EXPECT_FALSE(cinema.render());  // Missing renderer is not a content failure.
     ASSERT_FALSE(cinema.completed());
     ASSERT_TRUE((*context)->renderInit(application.renderer()));
     ASSERT_TRUE(cinema.render());
-    ASSERT_TRUE(cinema.suppressInput());
+    ASSERT_TRUE(cinema.suppress_input());
     std::optional<RectI> clip = RectI(5, 5, 25, 25);
     ASSERT_TRUE(application.renderer()->setScissorRect(clip));
-    cinema.setTime(6);
+    cinema.set_time(6);
     ASSERT_TRUE(cinema.render());
     EXPECT_EQ(application.renderer()->scissorRect(), clip);
     EXPECT_TRUE(cinema.completed());
-    EXPECT_FALSE(cinema.suppressInput());
-    EXPECT_FALSE(cinema.muteMusic());
-    EXPECT_FALSE(cinema.muteSfx());
+    EXPECT_FALSE(cinema.suppress_input());
+    EXPECT_FALSE(cinema.mute_music());
+    EXPECT_FALSE(cinema.mute_sfx());
     ASSERT_TRUE(application.renderer()->setScissorRect({}));
     auto database = root.item_database();
     ASSERT_TRUE(database);
@@ -1278,9 +1278,9 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
     ASSERT_TRUE((*slot)->render((*slot)->screenBoundRect()));
     EXPECT_FALSE((*durability)->active());
     ASSERT_TRUE(cinema.load(definition));
-    ASSERT_TRUE(cinema.loadOptional(std::unexpected(StarException("invalid cinematic asset"))));
+    ASSERT_TRUE(cinema.load_optional(std::unexpected(StarException("invalid cinematic asset"))));
     EXPECT_TRUE(cinema.completed());
-    EXPECT_FALSE(cinema.suppressInput());
+    EXPECT_FALSE(cinema.suppress_input());
 
     auto button = ButtonWidget::create(**context);
     ASSERT_TRUE(button);
@@ -1321,11 +1321,11 @@ const GameTestRegistration
                         auto cursor = InterfaceCursor::create(**context);
                         ASSERT_TRUE(cursor) << cursor.error().what();
                         for (float ui : {1.0f, 2.5f, 3.0f}) {
-                            ASSERT_TRUE((*cursor)->resetCursor());
+                            ASSERT_TRUE((*cursor)->reset_cursor());
                             auto scale = (*cursor)->scale(ui);
                             EXPECT_EQ(Vec2F((*cursor)->size()) * scale, Vec2F(16, 16) * ui);
                             EXPECT_EQ(Vec2F((*cursor)->offset()) * scale, Vec2F(2, 0) * ui);
-                            ASSERT_TRUE((*cursor)->setCursor("/cursors/reticle0.cursor"));
+                            ASSERT_TRUE((*cursor)->set_cursor("/cursors/reticle0.cursor"));
                             scale = (*cursor)->scale(ui);
                             EXPECT_EQ(Vec2F((*cursor)->size()) * scale, Vec2F(30, 30) * ui);
                             EXPECT_EQ(Vec2F((*cursor)->offset()) * scale, Vec2F(15, 15) * ui);
@@ -1385,7 +1385,7 @@ void exercise_teleport_replacement(GameTest& fixture, Application const& applica
     Json valid = JsonObject{{"destinations", JsonArray{destination}}};
     auto displayed = (*interface)->handle_interact_action(open(valid));
     ASSERT_TRUE(displayed) << displayed.error().what();
-    auto& manager = (*interface)->paneManager();
+    auto& manager = (*interface)->pane_manager();
     auto previous = as<TeleportDialog>(manager.topPane({PaneLayer::ModalWindow}));
     ASSERT_TRUE(previous);
     auto expectDestination = [](TeleportDialog& dialog, String const& name) {
@@ -1513,7 +1513,7 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     auto interface = MainInterface::create(**context, client, *painter, *cinema);
     ASSERT_TRUE(interface) << interface.error().what();
     auto& ui = **interface;
-    auto& panes = ui.paneManager();
+    auto& panes = ui.pane_manager();
     // Use the real UniverseClient request and MainInterface reset hooks. The
     // SDL fixture owns the surface, not ClientApplication's input/camera caches.
     auto uiPlayer = primary;
@@ -1535,8 +1535,8 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
         {InteractActionType::ShowPopup, primary->entity_id(),
          JsonObject{{"message", "Only the first pilot should see this"}, {"sound", ""}}}));
     ASSERT_TRUE(ui.update(1.0f / 60));
-    auto popup = ui.findRegisteredPane("popup");
-    auto actionBar = ui.findRegisteredPane("ActionBar");
+    auto popup = ui.find_registered_pane("popup");
+    auto actionBar = ui.find_registered_pane("ActionBar");
     ASSERT_TRUE(popup && *popup && panes.isDisplayed(*popup));
     ASSERT_TRUE(actionBar && *actionBar && panes.isDisplayed(*actionBar));
 
@@ -1685,15 +1685,15 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     EXPECT_FALSE(panes.isDisplayed(chestPane));
     EXPECT_FALSE(panes.isDisplayed(*oldInventory));
     EXPECT_FALSE(panes.isDisplayed(*popup));
-    auto retired = ui.findRegisteredPane("popup");
+    auto retired = ui.find_registered_pane("popup");
     ASSERT_TRUE(retired) << retired.error().what();
     EXPECT_FALSE(*retired);
 
-    auto retained = ui.findRegisteredPane("ActionBar");
+    auto retained = ui.find_registered_pane("ActionBar");
     ASSERT_TRUE(retained && *retained);
     EXPECT_EQ(*retained, *actionBar);
     EXPECT_TRUE(panes.isDisplayed(*retained));
-    auto selected = ui.callPane("ActionBar", "essentialClick", {"essentialBar1"});
+    auto selected = ui.call_pane("ActionBar", "essentialClick", {"essentialBar1"});
     ASSERT_TRUE(selected) << selected.error().what();
     EXPECT_EQ(secondary->inventory()->selected_action_bar_location(),
               SelectedActionBarLocation(EssentialItem::BeamAxe));
@@ -1771,7 +1771,7 @@ void exercise_inventory_pet_panel(GameTest& fixture, Application const& applicat
     ASSERT_TRUE(cinema) << cinema.error().what();
     auto interface = MainInterface::create(**context, client, *painter, *cinema);
     ASSERT_TRUE(interface) << interface.error().what();
-    auto& manager = (*interface)->paneManager();
+    auto& manager = (*interface)->pane_manager();
     auto opened = manager.displayRegisteredPane(MainInterfacePanes::Inventory);
     ASSERT_TRUE(opened && *opened);
     auto inventory = manager.registeredPane(MainInterfacePanes::Inventory);
@@ -2034,7 +2034,7 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
     auto interface = MainInterface::create(**context, client, *painter, *cinema);
     if (!succeeded(interface, "create the native main interface"))
         return;
-    auto& manager = (*interface)->paneManager();
+    auto& manager = (*interface)->pane_manager();
     auto opened = manager.displayRegisteredPane(MainInterfacePanes::Inventory);
     auto inventory = manager.registeredPane(MainInterfacePanes::Inventory);
     if (!succeeded(opened, "display inventory") || !fixture.check(*opened, "inventory opens") ||
@@ -2231,7 +2231,7 @@ void exercise_tooltip_effect_sources(GameTest& fixture, Application const& appli
                                            JsonObject{{"statusEffects", std::move(effects)}});
             if (!armor)
                 return std::unexpected(std::move(armor.error()));
-            return ItemTooltipBuilder::buildItemTooltip(**context, *armor);
+            return item_tooltip_builder::build_item_tooltip(**context, *armor);
         };
         auto expect_rows = [&](JsonArray effects, std::initializer_list<std::string_view> labels) {
             auto tooltip = build_tooltip(std::move(effects));
@@ -3061,7 +3061,7 @@ std::optional<RectF> separate_against(List<RectF> const& obstacles, RectF box) {
     EXPECT_EQ(matches.size(), 1u);
     std::optional<RectF> result;
     for (auto const& match : matches)
-        result = match.separated_box;
+        result = match.separatedBox;
     return result;
 }
 
@@ -3102,65 +3102,66 @@ const GameTestRegistration voiceSettings(
         auto initialized = voice.init();
         ASSERT_TRUE(initialized) << initialized.error().what();
         auto expectState = [&](String const& input, String const& channel, int channels) {
-            auto saved = voice.saveJson();
+            auto saved = voice.save_json();
             auto inputName = saved.get_string("inputMode");
             auto channelName = saved.get_string("channelMode");
             ASSERT_TRUE(inputName);
             ASSERT_TRUE(channelName);
             EXPECT_EQ(*inputName, input);
             EXPECT_EQ(*channelName, channel);
-            EXPECT_EQ(voice.encoderChannels(), channels);
+            EXPECT_EQ(voice.encoder_channels(), channels);
         };
         expectState("PushToTalk", "Mono", 1);
-        auto defaults = voice.saveJson();
-        ASSERT_TRUE(voice.loadJson(JsonObject{}, true));
-        EXPECT_EQ(voice.saveJson(), defaults);
+        auto defaults = voice.save_json();
+        ASSERT_TRUE(voice.load_json(JsonObject{}, true));
+        EXPECT_EQ(voice.save_json(), defaults);
         ASSERT_TRUE(
-            voice.loadJson(JsonObject{{"inputMode", Json()}, {"channelMode", Json()}}, true));
-        EXPECT_EQ(voice.saveJson(), defaults);
+            voice.load_json(JsonObject{{"inputMode", Json()}, {"channelMode", Json()}}, true));
+        EXPECT_EQ(voice.save_json(), defaults);
 
         ASSERT_TRUE(
-            voice.loadJson(JsonObject{{"inputMode", "vOiCeAcTiViTy"}, {"channelMode", "sTeReO"}},
-                           true));
+            voice.load_json(JsonObject{{"inputMode", "vOiCeAcTiViTy"}, {"channelMode", "sTeReO"}},
+                            true));
         expectState("VoiceActivity", "Stereo", 2);
-        auto stereo = voice.saveJson();
-        ASSERT_TRUE(voice.loadJson(JsonObject{}, true));
-        EXPECT_EQ(voice.saveJson(), stereo);
+        auto stereo = voice.save_json();
+        ASSERT_TRUE(voice.load_json(JsonObject{}, true));
+        EXPECT_EQ(voice.save_json(), stereo);
         ASSERT_TRUE(
-            voice.loadJson(JsonObject{{"inputMode", Json()}, {"channelMode", Json()}}, true));
-        EXPECT_EQ(voice.saveJson(), stereo);
+            voice.load_json(JsonObject{{"inputMode", Json()}, {"channelMode", Json()}}, true));
+        EXPECT_EQ(voice.save_json(), stereo);
         ASSERT_TRUE(
-            voice.loadJson(JsonObject{{"inputMode", "pUsHtOtAlK"}, {"channelMode", "mOnO"}}, true));
+            voice.load_json(JsonObject{{"inputMode", "pUsHtOtAlK"}, {"channelMode", "mOnO"}},
+                            true));
         expectState("PushToTalk", "Mono", 1);
-        ASSERT_TRUE(voice.loadJson(stereo, true));
+        ASSERT_TRUE(voice.load_json(stereo, true));
         expectState("VoiceActivity", "Stereo", 2);
-        EXPECT_EQ(voice.saveJson(), stereo);
+        EXPECT_EQ(voice.save_json(), stereo);
 
         for (String const& field : {String("inputMode"), String("channelMode")}) {
             for (std::string_view name : {"", "unknown", "日本語", "Mono "}) {
                 auto result =
-                    voice.loadJson(JsonObject{{"enabled", false}, {field, String(name)}}, true);
+                    voice.load_json(JsonObject{{"enabled", false}, {field, String(name)}}, true);
                 ASSERT_FALSE(result);
                 EXPECT_TRUE(result.error().is<MapException>());
-                EXPECT_EQ(voice.saveJson(), stereo);
-                EXPECT_EQ(voice.encoderChannels(), 2);
+                EXPECT_EQ(voice.save_json(), stereo);
+                EXPECT_EQ(voice.encoder_channels(), 2);
             }
             auto embeddedNull =
-                voice.loadJson(JsonObject{{"enabled", false},
-                                          {field, String(std::string_view("Mono\0", 5))}},
-                               true);
+                voice.load_json(JsonObject{{"enabled", false},
+                                           {field, String(std::string_view("Mono\0", 5))}},
+                                true);
             ASSERT_FALSE(embeddedNull);
             EXPECT_TRUE(embeddedNull.error().is<MapException>());
-            EXPECT_EQ(voice.saveJson(), stereo);
+            EXPECT_EQ(voice.save_json(), stereo);
             for (std::string_view bytes :
                  {std::string_view("\xff", 1), std::string_view("Mono\xff", 5),
                   std::string_view("zzzz\xc3", 5), std::string_view("\xc3\xa9\xff", 3)}) {
                 auto result =
-                    voice.loadJson(JsonObject{{"enabled", false}, {field, String(bytes)}}, true);
+                    voice.load_json(JsonObject{{"enabled", false}, {field, String(bytes)}}, true);
                 ASSERT_FALSE(result);
                 EXPECT_TRUE(result.error().is<UnicodeException>());
-                EXPECT_EQ(voice.saveJson(), stereo);
-                EXPECT_EQ(voice.encoderChannels(), 2);
+                EXPECT_EQ(voice.save_json(), stereo);
+                EXPECT_EQ(voice.encoder_channels(), 2);
             }
         }
     });
@@ -3684,7 +3685,7 @@ const GameTestRegistration client_command_routing(
                       {"Cycle", {"before", "/Branch", "/swap", "/Branch", "after"}},
                       {"Branch", {"/Cycle", "/Probe", "/DeBuG", "/probe argument  with  spaces"}},
                       {"Self", {"/Self"}}});
-        commands.detachInterface();  // /swap now produces a regular child command error.
+        commands.detach_interface();  // /swap now produces a regular child command error.
         auto expanded = commands.handle_command("/Cycle");
         ASSERT_TRUE(expanded) << expanded.error().what();
         EXPECT_EQ(*expanded,
@@ -4204,10 +4205,10 @@ public:
         return pane;
     }
     std::expected<std::optional<Json>, StarException> evaluate(String const& code) {
-        return m_script.eval<Json>(code);
+        return script.eval<Json>(code);
     }
     bool scriptsInitialized() const {
-        return m_script.initialized();
+        return script.initialized();
     }
 private:
     explicit ScriptTestPane(GuiContext& context) : BaseScriptPane(context) {}
@@ -4333,8 +4334,8 @@ void exercise_chat_history(GameTest& fixture, Application const& application) {
     storage.messages = {message(3), message(2), message(1)}
     return true
   )LUA");
-    ASSERT_TRUE((*pane)->stopScripts());
-    ASSERT_TRUE((*pane)->resumeScripts());
+    ASSERT_TRUE((*pane)->stop_scripts());
+    ASSERT_TRUE((*pane)->resume_scripts());
     check(R"LUA(
     assert_log({1, 2, 3})
     assert_drawn({3, 2, 1})
@@ -4362,8 +4363,8 @@ void exercise_chat_history(GameTest& fixture, Application const& application) {
     addHistory("sent")
     return true
   )LUA");
-    ASSERT_TRUE((*pane)->stopScripts());
-    ASSERT_TRUE((*pane)->resumeScripts());
+    ASSERT_TRUE((*pane)->stop_scripts());
+    ASSERT_TRUE((*pane)->resume_scripts());
     check(R"LUA(
     assert_log({9, 10, 11})
     assert_drawn({11, 10, 9})
@@ -4589,7 +4590,7 @@ const GameTestRegistration paneErrorDefaults(
         auto& pane = *setup->pane;
         ASSERT_TRUE(pane.displayed());
         auto prepare = [&](String const& method) {
-            EXPECT_TRUE(pane.resumeScripts());
+            EXPECT_TRUE(pane.resume_scripts());
             EXPECT_TRUE(pane.evaluate("function " + method +
                                       "() error('intentional pane call failure') end"));
         };
@@ -4619,7 +4620,7 @@ const GameTestRegistration paneErrorDefaults(
             EXPECT_FALSE(*result);
         });
         EXPECT_FALSE(pane.scriptsInitialized());
-        ASSERT_TRUE(pane.resumeScripts());
+        ASSERT_TRUE(pane.resume_scripts());
         auto duplicate = pane.add_callbacks("pane", LuaCallbacks{});
         EXPECT_FALSE(duplicate);
         auto malformed =
@@ -5282,7 +5283,7 @@ const GameTestRegistration scriptInputEditor(
         auto actions = (**action).get_array("actions");
         ASSERT_TRUE(actions) << actions.error().what();
         EXPECT_EQ(*actions, (JsonArray{"ChatStop"}));
-        auto release = pane.inputJson(KeyUpEvent{Key::Backspace});
+        auto release = pane.input_json(KeyUpEvent{Key::Backspace});
         ASSERT_TRUE(release) << release.error().what();
         auto releaseActions = release->get_array("actions");
         ASSERT_TRUE(releaseActions) << releaseActions.error().what();
@@ -5291,7 +5292,7 @@ const GameTestRegistration scriptInputEditor(
         ASSERT_TRUE(committed) << committed.error().what();
         EXPECT_TRUE(*committed);
         EXPECT_EQ((*editor)->getText(), String("A中🙂"));
-        auto forwarded = pane.forwardEvent(KeyDownEvent{Key::Backspace, KeyMod::NoMod});
+        auto forwarded = pane.forward_event(KeyDownEvent{Key::Backspace, KeyMod::NoMod});
         ASSERT_TRUE(forwarded) << forwarded.error().what();
         EXPECT_TRUE(*forwarded);
         EXPECT_EQ((*editor)->getText(), String("A中"));
@@ -5403,7 +5404,7 @@ const GameTestRegistration uiWorldScope(
         ASSERT_TRUE(script->set_callbacks("retained", *retained));
         LuaCallbacks callbacks;
         ASSERT_TRUE(
-            callbacks.register_callback("paneIdAvailable", &MainInterface::paneIdAvailable));
+            callbacks.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         unsigned destroyed = 0;
         ASSERT_TRUE(
             callbacks
@@ -5566,7 +5567,7 @@ const GameTestRegistration uiInputAndQueue(
         ASSERT_TRUE(controller.set_lua_root(*luaRoot));
         LuaCallbacks callbacks;
         ASSERT_TRUE(
-            callbacks.register_callback("paneIdAvailable", &MainInterface::paneIdAvailable));
+            callbacks.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         ASSERT_TRUE(
             callbacks.register_callback("bindRegisteredPane",
                                         [&](String const& id)
@@ -6405,7 +6406,7 @@ const GameTestRegistration uiRetainedWindow(
         std::shared_ptr<ScriptTestPane> instance;
         LuaCallbacks callbacks;
         ASSERT_TRUE(
-            callbacks.register_callback("paneIdAvailable", &MainInterface::paneIdAvailable));
+            callbacks.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         ASSERT_TRUE(
             callbacks.register_callback("bindRegisteredPane",
                                         [&](String const&)
@@ -6682,7 +6683,7 @@ const GameTestRegistration uiGlobalActions(
         unsigned created = 0;
         LuaCallbacks callbacks;
         ASSERT_TRUE(
-            callbacks.register_callback("paneIdAvailable", &MainInterface::paneIdAvailable));
+            callbacks.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         ASSERT_TRUE(callbacks.register_callback("paneLayerOccupied", [&](String const&) {
             return static_cast<bool>(panes.topPane({PaneLayer::ModalWindow}));
         }));
@@ -7130,7 +7131,7 @@ const GameTestRegistration codexPresentation(
                                                                 {"nullField", Json()}}})));
         LuaCallbacks interface;
         ASSERT_TRUE(
-            interface.register_callback("paneIdAvailable", &MainInterface::paneIdAvailable));
+            interface.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         ASSERT_TRUE(interface.register_callback("paneLayerOccupied", [&](String const&) {
             return static_cast<bool>(panes.topPane({PaneLayer::ModalWindow}));
         }));
@@ -8087,7 +8088,7 @@ const GameTestRegistration questLogPresentation(
         ASSERT_TRUE(controller);
         LuaCallbacks interface;
         ASSERT_TRUE(
-            interface.register_callback("paneIdAvailable", &MainInterface::paneIdAvailable));
+            interface.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         ASSERT_TRUE(
             interface.register_callback("bindRegisteredPane",
                                         [&](String const&)
@@ -8342,7 +8343,7 @@ const GameTestRegistration questDialogs(
         std::shared_ptr<ScriptTestPane> pane;
         LuaCallbacks interface;
         ASSERT_TRUE(
-            interface.register_callback("paneIdAvailable", &MainInterface::paneIdAvailable));
+            interface.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         ASSERT_TRUE(interface.register_callback("paneLayerOccupied", [&](String const&) {
             return static_cast<bool>(panes.topPane({PaneLayer::ModalWindow}));
         }));
@@ -8411,7 +8412,7 @@ const GameTestRegistration questDialogs(
                                                 if (auto shown = pane->show(); !shown)
                                                     return std::unexpected(
                                                         std::move(shown.error()));
-                                                return pane->resumeScripts();
+                                                return pane->resume_scripts();
                                             }
                                             return panes.displayPane(PaneLayer::ModalWindow, pane,
                                                                      {});
@@ -8524,12 +8525,12 @@ const GameTestRegistration questDialogs(
         ASSERT_TRUE(resolved) << resolved.error().what();
         EXPECT_EQ(resolved->get_bool("suppressInput"), true);
         ASSERT_TRUE(pane->call("close"));
-        EXPECT_TRUE((*cinematic)->suppressInput());
+        EXPECT_TRUE((*cinematic)->suppress_input());
         EXPECT_EQ(cinemaLoads, 1);
         ASSERT_TRUE(pane->call("btnAccept"));
         EXPECT_EQ(cinemaLoads, 1);
-        (*cinematic)->setTime(2);
-        EXPECT_FALSE((*cinematic)->suppressInput());
+        (*cinematic)->set_time(2);
+        EXPECT_FALSE((*cinematic)->suppress_input());
         ASSERT_TRUE(panes.dismissPane(pane));
         ASSERT_TRUE(update());
         EXPECT_EQ(text("marker"), String("portrait"));
@@ -8543,7 +8544,7 @@ const GameTestRegistration questDialogs(
         EXPECT_NE((*objective)->size(), Vec2I{});
         // This is the generic centralized capability-retirement primitive, not a
         // dialog-specific reload path. Native display membership survives it.
-        ASSERT_TRUE(pane->stopScripts());
+        ASSERT_TRUE(pane->stop_scripts());
         EXPECT_TRUE(panes.isDisplayed(pane));
         EXPECT_EQ((*offered)->state(), QuestState::Offer);
         ASSERT_TRUE(pane->remove_callbacks("player"));
@@ -8757,7 +8758,7 @@ const GameTestRegistration planetTextPresentation(
         ASSERT_TRUE(context);
         auto assets = root.assets();
         ASSERT_TRUE(assets);
-        auto available = MainInterface::paneIdAvailable("PlanetText");
+        auto available = MainInterface::pane_id_available("PlanetText");
         ASSERT_TRUE(available);
         EXPECT_TRUE(*available);
         auto config = (*assets)->json("/interface/asterbound/planettext/planettext.config");
@@ -8951,7 +8952,7 @@ const GameTestRegistration planetTextPresentation(
         ASSERT_TRUE(root.reload());
         ASSERT_TRUE(step(0.01f));  // Reload preserves timer/text/handle, no init-time tick.
         EXPECT_EQ((*text)->getText(), String("[B] B"));
-        ASSERT_TRUE(pane->stopScripts());
+        ASSERT_TRUE(pane->stop_scripts());
         auto replacement = (*factory)->create();
         ASSERT_TRUE(replacement);
         auto replacement_callbacks = lua_bindings::make_player_callbacks(root, **replacement);
@@ -8959,18 +8960,18 @@ const GameTestRegistration planetTextPresentation(
         ASSERT_TRUE(pane->remove_callbacks("player"));
         ASSERT_TRUE(pane->add_callbacks("player", *replacement_callbacks));
         activePlayer = *replacement;
-        ASSERT_TRUE(pane->resumeScripts());
+        ASSERT_TRUE(pane->resume_scripts());
         ASSERT_TRUE(step(0.01f));  // Off-world without a cinematic continues, never resets.
         EXPECT_TRUE(pane->visibility());
         ASSERT_TRUE(step(1.0f));
         EXPECT_FALSE(pane->visibility());
         ASSERT_TRUE(startCinema());
         ASSERT_TRUE(step(0.1f));  // Replacement actor is off-world: reset and hide.
-        ASSERT_TRUE(pane->stopScripts());
+        ASSERT_TRUE(pane->stop_scripts());
         ASSERT_TRUE(pane->remove_callbacks("player"));
         ASSERT_TRUE(pane->add_callbacks("player", *player_callbacks));
         activePlayer = *player;
-        ASSERT_TRUE(pane->resumeScripts());
+        ASSERT_TRUE(pane->resume_scripts());
         worldAvailable = true;
         ASSERT_TRUE(bindWorld(**worldA));
         (*cinematic)->stop();

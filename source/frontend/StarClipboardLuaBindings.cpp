@@ -43,17 +43,17 @@ import star.image_scaling;
 namespace Star {
 namespace {
 
-constexpr unsigned maxPixels = 4 * 1024 * 1024;
-constexpr unsigned thumbnailEdge = 128;
+constexpr unsigned MAX_PIXELS = 4 * 1024 * 1024;
+constexpr unsigned THUMBNAIL_EDGE = 128;
 
 std::optional<Vec2U> thumbnail_size(unsigned width, unsigned height) {
-    if (!width || !height || width > 4096 || height > 4096 || width * height > maxPixels)
+    if (!width || !height || width > 4096 || height > 4096 || width * height > MAX_PIXELS)
         return {};
     auto longest = std::max(width, height);
-    if (longest <= thumbnailEdge)
+    if (longest <= THUMBNAIL_EDGE)
         return Vec2U(width, height);
     auto edge = [longest](unsigned extent) {
-        return std::max(1u, (extent * thumbnailEdge + longest / 2) / longest);
+        return std::max(1u, (extent * THUMBNAIL_EDGE + longest / 2) / longest);
     };
     return Vec2U(edge(width), edge(height));
 }
@@ -63,7 +63,7 @@ std::optional<Image> decode_jpeg_thumbnail(std::string_view bytes) {
     auto handle = decoder.get();
     auto source = reinterpret_cast<unsigned char const*>(bytes.data());
     if (!handle || tj3Set(handle, TJPARAM_STOPONWARNING, 1) ||
-        tj3Set(handle, TJPARAM_SCANLIMIT, 100) || tj3Set(handle, TJPARAM_MAXPIXELS, maxPixels) ||
+        tj3Set(handle, TJPARAM_SCANLIMIT, 100) || tj3Set(handle, TJPARAM_MAXPIXELS, MAX_PIXELS) ||
         tj3Set(handle, TJPARAM_MAXMEMORY, 64) || tj3Set(handle, TJPARAM_SAVEMARKERS, 0) ||
         tj3Set(handle, TJPARAM_BOTTOMUP, 1) || tj3DecompressHeader(handle, source, bytes.size()))
         return {};
@@ -77,7 +77,7 @@ std::optional<Image> decode_jpeg_thumbnail(std::string_view bytes) {
     auto longest = static_cast<unsigned>(std::max(width, height));
     tjscalingfactor scale{1, 1};
     if (!tj3Get(handle, TJPARAM_LOSSLESS)) {
-        while (scale.denom < 8 && longest >= thumbnailEdge * scale.denom * 2)
+        while (scale.denom < 8 && longest >= THUMBNAIL_EDGE * scale.denom * 2)
             scale.denom *= 2;
         if (tj3SetScalingFactor(handle, scale))
             return {};
@@ -206,9 +206,9 @@ std::optional<Image> decode_thumbnail(std::string_view bytes) {
 }  // namespace
 
 std::expected<LuaCallbacks, StarException>
-lua_bindings::makeClipboardCallbacks(Input& input, RootBase& root, Logger& logger,
-                                     std::shared_ptr<ApplicationController> appController,
-                                     bool alwaysAllow) {
+lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& logger,
+                                       std::shared_ptr<ApplicationController> appController,
+                                       bool alwaysAllow) {
     LuaCallbacks callbacks;
     auto available = [appController, alwaysAllow, &input]() {
         return alwaysAllow || (appController->isFocused() && input.clipboard_allowed());

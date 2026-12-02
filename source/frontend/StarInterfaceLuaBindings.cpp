@@ -43,10 +43,10 @@ import star.weighted_pool;
 import star.ordered_set;
 import star.data_stream_devices;
 
-typedef struct ZSTD_CCtx_s ZSTD_CCtx;
-typedef struct ZSTD_DCtx_s ZSTD_DCtx;
-typedef ZSTD_DCtx ZSTD_DStream;
-typedef ZSTD_CCtx ZSTD_CStream;
+typedef struct ZSTD_CCtx_s ZSTD_CCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef struct ZSTD_DCtx_s ZSTD_DCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_DCtx ZSTD_DStream;        // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_CCtx ZSTD_CStream;        // NOLINT(readability-identifier-naming): zstd C API.
 import star.zstd_compression;
 import star.net_compatibility;
 import star.worker_pool;
@@ -182,16 +182,16 @@ import star.client_context;
 namespace Star {
 
 std::expected<LuaCallbacks, StarException>
-lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
+lua_bindings::make_interface_callbacks(MainInterface& mainInterface) {
     LuaCallbacks callbacks;
-    auto lifetime = mainInterface.callbackStopToken();
+    auto lifetime = mainInterface.callback_stop_token();
     if (auto r = callbacks.register_callback("hudVisible",
                                              [&mainInterface,
                                               lifetime]() -> std::expected<bool, StarException> {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 return mainInterface.hudVisible();
+                                                 return mainInterface.hud_visible();
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -201,7 +201,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 mainInterface.setHudVisible(visible);
+                                                 mainInterface.set_hud_visible(visible);
                                                  return {};
                                              });
         !r)
@@ -212,7 +212,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 mainInterface.returnToTitle();
+                                                 mainInterface.return_to_title();
                                                  return {};
                                              });
         !r)
@@ -227,7 +227,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                             auto item = handle.get<std::shared_ptr<Item>>();
                                             if (!item)
                                                 return std::unexpected(std::move(item.error()));
-                                            auto tooltip = mainInterface.itemTooltip(item->get());
+                                            auto tooltip = mainInterface.item_tooltip(item->get());
                                             if (!tooltip)
                                                 return std::unexpected(std::move(tooltip.error()));
                                             return handle.engine().create_userdata(
@@ -241,7 +241,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 return mainInterface.playCinematic(config);
+                                                 return mainInterface.play_cinematic(config);
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -255,8 +255,8 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                            return std::unexpected(
                                                GuiException("Interface is detached"));
                                        auto canvas =
-                                           mainInterface.fetchCanvas(name,
-                                                                     ignoreScale.value_or(false));
+                                           mainInterface.fetch_canvas(name,
+                                                                      ignoreScale.value_or(false));
                                        if (!canvas)
                                            return std::unexpected(std::move(canvas.error()));
                                        if (*canvas)
@@ -278,24 +278,24 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                             if (lifetime.stop_requested())
                                                 return std::unexpected(
                                                     GuiException("Interface is detached"));
-                                            return mainInterface.callPane(id, method,
-                                                                          arguments.value_or(
-                                                                              JsonArray{}));
+                                            return mainInterface.call_pane(id, method,
+                                                                           arguments.value_or(
+                                                                               JsonArray{}));
                                         });
         !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("sendPaneEvent",
-                                        [&mainInterface, lifetime](String const& id,
-                                                                   String const& event,
-                                                                   Json payload)
-                                            -> std::expected<void, StarException> {
-                                            if (lifetime.stop_requested())
-                                                return std::unexpected(
-                                                    GuiException("Interface is detached"));
-                                            return mainInterface.sendPaneEvent(id, event,
-                                                                               std::move(payload));
-                                        });
+    if (auto r = callbacks.register_callback("sendPaneEvent",
+                                             [&mainInterface, lifetime](String const& id,
+                                                                        String const& event,
+                                                                        Json payload)
+                                                 -> std::expected<void, StarException> {
+                                                 if (lifetime.stop_requested())
+                                                     return std::unexpected(
+                                                         GuiException("Interface is detached"));
+                                                 return mainInterface.send_pane_event(id, event,
+                                                                                      std::move(
+                                                                                          payload));
+                                             });
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r =
@@ -306,8 +306,8 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                             if (lifetime.stop_requested())
                                                 return std::unexpected(
                                                     GuiException("Interface is detached"));
-                                            return mainInterface.createPane(id, std::move(config),
-                                                                            layer);
+                                            return mainInterface.create_pane(id, std::move(config),
+                                                                             layer);
                                         });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -317,7 +317,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 return mainInterface.destroyPane(id);
+                                                 return mainInterface.destroy_pane(id);
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -327,7 +327,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 return mainInterface.uiSession();
+                                                 return mainInterface.ui_session();
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -337,7 +337,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 return MainInterface::paneIdAvailable(id);
+                                                 return MainInterface::pane_id_available(id);
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -348,7 +348,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                             if (lifetime.stop_requested())
                                                 return std::unexpected(
                                                     GuiException("Interface is detached"));
-                                            return mainInterface.paneInputTargets();
+                                            return mainInterface.pane_input_targets();
                                         });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -358,7 +358,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 return mainInterface.paneLayerOccupied(layer);
+                                                 return mainInterface.pane_layer_occupied(layer);
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -369,7 +369,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                             if (lifetime.stop_requested())
                                                 return std::unexpected(
                                                     GuiException("Interface is detached"));
-                                            auto pane = mainInterface.findRegisteredPane(name);
+                                            auto pane = mainInterface.find_registered_pane(name);
                                             if (!pane)
                                                 return std::unexpected(std::move(pane.error()));
                                             return *pane && (*pane)->isDisplayed();
@@ -383,7 +383,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                             if (lifetime.stop_requested())
                                                 return std::unexpected(
                                                     GuiException("Interface is detached"));
-                                            auto pane = mainInterface.findRegisteredPane(name);
+                                            auto pane = mainInterface.find_registered_pane(name);
                                             if (!pane)
                                                 return std::unexpected(std::move(pane.error()));
                                             return *pane && (*pane)->isDisplayed() &&
@@ -397,7 +397,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 return mainInterface.cinematicActive();
+                                                 return mainInterface.cinematic_active();
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -407,7 +407,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 return mainInterface.cursorWorldPosition();
+                                                 return mainInterface.cursor_world_position();
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -417,7 +417,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 return mainInterface.travelState();
+                                                 return mainInterface.travel_state();
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -450,7 +450,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                        if (lifetime.stop_requested())
                                            return std::unexpected(
                                                GuiException("Interface is detached"));
-                                       auto entity = mainInterface.portraitEntity(id);
+                                       auto entity = mainInterface.portrait_entity(id);
                                        if (!entity)
                                            return std::optional<LuaUserData>{};
                                        auto handle = engine.create_userdata(std::move(entity));
@@ -466,7 +466,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 return mainInterface.cursorView();
+                                                 return mainInterface.cursor_view();
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -476,7 +476,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 return mainInterface.inventoryChanged();
+                                                 return mainInterface.inventory_changed();
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -486,7 +486,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 return mainInterface.togglePane(id);
+                                                 return mainInterface.toggle_pane(id);
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -498,7 +498,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                             if (lifetime.stop_requested())
                                                 return std::unexpected(
                                                     GuiException("Interface is detached"));
-                                            auto pane = mainInterface.findRegisteredPane(name);
+                                            auto pane = mainInterface.find_registered_pane(name);
                                             if (!pane)
                                                 return std::unexpected(std::move(pane.error()));
                                             if (!*pane)
@@ -516,7 +516,7 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                                  if (lifetime.stop_requested())
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
-                                                 return mainInterface.displayRegisteredPane(name);
+                                                 return mainInterface.display_registered_pane(name);
                                              });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -539,8 +539,8 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
                                             if (lifetime.stop_requested())
                                                 return std::unexpected(
                                                     GuiException("Interface is detached"));
-                                            return mainInterface.queueMessage(message, cooldown,
-                                                                              spring.value_or(0));
+                                            return mainInterface.queue_message(message, cooldown,
+                                                                               spring.value_or(0));
                                         });
         !r)
         return std::unexpected(std::move(r.error()));
@@ -548,12 +548,12 @@ lua_bindings::makeInterfaceCallbacks(MainInterface& mainInterface) {
 }
 
 std::expected<LuaCallbacks, StarException>
-lua_bindings::make_chat_callbacks(MainInterface& main_interface, UniverseClient& client) {
+lua_bindings::make_chat_callbacks(MainInterface& mainInterface, UniverseClient& client) {
     LuaCallbacks callbacks;
-    auto lifetime = main_interface.callbackStopToken();
+    auto lifetime = mainInterface.callback_stop_token();
     if (auto r = callbacks.register_callback("send",
                                              [&client, lifetime](String const& message,
-                                                                 std::optional<String> mode_name,
+                                                                 std::optional<String> modeName,
                                                                  std::optional<bool> speak,
                                                                  std::optional<JsonObject> data)
                                                  -> std::expected<void, StarException> {
@@ -561,9 +561,9 @@ lua_bindings::make_chat_callbacks(MainInterface& main_interface, UniverseClient&
                                                      return std::unexpected(
                                                          GuiException("Interface is detached"));
                                                  ChatSendMode mode = ChatSendMode::Broadcast;
-                                                 if (mode_name) {
+                                                 if (modeName) {
                                                      auto parsed = enum_value<CHAT_SEND_MODE_NAMES>(
-                                                         *mode_name);
+                                                         *modeName);
                                                      if (!parsed)
                                                          return std::unexpected(
                                                              std::move(parsed.error()));
@@ -590,20 +590,20 @@ lua_bindings::make_chat_callbacks(MainInterface& main_interface, UniverseClient&
         return std::unexpected(std::move(r.error()));
     if (auto r =
             callbacks.register_callback("command",
-                                        [&main_interface, lifetime](String const& command)
+                                        [&mainInterface, lifetime](String const& command)
                                             -> std::expected<StringList, StarException> {
                                             if (lifetime.stop_requested())
                                                 return std::unexpected(
                                                     GuiException("Interface is detached"));
-                                            return main_interface.executeClientCommand(command);
+                                            return mainInterface.execute_client_command(command);
                                         });
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r =
             callbacks
                 .register_callback("addMessage",
-                                   [&client, &main_interface, lifetime](String const& text,
-                                                                        std::optional<Json> config)
+                                   [&client, &mainInterface, lifetime](String const& text,
+                                                                       std::optional<Json> config)
                                        -> std::expected<void, StarException> {
                                        if (lifetime.stop_requested())
                                            return std::unexpected(
@@ -613,7 +613,7 @@ lua_bindings::make_chat_callbacks(MainInterface& main_interface, UniverseClient&
                                                    client.client_context()->connection_id(),
                                                    "",
                                                    text};
-                                       bool show_pane = true;
+                                       bool showPane = true;
                                        if (config) {
                                            auto mode = config->opt_string("mode");
                                            if (!mode)
@@ -641,31 +641,31 @@ lua_bindings::make_chat_callbacks(MainInterface& main_interface, UniverseClient&
                                                return std::unexpected(std::move(nickname.error()));
                                            if (*nickname)
                                                message.fromNick = std::move(**nickname);
-                                           auto from_connection =
+                                           auto fromConnection =
                                                chat_connection_id(*config, message.fromConnection);
-                                           if (!from_connection)
+                                           if (!fromConnection)
                                                return std::unexpected(
-                                                   std::move(from_connection.error()));
-                                           message.fromConnection = *from_connection;
+                                                   std::move(fromConnection.error()));
+                                           message.fromConnection = *fromConnection;
                                            auto show = config->get_bool("showPane", true);
                                            if (!show)
                                                return std::unexpected(std::move(show.error()));
-                                           show_pane = *show;
+                                           showPane = *show;
                                        }
-                                       return main_interface.add_chat_messages({std::move(message)},
-                                                                               show_pane);
+                                       return mainInterface.add_chat_messages({std::move(message)},
+                                                                              showPane);
                                    });
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r =
             callbacks.register_callback("input",
-                                        [&main_interface,
+                                        [&mainInterface,
                                          lifetime]() -> std::expected<String, StarException> {
                                             if (lifetime.stop_requested())
                                                 return std::unexpected(
                                                     GuiException("Interface is detached"));
                                             auto value =
-                                                main_interface.callUi("chat", "currentChat", {});
+                                                mainInterface.call_ui("chat", "currentChat", {});
                                             if (!value)
                                                 return std::unexpected(std::move(value.error()));
                                             if (!*value)
@@ -677,16 +677,16 @@ lua_bindings::make_chat_callbacks(MainInterface& main_interface, UniverseClient&
         return std::unexpected(std::move(r.error()));
     if (auto r =
             callbacks.register_callback("setInput",
-                                        [&main_interface, lifetime](String const& text,
-                                                                    std::optional<bool> move_cursor)
+                                        [&mainInterface, lifetime](String const& text,
+                                                                   std::optional<bool> moveCursor)
                                             -> std::expected<bool, StarException> {
                                             if (lifetime.stop_requested())
                                                 return std::unexpected(
                                                     GuiException("Interface is detached"));
                                             auto value =
-                                                main_interface.callUi("chat", "setCurrentChat",
-                                                                      {text, move_cursor.value_or(
-                                                                                 false)});
+                                                mainInterface.call_ui("chat", "setCurrentChat",
+                                                                      {text,
+                                                                       moveCursor.value_or(false)});
                                             if (!value)
                                                 return std::unexpected(std::move(value.error()));
                                             if (!*value)
@@ -698,13 +698,12 @@ lua_bindings::make_chat_callbacks(MainInterface& main_interface, UniverseClient&
         return std::unexpected(std::move(r.error()));
     if (auto r =
             callbacks.register_callback("clear",
-                                        [&main_interface,
-                                         lifetime](std::optional<std::size_t> count)
+                                        [&mainInterface, lifetime](std::optional<std::size_t> count)
                                             -> std::expected<void, StarException> {
                                             if (lifetime.stop_requested())
                                                 return std::unexpected(
                                                     GuiException("Interface is detached"));
-                                            auto value = main_interface.callUi("chat", "clear",
+                                            auto value = mainInterface.call_ui("chat", "clear",
                                                                                {count ? Json(*count)
                                                                                       : Json()});
                                             if (!value)

@@ -49,10 +49,10 @@ import star.a_star;
 import star.periodic_function;
 import star.byte_array;
 
-typedef struct ZSTD_CCtx_s ZSTD_CCtx;
-typedef struct ZSTD_DCtx_s ZSTD_DCtx;
-typedef ZSTD_DCtx ZSTD_DStream;
-typedef ZSTD_CCtx ZSTD_CStream;
+typedef struct ZSTD_CCtx_s ZSTD_CCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef struct ZSTD_DCtx_s ZSTD_DCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_DCtx ZSTD_DStream;        // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_CCtx ZSTD_CStream;        // NOLINT(readability-identifier-naming): zstd C API.
 import star.zstd_compression;
 import star.lua;
 
@@ -199,8 +199,8 @@ namespace Star {
 ScriptPane::ScriptPane(GuiContext& guiContext, std::shared_ptr<UniverseClient> client,
                        EntityId sourceEntityId)
     : BaseScriptPane(guiContext),
-      m_client(std::move(client)),
-      m_sourceEntityId(sourceEntityId) {}
+      client_(std::move(client)),
+      sourceEntityId_(sourceEntityId) {}
 
 std::expected<std::shared_ptr<ScriptPane>, StarException>
 ScriptPane::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, Json config,
@@ -211,38 +211,38 @@ ScriptPane::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> clien
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     auto player =
-        lua_bindings::make_player_callbacks(guiContext.root(), *pane->m_client->main_player());
+        lua_bindings::make_player_callbacks(guiContext.root(), *pane->client_->main_player());
     if (!player)
         return std::unexpected(std::move(player.error()));
-    auto playerAdded = pane->m_script.add_callbacks("player", std::move(*player));
+    auto playerAdded = pane->script.add_callbacks("player", std::move(*player));
     if (!playerAdded)
         return std::unexpected(std::move(playerAdded.error()));
     auto status = lua_bindings::make_status_controller_callbacks(
-        pane->m_client->main_player()->status_controller());
+        pane->client_->main_player()->status_controller());
     if (!status)
         return std::unexpected(std::move(status.error()));
-    auto statusAdded = pane->m_script.add_callbacks("status", std::move(*status));
+    auto statusAdded = pane->script.add_callbacks("status", std::move(*status));
     if (!statusAdded)
         return std::unexpected(std::move(statusAdded.error()));
-    auto celestial = lua_bindings::make_celestial_callbacks(guiContext.root(), *pane->m_client);
+    auto celestial = lua_bindings::make_celestial_callbacks(guiContext.root(), *pane->client_);
     if (!celestial)
         return std::unexpected(std::move(celestial.error()));
-    auto celestialAdded = pane->m_script.add_callbacks("celestial", std::move(*celestial));
+    auto celestialAdded = pane->script.add_callbacks("celestial", std::move(*celestial));
     if (!celestialAdded)
         return std::unexpected(std::move(celestialAdded.error()));
     return pane;
 }
 
 std::expected<void, StarException> ScriptPane::displayed() {
-    auto world = m_client->world_client();
+    auto world = client_->world_client();
     if (world && world->in_world()) {
-        auto configured = m_script.set_lua_root(world->lua_root());
+        auto configured = script.set_lua_root(world->lua_root());
         if (!configured)
             return std::unexpected(std::move(configured.error()));
         auto callbacks = lua_bindings::make_world_callbacks(context().root(), *world);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
-        auto added = m_script.add_callbacks("world", std::move(*callbacks));
+        auto added = script.add_callbacks("world", std::move(*callbacks));
         if (!added)
             return std::unexpected(std::move(added.error()));
     }
@@ -251,7 +251,7 @@ std::expected<void, StarException> ScriptPane::displayed() {
 
 std::expected<void, StarException> ScriptPane::dismissed() {
     auto dismissed = BaseScriptPane::dismissed();
-    auto removed = m_script.remove_callbacks("world");
+    auto removed = script.remove_callbacks("world");
     if (!dismissed)
         return std::unexpected(std::move(dismissed.error()));
     if (!removed)
@@ -260,8 +260,8 @@ std::expected<void, StarException> ScriptPane::dismissed() {
 }
 
 std::expected<void, StarException> ScriptPane::tick(float dt) {
-    if (m_sourceEntityId != NULL_ENTITY_ID) {
-        auto reachable = m_client->world_client()->player_can_reach_entity(m_sourceEntityId);
+    if (sourceEntityId_ != NULL_ENTITY_ID) {
+        auto reachable = client_->world_client()->player_can_reach_entity(sourceEntityId_);
         if (!reachable)
             return std::unexpected(std::move(reachable.error()));
         if (!*reachable)
@@ -272,11 +272,11 @@ std::expected<void, StarException> ScriptPane::tick(float dt) {
 
 std::expected<std::shared_ptr<Pane>, StarException>
 ScriptPane::createTooltip(Vec2I const& screenPosition) {
-    auto result = recover_lua_script_error(m_script.invoke<Json>("createTooltip", screenPosition));
+    auto result = recover_lua_script_error(script.invoke<Json>("createTooltip", screenPosition));
     if (!result)
         return std::unexpected(std::move(result.error()));
     if (*result && !(**result).is_null())
-        return buildScriptTooltip(**result);
+        return build_script_tooltip(**result);
     std::shared_ptr<Item> item;
     if (auto child = getChildAt(screenPosition)) {
         if (auto itemSlot = as<ItemSlotWidget>(child))
@@ -289,7 +289,7 @@ ScriptPane::createTooltip(Vec2I const& screenPosition) {
         }
     }
     if (item)
-        return ItemTooltipBuilder::buildItemTooltip(context(), item, m_client->main_player());
+        return item_tooltip_builder::build_item_tooltip(context(), item, client_->main_player());
     return std::shared_ptr<Pane>{};
 }
 
@@ -298,25 +298,25 @@ std::expected<LuaCallbacks, StarException> ScriptPane::makePaneCallbacks() {
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     auto registered =
-        callbacks->register_callback("sourceEntity", [this]() { return m_sourceEntityId; });
+        callbacks->register_callback("sourceEntity", [this]() { return sourceEntityId_; });
     if (!registered)
         return std::unexpected(std::move(registered.error()));
     return std::move(*callbacks);
 }
 
-std::expected<bool, StarException> ScriptPane::openWithInventory() const {
-    return m_config.get_bool("openWithInventory", false);
+std::expected<bool, StarException> ScriptPane::open_with_inventory() const {
+    return resolvedConfig.get_bool("openWithInventory", false);
 }
 
-std::expected<bool, StarException> ScriptPane::closeWithInventory() const {
-    auto open = openWithInventory();
+std::expected<bool, StarException> ScriptPane::close_with_inventory() const {
+    auto open = open_with_inventory();
     if (!open)
         return std::unexpected(std::move(open.error()));
-    return m_config.get_bool("closeWithInventory", *open);
+    return resolvedConfig.get_bool("closeWithInventory", *open);
 }
 
-EntityId ScriptPane::sourceEntityId() const {
-    return m_sourceEntityId;
+EntityId ScriptPane::source_entity_id() const {
+    return sourceEntityId_;
 }
 
 }  // namespace Star

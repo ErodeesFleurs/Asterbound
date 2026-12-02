@@ -47,7 +47,7 @@ bool bubble_preflight() {
             return false;
         separator.add_bubble(input.center(), input, -1);
         auto matches = separator.filtered([](BubbleState<int> const&, int id) { return id == -1; });
-        return matches.size() == 1 && matches[0].separated_box == expected;
+        return matches.size() == 1 && matches[0].separatedBox == expected;
     };
     return check({{-100, 0, 100, 10}, {-20, 20, -10, 30}}, {0, 2, 10, 8}, {0, 10, 10, 16}) &&
            check({{-100, 0, 100, 10}, {20, 20, 30, 30}}, {0, 2, 10, 8}, {0, 10, 10, 16}) &&

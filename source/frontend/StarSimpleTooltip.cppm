@@ -58,15 +58,15 @@ import star.pane;
 
 export module star.simple_tooltip;
 
-export namespace Star::SimpleTooltipBuilder {
-[[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException> buildTooltip(GuiContext& context,
-                                                                               String const& text);
+export namespace Star::simple_tooltip_builder {
+[[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException> build_tooltip(GuiContext& context,
+                                                                                String const& text);
 }
 
 namespace Star {
 
 std::expected<std::shared_ptr<Pane>, StarException>
-SimpleTooltipBuilder::buildTooltip(GuiContext& context, String const& text) {
+simple_tooltip_builder::build_tooltip(GuiContext& context, String const& text) {
     auto createResult895 = Pane::create(context);
     if (!createResult895)
         return std::unexpected(std::move(createResult895.error()));

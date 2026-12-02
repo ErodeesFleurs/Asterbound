@@ -34,55 +34,55 @@ import star.algorithm;
 namespace Star {
 
 std::expected<void, StarException>
-ContainerInteractor::openContainer(std::shared_ptr<ContainerEntity> containerEntity) {
-    if (m_openContainer && m_openContainer->in_world()) {
-        auto closed = m_openContainer->container_close();
+ContainerInteractor::open_container(std::shared_ptr<ContainerEntity> containerEntity) {
+    if (openContainer_ && openContainer_->in_world()) {
+        auto closed = openContainer_->container_close();
         if (!closed)
             return std::unexpected(std::move(closed.error()));
     }
-    m_openContainer = std::move(containerEntity);
-    if (m_openContainer) {
+    openContainer_ = std::move(containerEntity);
+    if (openContainer_) {
         if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((m_openContainer->in_world()));
+            Star::star_assert_failed((openContainer_->in_world()));
         }
-        auto opened = m_openContainer->container_open();
+        auto opened = openContainer_->container_open();
         if (!opened) {
-            m_openContainer.reset();
+            openContainer_.reset();
             return std::unexpected(std::move(opened.error()));
         }
     }
     return {};
 }
 
-std::expected<void, StarException> ContainerInteractor::closeContainer() {
-    return openContainer({});
+std::expected<void, StarException> ContainerInteractor::close_container() {
+    return open_container({});
 }
 
-bool ContainerInteractor::containerOpen() const {
-    return openContainerId() != NULL_ENTITY_ID;
+bool ContainerInteractor::container_open() const {
+    return open_container_id() != NULL_ENTITY_ID;
 }
 
-EntityId ContainerInteractor::openContainerId() const {
-    if (m_openContainer && !m_openContainer->in_world())
-        m_openContainer = {};
+EntityId ContainerInteractor::open_container_id() const {
+    if (openContainer_ && !openContainer_->in_world())
+        openContainer_ = {};
 
-    if (m_openContainer)
-        return m_openContainer->entity_id();
+    if (openContainer_)
+        return openContainer_->entity_id();
 
     return NULL_ENTITY_ID;
 }
 
 // Make sure to check if this is valid when you use it!
-std::shared_ptr<ContainerEntity> const& ContainerInteractor::openContainer() const {
-    if (m_openContainer && !m_openContainer->in_world())
-        m_openContainer = {};
+std::shared_ptr<ContainerEntity> const& ContainerInteractor::open_container() const {
+    if (openContainer_ && !openContainer_->in_world())
+        openContainer_ = {};
 
-    return m_openContainer;
+    return openContainer_;
 }
 
-std::expected<List<ContainerResult>, StarException> ContainerInteractor::pullContainerResults() {
+std::expected<List<ContainerResult>, StarException> ContainerInteractor::pull_container_results() {
     List<ContainerResult> results;
-    for (auto it = m_pendingResults.begin(); it != m_pendingResults.end();) {
+    for (auto it = pendingResults_.begin(); it != pendingResults_.end();) {
         auto result = it->result();
         if (!result)
             return std::unexpected(std::move(result.error()));
@@ -92,7 +92,7 @@ std::expected<List<ContainerResult>, StarException> ContainerInteractor::pullCon
         if (*result)
             results.push_back(std::move(**result));
         if (*finished)
-            it = m_pendingResults.erase(it);
+            it = pendingResults_.erase(it);
         else
             ++it;
     }
@@ -100,80 +100,80 @@ std::expected<List<ContainerResult>, StarException> ContainerInteractor::pullCon
 }
 
 std::expected<void, StarException>
-ContainerInteractor::swapInContainer(std::size_t slot, std::shared_ptr<Item> const& items) {
-    if (auto container = openContainer()) {
+ContainerInteractor::swap_in_container(std::size_t slot, std::shared_ptr<Item> const& items) {
+    if (auto container = open_container()) {
         auto promise = container->swap_items(slot, items);
         if (!promise)
             return std::unexpected(std::move(promise.error()));
-        auto wrapped = promise->wrap(resultFromItem);
+        auto wrapped = promise->wrap(result_from_item_);
         if (!wrapped)
             return std::unexpected(std::move(wrapped.error()));
-        m_pendingResults.push_back(std::move(*wrapped));
+        pendingResults_.push_back(std::move(*wrapped));
     }
     return {};
 }
 
 std::expected<void, StarException>
-ContainerInteractor::addToContainer(std::shared_ptr<Item> const& items) {
-    if (auto container = openContainer()) {
+ContainerInteractor::add_to_container(std::shared_ptr<Item> const& items) {
+    if (auto container = open_container()) {
         auto promise = container->add_items(items);
         if (!promise)
             return std::unexpected(std::move(promise.error()));
-        auto wrapped = promise->wrap(resultFromItem);
+        auto wrapped = promise->wrap(result_from_item_);
         if (!wrapped)
             return std::unexpected(std::move(wrapped.error()));
-        m_pendingResults.push_back(std::move(*wrapped));
-    }
-    return {};
-}
-
-std::expected<void, StarException> ContainerInteractor::takeFromContainerSlot(std::size_t slot,
-                                                                              std::size_t count) {
-    if (auto container = openContainer()) {
-        auto promise = container->take_items(slot, count);
-        if (!promise)
-            return std::unexpected(std::move(promise.error()));
-        auto wrapped = promise->wrap(resultFromItem);
-        if (!wrapped)
-            return std::unexpected(std::move(wrapped.error()));
-        m_pendingResults.push_back(std::move(*wrapped));
+        pendingResults_.push_back(std::move(*wrapped));
     }
     return {};
 }
 
 std::expected<void, StarException>
-ContainerInteractor::applyAugmentInContainer(std::size_t slot,
-                                             std::shared_ptr<Item> const& augment) {
-    if (auto container = openContainer()) {
-        auto promise = container->apply_augment(slot, augment);
+ContainerInteractor::take_from_container_slot(std::size_t slot, std::size_t count) {
+    if (auto container = open_container()) {
+        auto promise = container->take_items(slot, count);
         if (!promise)
             return std::unexpected(std::move(promise.error()));
-        auto wrapped = promise->wrap(resultFromItem);
+        auto wrapped = promise->wrap(result_from_item_);
         if (!wrapped)
             return std::unexpected(std::move(wrapped.error()));
-        m_pendingResults.push_back(std::move(*wrapped));
+        pendingResults_.push_back(std::move(*wrapped));
     }
     return {};
 }
 
-std::expected<void, StarException> ContainerInteractor::burnContainer() {
-    if (auto container = openContainer())
+std::expected<void, StarException>
+ContainerInteractor::apply_augment_in_container(std::size_t slot,
+                                                std::shared_ptr<Item> const& augment) {
+    if (auto container = open_container()) {
+        auto promise = container->apply_augment(slot, augment);
+        if (!promise)
+            return std::unexpected(std::move(promise.error()));
+        auto wrapped = promise->wrap(result_from_item_);
+        if (!wrapped)
+            return std::unexpected(std::move(wrapped.error()));
+        pendingResults_.push_back(std::move(*wrapped));
+    }
+    return {};
+}
+
+std::expected<void, StarException> ContainerInteractor::burn_container() {
+    if (auto container = open_container())
         return container->burn_container_contents();
     return {};
 }
 
-std::expected<void, StarException> ContainerInteractor::clearContainer() {
-    if (auto container = openContainer()) {
+std::expected<void, StarException> ContainerInteractor::clear_container() {
+    if (auto container = open_container()) {
         auto promise = container->clear_container();
         if (!promise)
             return std::unexpected(std::move(promise.error()));
-        m_pendingResults.push_back(std::move(*promise));
+        pendingResults_.push_back(std::move(*promise));
     }
     return {};
 }
 
 std::expected<ContainerResult, StarException>
-ContainerInteractor::resultFromItem(std::shared_ptr<Item> const& item) {
+ContainerInteractor::result_from_item_(std::shared_ptr<Item> const& item) {
     if (item)
         return ContainerResult{item};
     return ContainerResult{};

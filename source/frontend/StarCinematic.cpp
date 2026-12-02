@@ -165,8 +165,8 @@ import star.player;
 import star.algorithm;
 namespace Star {
 
-const float vWidth = 960.0f;
-const float vHeight = 540.0f;
+const float V_WIDTH = 960.0f;
+const float V_HEIGHT = 540.0f;
 
 struct CinematicContentErrorTag {
     static constexpr std::string_view name() {
@@ -179,37 +179,36 @@ std::expected<std::shared_ptr<Cinematic>, StarException> Cinematic::create(GuiCo
     return std::shared_ptr<Cinematic>(new Cinematic(context));
 }
 
-Cinematic::Cinematic(GuiContext& context) : m_guiContext(context) {
-    m_completable = false;
-    m_suppressInput = false;
+Cinematic::Cinematic(GuiContext& context) : guiContext_(context) {
+    completable_ = false;
+    suppressInput_ = false;
 }
 
 std::expected<void, StarException> Cinematic::load(Json const& definition) {
     stop();
-    Cinematic pending(m_guiContext.get());
-    auto loaded = pending.loadDefinition(definition);
+    Cinematic pending(guiContext_.get());
+    auto loaded = pending.load_definition_(definition);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
-    pending.m_player = m_player;
+    pending.player_ = player_;
     *this = std::move(pending);
     return {};
 }
 
-std::expected<void, StarException> Cinematic::rejectContent(StarException const& error) {
+std::expected<void, StarException> Cinematic::reject_content_(StarException const& error) {
     stop();
-    return m_guiContext.get().root().logger().warn("Skipping malformed cinematic: {}",
-                                                   error.what());
+    return guiContext_.get().root().logger().warn("Skipping malformed cinematic: {}", error.what());
 }
 
 std::expected<void, StarException>
-Cinematic::loadOptional(std::expected<Json, StarException> definition) {
+Cinematic::load_optional(std::expected<Json, StarException> definition) {
     auto loaded = definition.and_then([this](Json const& config) { return load(config); });
     if (!loaded)
-        return rejectContent(loaded.error());
+        return reject_content_(loaded.error());
     return {};
 }
 
-std::expected<void, StarException> Cinematic::loadDefinition(Json const& definition) {
+std::expected<void, StarException> Cinematic::load_definition_(Json const& definition) {
     auto timeSkips = definition.get_array("timeSkips", JsonArray());
     if (!timeSkips)
         return std::unexpected(std::move(timeSkips.error()));
@@ -220,9 +219,9 @@ std::expected<void, StarException> Cinematic::loadDefinition(Json const& definit
         auto skipTo = timeSkipDefinition.get_float("skipTo");
         if (!skipTo)
             return std::unexpected(std::move(skipTo.error()));
-        m_timeSkips.push_back(TimeSkip{.availableTime = *available, .skipToTime = *skipTo});
+        timeSkips_.push_back(TimeSkip{.availableTime = *available, .skipToTime = *skipTo});
     }
-    std::sort(m_timeSkips.begin(), m_timeSkips.end(), [](TimeSkip const& a, TimeSkip const& b) {
+    std::sort(timeSkips_.begin(), timeSkips_.end(), [](TimeSkip const& a, TimeSkip const& b) {
         return a.availableTime < b.availableTime;
     });
 
@@ -249,7 +248,7 @@ std::expected<void, StarException> Cinematic::loadDefinition(Json const& definit
                 return std::unexpected(std::move(pan.error()));
             keyFrame.pan = *pan;
         }
-        m_cameraKeyFrames.push_back(keyFrame);
+        cameraKeyFrames_.push_back(keyFrame);
     }
 
     auto panels = definition.get_array("panels");
@@ -366,9 +365,9 @@ std::expected<void, StarException> Cinematic::loadDefinition(Json const& definit
             float endTimecode = panel->endTime > 0
                                     ? std::min(panel->endTime, panel->startTime + *timecode)
                                     : panel->startTime + *timecode;
-            m_completionTime = std::max(m_completionTime, endTimecode);
+            completionTime_ = std::max(completionTime_, endTimecode);
         }
-        m_panels.push_back(std::move(panel));
+        panels_.push_back(std::move(panel));
     }
 
     auto audio = definition.get_array("audio");
@@ -392,11 +391,11 @@ std::expected<void, StarException> Cinematic::loadDefinition(Json const& definit
         if (!resource)
             return std::unexpected(std::move(resource.error()));
         cue.resource = std::move(*resource);
-        m_audioCues.push_back(std::move(cue));
-        m_completionTime = std::max(m_completionTime, *timecode);
-        m_completionTime = std::max(m_completionTime, *endTimecode);
+        audioCues_.push_back(std::move(cue));
+        completionTime_ = std::max(completionTime_, *timecode);
+        completionTime_ = std::max(completionTime_, *endTimecode);
     }
-    m_activeAudio.resize(m_audioCues.size());
+    activeAudio_.resize(audioCues_.size());
 
     auto hasOffset = definition.contains("offset");
     if (!hasOffset)
@@ -408,7 +407,7 @@ std::expected<void, StarException> Cinematic::loadDefinition(Json const& definit
         auto offset = json_to_vec2f(*offsetJson);
         if (!offset)
             return std::unexpected(std::move(offset.error()));
-        m_offset = *offset;
+        offset_ = *offset;
     }
     auto hasBackgroundColor = definition.contains("backgroundColor");
     if (!hasBackgroundColor)
@@ -420,74 +419,75 @@ std::expected<void, StarException> Cinematic::loadDefinition(Json const& definit
         auto color = json_to_vec4b(*backgroundColorJson);
         if (!color)
             return std::unexpected(std::move(color.error()));
-        m_backgroundColor = *color;
+        backgroundColor_ = *color;
     }
     auto backgroundFadeTime = definition.get_float("backgroundFadeTime", 0);
     if (!backgroundFadeTime)
         return std::unexpected(std::move(backgroundFadeTime.error()));
-    m_backgroundFadeTime = *backgroundFadeTime;
-    m_completionTime += 2 * m_backgroundFadeTime;
+    backgroundFadeTime_ = *backgroundFadeTime;
+    completionTime_ += 2 * backgroundFadeTime_;
 
     auto scissor = definition.get_bool("scissor", true);
     if (!scissor)
         return std::unexpected(std::move(scissor.error()));
-    m_scissor = *scissor;
+    scissor_ = *scissor;
     auto letterbox = definition.get_bool("letterbox", true);
     if (!letterbox)
         return std::unexpected(std::move(letterbox.error()));
-    m_letterbox = *letterbox;
+    letterbox_ = *letterbox;
     auto skippable = definition.get_bool("skippable", true);
     if (!skippable)
         return std::unexpected(std::move(skippable.error()));
-    m_skippable = *skippable;
+    skippable_ = *skippable;
     auto suppressInput = definition.get_bool("suppressInput", true);
     if (!suppressInput)
         return std::unexpected(std::move(suppressInput.error()));
-    m_suppressInput = *suppressInput;
+    suppressInput_ = *suppressInput;
     auto muteSfx = definition.get_bool("muteSfx", false);
     if (!muteSfx)
         return std::unexpected(std::move(muteSfx.error()));
-    m_muteSfx = *muteSfx;
+    muteSfx_ = *muteSfx;
     auto muteMusic = definition.get_bool("muteMusic", false);
     if (!muteMusic)
         return std::unexpected(std::move(muteMusic.error()));
-    m_muteMusic = *muteMusic;
+    muteMusic_ = *muteMusic;
 
-    m_timer.reset();
-    m_timer.start();
+    timer_.reset();
+    timer_.start();
     return {};
 }
 
-void Cinematic::setPlayer(std::shared_ptr<Player> player) {
-    m_player = std::move(player);
+void Cinematic::set_player(std::shared_ptr<Player> player) {
+    player_ = std::move(player);
 }
 
 void Cinematic::update(float) {
-    m_currentTimeSkip = {};
-    for (auto timeSkip : m_timeSkips) {
-        if (currentTimecode() >= timeSkip.availableTime && currentTimecode() < timeSkip.skipToTime)
-            m_currentTimeSkip = timeSkip;
+    currentTimeSkip_ = {};
+    for (auto timeSkip : timeSkips_) {
+        if (current_timecode_() >= timeSkip.availableTime &&
+            current_timecode_() < timeSkip.skipToTime)
+            currentTimeSkip_ = timeSkip;
     }
 }
 
 bool Cinematic::completed() const {
-    for (std::size_t i = 0; i < m_audioCues.size(); ++i) {
-        if (m_activeAudio[i] && !m_activeAudio[i]->finished())
+    for (std::size_t i = 0; i < audioCues_.size(); ++i) {
+        if (activeAudio_[i] && !activeAudio_[i]->finished())
             return false;
     }
 
-    return m_timer.time() >= m_completionTime;
+    return timer_.time() >= completionTime_;
 }
 
 bool Cinematic::completable() const {
-    return m_completable;
+    return completable_;
 }
 
 std::expected<void, StarException> Cinematic::render() {
     if (completed())
         return {};
 
-    auto& guiContext = m_guiContext.get();
+    auto& guiContext = guiContext_.get();
     auto mixer = guiContext.mixer();
     auto rendererResult = guiContext.renderer();
     if (!rendererResult)
@@ -498,45 +498,45 @@ std::expected<void, StarException> Cinematic::render() {
         return std::unexpected(std::move(textPainterResult.error()));
     auto& textPainter = textPainterResult->get();
 
-    m_windowSize = Vec2F(renderer.screenSize());
-    Vec2F screenWindowSize = Vec2F(vWidth * m_drawableScale, vHeight * m_drawableScale);
-    m_drawableScale = std::min(m_windowSize[0] / vWidth, m_windowSize[1] / vHeight);
-    m_drawableTranslation = Vec2F(0.5f * (m_windowSize[0] - vWidth * m_drawableScale),
-                                  0.5f * (m_windowSize[1] - vHeight * m_drawableScale));
-    m_scissorRect = RectI::with_size(Vec2I::floor((m_windowSize / 2) - (screenWindowSize / 2)),
-                                     Vec2I::ceil(screenWindowSize));
+    windowSize_ = Vec2F(renderer.screenSize());
+    Vec2F screenWindowSize = Vec2F(V_WIDTH * drawableScale_, V_HEIGHT * drawableScale_);
+    drawableScale_ = std::min(windowSize_[0] / V_WIDTH, windowSize_[1] / V_HEIGHT);
+    drawableTranslation_ = Vec2F(0.5f * (windowSize_[0] - V_WIDTH * drawableScale_),
+                                 0.5f * (windowSize_[1] - V_HEIGHT * drawableScale_));
+    scissorRect_ = RectI::with_size(Vec2I::floor((windowSize_ / 2) - (screenWindowSize / 2)),
+                                    Vec2I::ceil(screenWindowSize));
 
-    updateCamera(m_timer.time());
+    update_camera_(timer_.time());
 
     float fadeFactor = 1.0;
-    if (m_backgroundFadeTime > 0) {
-        if (m_timer.time() < m_backgroundFadeTime)
-            fadeFactor = m_timer.time() / m_backgroundFadeTime;
-        else if (m_completionTime - m_timer.time() < m_backgroundFadeTime)
+    if (backgroundFadeTime_ > 0) {
+        if (timer_.time() < backgroundFadeTime_)
+            fadeFactor = timer_.time() / backgroundFadeTime_;
+        else if (completionTime_ - timer_.time() < backgroundFadeTime_)
             fadeFactor =
-                std::max<float>(0.0f, m_completionTime - m_timer.time()) / m_backgroundFadeTime;
+                std::max<float>(0.0f, completionTime_ - timer_.time()) / backgroundFadeTime_;
     }
 
-    if (m_backgroundColor) {
-        Vec4B backgroundColor = *m_backgroundColor;
+    if (backgroundColor_) {
+        Vec4B backgroundColor = *backgroundColor_;
         backgroundColor[3] *= fadeFactor;
         renderer.render(
-            renderFlatRect(RectF::with_size(Vec2F(0, 0), m_windowSize), backgroundColor, 0.0f));
+            renderFlatRect(RectF::with_size(Vec2F(0, 0), windowSize_), backgroundColor, 0.0f));
     }
 
-    if (m_letterbox && !m_backgroundColor) {
+    if (letterbox_ && !backgroundColor_) {
         Vec4B letterboxColor = Vec4B(0, 0, 0, 255 * fadeFactor);
-        if (m_windowSize[0] / vWidth > m_windowSize[1] / vHeight) {
-            renderer.render(renderFlatRect(RectF(0, 0, m_scissorRect.x_min(), m_windowSize[1]),
+        if (windowSize_[0] / V_WIDTH > windowSize_[1] / V_HEIGHT) {
+            renderer.render(renderFlatRect(RectF(0, 0, scissorRect_.x_min(), windowSize_[1]),
                                            letterboxColor, 0.0f));
             renderer.render(
-                renderFlatRect(RectF(m_scissorRect.x_max(), 0, m_windowSize[0], m_windowSize[1]),
+                renderFlatRect(RectF(scissorRect_.x_max(), 0, windowSize_[0], windowSize_[1]),
                                letterboxColor, 0.0f));
         } else {
-            renderer.render(renderFlatRect(RectF(0, 0, m_windowSize[0], m_scissorRect.y_min()),
+            renderer.render(renderFlatRect(RectF(0, 0, windowSize_[0], scissorRect_.y_min()),
                                            letterboxColor, 0.0f));
             renderer.render(
-                renderFlatRect(RectF(0, m_scissorRect.y_max(), m_windowSize[0], m_windowSize[1]),
+                renderFlatRect(RectF(0, scissorRect_.y_max(), windowSize_[0], windowSize_[1]),
                                letterboxColor, 0.0f));
         }
     }
@@ -545,29 +545,29 @@ std::expected<void, StarException> Cinematic::render() {
         return {};
 
     std::optional<RectI> previousScissor;
-    if (m_scissor) {
+    if (scissor_) {
         previousScissor = renderer.scissorRect();
-        auto scissor = renderer.setScissorRect(m_scissorRect);
+        auto scissor = renderer.setScissorRect(scissorRect_);
         if (!scissor)
             return std::unexpected(std::move(scissor.error()));
     }
 
     auto renderPanels = [&]() -> std::expected<void, StarException> {
         String playerSpecies = "";
-        if (m_player)
-            playerSpecies = m_player->species();
+        if (player_)
+            playerSpecies = player_->species();
 
-        for (auto const& panel : m_panels) {
-            float drawableScale = m_drawableScale;
-            Vec2F drawableTranslation = m_drawableTranslation;
+        for (auto const& panel : panels_) {
+            float drawableScale = drawableScale_;
+            Vec2F drawableTranslation = drawableTranslation_;
             if (panel->useCamera) {
-                drawableScale *= m_cameraZoom;
-                drawableTranslation += m_cameraPan * drawableScale;
+                drawableScale *= cameraZoom_;
+                drawableTranslation += cameraPan_ * drawableScale;
             }
 
-            auto values = determinePanelValues(panel, currentTimecode());
+            auto values = determine_panel_values_(panel, current_timecode_());
             if (values.completable)
-                m_completable = true;
+                completable_ = true;
             if (!values.alpha)
                 continue;
             if (!(values.frame >= std::numeric_limits<int>::min() &&
@@ -581,7 +581,7 @@ std::expected<void, StarException> Cinematic::render() {
             auto frame = Star::to_string(static_cast<int>(values.frame) % panel->animationFrames);
             auto alphaColor = Color::rgba_f(1.0f, 1.0f, 1.0f, values.alpha);
             for (auto const& d : panel->drawables) {
-                auto metadata = m_guiContext.get().root().image_metadata_database();
+                auto metadata = guiContext_.get().root().image_metadata_database();
                 if (!metadata)
                     return std::unexpected(std::move(metadata.error()));
                 auto image = d.get_string("image");
@@ -598,28 +598,28 @@ std::expected<void, StarException> Cinematic::render() {
                 if (!drawable)
                     return std::unexpected(CinematicContentError("Invalid panel drawable",
                                                                  std::move(drawable.error())));
-                drawable->translate(m_offset);
+                drawable->translate(offset_);
                 drawable->scale(values.zoom);
                 drawable->translate(values.position);
                 drawable->color *= alphaColor;
-                auto drawn = drawDrawable(*drawable, drawableScale, drawableTranslation);
+                auto drawn = draw_drawable_(*drawable, drawableScale, drawableTranslation);
                 if (!drawn)
                     return std::unexpected(std::move(drawn.error()));
             }
-            if (!panel->avatar.empty() && m_player) {
+            if (!panel->avatar.empty() && player_) {
                 auto portraitMode = enum_value<PORTRAIT_MODE_NAMES>(panel->avatar);
                 if (!portraitMode)
                     return std::unexpected(CinematicContentError("Invalid panel avatar",
                                                                  std::move(portraitMode.error())));
-                auto portrait = m_player->portrait(*portraitMode);
+                auto portrait = player_->portrait(*portraitMode);
                 if (!portrait)
                     return std::unexpected(std::move(portrait.error()));
                 for (auto& drawable : *portrait) {
-                    drawable.translate(m_offset);
+                    drawable.translate(offset_);
                     drawable.scale(values.zoom);
                     drawable.translate(values.position);
                     drawable.color *= alphaColor;
-                    auto drawn = drawDrawable(drawable, drawableScale, drawableTranslation);
+                    auto drawn = draw_drawable_(drawable, drawableScale, drawableTranslation);
                     if (!drawn)
                         return std::unexpected(std::move(drawn.error()));
                 }
@@ -633,7 +633,7 @@ std::expected<void, StarException> Cinematic::render() {
                 fontColor[3] *= values.alpha;
                 textPainter.setFontColor(fontColor);
                 Vec2F position =
-                    (m_offset + values.position + Vec2F(panel->textPosition.pos)) * drawableScale +
+                    (offset_ + values.position + Vec2F(panel->textPosition.pos)) * drawableScale +
                     drawableTranslation;
                 TextPositioning tp(position, panel->textPosition.hAnchor,
                                    panel->textPosition.vAnchor, {}, {});
@@ -655,7 +655,7 @@ std::expected<void, StarException> Cinematic::render() {
     };
     auto panelsRendered = renderPanels();
 
-    if (m_scissor) {
+    if (scissor_) {
         auto resetScissor = renderer.setScissorRect(previousScissor);
         if (!resetScissor) {
             if (!panelsRendered)
@@ -667,42 +667,42 @@ std::expected<void, StarException> Cinematic::render() {
     }
     if (!panelsRendered) {
         if (panelsRendered.error().is<CinematicContentError>())
-            return rejectContent(panelsRendered.error());
+            return reject_content_(panelsRendered.error());
         return std::unexpected(std::move(panelsRendered.error()));
     }
 
-    for (std::size_t i = 0; i < m_audioCues.size(); ++i) {
-        if (m_audioCues[i].endTimecode > 0 && m_audioCues[i].endTimecode <= currentTimecode()) {
-            if (!m_activeAudio[i])
+    for (std::size_t i = 0; i < audioCues_.size(); ++i) {
+        if (audioCues_[i].endTimecode > 0 && audioCues_[i].endTimecode <= current_timecode_()) {
+            if (!activeAudio_[i])
                 continue;
-            m_activeAudio[i]->stop();
-        } else if (m_audioCues[i].timecode <= currentTimecode()) {
-            if (m_activeAudio[i])
+            activeAudio_[i]->stop();
+        } else if (audioCues_[i].timecode <= current_timecode_()) {
+            if (activeAudio_[i])
                 continue;
-            auto assets = m_guiContext.get().root().assets();
+            auto assets = guiContext_.get().root().assets();
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
-            auto audio = (*assets)->audio(m_audioCues[i].resource);
+            auto audio = (*assets)->audio(audioCues_[i].resource);
             if (!audio)
-                return rejectContent(audio.error());
+                return reject_content_(audio.error());
             auto audioInstance = AudioInstance::create(**audio);
             if (!audioInstance)
-                return rejectContent(audioInstance.error());
-            (*audioInstance)->set_loops(m_audioCues[i].loops);
+                return reject_content_(audioInstance.error());
+            (*audioInstance)->set_loops(audioCues_[i].loops);
             (*audioInstance)->set_mixer_group(MixerGroup::Cinematic);
             auto played = mixer->play(*audioInstance);
             if (!played)
                 return std::unexpected(std::move(played.error()));
-            m_activeAudio[i] = std::move(*audioInstance);
+            activeAudio_[i] = std::move(*audioInstance);
         }
     }
     return {};
 }
 
-std::expected<void, StarException> Cinematic::drawDrawable(Drawable const& drawable,
-                                                           float drawableScale,
-                                                           Vec2F const& drawableTranslation) {
-    auto& guiContext = m_guiContext.get();
+std::expected<void, StarException> Cinematic::draw_drawable_(Drawable const& drawable,
+                                                             float drawableScale,
+                                                             Vec2F const& drawableTranslation) {
+    auto& guiContext = guiContext_.get();
     auto renderer = guiContext.renderer();
     if (!renderer)
         return std::unexpected(std::move(renderer.error()));
@@ -756,7 +756,7 @@ std::expected<void, StarException> Cinematic::drawDrawable(Drawable const& drawa
     return {};
 }
 
-void Cinematic::updateCamera(float timecode) {
+void Cinematic::update_camera_(float timecode) {
     float startZoom = 1.0f;
     float startZoomTimecode = -1;
     float endZoom = startZoom;
@@ -767,7 +767,7 @@ void Cinematic::updateCamera(float timecode) {
     Vec2F endPan = startPan;
     float endPanTimecode = startPanTimecode;
 
-    for (auto keyframe : m_cameraKeyFrames) {
+    for (auto keyframe : cameraKeyFrames_) {
         if (keyframe.timecode <= timecode) {
             startZoom = keyframe.zoom;
             startZoomTimecode = keyframe.timecode;
@@ -788,33 +788,33 @@ void Cinematic::updateCamera(float timecode) {
     }
 
     if (startZoom == endZoom)
-        m_cameraZoom = startZoom;
+        cameraZoom_ = startZoom;
     else if (timecode <= startZoomTimecode)
-        m_cameraZoom = startZoom;
+        cameraZoom_ = startZoom;
     else if (timecode >= endZoomTimecode)
-        m_cameraZoom = endZoom;
+        cameraZoom_ = endZoom;
     else
-        m_cameraZoom = lerp((timecode - startZoomTimecode) / (endZoomTimecode - startZoomTimecode),
-                            startZoom, endZoom);
+        cameraZoom_ = lerp((timecode - startZoomTimecode) / (endZoomTimecode - startZoomTimecode),
+                           startZoom, endZoom);
 
     if (startPan == endPan)
-        m_cameraPan = startPan;
+        cameraPan_ = startPan;
     else if (timecode <= startPanTimecode)
-        m_cameraPan = startPan;
+        cameraPan_ = startPan;
     else if (timecode >= endPanTimecode)
-        m_cameraPan = endPan;
+        cameraPan_ = endPan;
     else
-        m_cameraPan = lerp((timecode - startPanTimecode) / (endPanTimecode - startPanTimecode),
-                           startPan, endPan);
+        cameraPan_ = lerp((timecode - startPanTimecode) / (endPanTimecode - startPanTimecode),
+                          startPan, endPan);
 }
 
-float Cinematic::currentTimecode() const {
-    return std::min(static_cast<float>(m_timer.time()) - m_backgroundFadeTime,
-                    m_completionTime - 2 * m_backgroundFadeTime);
+float Cinematic::current_timecode_() const {
+    return std::min(static_cast<float>(timer_.time()) - backgroundFadeTime_,
+                    completionTime_ - 2 * backgroundFadeTime_);
 }
 
-Cinematic::PanelValues Cinematic::determinePanelValues(std::shared_ptr<Panel> panel,
-                                                       float timecode) {
+Cinematic::PanelValues Cinematic::determine_panel_values_(std::shared_ptr<Panel> panel,
+                                                          float timecode) {
     if (panel->endTime != 0) {
         if (timecode > panel->endTime) {
             Cinematic::PanelValues result{};
@@ -990,59 +990,59 @@ Cinematic::PanelValues Cinematic::determinePanelValues(std::shared_ptr<Panel> pa
     return result;
 }
 
-void Cinematic::setTime(float timecode) {
-    m_timer.set_time(timecode + m_backgroundFadeTime);
+void Cinematic::set_time(float timecode) {
+    timer_.set_time(timecode + backgroundFadeTime_);
 }
 
 void Cinematic::stop() {
-    m_timeSkips.clear();
-    m_cameraKeyFrames.clear();
-    m_panels.clear();
-    m_completionTime = 0;
-    m_timer.stop();
-    m_timer.reset();
-    for (std::size_t i = 0; i < m_audioCues.size(); ++i) {
-        if (m_activeAudio[i])
-            m_activeAudio[i]->stop();
+    timeSkips_.clear();
+    cameraKeyFrames_.clear();
+    panels_.clear();
+    completionTime_ = 0;
+    timer_.stop();
+    timer_.reset();
+    for (std::size_t i = 0; i < audioCues_.size(); ++i) {
+        if (activeAudio_[i])
+            activeAudio_[i]->stop();
     }
-    m_audioCues.clear();
-    m_activeAudio.clear();
-    m_completable = false;
-    m_suppressInput = false;
+    audioCues_.clear();
+    activeAudio_.clear();
+    completable_ = false;
+    suppressInput_ = false;
 }
 
-std::expected<bool, StarException> Cinematic::handleInputEvent(InputEvent const& event) {
+std::expected<bool, StarException> Cinematic::handle_input_event(InputEvent const& event) {
     if (completed())
         return false;
     if (std::holds_alternative<MouseButtonUpEvent>(event) ||
         std::holds_alternative<KeyUpEvent>(event))
         return false;
     if (std::holds_alternative<KeyDownEvent>(event)) {
-        if (m_currentTimeSkip) {
-            auto timeSkip = take_optional(m_currentTimeSkip);
+        if (currentTimeSkip_) {
+            auto timeSkip = take_optional(currentTimeSkip_);
             if (!timeSkip)
                 return std::unexpected(std::move(timeSkip.error()));
-            setTime(timeSkip->skipToTime);
+            set_time(timeSkip->skipToTime);
             return true;
-        } else if (m_skippable &&
-                   m_guiContext.get().actions(event).contains(InterfaceAction::CinematicSkip)) {
+        } else if (skippable_ &&
+                   guiContext_.get().actions(event).contains(InterfaceAction::CinematicSkip)) {
             stop();
             return true;
         }
     }
-    return m_suppressInput;
+    return suppressInput_;
 }
 
-bool Cinematic::suppressInput() const {
-    return m_suppressInput && !completed();
+bool Cinematic::suppress_input() const {
+    return suppressInput_ && !completed();
 }
 
-bool Cinematic::muteSfx() const {
-    return m_muteSfx && !completed();
+bool Cinematic::mute_sfx() const {
+    return muteSfx_ && !completed();
 }
 
-bool Cinematic::muteMusic() const {
-    return m_muteMusic && !completed();
+bool Cinematic::mute_music() const {
+    return muteMusic_ && !completed();
 }
 
 }  // namespace Star

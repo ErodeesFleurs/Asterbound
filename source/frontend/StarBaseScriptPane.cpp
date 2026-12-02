@@ -85,9 +85,9 @@ namespace Star {
 
 BaseScriptPane::BaseScriptPane(GuiContext& guiContext)
     : Pane(guiContext),
-      m_interactive(true),
-      m_callbacksAdded(false),
-      m_script(guiContext.root()) {}
+      paneInteractive(true),
+      callbacksAdded(false),
+      script(guiContext.root()) {}
 
 std::expected<std::shared_ptr<BaseScriptPane>, StarException>
 BaseScriptPane::create(GuiContext& guiContext, Json config, bool construct) {
@@ -102,7 +102,7 @@ std::expected<void, StarException> BaseScriptPane::init(Json config, bool constr
     auto initialized = initializePane();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    m_rawConfig = config;
+    rawConfig = config;
     auto assets = context().root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -120,42 +120,42 @@ std::expected<void, StarException> BaseScriptPane::init(Json config, bool constr
         auto baseConfig = (*assets)->fetch_json(*path);
         if (!baseConfig)
             return std::unexpected(std::move(baseConfig.error()));
-        m_config = json_merge(*baseConfig, config);
+        resolvedConfig = json_merge(*baseConfig, config);
     } else {
         auto fetched = (*assets)->fetch_json(config);
         if (!fetched)
             return std::unexpected(std::move(fetched.error()));
-        m_config = std::move(*fetched);
+        resolvedConfig = std::move(*fetched);
     }
-    auto interactive = m_config.get_bool("interactive", true);
+    auto interactive = resolvedConfig.get_bool("interactive", true);
     if (!interactive)
         return std::unexpected(std::move(interactive.error()));
-    m_interactive = *interactive;
-    m_reader = std::make_shared<GuiReader>(context());
-    m_reader->registerCallback("close", [this](Widget&) -> std::expected<void, StarException> {
+    paneInteractive = *interactive;
+    guiReader = std::make_shared<GuiReader>(context());
+    guiReader->registerCallback("close", [this](Widget&) -> std::expected<void, StarException> {
         dismiss();
         return {};
     });
-    auto callbacksJson = m_config.get("scriptWidgetCallbacks", JsonArray{});
+    auto callbacksJson = resolvedConfig.get("scriptWidgetCallbacks", JsonArray{});
     if (!callbacksJson)
         return std::unexpected(std::move(callbacksJson.error()));
     auto callbacks = json_to_string_list(*callbacksJson);
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
     for (auto const& callbackName : *callbacks) {
-        m_reader->registerCallback(callbackName,
-                                   [this, callbackName](
-                                       Widget& widget) -> std::expected<void, StarException> {
-                                       auto result = recover_lua_script_error(
-                                           m_script.invoke(callbackName, widget.name(),
-                                                           widget.data()));
-                                       if (!result)
-                                           return std::unexpected(std::move(result.error()));
-                                       return {};
-                                   });
+        guiReader->registerCallback(callbackName,
+                                    [this, callbackName](
+                                        Widget& widget) -> std::expected<void, StarException> {
+                                        auto result = recover_lua_script_error(
+                                            script.invoke(callbackName, widget.name(),
+                                                          widget.data()));
+                                        if (!result)
+                                            return std::unexpected(std::move(result.error()));
+                                        return {};
+                                    });
     }
     if (construct) {
-        auto gui = m_config.get("gui");
+        auto gui = resolvedConfig.get("gui");
         if (!gui)
             return std::unexpected(std::move(gui.error()));
         auto layout = (*assets)->fetch_json(*gui);
@@ -174,44 +174,46 @@ std::expected<void, StarException> BaseScriptPane::displayed() {
     auto displayed = Pane::displayed();
     if (!displayed)
         return std::unexpected(std::move(displayed.error()));
-    if (!m_callbacksAdded) {
+    if (!callbacksAdded) {
         auto paneCallbacks = makePaneCallbacks();
         if (!paneCallbacks)
             return std::unexpected(std::move(paneCallbacks.error()));
-        auto paneAdded = m_script.add_callbacks("pane", std::move(*paneCallbacks));
+        auto paneAdded = script.add_callbacks("pane", std::move(*paneCallbacks));
         if (!paneAdded)
             return std::unexpected(std::move(paneAdded.error()));
-        auto widgetCallbacks = lua_bindings::makeWidgetCallbacks(context(), *this, m_reader);
+        auto widgetCallbacks = lua_bindings::makeWidgetCallbacks(context(), *this, guiReader);
         if (!widgetCallbacks)
             return std::unexpected(std::move(widgetCallbacks.error()));
-        auto widgetAdded = m_script.add_callbacks("widget", std::move(*widgetCallbacks));
+        auto widgetAdded = script.add_callbacks("widget", std::move(*widgetCallbacks));
         if (!widgetAdded)
             return std::unexpected(std::move(widgetAdded.error()));
-        auto configCallbacks = lua_bindings::make_config_callbacks(
-            [this](String const& name, Json const& def) { return m_config.query(name, def); });
+        auto configCallbacks =
+            lua_bindings::make_config_callbacks([this](String const& name, Json const& def) {
+                return resolvedConfig.query(name, def);
+            });
         if (!configCallbacks)
             return std::unexpected(std::move(configCallbacks.error()));
-        auto configAdded = m_script.add_callbacks("config", std::move(*configCallbacks));
+        auto configAdded = script.add_callbacks("config", std::move(*configCallbacks));
         if (!configAdded)
             return std::unexpected(std::move(configAdded.error()));
-        m_callbacksAdded = true;
+        callbacksAdded = true;
     }
-    auto initialized = recover_lua_script_error(m_script.init());
+    auto initialized = recover_lua_script_error(script.init());
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto invoked = recover_lua_script_error(m_script.invoke("displayed"));
+    auto invoked = recover_lua_script_error(script.invoke("displayed"));
     if (!invoked)
         return std::unexpected(std::move(invoked.error()));
     return {};
 }
 
-std::expected<void, StarException> BaseScriptPane::stopScripts() {
-    return recover_lua_script_error(m_script.uninit());
+std::expected<void, StarException> BaseScriptPane::stop_scripts() {
+    return recover_lua_script_error(script.uninit());
 }
 
-std::expected<void, StarException> BaseScriptPane::resumeScripts() {
-    if (!m_script.initialized()) {
-        auto initialized = recover_lua_script_error(m_script.init());
+std::expected<void, StarException> BaseScriptPane::resume_scripts() {
+    if (!script.initialized()) {
+        auto initialized = recover_lua_script_error(script.init());
         if (!initialized)
             return std::unexpected(std::move(initialized.error()));
     }
@@ -220,7 +222,7 @@ std::expected<void, StarException> BaseScriptPane::resumeScripts() {
 
 std::expected<void, StarException> BaseScriptPane::dismissed() {
     auto dismissed = Pane::dismissed();
-    auto uninitialized = recover_lua_script_error(m_script.uninit("dismissed"));
+    auto uninitialized = recover_lua_script_error(script.uninit("dismissed"));
     if (!dismissed)
         return std::unexpected(std::move(dismissed.error()));
     return uninitialized;
@@ -230,30 +232,29 @@ std::expected<void, StarException> BaseScriptPane::tick(float dt) {
     auto ticked = Pane::tick(dt);
     if (!ticked)
         return std::unexpected(std::move(ticked.error()));
-    for (auto const& p : m_canvasClickCallbacks) {
+    for (auto const& p : canvasClickCallbacks) {
         for (auto const& clickEvent : p.first->pullClickEvents()) {
             auto result = recover_lua_script_error(
-                m_script.invoke(p.second, json_from_vec2i(clickEvent.position),
-                                static_cast<std::uint8_t>(clickEvent.button),
-                                clickEvent.buttonDown));
+                script.invoke(p.second, json_from_vec2i(clickEvent.position),
+                              static_cast<std::uint8_t>(clickEvent.button), clickEvent.buttonDown));
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
     }
-    for (auto const& p : m_canvasKeyCallbacks) {
+    for (auto const& p : canvasKeyCallbacks) {
         for (auto const& keyEvent : p.first->pullKeyEvents()) {
             auto keyName = enum_name<KEY_NAMES>(keyEvent.key);
             if (!keyName)
                 return std::unexpected(std::move(keyName.error()));
             // key_names borrows whole static string literals; Lua copies their bytes.
             auto result =
-                recover_lua_script_error(m_script.invoke(p.second, static_cast<int>(keyEvent.key),
-                                                         keyEvent.keyDown, *keyName));
+                recover_lua_script_error(script.invoke(p.second, static_cast<int>(keyEvent.key),
+                                                       keyEvent.keyDown, *keyName));
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
     }
-    auto updated = recover_lua_script_error(m_script.update(m_script.update_dt(dt)));
+    auto updated = recover_lua_script_error(script.update(script.update_dt(dt)));
     if (!updated)
         return std::unexpected(std::move(updated.error()));
     return {};
@@ -262,14 +263,14 @@ std::expected<void, StarException> BaseScriptPane::tick(float dt) {
 std::expected<bool, StarException> BaseScriptPane::sendEvent(InputEvent const& event) {
     if (!visibility() || !interactive())
         return false;
-    auto handlesInput = recover_lua_script_error(m_script.has_method("onInput"));
+    auto handlesInput = recover_lua_script_error(script.has_method("onInput"));
     if (!handlesInput)
         return std::unexpected(std::move(handlesInput.error()));
     if (*handlesInput) {
-        auto data = inputJson(event);
+        auto data = input_json(event);
         if (!data)
             return std::unexpected(std::move(data.error()));
-        auto consumed = recover_lua_script_error(m_script.invoke<bool>("onInput", *data));
+        auto consumed = recover_lua_script_error(script.invoke<bool>("onInput", *data));
         if (!consumed)
             return std::unexpected(std::move(consumed.error()));
         if (consumed->value_or(false))
@@ -277,7 +278,7 @@ std::expected<bool, StarException> BaseScriptPane::sendEvent(InputEvent const& e
     }
     // GuiClose must dismiss even when the canvas does not implement it.
     if (context().actions(event).contains(InterfaceAction::GuiClose)) {
-        auto dismissable = m_config.get_bool("dismissable", true);
+        auto dismissable = resolvedConfig.get_bool("dismissable", true);
         if (!dismissable)
             return std::unexpected(std::move(dismissable.error()));
         if (*dismissable) {
@@ -289,28 +290,28 @@ std::expected<bool, StarException> BaseScriptPane::sendEvent(InputEvent const& e
 }
 
 Json const& BaseScriptPane::config() const {
-    return m_config;
+    return resolvedConfig;
 }
-Json const& BaseScriptPane::rawConfig() const {
-    return m_rawConfig;
+Json const& BaseScriptPane::raw_config() const {
+    return rawConfig;
 }
 
 bool BaseScriptPane::interactive() const {
-    return m_interactive;
+    return paneInteractive;
 }
 
 std::expected<std::shared_ptr<Pane>, StarException>
-BaseScriptPane::buildScriptTooltip(Json const& value) {
+BaseScriptPane::build_script_tooltip(Json const& value) {
     if (value.is_type(Json::Type::String)) {
         auto text = value.to_string();
         if (!text)
             return std::unexpected(std::move(text.error()));
-        return SimpleTooltipBuilder::buildTooltip(context(), *text);
+        return simple_tooltip_builder::build_tooltip(context(), *text);
     }
     auto tooltip = Pane::create(context());
     if (!tooltip)
         return std::unexpected(std::move(tooltip.error()));
-    auto constructed = m_reader->construct(value, **tooltip);
+    auto constructed = guiReader->construct(value, **tooltip);
     if (!constructed) {
         // Only reject malformed authored layout. A missing renderer, for example,
         // is not a bad tooltip and must still reach the caller.
@@ -326,14 +327,14 @@ BaseScriptPane::buildScriptTooltip(Json const& value) {
 
 std::expected<std::shared_ptr<Pane>, StarException>
 BaseScriptPane::createTooltip(Vec2I const& screenPosition) {
-    auto result = recover_lua_script_error(m_script.invoke<Json>("createTooltip", screenPosition));
+    auto result = recover_lua_script_error(script.invoke<Json>("createTooltip", screenPosition));
     if (!result)
         return std::unexpected(std::move(result.error()));
     if (*result && !(**result).is_null())
-        return buildScriptTooltip(**result);
+        return build_script_tooltip(**result);
     std::shared_ptr<Item> item;
     auto authoredItem =
-        recover_lua_script_error(m_script.invoke<LuaValue>("tooltipItem", screenPosition));
+        recover_lua_script_error(script.invoke<LuaValue>("tooltipItem", screenPosition));
     if (!authoredItem)
         return std::unexpected(std::move(authoredItem.error()));
     if (*authoredItem) {
@@ -357,15 +358,15 @@ BaseScriptPane::createTooltip(Vec2I const& screenPosition) {
         }
     }
     if (item) {
-        auto available = recover_lua_script_error(m_script.has_method("interface.itemTooltip"));
+        auto available = recover_lua_script_error(script.has_method("interface.itemTooltip"));
         if (!available)
             return std::unexpected(std::move(available.error()));
         if (*available) {
-            auto handle = m_script.context()->create_userdata(std::move(item));
+            auto handle = script.context()->create_userdata(std::move(item));
             if (!handle)
                 return std::unexpected(std::move(handle.error()));
             auto tooltip = recover_lua_script_error(
-                m_script.invoke<LuaUserData>("interface.itemTooltip", *handle));
+                script.invoke<LuaUserData>("interface.itemTooltip", *handle));
             if (!tooltip)
                 return std::unexpected(std::move(tooltip.error()));
             if (!*tooltip)
@@ -375,7 +376,7 @@ BaseScriptPane::createTooltip(Vec2I const& screenPosition) {
                 return std::unexpected(std::move(pane.error()));
             return pane->get();
         }
-        return ItemTooltipBuilder::buildItemTooltip(context(), item);
+        return item_tooltip_builder::build_item_tooltip(context(), item);
     }
     return std::shared_ptr<Pane>{};
 }
@@ -383,7 +384,7 @@ BaseScriptPane::createTooltip(Vec2I const& screenPosition) {
 std::expected<std::optional<String>, StarException>
 BaseScriptPane::cursorOverride(Vec2I const& screenPosition) {
     auto result = recover_lua_script_error(
-        m_script.invoke<std::optional<String>>("cursorOverride", screenPosition));
+        script.invoke<std::optional<String>>("cursorOverride", screenPosition));
     if (!result)
         return std::unexpected(std::move(result.error()));
     if (*result)
@@ -394,7 +395,7 @@ BaseScriptPane::cursorOverride(Vec2I const& screenPosition) {
 std::expected<std::optional<std::shared_ptr<Item>>, StarException>
 BaseScriptPane::shiftItemFromInventory(std::shared_ptr<Item> const& input) {
     auto result = recover_lua_script_error(
-        m_script.invoke<Json>("shiftItemFromInventory", input->descriptor().to_json()));
+        script.invoke<Json>("shiftItemFromInventory", input->descriptor().to_json()));
     if (!result)
         return std::unexpected(std::move(result.error()));
     if (!*result || (**result).is_null())
@@ -422,14 +423,14 @@ BaseScriptPane::shiftItemFromInventory(std::shared_ptr<Item> const& input) {
 }
 
 std::shared_ptr<GuiReader> BaseScriptPane::reader() {
-    return m_reader;
+    return guiReader;
 }
 
 std::expected<void, StarException> BaseScriptPane::construct(Json config) {
-    auto constructed = m_reader->construct(config, *this);
+    auto constructed = guiReader->construct(config, *this);
     if (!constructed)
         return std::unexpected(std::move(constructed.error()));
-    auto dimensions = m_config.opt("size");
+    auto dimensions = resolvedConfig.opt("size");
     if (!dimensions)
         return std::unexpected(std::move(dimensions.error()));
     if (*dimensions) {
@@ -442,7 +443,7 @@ std::expected<void, StarException> BaseScriptPane::construct(Json config) {
         // enlarge them. Only widget-only panes need bounds inferred from children.
         determineSizeFromChildren();
     }
-    auto clicks = m_config.get_object("canvasClickCallbacks", {});
+    auto clicks = resolvedConfig.get_object("canvasClickCallbacks", {});
     if (!clicks)
         return std::unexpected(std::move(clicks.error()));
     for (auto const& pair : *clicks) {
@@ -455,9 +456,9 @@ std::expected<void, StarException> BaseScriptPane::construct(Json config) {
         if (!*canvas)
             return std::unexpected(
                 GUIBuilderException::format("Missing canvas widget '{}'", pair.first));
-        m_canvasClickCallbacks.set(std::move(*canvas), std::move(*callback));
+        canvasClickCallbacks.set(std::move(*canvas), std::move(*callback));
     }
-    auto keys = m_config.get_object("canvasKeyCallbacks", {});
+    auto keys = resolvedConfig.get_object("canvasKeyCallbacks", {});
     if (!keys)
         return std::unexpected(std::move(keys.error()));
     for (auto const& pair : *keys) {
@@ -470,45 +471,45 @@ std::expected<void, StarException> BaseScriptPane::construct(Json config) {
         if (!*canvas)
             return std::unexpected(
                 GUIBuilderException::format("Missing canvas widget '{}'", pair.first));
-        m_canvasKeyCallbacks.set(std::move(*canvas), std::move(*callback));
+        canvasKeyCallbacks.set(std::move(*canvas), std::move(*callback));
     }
-    auto scriptsJson = m_config.get("scripts", JsonArray());
+    auto scriptsJson = resolvedConfig.get("scripts", JsonArray());
     if (!scriptsJson)
         return std::unexpected(std::move(scriptsJson.error()));
     auto scripts = json_to_string_list(*scriptsJson);
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
-    auto configured = m_script.set_scripts(std::move(*scripts));
+    auto configured = script.set_scripts(std::move(*scripts));
     if (!configured)
         return std::unexpected(std::move(configured.error()));
-    auto delta = m_config.get_uint("scriptDelta", 1);
+    auto delta = resolvedConfig.get_uint("scriptDelta", 1);
     if (!delta)
         return std::unexpected(std::move(delta.error()));
-    m_script.set_update_delta(*delta);
-    m_script.set_auto_reinit(true);
+    script.set_update_delta(*delta);
+    script.set_auto_reinit(true);
     return {};
 }
 
 std::expected<void, StarException> BaseScriptPane::add_callbacks(String name,
                                                                  LuaCallbacks callbacks) {
-    return m_script.add_callbacks(std::move(name), std::move(callbacks));
+    return script.add_callbacks(std::move(name), std::move(callbacks));
 }
 
 std::expected<bool, StarException> BaseScriptPane::remove_callbacks(String const& name) {
-    return m_script.remove_callbacks(name);
+    return script.remove_callbacks(name);
 }
 
 std::expected<void, StarException> BaseScriptPane::set_lua_root(std::shared_ptr<LuaRoot> root) {
-    return m_script.set_lua_root(std::move(root));
+    return script.set_lua_root(std::move(root));
 }
 
 std::expected<std::optional<Json>, StarException> BaseScriptPane::call(String const& method,
                                                                        JsonArray const& args) {
-    return recover_lua_script_error(m_script.invoke<Json>(method, lua_unpack(args)));
+    return recover_lua_script_error(script.invoke<Json>(method, lua_unpack(args)));
 }
 
-std::expected<bool, StarException> BaseScriptPane::hasMethod(String const& method) {
-    return recover_lua_script_error(m_script.has_method(method));
+std::expected<bool, StarException> BaseScriptPane::has_method(String const& method) {
+    return recover_lua_script_error(script.has_method(method));
 }
 
 std::expected<void, StarException> BaseScriptPane::renderImpl() {
@@ -536,7 +537,7 @@ std::expected<LuaCallbacks, StarException> BaseScriptPane::makePaneCallbacks() {
     return callbacks;
 }
 
-std::expected<Json, StarException> BaseScriptPane::inputJson(InputEvent const& event) const {
+std::expected<Json, StarException> BaseScriptPane::input_json(InputEvent const& event) const {
     JsonObject result;
     JsonArray actions;
     if (!InterfaceActionNames)
@@ -607,7 +608,7 @@ std::expected<Json, StarException> BaseScriptPane::inputJson(InputEvent const& e
     return Json(std::move(result));
 }
 
-std::expected<bool, StarException> BaseScriptPane::forwardEvent(InputEvent const& event) {
+std::expected<bool, StarException> BaseScriptPane::forward_event(InputEvent const& event) {
     return Pane::sendEvent(event);
 }
 

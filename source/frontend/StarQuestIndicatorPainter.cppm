@@ -31,15 +31,15 @@ public:
     render(WorldClient const& world, WorldCamera const& camera, PresentationContext presentation);
 private:
     struct Indicator {
-        Vec2F world_position;
-        String indicator_name;
+        Vec2F worldPosition;
+        String indicatorName;
         Animation animation;
         bool seen = true;
     };
 
-    std::reference_wrapper<GuiContext> m_gui_context;
-    std::shared_ptr<UniverseClient> m_client;
-    Map<EntityId, Indicator> m_indicators;
+    std::reference_wrapper<GuiContext> guiContext_;
+    std::shared_ptr<UniverseClient> client_;
+    Map<EntityId, Indicator> indicators_;
 };
 
 }  // namespace Star

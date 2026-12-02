@@ -67,7 +67,7 @@ namespace Star {
 
 ConfirmationDialog::ConfirmationDialog(GuiContext& guiContext)
     : Pane(guiContext),
-      m_confirmed(true) {}
+      confirmed_(true) {}
 
 std::expected<std::shared_ptr<ConfirmationDialog>, StarException>
 ConfirmationDialog::create(GuiContext& guiContext) {
@@ -79,17 +79,17 @@ ConfirmationDialog::create(GuiContext& guiContext) {
 }
 
 std::expected<void, StarException>
-ConfirmationDialog::displayConfirmation(Json const& dialogConfig,
-                                        RpcPromiseKeeper<Json> resultPromise) {
-    m_resultPromise = std::move(resultPromise);
-    return displayConfirmation(
-        dialogConfig, [this](Widget&) { return m_resultPromise->fulfill(true); },
-        [this](Widget&) { return m_resultPromise->fulfill(false); });
+ConfirmationDialog::display_confirmation(Json const& dialogConfig,
+                                         RpcPromiseKeeper<Json> resultPromise) {
+    resultPromise_ = std::move(resultPromise);
+    return display_confirmation(
+        dialogConfig, [this](Widget&) { return resultPromise_->fulfill(true); },
+        [this](Widget&) { return resultPromise_->fulfill(false); });
 }
 
 std::expected<void, StarException>
-ConfirmationDialog::displayConfirmation(Json const& dialogConfig, WidgetCallbackFunc okCallback,
-                                        WidgetCallbackFunc cancelCallback) {
+ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbackFunc okCallback,
+                                         WidgetCallbackFunc cancelCallback) {
     auto assets = context().root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -105,8 +105,8 @@ ConfirmationDialog::displayConfirmation(Json const& dialogConfig, WidgetCallback
     }
     removeAllChildren();
     GuiReader reader(context());
-    m_okCallback = std::move(okCallback);
-    m_cancelCallback = std::move(cancelCallback);
+    okCallback_ = std::move(okCallback);
+    cancelCallback_ = std::move(cancelCallback);
     reader.registerCallback("close", [this](Widget&) -> std::expected<void, StarException> {
         dismiss();
         return {};
@@ -115,8 +115,8 @@ ConfirmationDialog::displayConfirmation(Json const& dialogConfig, WidgetCallback
         dismiss();
         return {};
     });
-    reader.registerCallback("ok", [this](Widget&) { return ok(); });
-    m_confirmed = false;
+    reader.registerCallback("ok", [this](Widget&) { return ok_(); });
+    confirmed_ = false;
     auto layoutPath = config.opt_string("paneLayout");
     if (!layoutPath)
         return std::unexpected(std::move(layoutPath.error()));
@@ -182,7 +182,7 @@ ConfirmationDialog::displayConfirmation(Json const& dialogConfig, WidgetCallback
     auto source = config.opt_int("sourceEntityId");
     if (!source)
         return std::unexpected(std::move(source.error()));
-    m_sourceEntityId = *source;
+    sourceEntityId_ = *source;
     auto images = config.opt_object("images");
     if (!images)
         return std::unexpected(std::move(images.error()));
@@ -263,20 +263,20 @@ ConfirmationDialog::displayConfirmation(Json const& dialogConfig, WidgetCallback
     return {};
 }
 
-std::optional<EntityId> ConfirmationDialog::sourceEntityId() {
-    return m_sourceEntityId;
+std::optional<EntityId> ConfirmationDialog::source_entity_id() {
+    return sourceEntityId_;
 }
 
 std::expected<void, StarException> ConfirmationDialog::dismissed() {
     std::expected<void, StarException> cancelled;
-    if (!m_confirmed) {
-        if (!m_cancelCallback)
+    if (!confirmed_) {
+        if (!cancelCallback_)
             cancelled =
                 std::unexpected(StarException("Confirmation dialog has no cancellation callback"));
         else
-            cancelled = m_cancelCallback(*this);
+            cancelled = cancelCallback_(*this);
         if (cancelled)
-            m_confirmed = true;
+            confirmed_ = true;
     }
     auto dismissed = Pane::dismissed();
     if (!cancelled)
@@ -284,13 +284,13 @@ std::expected<void, StarException> ConfirmationDialog::dismissed() {
     return dismissed;
 }
 
-std::expected<void, StarException> ConfirmationDialog::ok() {
-    if (!m_okCallback)
+std::expected<void, StarException> ConfirmationDialog::ok_() {
+    if (!okCallback_)
         return std::unexpected(StarException("Confirmation dialog has no confirmation callback"));
-    auto confirmed = m_okCallback(*this);
+    auto confirmed = okCallback_(*this);
     if (!confirmed)
         return std::unexpected(std::move(confirmed.error()));
-    m_confirmed = true;
+    confirmed_ = true;
     dismiss();
     return {};
 }

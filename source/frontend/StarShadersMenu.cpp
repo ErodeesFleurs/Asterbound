@@ -33,10 +33,10 @@ import star.ordered_set;
 import star.byte_array;
 import star.data_stream_devices;
 
-typedef struct ZSTD_CCtx_s ZSTD_CCtx;
-typedef struct ZSTD_DCtx_s ZSTD_DCtx;
-typedef ZSTD_DCtx ZSTD_DStream;
-typedef ZSTD_CCtx ZSTD_CStream;
+typedef struct ZSTD_CCtx_s ZSTD_CCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef struct ZSTD_DCtx_s ZSTD_DCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_DCtx ZSTD_DStream;        // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_CCtx ZSTD_CStream;        // NOLINT(readability-identifier-naming): zstd C API.
 import star.zstd_compression;
 import star.net_compatibility;
 import star.id_map;
@@ -156,7 +156,7 @@ namespace Star {
 
 ShadersMenu::ShadersMenu(GuiContext& guiContext, std::shared_ptr<UniverseClient> client)
     : BaseScriptPane(guiContext),
-      m_client(std::move(client)) {}
+      client_(std::move(client)) {}
 
 std::expected<std::shared_ptr<ShadersMenu>, StarException>
 ShadersMenu::create(GuiContext& guiContext, Json const& config,
@@ -172,7 +172,7 @@ std::expected<void, StarException> ShadersMenu::show() {
 }
 
 std::expected<void, StarException> ShadersMenu::displayed() {
-    if (auto result = m_script.set_lua_root(m_client->lua_root()); !result)
+    if (auto result = script.set_lua_root(client_->lua_root()); !result)
         return std::unexpected(std::move(result.error()));
     return BaseScriptPane::displayed();
 }

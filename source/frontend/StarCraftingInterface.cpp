@@ -200,29 +200,29 @@ import star.player_inventory;
 import star.algorithm;
 namespace Star {
 
-CraftingPane::CraftingPane(ConstructionKey, GuiContext& gui_context) : Pane(gui_context) {}
+CraftingPane::CraftingPane(ConstructionKey, GuiContext& guiContext) : Pane(guiContext) {}
 
 std::expected<std::shared_ptr<CraftingPane>, StarException>
-CraftingPane::create(GuiContext& gui_context, std::shared_ptr<WorldClient> world_client,
+CraftingPane::create(GuiContext& guiContext, std::shared_ptr<WorldClient> worldClient,
                      std::shared_ptr<Player> player, Json const& settings,
-                     EntityId source_entity_id) {
-    auto pane = std::make_shared<CraftingPane>(ConstructionKey{}, gui_context);
+                     EntityId sourceEntityId) {
+    auto pane = std::make_shared<CraftingPane>(ConstructionKey{}, guiContext);
     auto base = pane->initializePane();
     if (!base)
         return std::unexpected(std::move(base.error()));
     auto initialized =
-        pane->initialize(std::move(world_client), std::move(player), settings, source_entity_id);
+        pane->initialize_(std::move(worldClient), std::move(player), settings, sourceEntityId);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return pane;
 }
 
 std::expected<void, StarException>
-CraftingPane::initialize(std::shared_ptr<WorldClient> world_client, std::shared_ptr<Player> player,
-                         Json const& settings, EntityId source_entity_id) {
-    m_world_client = std::move(world_client);
-    m_player = std::move(player);
-    m_source_entity_id = source_entity_id;
+CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_ptr<Player> player,
+                          Json const& settings, EntityId sourceEntityId) {
+    worldClient_ = std::move(worldClient);
+    player_ = std::move(player);
+    sourceEntityId_ = sourceEntityId;
 
     auto assetsResult332 = context().root().assets();
     if (!assetsResult332)
@@ -239,52 +239,52 @@ CraftingPane::initialize(std::shared_ptr<WorldClient> world_client, std::shared_
     auto fetchJsonResult335 = assets->fetch_json(baseConfig);
     if (!fetchJsonResult335)
         return std::unexpected(std::move(fetchJsonResult335.error()));
-    m_settings =
+    settings_ =
         json_merge(std::move(*jsonResult334), json_merge(std::move(*fetchJsonResult335), settings));
 
-    auto getResult336 = m_settings.get("filter", JsonArray());
+    auto getResult336 = settings_.get("filter", JsonArray());
     if (!getResult336)
         return std::unexpected(std::move(getResult336.error()));
     auto jsonToStringListResult337 = json_to_string_list(std::move(*getResult336));
     if (!jsonToStringListResult337)
         return std::unexpected(std::move(jsonToStringListResult337.error()));
-    m_filter = StringSet::from(std::move(*jsonToStringListResult337));
-    auto max_spin_count = m_settings.get_uint("maxSpinCount", 1000);
-    if (!max_spin_count)
-        return std::unexpected(std::move(max_spin_count.error()));
-    m_max_spin_count = *max_spin_count;
+    filter_ = StringSet::from(std::move(*jsonToStringListResult337));
+    auto maxSpinCount = settings_.get_uint("maxSpinCount", 1000);
+    if (!maxSpinCount)
+        return std::unexpected(std::move(maxSpinCount.error()));
+    maxSpinCount_ = *maxSpinCount;
 
     GuiReader reader(context());
     reader.registerCallback("spinCount.up", [this](Widget&) -> std::expected<void, StarException> {
-        auto limit = max_craft();
+        auto limit = max_craft_();
         if (!limit)
             return std::unexpected(std::move(limit.error()));
-        m_count = m_count < *limit ? m_count + 1 : 1;
-        return count_changed();
+        count_ = count_ < *limit ? count_ + 1 : 1;
+        return count_changed_();
     });
 
     reader.registerCallback("spinCount.down",
                             [this](Widget&) -> std::expected<void, StarException> {
-                                if (m_count > 1) {
-                                    --m_count;
+                                if (count_ > 1) {
+                                    --count_;
                                 } else {
-                                    auto limit = max_craft();
+                                    auto limit = max_craft_();
                                     if (!limit)
                                         return std::unexpected(std::move(limit.error()));
-                                    m_count = std::max(*limit, 1);
+                                    count_ = std::max(*limit, 1);
                                 }
-                                return count_changed();
+                                return count_changed_();
                             });
 
-    reader.registerCallback("tbSpinCount", [this](Widget&) { return count_text_changed(); });
+    reader.registerCallback("tbSpinCount", [this](Widget&) { return count_text_changed_(); });
 
     reader.registerCallback("close", [this](Widget&) -> std::expected<void, StarException> {
         dismiss();
         return {};
     });
 
-    reader.registerCallback("btnCraft", [this](Widget&) { return toggle_craft(); });
-    reader.registerCallback("btnStopCraft", [this](Widget&) { return toggle_craft(); });
+    reader.registerCallback("btnCraft", [this](Widget&) { return toggle_craft_(); });
+    reader.registerCallback("btnStopCraft", [this](Widget&) { return toggle_craft_(); });
 
     reader.registerCallback("btnFilterHaveMaterials",
                             [this](Widget&) -> std::expected<void, StarException> {
@@ -293,25 +293,25 @@ CraftingPane::initialize(std::shared_ptr<WorldClient> world_client, std::shared_
                                     return std::unexpected(std::move(configuration.error()));
                                 auto saved = (*configuration)
                                                  ->set_path("crafting.filterHaveMaterials",
-                                                            m_filter_have_materials->isChecked());
+                                                            filterHaveMaterials_->isChecked());
                                 if (!saved)
                                     return std::unexpected(std::move(saved.error()));
-                                return refresh_recipes();
+                                return refresh_recipes_();
                             });
 
-    reader.registerCallback("filter", [this](Widget&) { return refresh_recipes(); });
-    reader.registerCallback("categories", [this](Widget&) { return refresh_recipes(); });
-    reader.registerCallback("rarities", [this](Widget&) { return refresh_recipes(); });
-    reader.registerCallback("btnUpgrade", [this](Widget&) { return upgrade_table(); });
+    reader.registerCallback("filter", [this](Widget&) { return refresh_recipes_(); });
+    reader.registerCallback("categories", [this](Widget&) { return refresh_recipes_(); });
+    reader.registerCallback("rarities", [this](Widget&) { return refresh_recipes_(); });
+    reader.registerCallback("btnUpgrade", [this](Widget&) { return upgrade_table_(); });
 
     // this is where the GUI gets built and the buttons begin to have existence.
     // all possible callbacks must exist by this point
 
-    auto getResult353 = m_settings.get("paneLayout");
+    auto getResult353 = settings_.get("paneLayout");
     if (!getResult353)
         return std::unexpected(std::move(getResult353.error()));
     Json paneLayout = std::move(*getResult353);
-    auto getResult354 = m_settings.get("paneLayoutOverride", {});
+    auto getResult354 = settings_.get("paneLayoutOverride", {});
     if (!getResult354)
         return std::unexpected(std::move(getResult354.error()));
     paneLayout = json_merge(paneLayout, std::move(*getResult354));
@@ -325,7 +325,7 @@ CraftingPane::initialize(std::shared_ptr<WorldClient> world_client, std::shared_
             return std::unexpected(std::move(fetchChildResult356.error()));
         if (auto upgradeButton = std::move(*fetchChildResult356)) {
             upgradeButton->disable();
-            auto optArrayResult357 = m_settings.opt_array("upgradeMaterials");
+            auto optArrayResult357 = settings_.opt_array("upgradeMaterials");
             if (!optArrayResult357)
                 return std::unexpected(std::move(optArrayResult357.error()));
             std::optional<JsonArray> recipeData = std::move(*optArrayResult357);
@@ -333,7 +333,7 @@ CraftingPane::initialize(std::shared_ptr<WorldClient> world_client, std::shared_
             // create a recipe out of the listed upgrade materials.
             // for ease of creating a tooltip later.
             if (recipeData) {
-                m_upgrade_recipe.emplace();
+                upgradeRecipe_.emplace();
                 for (auto const& ingredient : *recipeData) {
                     auto ingredientName = ingredient.get_string("item");
                     if (!ingredientName)
@@ -346,7 +346,7 @@ CraftingPane::initialize(std::shared_ptr<WorldClient> world_client, std::shared_
                                                std::move(*ingredientCount), {});
                     if (!ingredientDescriptor)
                         return std::unexpected(std::move(ingredientDescriptor.error()));
-                    m_upgrade_recipe->inputs.push_back(std::move(*ingredientDescriptor));
+                    upgradeRecipe_->inputs.push_back(std::move(*ingredientDescriptor));
                 }
                 auto setVisibilityResult361 = upgradeButton->setVisibility(true);
                 if (!setVisibilityResult361)
@@ -362,17 +362,17 @@ CraftingPane::initialize(std::shared_ptr<WorldClient> world_client, std::shared_
     auto fetchChildResult363 = fetchChild<ListWidget>("scrollArea.itemList");
     if (!fetchChildResult363)
         return std::unexpected(std::move(fetchChildResult363.error()));
-    m_gui_list = std::move(*fetchChildResult363);
+    guiList_ = std::move(*fetchChildResult363);
     auto fetchChildResult364 = fetchChild<TextBoxWidget>("tbSpinCount");
     if (!fetchChildResult364)
         return std::unexpected(std::move(fetchChildResult364.error()));
-    m_text_box = std::move(*fetchChildResult364);
+    textBox_ = std::move(*fetchChildResult364);
 
     auto fetchChildResult365 = fetchChild<ButtonWidget>("btnFilterHaveMaterials");
     if (!fetchChildResult365)
         return std::unexpected(std::move(fetchChildResult365.error()));
-    m_filter_have_materials = std::move(*fetchChildResult365);
-    if (m_filter_have_materials) {
+    filterHaveMaterials_ = std::move(*fetchChildResult365);
+    if (filterHaveMaterials_) {
         auto configuration = context().root().configuration();
         if (!configuration)
             return std::unexpected(std::move(configuration.error()));
@@ -382,7 +382,7 @@ CraftingPane::initialize(std::shared_ptr<WorldClient> world_client, std::shared_
         auto checked = filter->to_bool();
         if (!checked)
             return std::unexpected(std::move(checked.error()));
-        m_filter_have_materials->setChecked(*checked);
+        filterHaveMaterials_->setChecked(*checked);
     }
 
     auto fetchChildResult369 = fetchChild<ButtonWidget>("btnCraft");
@@ -404,18 +404,18 @@ CraftingPane::initialize(std::shared_ptr<WorldClient> world_client, std::shared_
             spinCountDown->disable();
     }
 
-    m_displayed_recipe = npos;
-    if (auto result = refresh_recipes(); !result)
+    displayedRecipe_ = npos;
+    if (auto result = refresh_recipes_(); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = count_changed(); !result)
+    if (auto result = count_changed_(); !result)
         return std::unexpected(std::move(result.error()));
 
     {
-        auto title_from_entity = m_settings.get_bool("titleFromEntity", false);
-        if (!title_from_entity)
-            return std::unexpected(std::move(title_from_entity.error()));
-        if (*title_from_entity && source_entity_id != NULL_ENTITY_ID) {
-            auto entity = m_world_client->entity(source_entity_id);
+        auto titleFromEntity = settings_.get_bool("titleFromEntity", false);
+        if (!titleFromEntity)
+            return std::unexpected(std::move(titleFromEntity.error()));
+        if (*titleFromEntity && sourceEntityId != NULL_ENTITY_ID) {
+            auto entity = worldClient_->entity(sourceEntityId);
 
             if (auto container = as<ContainerEntity>(entity)) {
                 {
@@ -430,11 +430,11 @@ CraftingPane::initialize(std::shared_ptr<WorldClient> world_client, std::shared_
                         auto iconItemResult377 = container->icon_item();
                         if (!iconItemResult377)
                             return std::unexpected(std::move(iconItemResult377.error()));
-                        auto item_shared_result378 =
+                        auto iconItemResult =
                             itemDatabase->item_shared(std::move(*iconItemResult377));
-                        if (!item_shared_result378)
-                            return std::unexpected(std::move(item_shared_result378.error()));
-                        auto iconItem = std::move(*item_shared_result378);
+                        if (!iconItemResult)
+                            return std::unexpected(std::move(iconItemResult.error()));
+                        auto iconItem = std::move(*iconItemResult);
                         auto createResult379 =
                             ItemSlotWidget::create(context(), iconItem,
                                                    "/interface/inventory/portrait.png");
@@ -495,90 +495,89 @@ std::expected<void, StarException> CraftingPane::displayed() {
         return std::unexpected(std::move(result.error()));
 
     {
-        auto filter_widget = fetchChild<TextBoxWidget>("filter");
-        if (!filter_widget)
-            return std::unexpected(std::move(filter_widget.error()));
-        if (*filter_widget) {
-            if (auto result = (*filter_widget)->setText("", false); !result)
+        auto filterWidget = fetchChild<TextBoxWidget>("filter");
+        if (!filterWidget)
+            return std::unexpected(std::move(filterWidget.error()));
+        if (*filterWidget) {
+            if (auto result = (*filterWidget)->setText("", false); !result)
                 return std::unexpected(std::move(result.error()));
-            if (auto result = (*filter_widget)->blur(); !result)
+            if (auto result = (*filterWidget)->blur(); !result)
                 return std::unexpected(std::move(result.error()));
         }
     }
 
-    if (auto result = refresh_recipes(); !result)
+    if (auto result = refresh_recipes_(); !result)
         return std::unexpected(std::move(result.error()));
-    return unlock_configured_recipes("initialRecipeUnlocks");
+    return unlock_configured_recipes_("initialRecipeUnlocks");
 }
 
 std::expected<void, StarException> CraftingPane::dismissed() {
-    stop_crafting();
+    stop_crafting_();
     if (auto result = Pane::dismissed(); !result)
         return std::unexpected(std::move(result.error()));
-    m_item_cache.clear();
+    itemCache_.clear();
     return {};
 }
 
 std::expected<std::shared_ptr<Pane>, StarException>
-CraftingPane::createTooltip(Vec2I const& screen_position) {
-    for (std::size_t i = 0; i < m_gui_list->numChildren(); ++i) {
-        auto entry = m_gui_list->itemAt(i);
-        if (entry->getChildAt(screen_position)) {
-            auto recipe = m_recipe_widgets.get_left(entry);
+CraftingPane::createTooltip(Vec2I const& screenPosition) {
+    for (std::size_t i = 0; i < guiList_->numChildren(); ++i) {
+        auto entry = guiList_->itemAt(i);
+        if (entry->getChildAt(screenPosition)) {
+            auto recipe = recipeWidgets_.get_left(entry);
             if (!recipe)
                 return std::unexpected(std::move(recipe.error()));
-            return setup_tooltip(recipe->get());
+            return setup_tooltip_(recipe->get());
         }
     }
 
-    if (auto child = getChildAt(screen_position);
-        child && child->name() == "btnUpgrade" && m_upgrade_recipe)
-        return setup_tooltip(*m_upgrade_recipe);
+    if (auto child = getChildAt(screenPosition);
+        child && child->name() == "btnUpgrade" && upgradeRecipe_)
+        return setup_tooltip_(*upgradeRecipe_);
 
     return {};
 }
 
 EntityId CraftingPane::source_entity_id() const {
-    return m_source_entity_id;
+    return sourceEntityId_;
 }
 
-std::expected<void, StarException> CraftingPane::unlock_configured_recipes(String const& setting) {
-    auto recipe_unlocks = m_settings.opt(setting);
-    if (!recipe_unlocks)
-        return std::unexpected(std::move(recipe_unlocks.error()));
-    if (!*recipe_unlocks)
+std::expected<void, StarException> CraftingPane::unlock_configured_recipes_(String const& setting) {
+    auto recipeUnlocks = settings_.opt(setting);
+    if (!recipeUnlocks)
+        return std::unexpected(std::move(recipeUnlocks.error()));
+    if (!*recipeUnlocks)
         return {};
 
-    auto item_names = json_to_string_list(**recipe_unlocks);
-    if (!item_names)
-        return std::unexpected(std::move(item_names.error()));
-    for (String const& item_name : *item_names) {
-        auto descriptor = ItemDescriptor::create(item_name);
+    auto itemNames = json_to_string_list(**recipeUnlocks);
+    if (!itemNames)
+        return std::unexpected(std::move(itemNames.error()));
+    for (String const& itemName : *itemNames) {
+        auto descriptor = ItemDescriptor::create(itemName);
         if (!descriptor)
             return std::unexpected(std::move(descriptor.error()));
-        if (auto result = m_player->add_blueprint(std::move(*descriptor)); !result)
+        if (auto result = player_->add_blueprint(std::move(*descriptor)); !result)
             return std::unexpected(std::move(result.error()));
     }
     return {};
 }
 
-std::expected<void, StarException> CraftingPane::upgrade_table() {
-    if (m_source_entity_id == NULL_ENTITY_ID || !m_upgrade_recipe)
+std::expected<void, StarException> CraftingPane::upgrade_table_() {
+    if (sourceEntityId_ == NULL_ENTITY_ID || !upgradeRecipe_)
         return {};
 
-    if (!m_player->is_admin()) {
-        auto consumed = m_player->inventory()->consume_recipe(*m_upgrade_recipe, 1);
+    if (!player_->is_admin()) {
+        auto consumed = player_->inventory()->consume_recipe(*upgradeRecipe_, 1);
         if (!consumed)
             return std::unexpected(std::move(consumed.error()));
         if (!*consumed)
-            return refresh_recipes();
+            return refresh_recipes_();
     }
 
-    auto request_upgrade =
-        m_world_client->send_entity_message(m_source_entity_id, "requestUpgrade");
-    if (!request_upgrade)
-        return std::unexpected(std::move(request_upgrade.error()));
-    if (auto result = unlock_configured_recipes("upgradeRecipeUnlocks"); !result)
+    auto requestUpgrade = worldClient_->send_entity_message(sourceEntityId_, "requestUpgrade");
+    if (!requestUpgrade)
+        return std::unexpected(std::move(requestUpgrade.error()));
+    if (auto result = unlock_configured_recipes_("upgradeRecipeUnlocks"); !result)
         return std::unexpected(std::move(result.error()));
 
     dismiss();
@@ -587,33 +586,33 @@ std::expected<void, StarException> CraftingPane::upgrade_table() {
 
 std::expected<void, StarException> CraftingPane::update(float dt) {
     // Shut down if we can't reach the table anymore.
-    if (m_source_entity_id != NULL_ENTITY_ID) {
-        auto source_entity = as<TileEntity>(m_world_client->entity(m_source_entity_id));
-        bool can_reach = false;
-        if (source_entity) {
-            auto reachable = m_world_client->player_can_reach_entity(m_source_entity_id);
+    if (sourceEntityId_ != NULL_ENTITY_ID) {
+        auto sourceEntity = as<TileEntity>(worldClient_->entity(sourceEntityId_));
+        bool canReach = false;
+        if (sourceEntity) {
+            auto reachable = worldClient_->player_can_reach_entity(sourceEntityId_);
             if (!reachable)
                 return std::unexpected(std::move(reachable.error()));
-            can_reach = *reachable && source_entity->is_interactive();
+            canReach = *reachable && sourceEntity->is_interactive();
         }
-        if (!can_reach) {
+        if (!canReach) {
             dismiss();
             return {};
         }
     }
 
     // similarly if the player is dead
-    if (m_player->is_dead()) {
+    if (player_->is_dead()) {
         dismiss();
         return {};
     }
 
-    bool selection_changed = m_displayed_recipe != m_gui_list->selectedItem();
-    if (selection_changed) {
-        stop_crafting();
-        m_displayed_recipe = m_gui_list->selectedItem();
+    bool selectionChanged = displayedRecipe_ != guiList_->selectedItem();
+    if (selectionChanged) {
+        stop_crafting_();
+        displayedRecipe_ = guiList_->selectedItem();
 
-        auto recipe = selected_recipe();
+        auto recipe = selected_recipe_();
         if (!recipe)
             return std::unexpected(std::move(recipe.error()));
         auto description = fetchChild<Widget>("description");
@@ -628,177 +627,176 @@ std::expected<void, StarException> CraftingPane::update(float dt) {
             if (!item)
                 return std::unexpected(std::move(item.error()));
             if (auto result =
-                    ItemTooltipBuilder::buildItemDescription(context(), *description, *item);
+                    item_tooltip_builder::build_item_description(context(), *description, *item);
                 !result)
                 return std::unexpected(std::move(result.error()));
         }
     }
 
     // Like other periodic consumers, finish at most one batch per update.
-    if (m_crafting && m_craft_timer.wrap_tick(dt)) {
-        auto crafted = craft(std::min(m_count, m_batch_size));
+    if (crafting_ && craftTimer_.wrap_tick(dt)) {
+        auto crafted = craft_(std::min(count_, batchSize_));
         if (!crafted)
             return std::unexpected(std::move(crafted.error()));
     }
 
-    auto icon_widget = fetchChild<ItemSlotWidget>("currentRecipeIcon");
-    if (!icon_widget)
-        return std::unexpected(std::move(icon_widget.error()));
-    if (auto const& icon = *icon_widget) {
-        auto recipe = selected_recipe();
+    auto iconWidget = fetchChild<ItemSlotWidget>("currentRecipeIcon");
+    if (!iconWidget)
+        return std::unexpected(std::move(iconWidget.error()));
+    if (auto const& icon = *iconWidget) {
+        auto recipe = selected_recipe_();
         if (!recipe)
             return std::unexpected(std::move(recipe.error()));
         if (!*recipe || (**recipe).get().is_null()) {
             icon->setItem({});
         } else {
-            icon->setItem(m_item_cache.value((**recipe).get().output.singular()));
-            icon->setProgress(m_crafting ? 1.0f - m_craft_timer.remaining_fraction() : 1.0f);
+            icon->setItem(itemCache_.value((**recipe).get().output.singular()));
+            icon->setProgress(crafting_ ? 1.0f - craftTimer_.remaining_fraction() : 1.0f);
         }
     }
 
-    --m_recipe_refresh_cooldown;
-    if (selection_changed || m_recipe_refresh_cooldown <= 0) {
-        if (auto result = refresh_recipes(selection_changed); !result)
+    --recipeRefreshCooldown_;
+    if (selectionChanged || recipeRefreshCooldown_ <= 0) {
+        if (auto result = refresh_recipes_(selectionChanged); !result)
             return std::unexpected(std::move(result.error()));
     }
 
-    auto money_label =
-        setLabel("lblPlayerMoney", Star::to_string(static_cast<int>(m_player->currency("money"))));
-    if (!money_label)
-        return std::unexpected(std::move(money_label.error()));
+    auto moneyLabel =
+        setLabel("lblPlayerMoney", Star::to_string(static_cast<int>(player_->currency("money"))));
+    if (!moneyLabel)
+        return std::unexpected(std::move(moneyLabel.error()));
     return Pane::update(dt);
 }
 
 std::expected<CraftingPane::RecipeInventory, StarException>
-CraftingPane::capture_recipe_inventory() const {
-    auto const& inventory = m_player->inventory();
+CraftingPane::capture_recipe_inventory_() const {
+    auto const& inventory = player_->inventory();
     auto stock = inventory->available_items();
     if (!stock)
         return std::unexpected(std::move(stock.error()));
     return RecipeInventory{std::move(*stock), inventory->available_currencies(),
-                           m_player->is_admin()};
+                           player_->is_admin()};
 }
 
 std::expected<void, StarException>
-CraftingPane::update_craft_buttons(RecipeInventory const& inventory, bool selected_available) {
-    auto craft_button = fetchChild<ButtonWidget>("btnCraft");
-    if (!craft_button)
-        return std::unexpected(std::move(craft_button.error()));
-    (*craft_button)->setEnabled(selected_available);
+CraftingPane::update_craft_buttons_(RecipeInventory const& inventory, bool selectedAvailable) {
+    auto craftButton = fetchChild<ButtonWidget>("btnCraft");
+    if (!craftButton)
+        return std::unexpected(std::move(craftButton.error()));
+    (*craftButton)->setEnabled(selectedAvailable);
 
-    static std::array<String, 2> const spin_names{"spinCount.up", "spinCount.down"};
-    for (auto const& name : spin_names) {
-        auto spin_button = fetchChild<ButtonWidget>(name);
-        if (!spin_button)
-            return std::unexpected(std::move(spin_button.error()));
-        if (*spin_button)
-            (*spin_button)->setEnabled(selected_available);
+    static std::array<String, 2> const spinNames{"spinCount.up", "spinCount.down"};
+    for (auto const& name : spinNames) {
+        auto spinButton = fetchChild<ButtonWidget>(name);
+        if (!spinButton)
+            return std::unexpected(std::move(spinButton.error()));
+        if (*spinButton)
+            (*spinButton)->setEnabled(selectedAvailable);
     }
 
-    auto stop_button = fetchChild<ButtonWidget>("btnStopCraft");
-    if (!stop_button)
-        return std::unexpected(std::move(stop_button.error()));
-    if (*stop_button) {
-        if (auto result = (*stop_button)->setVisibility(m_crafting); !result)
+    auto stopButton = fetchChild<ButtonWidget>("btnStopCraft");
+    if (!stopButton)
+        return std::unexpected(std::move(stopButton.error()));
+    if (*stopButton) {
+        if (auto result = (*stopButton)->setVisibility(crafting_); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = (*craft_button)->setVisibility(!m_crafting); !result)
+        if (auto result = (*craftButton)->setVisibility(!crafting_); !result)
             return std::unexpected(std::move(result.error()));
     }
 
-    auto upgrade_button = fetchChild<ButtonWidget>("btnUpgrade");
-    if (!upgrade_button)
-        return std::unexpected(std::move(upgrade_button.error()));
-    if (*upgrade_button) {
-        bool can_upgrade =
-            m_upgrade_recipe &&
+    auto upgradeButton = fetchChild<ButtonWidget>("btnUpgrade");
+    if (!upgradeButton)
+        return std::unexpected(std::move(upgradeButton.error()));
+    if (*upgradeButton) {
+        bool canUpgrade =
+            upgradeRecipe_ &&
             (inventory.admin ||
-             ItemDatabase::can_make_recipe(*m_upgrade_recipe, inventory.stock, inventory.balances));
-        (*upgrade_button)->setEnabled(can_upgrade);
+             ItemDatabase::can_make_recipe(*upgradeRecipe_, inventory.stock, inventory.balances));
+        (*upgradeButton)->setEnabled(canUpgrade);
     }
     return {};
 }
 
-std::expected<void, StarException> CraftingPane::refresh_recipes(bool selection_changed) {
+std::expected<void, StarException> CraftingPane::refresh_recipes_(bool selectionChanged) {
     // Rebuilding and restoring the list can synchronously invoke its callback.
     // A refresh requested by that callback is already represented by this pass.
-    if (m_refreshing_recipes)
+    if (refreshingRecipes_)
         return {};
-    m_refreshing_recipes = true;
-    auto reset_refresh = make_scope_exit([this] { m_refreshing_recipes = false; });
+    refreshingRecipes_ = true;
+    auto resetRefresh = make_scope_exit([this] { refreshingRecipes_ = false; });
 
-    m_recipe_refresh_cooldown = 30;
+    recipeRefreshCooldown_ = 30;
 
     // Keep one owned snapshot for this synchronous refresh; UI callbacks and
     // item builders cannot make individual rows observe a newer inventory.
-    auto inventory = capture_recipe_inventory();
+    auto inventory = capture_recipe_inventory_();
     if (!inventory)
         return std::unexpected(std::move(inventory.error()));
-    if (selection_changed) {
-        if (auto result = count_text_changed(std::cref(*inventory)); !result)
+    if (selectionChanged) {
+        if (auto result = count_text_changed_(std::cref(*inventory)); !result)
             return std::unexpected(std::move(result.error()));
     }
 
     // Disk loading can replace the player's library. Retain the current one only for this refresh.
-    auto blueprints = m_player->blueprints();
-    auto listing = determine_recipes(*inventory, *blueprints);
+    auto blueprints = player_->blueprints();
+    auto listing = determine_recipes_(*inventory, *blueprints);
     if (!listing)
         return std::unexpected(std::move(listing.error()));
 
-    auto previous_selection = m_gui_list->selectedWidget();
-    if (auto result = m_gui_list->clear(); !result)
+    auto previousSelection = guiList_->selectedWidget();
+    if (auto result = guiList_->clear(); !result)
         return std::unexpected(std::move(result.error()));
 
-    std::size_t restored_selection = npos;
-    bool selected_available = false;
+    std::size_t restoredSelection = npos;
+    bool selectedAvailable = false;
     for (std::size_t row = 0; row < listing->recipes.size(); ++row) {
         auto const& recipe = listing->recipes[row];
-        auto widget = m_recipe_widgets.value_right(recipe);
+        auto widget = recipeWidgets_.value_right(recipe);
         if (widget) {
-            if (auto added = m_gui_list->addItem(widget); !added)
+            if (auto added = guiList_->addItem(widget); !added)
                 return std::unexpected(std::move(added.error()));
         } else {
-            auto added = m_gui_list->addItem();
+            auto added = guiList_->addItem();
             if (!added)
                 return std::unexpected(std::move(added.error()));
             widget = std::move(*added);
-            if (auto indexed = m_recipe_widgets.add(recipe, widget); !indexed)
+            if (auto indexed = recipeWidgets_.add(recipe, widget); !indexed)
                 return std::unexpected(std::move(indexed.error()));
         }
 
         bool available =
-            listing->all_craftable || inventory->admin ||
+            listing->allCraftable || inventory->admin ||
             ItemDatabase::can_make_recipe(recipe, inventory->stock, inventory->balances);
-        if (auto result = setup_widget(widget, recipe, *blueprints, available); !result)
+        if (auto result = setup_widget_(widget, recipe, *blueprints, available); !result)
             return std::unexpected(std::move(result.error()));
-        if (widget == previous_selection) {
-            restored_selection = row;
-            selected_available = available && !recipe.is_null();
+        if (widget == previousSelection) {
+            restoredSelection = row;
+            selectedAvailable = available && !recipe.is_null();
         }
     }
 
     // Restore only after every row exists; setSelected can invoke a callback.
-    if (restored_selection != npos) {
-        if (auto result = m_gui_list->setSelected(restored_selection); !result)
+    if (restoredSelection != npos) {
+        if (auto result = guiList_->setSelected(restoredSelection); !result)
             return std::unexpected(std::move(result.error()));
     }
-    if (m_gui_list->selectedItem() != restored_selection) {
-        auto recipe = selected_recipe();
+    if (guiList_->selectedItem() != restoredSelection) {
+        auto recipe = selected_recipe_();
         if (!recipe)
             return std::unexpected(std::move(recipe.error()));
-        selected_available = *recipe && !(**recipe).get().is_null() &&
-                             (listing->all_craftable || inventory->admin ||
-                              ItemDatabase::can_make_recipe((**recipe).get(), inventory->stock,
-                                                            inventory->balances));
+        selectedAvailable = *recipe && !(**recipe).get().is_null() &&
+                            (listing->allCraftable || inventory->admin ||
+                             ItemDatabase::can_make_recipe((**recipe).get(), inventory->stock,
+                                                           inventory->balances));
     }
-    return update_craft_buttons(*inventory, selected_available);
+    return update_craft_buttons_(*inventory, selectedAvailable);
 }
 
-std::expected<void, StarException> CraftingPane::setup_widget(std::shared_ptr<Widget> const& widget,
-                                                              ItemRecipe const& recipe,
-                                                              PlayerBlueprints const& blueprints,
-                                                              bool available) {
+std::expected<void, StarException>
+CraftingPane::setup_widget_(std::shared_ptr<Widget> const& widget, ItemRecipe const& recipe,
+                            PlayerBlueprints const& blueprints, bool available) {
     auto single = recipe.output.singular();
-    auto item = m_item_cache.value(single);
+    auto item = itemCache_.value(single);
     if (!item) {
         auto database = context().root().item_database();
         if (!database)
@@ -807,58 +805,58 @@ std::expected<void, StarException> CraftingPane::setup_widget(std::shared_ptr<Wi
         if (!shared)
             return std::unexpected(std::move(shared.error()));
         item = std::move(*shared);
-        m_item_cache[single] = item;
+        itemCache_[single] = item;
     }
 
     String name = item->friendly_name();
     if (recipe.output.count() > 1)
         name = Star::format("{} (x{})", name, recipe.output.count());
 
-    auto item_name = widget->fetchChild<LabelWidget>("itemName");
-    if (!item_name)
-        return std::unexpected(std::move(item_name.error()));
-    auto unavailable_overlay = widget->fetchChild<ImageWidget>("notcraftableoverlay");
-    if (!unavailable_overlay)
-        return std::unexpected(std::move(unavailable_overlay.error()));
-    if (auto result = (*item_name)->setText(name); !result)
+    auto itemName = widget->fetchChild<LabelWidget>("itemName");
+    if (!itemName)
+        return std::unexpected(std::move(itemName.error()));
+    auto unavailableOverlay = widget->fetchChild<ImageWidget>("notcraftableoverlay");
+    if (!unavailableOverlay)
+        return std::unexpected(std::move(unavailableOverlay.error()));
+    if (auto result = (*itemName)->setText(name); !result)
         return std::unexpected(std::move(result.error()));
-    (*item_name)->setColor(available ? Color::PALETTE_WHITE : Color::PALETTE_GRAY);
-    if (auto result = (*unavailable_overlay)->setVisibility(!available); !result)
+    (*itemName)->setColor(available ? Color::PALETTE_WHITE : Color::PALETTE_GRAY);
+    if (auto result = (*unavailableOverlay)->setVisibility(!available); !result)
         return std::unexpected(std::move(result.error()));
 
     auto price = recipe.currencyInputs.value("money", 0);
-    auto new_indicator = widget->fetchChild<ImageWidget>("newIcon");
-    if (!new_indicator)
-        return std::unexpected(std::move(new_indicator.error()));
-    if (*new_indicator) {
-        bool is_new = blueprints.is_new(single);
-        if (auto result = (*new_indicator)->setVisibility(is_new); !result)
+    auto newIndicator = widget->fetchChild<ImageWidget>("newIcon");
+    if (!newIndicator)
+        return std::unexpected(std::move(newIndicator.error()));
+    if (*newIndicator) {
+        bool isNew = blueprints.is_new(single);
+        if (auto result = (*newIndicator)->setVisibility(isNew); !result)
             return std::unexpected(std::move(result.error()));
-        if (is_new)
+        if (isNew)
             price = 0;
     }
 
     if (auto result = widget->setLabel("priceLabel", price > 0 ? Star::to_string(price) : String());
         !result)
         return std::unexpected(std::move(result.error()));
-    auto money_icon = widget->fetchChild<ImageWidget>("moneyIcon");
-    if (!money_icon)
-        return std::unexpected(std::move(money_icon.error()));
-    if (*money_icon) {
-        if (auto result = (*money_icon)->setVisibility(price > 0); !result)
+    auto moneyIcon = widget->fetchChild<ImageWidget>("moneyIcon");
+    if (!moneyIcon)
+        return std::unexpected(std::move(moneyIcon.error()));
+    if (*moneyIcon) {
+        if (auto result = (*moneyIcon)->setVisibility(price > 0); !result)
             return std::unexpected(std::move(result.error()));
     }
 
-    auto item_icon = widget->fetchChild<ItemSlotWidget>("itemIcon");
-    if (!item_icon)
-        return std::unexpected(std::move(item_icon.error()));
-    (*item_icon)->setItem(item);
+    auto itemIcon = widget->fetchChild<ItemSlotWidget>("itemIcon");
+    if (!itemIcon)
+        return std::unexpected(std::move(itemIcon.error()));
+    (*itemIcon)->setItem(item);
     return widget->show();
 }
 
 std::expected<std::shared_ptr<Pane>, StarException>
-CraftingPane::setup_tooltip(ItemRecipe const& recipe) {
-    auto inventory = capture_recipe_inventory();
+CraftingPane::setup_tooltip_(ItemRecipe const& recipe) {
+    auto inventory = capture_recipe_inventory_();
     if (!inventory)
         return std::unexpected(std::move(inventory.error()));
 
@@ -876,31 +874,31 @@ CraftingPane::setup_tooltip(ItemRecipe const& recipe) {
     if (auto result = reader.construct(std::move(*config), **tooltip); !result)
         return std::unexpected(std::move(result.error()));
 
-    auto list_widget = (*tooltip)->fetchChild<ListWidget>("itemList");
-    if (!list_widget)
-        return std::unexpected(std::move(list_widget.error()));
-    auto& list = **list_widget;
+    auto listWidget = (*tooltip)->fetchChild<ListWidget>("itemList");
+    if (!listWidget)
+        return std::unexpected(std::move(listWidget.error()));
+    auto& list = **listWidget;
     if (auto result = list.clear(); !result)
         return std::unexpected(std::move(result.error()));
 
-    auto add_ingredient = [&](std::shared_ptr<Item> const& item, std::uint64_t available_count,
-                              std::uint64_t required_count) -> std::expected<void, StarException> {
+    auto addIngredient = [&](std::shared_ptr<Item> const& item, std::uint64_t availableCount,
+                             std::uint64_t requiredCount) -> std::expected<void, StarException> {
         auto widget = list.addItem();
         if (!widget)
             return std::unexpected(std::move(widget.error()));
-        auto item_name = (*widget)->fetchChild<LabelWidget>("itemName");
-        if (!item_name)
-            return std::unexpected(std::move(item_name.error()));
-        if (auto result = (*item_name)->setText(item->friendly_name()); !result)
+        auto itemName = (*widget)->fetchChild<LabelWidget>("itemName");
+        if (!itemName)
+            return std::unexpected(std::move(itemName.error()));
+        if (auto result = (*itemName)->setText(item->friendly_name()); !result)
             return std::unexpected(std::move(result.error()));
         auto count = (*widget)->fetchChild<LabelWidget>("count");
         if (!count)
             return std::unexpected(std::move(count.error()));
-        if (auto result = (*count)->setText(Star::format("{}/{}", available_count, required_count));
+        if (auto result = (*count)->setText(Star::format("{}/{}", availableCount, requiredCount));
             !result)
             return std::unexpected(std::move(result.error()));
-        (*count)->setColor(available_count < required_count ? Color::PALETTE_RED
-                                                            : Color::PALETTE_GREEN);
+        (*count)->setColor(availableCount < requiredCount ? Color::PALETTE_RED
+                                                          : Color::PALETTE_GREEN);
         auto icon = (*widget)->fetchChild<ItemSlotWidget>("itemIcon");
         if (!icon)
             return std::unexpected(std::move(icon.error()));
@@ -918,10 +916,10 @@ CraftingPane::setup_tooltip(ItemRecipe const& recipe) {
         for (auto const& [currency, count] : recipe.currencyInputs) {
             if (count == 0)
                 continue;
-            auto currency_config = currencies->get(currency);
-            if (!currency_config)
-                return std::unexpected(std::move(currency_config.error()));
-            auto representative = currency_config->get_string("representativeItem");
+            auto currencyConfig = currencies->get(currency);
+            if (!currencyConfig)
+                return std::unexpected(std::move(currencyConfig.error()));
+            auto representative = currencyConfig->get_string("representativeItem");
             if (!representative)
                 return std::unexpected(std::move(representative.error()));
             auto descriptor = ItemDescriptor::create(std::move(*representative));
@@ -930,7 +928,7 @@ CraftingPane::setup_tooltip(ItemRecipe const& recipe) {
             auto item = (*database)->item_shared(*descriptor);
             if (!item)
                 return std::unexpected(std::move(item.error()));
-            if (auto result = add_ingredient(*item, inventory->balances.value(currency, 0), count);
+            if (auto result = addIngredient(*item, inventory->balances.value(currency, 0), count);
                 !result)
                 return std::unexpected(std::move(result.error()));
         }
@@ -942,53 +940,53 @@ CraftingPane::setup_tooltip(ItemRecipe const& recipe) {
             return std::unexpected(std::move(item.error()));
         auto available =
             ItemDatabase::get_count_of_item(inventory->stock, input, recipe.matchInputParameters);
-        if (auto result = add_ingredient(*item, available, input.count()); !result)
+        if (auto result = addIngredient(*item, available, input.count()); !result)
             return std::unexpected(std::move(result.error()));
     }
 
-    Vec2I row_height(0, list.size()[1]);
+    Vec2I rowHeight(0, list.size()[1]);
     auto background = (*tooltip)->fetchChild<ImageStretchWidget>("background");
     if (!background)
         return std::unexpected(std::move(background.error()));
-    (*background)->setSize((*background)->size() + row_height);
+    (*background)->setSize((*background)->size() + rowHeight);
     auto title = (*tooltip)->fetchChild<LabelWidget>("title");
     if (!title)
         return std::unexpected(std::move(title.error()));
-    (*title)->setPosition((*title)->position() + row_height);
+    (*title)->setPosition((*title)->position() + rowHeight);
     (*tooltip)->setSize((*background)->size());
     return tooltip;
 }
 
-void CraftingPane::stop_crafting() {
-    if (m_crafting_sound)
-        m_crafting_sound->stop();
-    m_crafting = false;
+void CraftingPane::stop_crafting_() {
+    if (craftingSound_)
+        craftingSound_->stop();
+    crafting_ = false;
 }
 
-std::expected<void, StarException> CraftingPane::toggle_craft() {
-    if (m_crafting) {
-        stop_crafting();
+std::expected<void, StarException> CraftingPane::toggle_craft_() {
+    if (crafting_) {
+        stop_crafting_();
         return {};
     }
 
-    auto recipe = selected_recipe();
+    auto recipe = selected_recipe_();
     if (!recipe)
         return std::unexpected(std::move(recipe.error()));
     if (!*recipe)
         return {};
     float duration = (**recipe).get().duration;
     if (!(duration > 0))
-        return craft(m_count);
-    auto disable_timer = m_settings.get_bool("disableTimer", false);
-    if (!disable_timer)
-        return std::unexpected(std::move(disable_timer.error()));
-    if (*disable_timer)
-        return craft(m_count);
+        return craft_(count_);
+    auto disableTimer = settings_.get_bool("disableTimer", false);
+    if (!disableTimer)
+        return std::unexpected(std::move(disableTimer.error()));
+    if (*disableTimer)
+        return craft_(count_);
 
-    auto batch_size = m_settings.get_int("craftCount", 1);
-    if (!batch_size)
-        return std::unexpected(std::move(batch_size.error()));
-    auto sound = m_settings.opt_string("craftingSound");
+    auto batchSize = settings_.get_int("craftCount", 1);
+    if (!batchSize)
+        return std::unexpected(std::move(batchSize.error()));
+    auto sound = settings_.opt_string("craftingSound");
     if (!sound)
         return std::unexpected(std::move(sound.error()));
     if (*sound) {
@@ -1005,21 +1003,21 @@ std::expected<void, StarException> CraftingPane::toggle_craft() {
         auto played = context().playAudio(*instance);
         if (!played)
             return std::unexpected(std::move(played.error()));
-        m_crafting_sound = std::move(*instance);
+        craftingSound_ = std::move(*instance);
     }
-    m_batch_size =
-        static_cast<int>(std::clamp<std::int64_t>(*batch_size, 0, std::numeric_limits<int>::max()));
-    m_craft_timer = GameTimer(duration);
-    m_crafting = true;
+    batchSize_ =
+        static_cast<int>(std::clamp<std::int64_t>(*batchSize, 0, std::numeric_limits<int>::max()));
+    craftTimer_ = GameTimer(duration);
+    crafting_ = true;
     return {};
 }
 
-std::expected<void, StarException> CraftingPane::craft(int count) {
-    auto recipe = selected_recipe();
+std::expected<void, StarException> CraftingPane::craft_(int count) {
+    auto recipe = selected_recipe_();
     if (!recipe)
         return std::unexpected(std::move(recipe.error()));
     if (!*recipe || count <= 0) {
-        stop_crafting();
+        stop_crafting_();
         return {};
     }
 
@@ -1027,69 +1025,69 @@ std::expected<void, StarException> CraftingPane::craft(int count) {
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto const& selected = (**recipe).get();
-    auto crafted =
-        (*database)->craft_recipe(*m_player, selected, static_cast<std::uint64_t>(count));
+    auto crafted = (*database)->craft_recipe(*player_, selected, static_cast<std::uint64_t>(count));
     if (!crafted)
         return std::unexpected(std::move(crafted.error()));
     if (!*crafted) {
-        stop_crafting();
-        return refresh_recipes(false);
+        stop_crafting_();
+        return refresh_recipes_(false);
     }
 
-    m_player->blueprints()->mark_as_read(selected.output);
-    m_count -= count;
-    if (m_count <= 0) {
-        m_count = 1;
-        stop_crafting();
+    player_->blueprints()->mark_as_read(selected.output);
+    count_ -= count;
+    if (count_ <= 0) {
+        count_ = 1;
+        stop_crafting_();
     }
-    if (auto result = count_changed(); !result)
+    if (auto result = count_changed_(); !result)
         return std::unexpected(std::move(result.error()));
-    return refresh_recipes(false);
+    return refresh_recipes_(false);
 }
 
-std::expected<void, StarException> CraftingPane::count_text_changed(RecipeInventoryView inventory) {
-    if (!m_text_box) {
-        m_count = 1;
+std::expected<void, StarException>
+CraftingPane::count_text_changed_(RecipeInventoryView inventory) {
+    if (!textBox_) {
+        count_ = 1;
         return {};
     }
-    auto text = m_text_box->getText().replace("x", "");
+    auto text = textBox_->getText().replace("x", "");
     if (!text)
         return std::unexpected(std::move(text.error()));
     if (text->empty()) {
-        m_count = 1;
+        count_ = 1;
         return {};
     }
 
     auto count = lexical_cast<int>(*text);
     if (count) {
-        auto limit = max_craft(inventory);
+        auto limit = max_craft_(inventory);
         if (!limit)
             return std::unexpected(std::move(limit.error()));
-        m_count = std::clamp(*count, 1, std::max(1, *limit));
+        count_ = std::clamp(*count, 1, std::max(1, *limit));
     } else if (!count.error().is<BadLexicalCast>()) {
         return std::unexpected(std::move(count.error()));
     } else {
-        m_count = 1;
+        count_ = 1;
     }
-    return count_changed();
+    return count_changed_();
 }
 
-std::expected<void, StarException> CraftingPane::count_changed() {
-    if (m_text_box) {
-        if (auto result = m_text_box->setText(Star::format("x{}", m_count), false); !result)
+std::expected<void, StarException> CraftingPane::count_changed_() {
+    if (textBox_) {
+        if (auto result = textBox_->setText(Star::format("x{}", count_), false); !result)
             return std::unexpected(std::move(result.error()));
     }
     return {};
 }
 
 std::expected<CraftingPane::RecipeListing, StarException>
-CraftingPane::determine_recipes(RecipeInventory const& inventory,
-                                PlayerBlueprints const& blueprints) {
+CraftingPane::determine_recipes_(RecipeInventory const& inventory,
+                                 PlayerBlueprints const& blueprints) {
     auto database = context().root().item_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
 
-    StringSet category_filter;
+    StringSet categoryFilter;
     auto categories = fetchChild<ButtonGroupWidget>("categories");
     if (!categories)
         return std::unexpected(std::move(categories.error()));
@@ -1101,11 +1099,11 @@ CraftingPane::determine_recipes(RecipeInventory const& inventory,
             auto names = json_to_string_set(*groups);
             if (!names)
                 return std::unexpected(std::move(names.error()));
-            category_filter = std::move(*names);
+            categoryFilter = std::move(*names);
         }
     }
 
-    HashSet<Rarity> rarity_filter;
+    HashSet<Rarity> rarityFilter;
     auto rarities = fetchChild<ButtonGroupWidget>("rarities");
     if (!rarities)
         return std::unexpected(std::move(rarities.error()));
@@ -1121,35 +1119,35 @@ CraftingPane::determine_recipes(RecipeInventory const& inventory,
                 auto rarity = enum_value<RARITY_NAMES>(*name);
                 if (!rarity)
                     return std::unexpected(std::move(rarity.error()));
-                rarity_filter.add(*rarity);
+                rarityFilter.add(*rarity);
             }
         }
     }
 
-    auto filter_widget = fetchChild<TextBoxWidget>("filter");
-    if (!filter_widget)
-        return std::unexpected(std::move(filter_widget.error()));
-    String filter_text = *filter_widget ? (*filter_widget)->getText() : String();
+    auto filterWidget = fetchChild<TextBoxWidget>("filter");
+    if (!filterWidget)
+        return std::unexpected(std::move(filterWidget.error()));
+    String filterText = *filterWidget ? (*filterWidget)->getText() : String();
 
     bool admin = inventory.admin;
-    bool require_materials = m_filter_have_materials && m_filter_have_materials->isChecked();
+    bool requireMaterials = filterHaveMaterials_ && filterHaveMaterials_->isChecked();
     HashSet<ItemRecipe> recipes;
-    auto printer = m_settings.get_bool("printer", false);
+    auto printer = settings_.get_bool("printer", false);
     if (!printer)
         return std::unexpected(std::move(printer.error()));
     if (*printer) {
         auto objects = context().root().object_database();
         if (!objects)
             return std::unexpected(std::move(objects.error()));
-        auto print_time = m_settings.get_float("printTime", 0);
-        if (!print_time)
-            return std::unexpected(std::move(print_time.error()));
-        auto print_factor = m_settings.get_float("printCostFactor", 1.0);
-        if (!print_factor)
-            return std::unexpected(std::move(print_factor.error()));
+        auto printTime = settings_.get_float("printTime", 0);
+        if (!printTime)
+            return std::unexpected(std::move(printTime.error()));
+        auto printFactor = settings_.get_float("printCostFactor", 1.0);
+        if (!printFactor)
+            return std::unexpected(std::move(printFactor.error()));
         // Item construction can reenter the UI. Keep this refresh's names owned.
         auto const names =
-            admin ? (*objects)->all_objects() : m_player->log().scanned_object_names();
+            admin ? (*objects)->all_objects() : player_->log().scanned_object_names();
         for (auto const& name : names) {
             if (!(*objects)->is_object(name))
                 continue;
@@ -1165,7 +1163,7 @@ CraftingPane::determine_recipes(RecipeInventory const& inventory,
             auto item = (*database)->item_shared(*output);
             if (!item)
                 return std::unexpected(std::move(item.error()));
-            auto price = static_cast<double>((*item)->price()) * *print_factor;
+            auto price = static_cast<double>((*item)->price()) * *printFactor;
             if (!(price >= 0 && price < 0x1p64))
                 return std::unexpected(
                     RecipeException("Printer currency requirement exceeds supported range"));
@@ -1177,17 +1175,17 @@ CraftingPane::determine_recipes(RecipeInventory const& inventory,
             recipe.output = std::move(*output);
             recipe.currencyInputs["money"] = static_cast<std::uint64_t>(price);
             recipe.outputRarity = (*item)->rarity();
-            recipe.duration = *print_time;
+            recipe.duration = *printTime;
             recipe.guiFilterString = std::move(*filter);
             recipe.groups = StringSet{(*config)->category};
             recipes.add(std::move(recipe));
         }
     } else {
-        auto has_configured_recipes = m_settings.contains("recipes");
-        if (!has_configured_recipes)
-            return std::unexpected(std::move(has_configured_recipes.error()));
-        if (*has_configured_recipes) {
-            auto entries = m_settings.get_array("recipes");
+        auto hasConfiguredRecipes = settings_.contains("recipes");
+        if (!hasConfiguredRecipes)
+            return std::unexpected(std::move(hasConfiguredRecipes.error()));
+        if (*hasConfiguredRecipes) {
+            auto entries = settings_.get_array("recipes");
             if (!entries)
                 return std::unexpected(std::move(entries.error()));
             for (auto const& entry : *entries) {
@@ -1203,46 +1201,46 @@ CraftingPane::determine_recipes(RecipeInventory const& inventory,
                     recipes.add(std::move(*recipe));
                 }
             }
-            if (require_materials)
+            if (requireMaterials)
                 recipes = ItemDatabase::recipes_from_subset(inventory.stock, inventory.balances,
-                                                            recipes, m_filter);
-        } else if (require_materials) {
+                                                            recipes, filter_);
+        } else if (requireMaterials) {
             recipes = (*database)->recipes_from_bag_contents(inventory.stock, inventory.balances,
-                                                             m_filter);
+                                                             filter_);
         } else {
-            recipes = (*database)->all_recipes(m_filter);
+            recipes = (*database)->all_recipes(filter_);
         }
     }
 
-    bool requires_blueprint = false;
+    bool requiresBlueprint = false;
     if (!admin) {
-        auto required = m_settings.get_bool("requiresBlueprint", true);
+        auto required = settings_.get_bool("requiresBlueprint", true);
         if (!required)
             return std::unexpected(std::move(required.error()));
-        requires_blueprint = *required;
+        requiresBlueprint = *required;
     }
 
-    StringList search_terms;
-    if (!filter_text.empty()) {
-        auto lower = filter_text.to_lower();
+    StringList searchTerms;
+    if (!filterText.empty()) {
+        auto lower = filterText.to_lower();
         if (!lower)
             return std::unexpected(std::move(lower.error()));
         auto terms = lower->split_any(" ,.?*\\+/|\t");
         if (!terms)
             return std::unexpected(std::move(terms.error()));
-        search_terms = std::move(*terms);
+        searchTerms = std::move(*terms);
     }
 
-    List<ItemRecipe> sorted_recipes;
+    List<ItemRecipe> sortedRecipes;
     for (auto const& recipe : recipes) {
-        if ((requires_blueprint && !blueprints.is_known(recipe.output)) ||
-            (!category_filter.empty() && !recipe.groups.has_intersection(category_filter)) ||
-            (!rarity_filter.empty() &&
-             (!recipe.output || !rarity_filter.contains(recipe.outputRarity))) ||
-            (!filter_text.empty() && !recipe.output))
+        if ((requiresBlueprint && !blueprints.is_known(recipe.output)) ||
+            (!categoryFilter.empty() && !recipe.groups.has_intersection(categoryFilter)) ||
+            (!rarityFilter.empty() &&
+             (!recipe.output || !rarityFilter.contains(recipe.outputRarity))) ||
+            (!filterText.empty() && !recipe.output))
             continue;
         bool matches = true;
-        for (auto const& term : search_terms) {
+        for (auto const& term : searchTerms) {
             auto match = recipe.guiFilterString.contains(term);
             if (!match)
                 return std::unexpected(std::move(match.error()));
@@ -1252,10 +1250,10 @@ CraftingPane::determine_recipes(RecipeInventory const& inventory,
             }
         }
         if (matches)
-            sorted_recipes.push_back(recipe);
+            sortedRecipes.push_back(recipe);
     }
 
-    auto sorted = sort_by_key(sorted_recipes,
+    auto sorted = sort_by_key(sortedRecipes,
                               [&](ItemRecipe const& recipe)
                                   -> std::expected<std::tuple<String, String>, StarException> {
                                   auto name = (*database)->item_friendly_name(recipe.output.name());
@@ -1271,16 +1269,16 @@ CraftingPane::determine_recipes(RecipeInventory const& inventory,
                               });
     if (!sorted)
         return std::unexpected(std::move(sorted.error()));
-    return RecipeListing{std::move(sorted_recipes), !*printer && require_materials};
+    return RecipeListing{std::move(sortedRecipes), !*printer && requireMaterials};
 }
 
-std::expected<int, StarException> CraftingPane::max_craft(RecipeInventoryView inventory) const {
-    auto recipe = selected_recipe();
+std::expected<int, StarException> CraftingPane::max_craft_(RecipeInventoryView inventory) const {
+    auto recipe = selected_recipe_();
     if (!recipe)
         return std::unexpected(std::move(recipe.error()));
-    bool admin = inventory ? inventory->get().admin : m_player->is_admin();
+    bool admin = inventory ? inventory->get().admin : player_->is_admin();
     if (!*recipe)
-        return admin ? m_max_spin_count : 0;
+        return admin ? maxSpinCount_ : 0;
 
     auto const& selected = (**recipe).get();
     std::uint64_t limit = std::numeric_limits<std::uint64_t>::max();
@@ -1291,17 +1289,17 @@ std::expected<int, StarException> CraftingPane::max_craft(RecipeInventoryView in
         limit = ItemDatabase::max_craftable_in_bag(inventory->get().stock,
                                                    inventory->get().balances, selected);
     } else {
-        auto current = capture_recipe_inventory();
+        auto current = capture_recipe_inventory_();
         if (!current)
             return std::unexpected(std::move(current.error()));
         limit = ItemDatabase::max_craftable_in_bag(current->stock, current->balances, selected);
     }
-    return static_cast<int>(std::min<std::uint64_t>(limit, std::max(0, m_max_spin_count)));
+    return static_cast<int>(std::min<std::uint64_t>(limit, std::max(0, maxSpinCount_)));
 }
 
-std::expected<CraftingPane::SelectedRecipe, StarException> CraftingPane::selected_recipe() const {
-    if (auto widget = m_gui_list->selectedWidget()) {
-        auto recipe = m_recipe_widgets.get_left(widget);
+std::expected<CraftingPane::SelectedRecipe, StarException> CraftingPane::selected_recipe_() const {
+    if (auto widget = guiList_->selectedWidget()) {
+        auto recipe = recipeWidgets_.get_left(widget);
         if (!recipe)
             return std::unexpected(std::move(recipe.error()));
         return SelectedRecipe(*recipe);

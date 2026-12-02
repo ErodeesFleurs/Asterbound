@@ -36,39 +36,39 @@ public:
     ContainerInteractor() = default;
 
     [[nodiscard]] std::expected<void, StarException>
-    openContainer(std::shared_ptr<ContainerEntity> containerEntity);
-    [[nodiscard]] std::expected<void, StarException> closeContainer();
+    open_container(std::shared_ptr<ContainerEntity> containerEntity);
+    [[nodiscard]] std::expected<void, StarException> close_container();
 
-    bool containerOpen() const;
+    bool container_open() const;
 
     // Returns null_entity_id if no container is open
-    EntityId openContainerId() const;
+    EntityId open_container_id() const;
 
     // This does not perform any checks; make sure to check if it is valid if you use it!
-    std::shared_ptr<ContainerEntity> const& openContainer() const;
+    std::shared_ptr<ContainerEntity> const& open_container() const;
 
-    [[nodiscard]] std::expected<List<ContainerResult>, StarException> pullContainerResults();
+    [[nodiscard]] std::expected<List<ContainerResult>, StarException> pull_container_results();
     bool has_pending_results() const noexcept {
-        return !m_pendingResults.empty();
+        return !pendingResults_.empty();
     }
 
     [[nodiscard]] std::expected<void, StarException>
-    swapInContainer(std::size_t slot, std::shared_ptr<Item> const& items);
+    swap_in_container(std::size_t slot, std::shared_ptr<Item> const& items);
     [[nodiscard]] std::expected<void, StarException>
-    addToContainer(std::shared_ptr<Item> const& items);
-    [[nodiscard]] std::expected<void, StarException> takeFromContainerSlot(std::size_t slot,
-                                                                           std::size_t count);
+    add_to_container(std::shared_ptr<Item> const& items);
+    [[nodiscard]] std::expected<void, StarException> take_from_container_slot(std::size_t slot,
+                                                                              std::size_t count);
     [[nodiscard]] std::expected<void, StarException>
-    applyAugmentInContainer(std::size_t slot, std::shared_ptr<Item> const& augment);
+    apply_augment_in_container(std::size_t slot, std::shared_ptr<Item> const& augment);
 
-    [[nodiscard]] std::expected<void, StarException> burnContainer();
-    [[nodiscard]] std::expected<void, StarException> clearContainer();
+    [[nodiscard]] std::expected<void, StarException> burn_container();
+    [[nodiscard]] std::expected<void, StarException> clear_container();
 private:
     [[nodiscard]] static std::expected<ContainerResult, StarException>
-    resultFromItem(std::shared_ptr<Item> const& items);
+    result_from_item_(std::shared_ptr<Item> const& items);
 
-    mutable std::shared_ptr<ContainerEntity> m_openContainer;
-    List<RpcPromise<ContainerResult>> m_pendingResults;
+    mutable std::shared_ptr<ContainerEntity> openContainer_;
+    List<RpcPromise<ContainerResult>> pendingResults_;
 };
 
 }  // namespace Star

@@ -86,8 +86,8 @@ public:
            std::shared_ptr<ContainerInteractor> containerInteractor);
 
     // Terminally sever the interface borrow when its owner is destroyed.
-    void detachInterface() noexcept {
-        m_parent.reset();
+    void detach_interface() noexcept {
+        parent_.reset();
     }
 
     [[nodiscard]] std::expected<void, StarException> displayed() override;
@@ -95,65 +95,65 @@ public:
     createTooltip(Vec2I const& screenPosition) override;
     [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
 
-    [[nodiscard]] std::expected<bool, StarException> giveContainerResult(ContainerResult result);
+    [[nodiscard]] std::expected<bool, StarException> give_container_result(ContainerResult result);
 
     // update only item grids, to see if they have had their slots changed
     // this is a little hacky and should probably be checked in the player inventory instead
-    [[nodiscard]] std::expected<void, StarException> updateItems();
-    bool containsNewItems() const;
-    [[nodiscard]] std::expected<void, StarException> clearChangedSlots();
+    [[nodiscard]] std::expected<void, StarException> update_items();
+    bool contains_new_items() const;
+    [[nodiscard]] std::expected<void, StarException> clear_changed_slots();
 protected:
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 
-    [[nodiscard]] std::expected<void, StarException> selectTab(String const& selected);
+    [[nodiscard]] std::expected<void, StarException> select_tab(String const& selected);
 private:
     InventoryPane(GuiContext& guiContext, MainInterface& parent);
     [[nodiscard]] std::expected<void, StarException>
-    initialize(std::shared_ptr<Player> player,
-               std::shared_ptr<ContainerInteractor> containerInteractor);
+    initialize_(std::shared_ptr<Player> player,
+                std::shared_ptr<ContainerInteractor> containerInteractor);
 
     struct TechIconBinding {
-        String widget_name;
+        String widgetName;
         std::weak_ptr<ImageWidget> widget;
-        std::optional<String> displayed_path;
+        std::optional<String> displayedPath;
     };
 
-    std::shared_ptr<ImageWidget> tech_icon_widget(TechIconBinding& binding);
+    std::shared_ptr<ImageWidget> tech_icon_widget_(TechIconBinding& binding);
     std::optional<std::reference_wrapper<TechConfig const>>
-    equipped_tech_config(TechDatabase const& catalog, TechType type) const;
-    [[nodiscard]] std::expected<void, StarException> update_tech_icons();
-    [[nodiscard]] std::expected<void, StarException> update_pet_panel();
+    equipped_tech_config_(TechDatabase const& catalog, TechType type) const;
+    [[nodiscard]] std::expected<void, StarException> update_tech_icons_();
+    [[nodiscard]] std::expected<void, StarException> update_pet_panel_();
 
-    std::optional<std::reference_wrapper<MainInterface>> m_parent;
-    std::shared_ptr<Player> m_player;
-    std::shared_ptr<ContainerInteractor> m_containerInteractor;
+    std::optional<std::reference_wrapper<MainInterface>> parent_;
+    std::shared_ptr<Player> player_;
+    std::shared_ptr<ContainerInteractor> containerInteractor_;
 
-    bool m_alwaysDisplayCosmetics;
-    bool m_displayingCosmetics;
-    bool m_expectingSwap;
-    InventorySlot m_containerSource;
+    bool alwaysDisplayCosmetics_;
+    bool displayingCosmetics_;
+    bool expectingSwap_;
+    InventorySlot containerSource_;
 
-    GameTimer m_trash_burn;
-    std::shared_ptr<ItemSlotWidget> m_trashSlot;
+    GameTimer trashBurn_;
+    std::shared_ptr<ItemSlotWidget> trashSlot_;
 
-    Map<String, std::shared_ptr<ItemGridWidget>> m_itemGrids;
-    Map<String, String> m_tabButtonData;
+    Map<String, std::shared_ptr<ItemGridWidget>> itemGrids_;
+    Map<String, String> tabButtonData_;
 
-    Map<String, std::shared_ptr<Widget>> m_newItemMarkers;
-    String m_selectedTab;
+    Map<String, std::shared_ptr<Widget>> newItemMarkers_;
+    String selectedTab_;
 
-    StringList m_pickUpSounds;
-    StringList m_putDownSounds;
-    StringList m_someUpSounds;
-    StringList m_someDownSounds;
-    std::optional<ItemDescriptor> m_currentSwapSlotItem;
+    StringList pickUpSounds_;
+    StringList putDownSounds_;
+    StringList someUpSounds_;
+    StringList someDownSounds_;
+    std::optional<ItemDescriptor> currentSwapSlotItem_;
 
-    List<std::shared_ptr<ImageWidget>> m_disabledTechOverlays;
-    std::array<TechIconBinding, TECH_TYPE_NAMES.size()> m_tech_icons;
-    std::weak_ptr<TechDatabase const> m_tech_icon_catalog;
+    List<std::shared_ptr<ImageWidget>> disabledTechOverlays_;
+    std::array<TechIconBinding, TECH_TYPE_NAMES.size()> techIcons_;
+    std::weak_ptr<TechDatabase const> techIconCatalog_;
 
-    std::weak_ptr<ImageWidget> m_pet_portrait_widget;
-    std::weak_ptr<Companion const> m_pet_portrait_companion;
+    std::weak_ptr<ImageWidget> petPortraitWidget_;
+    std::weak_ptr<Companion const> petPortraitCompanion_;
 };
 
 }  // namespace Star

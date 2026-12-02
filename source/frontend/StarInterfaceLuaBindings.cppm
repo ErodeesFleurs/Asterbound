@@ -12,7 +12,7 @@ export module star.interface_lua_bindings;
 
 export namespace Star::lua_bindings {
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
-makeInterfaceCallbacks(MainInterface& mainInterface);
+make_interface_callbacks(MainInterface& mainInterface);
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
-make_chat_callbacks(MainInterface& main_interface, UniverseClient& client);
+make_chat_callbacks(MainInterface& mainInterface, UniverseClient& client);
 }  // namespace Star::lua_bindings

@@ -133,214 +133,214 @@ public:
     ~MainInterface();
     [[nodiscard]] std::expected<void, StarException> close();
 
-    RunningState currentState() const;
-    void returnToTitle();
+    RunningState current_state() const;
+    void return_to_title();
 
-    MainInterfacePaneManager& paneManager();
+    MainInterfacePaneManager& pane_manager();
     GuiContext& context() const;
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
-    itemTooltip(std::shared_ptr<Item> const& item);
-    [[nodiscard]] std::expected<void, StarException> playCinematic(Json const& config);
-    bool cinematicActive() const;
-    [[nodiscard]] std::expected<Json, StarException> travelState() const;
+    item_tooltip(std::shared_ptr<Item> const& item);
+    [[nodiscard]] std::expected<void, StarException> play_cinematic(Json const& config);
+    bool cinematic_active() const;
+    [[nodiscard]] std::expected<Json, StarException> travel_state() const;
     [[nodiscard]] std::expected<bool, StarException> travel(String const& operation,
                                                             std::optional<Uuid> const& member);
-    std::shared_ptr<PortraitEntity> portraitEntity(std::optional<EntityId> id) const;
-    Json cursorView() const;
-    bool inventoryChanged() const;
+    std::shared_ptr<PortraitEntity> portrait_entity(std::optional<EntityId> id) const;
+    Json cursor_view() const;
+    bool inventory_changed() const;
     // Escaped callbacks borrow this interface only until terminal close.
-    std::stop_token callbackStopToken() const;
+    std::stop_token callback_stop_token() const;
 
-    [[nodiscard]] std::expected<bool, StarException> pauseRequested() const;
+    [[nodiscard]] std::expected<bool, StarException> pause_requested() const;
 
     [[nodiscard]] std::expected<void, StarException>
-    openCraftingWindow(Json const& config, EntityId sourceEntityId = NULL_ENTITY_ID);
+    open_crafting_window(Json const& config, EntityId sourceEntityId = NULL_ENTITY_ID);
     [[nodiscard]] std::expected<void, StarException>
-    openMerchantWindow(Json const& config, EntityId sourceEntityId = NULL_ENTITY_ID);
-    [[nodiscard]] std::expected<void, StarException> togglePlainCraftingWindow();
+    open_merchant_window(Json const& config, EntityId sourceEntityId = NULL_ENTITY_ID);
+    [[nodiscard]] std::expected<void, StarException> toggle_plain_crafting_window();
 
-    bool windowsOpen() const;
+    bool windows_open() const;
 
-    std::shared_ptr<MerchantPane> activeMerchantPane() const;
+    std::shared_ptr<MerchantPane> active_merchant_pane() const;
 
     // Return true if this event was consumed or should be handled elsewhere.
     [[nodiscard]] std::expected<bool, StarException> handle_input_event(InputEvent const& event);
     // Return true if mouse / keyboard events are currently locked here
-    [[nodiscard]] std::expected<bool, StarException> inputFocus() const;
+    [[nodiscard]] std::expected<bool, StarException> input_focus() const;
     // If input is focused, should MainInterface also accept text input events?
-    [[nodiscard]] std::expected<bool, StarException> textInputActive() const;
+    [[nodiscard]] std::expected<bool, StarException> text_input_active() const;
     [[nodiscard]] std::expected<void, StarException>
-    handle_interact_action(InteractAction interact_action);
+    handle_interact_action(InteractAction interactAction);
 
-    [[nodiscard]] std::expected<void, StarException> preUpdate(float dt);
+    [[nodiscard]] std::expected<void, StarException> pre_update(float dt);
     // Handles incoming client messages, aims main player, etc.
     [[nodiscard]] std::expected<void, StarException> update(float dt);
 
     // Render things e.g. quest indicators that should be drawn in the world
     // behind interface e.g. chat bubbles
     [[nodiscard]] std::expected<void, StarException>
-    renderInWorldElements(PresentationContext presentation);
+    render_in_world_elements(PresentationContext presentation);
     [[nodiscard]] std::expected<void, StarException> render();
 
-    Vec2F cursorWorldPosition() const;
+    Vec2F cursor_world_position() const;
 
-    bool isDebugDisplayed();
+    bool is_debug_displayed();
 
     [[nodiscard]] std::expected<StringList, StarException>
-    executeClientCommand(String const& command);
+    execute_client_command(String const& command);
     [[nodiscard]] std::expected<void, StarException>
-    add_chat_messages(List<ChatReceivedMessage> const& messages, bool show_pane = true);
+    add_chat_messages(List<ChatReceivedMessage> const& messages, bool showPane = true);
     [[nodiscard]] std::expected<std::optional<Json>, StarException>
-    callPane(String const& id, String const& method, JsonArray const& arguments = {});
+    call_pane(String const& id, String const& method, JsonArray const& arguments = {});
     [[nodiscard]] std::expected<std::optional<Json>, StarException>
-    callUi(String const& id, String const& method, JsonArray const& arguments = {});
+    call_ui(String const& id, String const& method, JsonArray const& arguments = {});
     [[nodiscard]] std::expected<void, StarException>
-    sendPaneEvent(String const& id, String const& event, Json payload);
-    [[nodiscard]] std::expected<void, StarException> createPane(String const& id, Json config,
-                                                                String const& layer);
-    [[nodiscard]] std::expected<void, StarException> destroyPane(String const& id);
-    [[nodiscard]] std::expected<LuaCallbacks, StarException> makeClientCallbacks();
-    Json uiSession() const;
-    [[nodiscard]] static std::expected<bool, StarException> paneIdAvailable(String const& id);
-    [[nodiscard]] std::expected<JsonArray, StarException> paneInputTargets() const;
-    [[nodiscard]] std::expected<bool, StarException> paneLayerOccupied(String const& layer) const;
+    send_pane_event(String const& id, String const& event, Json payload);
+    [[nodiscard]] std::expected<void, StarException> create_pane(String const& id, Json config,
+                                                                 String const& layer);
+    [[nodiscard]] std::expected<void, StarException> destroy_pane(String const& id);
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_client_callbacks();
+    Json ui_session() const;
+    [[nodiscard]] static std::expected<bool, StarException> pane_id_available(String const& id);
+    [[nodiscard]] std::expected<JsonArray, StarException> pane_input_targets() const;
+    [[nodiscard]] std::expected<bool, StarException> pane_layer_occupied(String const& layer) const;
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
-    findRegisteredPane(String const& id);
-    [[nodiscard]] std::expected<void, StarException> displayRegisteredPane(String const& id);
-    [[nodiscard]] std::expected<void, StarException> togglePane(String const& id);
+    find_registered_pane(String const& id);
+    [[nodiscard]] std::expected<void, StarException> display_registered_pane(String const& id);
+    [[nodiscard]] std::expected<void, StarException> toggle_pane(String const& id);
 
     [[nodiscard]] std::expected<void, StarException>
-    queueMessage(String const& message, std::optional<float> cooldown, float spring);
-    [[nodiscard]] std::expected<void, StarException> queueMessage(String const& message);
+    queue_message(String const& message, std::optional<float> cooldown, float spring);
+    [[nodiscard]] std::expected<void, StarException> queue_message(String const& message);
 
     [[nodiscard]] std::expected<void, StarException>
-    queueItemPickupText(std::shared_ptr<Item> const& item);
+    queue_item_pickup_text(std::shared_ptr<Item> const& item);
     [[nodiscard]] std::expected<void, StarException>
-    queueJoinRequest(std::pair<String, RpcPromiseKeeper<P2PJoinRequestReply>> request);
+    queue_join_request(std::pair<String, RpcPromiseKeeper<P2PJoinRequestReply>> request);
 
-    bool fixedCamera() const;
-    bool hudVisible() const;
-    void setHudVisible(bool visible = true);
+    bool fixed_camera() const;
+    bool hud_visible() const;
+    void set_hud_visible(bool visible = true);
 
-    [[nodiscard]] std::expected<void, StarException> warpToOrbitedWorld(bool deploy = false);
-    [[nodiscard]] std::expected<void, StarException> warpToOwnShip();
-    [[nodiscard]] std::expected<void, StarException> warpTo(WarpAction const& warpAction);
+    [[nodiscard]] std::expected<void, StarException> warp_to_orbited_world(bool deploy = false);
+    [[nodiscard]] std::expected<void, StarException> warp_to_own_ship();
+    [[nodiscard]] std::expected<void, StarException> warp_to(WarpAction const& warpAction);
 
     [[nodiscard]] std::expected<std::shared_ptr<CanvasWidget>, StarException>
-    fetchCanvas(String const& canvasName, bool ignoreInterfaceScale = false);
+    fetch_canvas(String const& canvasName, bool ignoreInterfaceScale = false);
 
-    std::shared_ptr<ClientCommandProcessor> commandProcessor() const;
+    std::shared_ptr<ClientCommandProcessor> command_processor() const;
 
     [[nodiscard]] std::expected<void, StarException> prepare_player_reload();
-    [[nodiscard]] std::expected<void, StarException> finish_player_reload(bool reset_interfaces,
-                                                                          bool player_replaced);
+    [[nodiscard]] std::expected<void, StarException> finish_player_reload(bool resetInterfaces,
+                                                                          bool playerReplaced);
 private:
     MainInterface(GuiContext& guiContext, std::shared_ptr<UniverseClient> client,
                   std::shared_ptr<WorldPainter> painter,
                   std::shared_ptr<Cinematic> cinematicOverlay);
-    [[nodiscard]] std::expected<void, StarException> initialize();
-    [[nodiscard]] std::expected<void, StarException> initMainBarPanes();
-    [[nodiscard]] std::expected<void, StarException> bind_player_panes();
-    [[nodiscard]] std::expected<void, StarException> initUiController();
-    [[nodiscard]] std::expected<void, StarException> synchronizeUiSession();
-    [[nodiscard]] std::expected<void, StarException> initCharacterSwap();
-    [[nodiscard]] std::expected<void, StarException> initWorldOverlays();
-    [[nodiscard]] std::expected<void, StarException> handleInventoryDismissed();
-    [[nodiscard]] std::expected<void, StarException> initHttpTrustDialog();
+    [[nodiscard]] std::expected<void, StarException> initialize_();
+    [[nodiscard]] std::expected<void, StarException> init_main_bar_panes_();
+    [[nodiscard]] std::expected<void, StarException> bind_player_panes_();
+    [[nodiscard]] std::expected<void, StarException> init_ui_controller_();
+    [[nodiscard]] std::expected<void, StarException> synchronize_ui_session_();
+    [[nodiscard]] std::expected<void, StarException> init_character_swap_();
+    [[nodiscard]] std::expected<void, StarException> init_world_overlays_();
+    [[nodiscard]] std::expected<void, StarException> handle_inventory_dismissed_();
+    [[nodiscard]] std::expected<void, StarException> init_http_trust_dialog_();
 
     struct ScriptPaneInfo {
-        std::optional<MainInterfacePanes> registered_id;
+        std::optional<MainInterfacePanes> registeredId;
         Json config;
-        EntityId source_entity_id;
+        EntityId sourceEntityId;
         bool visible;
         Vec2I position;
     };
-    [[nodiscard]] std::expected<void, StarException> take_script_panes();
-    [[nodiscard]] std::expected<void, StarException> revive_script_panes();
+    [[nodiscard]] std::expected<void, StarException> take_script_panes_();
+    [[nodiscard]] std::expected<void, StarException> revive_script_panes_();
 
-    float interfaceScale() const;
-    [[nodiscard]] std::expected<unsigned, StarException> windowHeight() const;
-    [[nodiscard]] std::expected<unsigned, StarException> windowWidth() const;
-    [[nodiscard]] std::expected<void, StarException> renderWindows();
-    [[nodiscard]] std::expected<void, StarException> renderDebug();
+    float interface_scale_() const;
+    [[nodiscard]] std::expected<unsigned, StarException> window_height_() const;
+    [[nodiscard]] std::expected<unsigned, StarException> window_width_() const;
+    [[nodiscard]] std::expected<void, StarException> render_windows_();
+    [[nodiscard]] std::expected<void, StarException> render_debug_();
 
-    [[nodiscard]] std::expected<void, StarException> updateCursor();
-    [[nodiscard]] std::expected<void, StarException> renderCursor();
+    [[nodiscard]] std::expected<void, StarException> update_cursor_();
+    [[nodiscard]] std::expected<void, StarException> render_cursor_();
 
     [[nodiscard]] std::expected<void, StarException>
-    displayScriptPane(std::shared_ptr<ScriptPane>& scriptPane, EntityId sourceEntity);
+    display_script_pane_(std::shared_ptr<ScriptPane>& scriptPane, EntityId sourceEntity);
 
-    std::reference_wrapper<GuiContext> m_guiContext;
-    std::unique_ptr<MainInterfaceConfig const> m_config;
-    std::shared_ptr<InterfaceCursor> m_cursor;
+    std::reference_wrapper<GuiContext> guiContext_;
+    std::unique_ptr<MainInterfaceConfig const> config_;
+    std::shared_ptr<InterfaceCursor> cursor_;
 
-    RunningState m_state{Running};
+    RunningState state_{Running};
 
-    std::shared_ptr<UniverseClient> m_client;
-    std::shared_ptr<WorldPainter> m_worldPainter;
-    std::shared_ptr<Cinematic> m_cinematicOverlay;
+    std::shared_ptr<UniverseClient> client_;
+    std::shared_ptr<WorldPainter> worldPainter_;
+    std::shared_ptr<Cinematic> cinematicOverlay_;
 
-    MainInterfacePaneManager m_paneManager;
-    std::stop_source m_callbackStopSource;
-    std::vector<std::weak_ptr<TeleportDialog>> m_teleportDialogs;
+    MainInterfacePaneManager paneManager_;
+    std::stop_source callbackStopSource_;
+    std::vector<std::weak_ptr<TeleportDialog>> teleportDialogs_;
 
-    std::shared_ptr<InventoryPane> m_inventoryWindow;
-    std::shared_ptr<CraftingPane> m_plainCraftingWindow;
-    std::shared_ptr<CraftingPane> m_craftingWindow;
-    std::shared_ptr<MerchantPane> m_merchantWindow;
-    std::shared_ptr<OptionsMenu> m_optionsMenu;
-    std::shared_ptr<ContainerPane> m_containerPane;
-    std::shared_ptr<ConfirmationDialog> m_confirmationDialog;
-    std::shared_ptr<JoinRequestDialog> m_joinRequestDialog;
-    std::shared_ptr<TeleportDialog> m_teleportDialog;
-    std::shared_ptr<ScriptPane> m_mmUpgrade;
-    std::shared_ptr<ScriptPane> m_collections;
-    Map<EntityId, std::shared_ptr<Pane>> m_interactionScriptPanes;
-    List<ScriptPaneInfo> m_reload_script_panes;
-    std::optional<Vec2I> m_reload_inventory_position;
-    bool m_preparing_player_reload = false;
+    std::shared_ptr<InventoryPane> inventoryWindow_;
+    std::shared_ptr<CraftingPane> plainCraftingWindow_;
+    std::shared_ptr<CraftingPane> craftingWindow_;
+    std::shared_ptr<MerchantPane> merchantWindow_;
+    std::shared_ptr<OptionsMenu> optionsMenu_;
+    std::shared_ptr<ContainerPane> containerPane_;
+    std::shared_ptr<ConfirmationDialog> confirmationDialog_;
+    std::shared_ptr<JoinRequestDialog> joinRequestDialog_;
+    std::shared_ptr<TeleportDialog> teleportDialog_;
+    std::shared_ptr<ScriptPane> mmUpgrade_;
+    std::shared_ptr<ScriptPane> collections_;
+    Map<EntityId, std::shared_ptr<Pane>> interactionScriptPanes_;
+    List<ScriptPaneInfo> reloadScriptPanes_;
+    std::optional<Vec2I> reloadInventoryPosition_;
+    bool preparingPlayerReload_ = false;
 
-    StringMap<std::shared_ptr<CanvasWidget>> m_canvases;
+    StringMap<std::shared_ptr<CanvasWidget>> canvases_;
 
-    Map<String, std::pair<std::shared_ptr<BaseScriptPane>, PaneLayer>> m_paneInstances;
-    std::unique_ptr<LuaUpdateScript> m_uiController;
-    Map<String, LuaCallbacks> m_uiCapabilities;
-    std::shared_ptr<Player> m_uiPlayer;
-    std::optional<Uuid> m_uiPlayerUuid;
-    std::shared_ptr<Songbook> m_uiSongbook;
-    std::shared_ptr<WorldClient> m_uiWorld;
-    std::shared_ptr<TeamClient> m_uiTeam;
-    std::shared_ptr<LuaRoot> m_uiRoot;
-    WorldId m_uiWorldId;
-    std::uint64_t m_uiRootGeneration = 0;
-    std::uint64_t m_uiWorldGeneration = 0;
-    std::uint64_t m_uiPlayerGeneration = 0;
-    bool m_uiInWorld = false;
-    std::shared_ptr<ClientCommandProcessor> m_clientCommandProcessor;
-    std::shared_ptr<WirePane> m_wireInterface;
+    Map<String, std::pair<std::shared_ptr<BaseScriptPane>, PaneLayer>> paneInstances_;
+    std::unique_ptr<LuaUpdateScript> uiController_;
+    Map<String, LuaCallbacks> uiCapabilities_;
+    std::shared_ptr<Player> uiPlayer_;
+    std::optional<Uuid> uiPlayerUuid_;
+    std::shared_ptr<Songbook> uiSongbook_;
+    std::shared_ptr<WorldClient> uiWorld_;
+    std::shared_ptr<TeamClient> uiTeam_;
+    std::shared_ptr<LuaRoot> uiRoot_;
+    WorldId uiWorldId_;
+    std::uint64_t uiRootGeneration_ = 0;
+    std::uint64_t uiWorldGeneration_ = 0;
+    std::uint64_t uiPlayerGeneration_ = 0;
+    bool uiInWorld_ = false;
+    std::shared_ptr<ClientCommandProcessor> clientCommandProcessor_;
+    std::shared_ptr<WirePane> wireInterface_;
 
-    Vec2F m_cursorScreenPos{};
-    Vec2I m_cursorScreenIPos{};
-    std::shared_ptr<ItemSlotWidget> m_cursorItem;
+    Vec2F cursorScreenPos_{};
+    Vec2I cursorScreenIPos_{};
+    std::shared_ptr<ItemSlotWidget> cursorItem_;
 
-    GameTimer m_debug_spatial_clear_timer;
-    GameTimer m_debug_map_clear_timer;
-    bool m_debug_spatial_clear_due = false;
-    bool m_debug_map_clear_due = false;
-    RectF m_debugTextRect{RectF::null()};
+    GameTimer debugSpatialClearTimer_;
+    GameTimer debugMapClearTimer_;
+    bool debugSpatialClearDue_ = false;
+    bool debugMapClearDue_ = false;
+    RectF debugTextRect_{RectF::null()};
 
-    std::unique_ptr<NameplatePainter> m_nameplatePainter;
-    std::unique_ptr<QuestIndicatorPainter> m_questIndicatorPainter;
-    std::unique_ptr<ChatBubbleManager> m_chat_bubble_manager;
+    std::unique_ptr<NameplatePainter> nameplatePainter_;
+    std::unique_ptr<QuestIndicatorPainter> questIndicatorPainter_;
+    std::unique_ptr<ChatBubbleManager> chatBubbleManager_;
 
-    bool m_disableHud = false;
+    bool disableHud_ = false;
 
-    String m_lastCommand;
-    bool m_commandInput = false;
+    String lastCommand_;
+    bool commandInput_ = false;
 
-    List<std::pair<String, RpcPromiseKeeper<P2PJoinRequestReply>>> m_queuedJoinRequests;
+    List<std::pair<String, RpcPromiseKeeper<P2PJoinRequestReply>>> queuedJoinRequests_;
 
-    std::shared_ptr<ContainerInteractor> m_containerInteractor;
+    std::shared_ptr<ContainerInteractor> containerInteractor_;
 };
 
 }  // namespace Star

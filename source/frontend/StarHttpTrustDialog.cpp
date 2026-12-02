@@ -18,11 +18,11 @@ module star.http_trust_dialog;
 
 namespace Star {
 
-HttpTrustDialog::HttpTrustDialog(ConstructionKey, GuiContext& gui_context) : Pane(gui_context) {}
+HttpTrustDialog::HttpTrustDialog(ConstructionKey, GuiContext& guiContext) : Pane(guiContext) {}
 
 std::expected<std::shared_ptr<HttpTrustDialog>, StarException>
-HttpTrustDialog::create(GuiContext& gui_context) {
-    auto pane = std::make_shared<HttpTrustDialog>(ConstructionKey{}, gui_context);
+HttpTrustDialog::create(GuiContext& guiContext) {
+    auto pane = std::make_shared<HttpTrustDialog>(ConstructionKey{}, guiContext);
     auto initialized = pane->initializePane();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
@@ -39,8 +39,8 @@ std::expected<void, StarException> HttpTrustDialog::display_request(String const
         return std::unexpected(std::move(assets.error()));
     removeAllChildren();
     GuiReader reader(context());
-    reader.registerCallback("yes", [&pane = *this](Widget&) { return pane.respond(true); });
-    reader.registerCallback("no", [&pane = *this](Widget&) { return pane.respond(false); });
+    reader.registerCallback("yes", [&pane = *this](Widget&) { return pane.respond_(true); });
+    reader.registerCallback("no", [&pane = *this](Widget&) { return pane.respond_(false); });
     auto config = (*assets)->json("/interface/httpwarning/warning.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
@@ -66,7 +66,7 @@ std::expected<void, StarException> HttpTrustDialog::display_request(String const
     return shown;
 }
 
-std::expected<void, StarException> HttpTrustDialog::respond(bool allow) {
+std::expected<void, StarException> HttpTrustDialog::respond_(bool allow) {
     auto reply = std::exchange(reply_, {});
     if (!reply)
         return {};

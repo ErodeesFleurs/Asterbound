@@ -68,17 +68,17 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
     createTooltip(Vec2I const& screenPosition) override;
 
-    [[nodiscard]] std::expected<bool, StarException> openWithInventory() const;
-    [[nodiscard]] std::expected<bool, StarException> closeWithInventory() const;
+    [[nodiscard]] std::expected<bool, StarException> open_with_inventory() const;
+    [[nodiscard]] std::expected<bool, StarException> close_with_inventory() const;
 
-    EntityId sourceEntityId() const;
+    EntityId source_entity_id() const;
 
     [[nodiscard]] std::expected<LuaCallbacks, StarException> makePaneCallbacks() override;
 private:
     ScriptPane(GuiContext& guiContext, std::shared_ptr<UniverseClient> client,
                EntityId sourceEntityId);
-    std::shared_ptr<UniverseClient> m_client;
-    EntityId m_sourceEntityId;
+    std::shared_ptr<UniverseClient> client_;
+    EntityId sourceEntityId_;
 };
 
 }  // namespace Star

@@ -64,9 +64,7 @@ import star.image_widget;
 
 namespace Star {
 
-JoinRequestDialog::JoinRequestDialog(GuiContext& guiContext)
-    : Pane(guiContext),
-      m_confirmed(true) {}
+JoinRequestDialog::JoinRequestDialog(GuiContext& guiContext) : Pane(guiContext), confirmed_(true) {}
 
 std::expected<std::shared_ptr<JoinRequestDialog>, StarException>
 JoinRequestDialog::create(GuiContext& guiContext) {
@@ -77,7 +75,7 @@ JoinRequestDialog::create(GuiContext& guiContext) {
     return pane;
 }
 
-std::expected<void, StarException> JoinRequestDialog::displayRequest(
+std::expected<void, StarException> JoinRequestDialog::display_request(
     String const& userName,
     std::function<std::expected<void, StarException>(P2PJoinRequestReply)> callback) {
     if (!callback)
@@ -87,12 +85,12 @@ std::expected<void, StarException> JoinRequestDialog::displayRequest(
         return std::unexpected(std::move(assets.error()));
     removeAllChildren();
     GuiReader reader(context());
-    m_callback = std::move(callback);
-    reader.registerCallback("yes", [this](Widget&) { return reply(P2PJoinRequestReply::Yes); });
-    reader.registerCallback("no", [this](Widget&) { return reply(P2PJoinRequestReply::No); });
+    callback_ = std::move(callback);
+    reader.registerCallback("yes", [this](Widget&) { return reply_(P2PJoinRequestReply::Yes); });
+    reader.registerCallback("no", [this](Widget&) { return reply_(P2PJoinRequestReply::No); });
     reader.registerCallback("ignore",
-                            [this](Widget&) { return reply(P2PJoinRequestReply::Ignore); });
-    m_confirmed = false;
+                            [this](Widget&) { return reply_(P2PJoinRequestReply::Ignore); });
+    confirmed_ = false;
     auto config = (*assets)->json("/interface/windowconfig/joinrequest.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
@@ -116,26 +114,26 @@ std::expected<void, StarException> JoinRequestDialog::displayRequest(
     return show();
 }
 
-std::expected<void, StarException> JoinRequestDialog::reply(P2PJoinRequestReply reply) {
-    if (!m_callback)
+std::expected<void, StarException> JoinRequestDialog::reply_(P2PJoinRequestReply reply) {
+    if (!callback_)
         return std::unexpected(StarException("Join request has no reply callback"));
-    auto replied = m_callback(reply);
+    auto replied = callback_(reply);
     if (!replied)
         return std::unexpected(std::move(replied.error()));
-    m_confirmed = true;
+    confirmed_ = true;
     dismiss();
     return {};
 }
 
 std::expected<void, StarException> JoinRequestDialog::dismissed() {
     std::expected<void, StarException> replied;
-    if (!m_confirmed) {
-        if (!m_callback)
+    if (!confirmed_) {
+        if (!callback_)
             replied = std::unexpected(StarException("Join request has no reply callback"));
         else
-            replied = m_callback(P2PJoinRequestReply::No);
+            replied = callback_(P2PJoinRequestReply::No);
         if (replied)
-            m_confirmed = true;
+            confirmed_ = true;
     }
     auto dismissed = Pane::dismissed();
     if (!replied)

@@ -62,20 +62,20 @@ public:
     using DeleteCharacterCallback = std::function<std::expected<void, StarException>(Uuid)>;
 
     [[nodiscard]] static std::expected<std::shared_ptr<CharSelectionPane>, StarException>
-    create(GuiContext& gui_context, std::shared_ptr<PlayerStorage> player_storage,
-           CreateCharCallback create_callback, SelectCharacterCallback select_callback,
-           DeleteCharacterCallback delete_callback);
-    CharSelectionPane(ConstructionKey, GuiContext& gui_context,
-                      std::shared_ptr<PlayerStorage> player_storage,
-                      CreateCharCallback create_callback, SelectCharacterCallback select_callback,
-                      DeleteCharacterCallback delete_callback);
+    create(GuiContext& guiContext, std::shared_ptr<PlayerStorage> playerStorage,
+           CreateCharCallback createCallback, SelectCharacterCallback selectCallback,
+           DeleteCharacterCallback deleteCallback);
+    CharSelectionPane(ConstructionKey, GuiContext& guiContext,
+                      std::shared_ptr<PlayerStorage> playerStorage,
+                      CreateCharCallback createCallback, SelectCharacterCallback selectCallback,
+                      DeleteCharacterCallback deleteCallback);
 
     [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
     [[nodiscard]] std::expected<void, StarException> show() override;
     [[nodiscard]] std::expected<void, StarException> hide() override;
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
     [[nodiscard]] std::expected<void, StarException> update_character_plates();
-    [[nodiscard]] std::expected<void, StarException> set_read_only(bool read_only);
+    [[nodiscard]] std::expected<void, StarException> set_read_only(bool readOnly);
 private:
     using Snapshot = PlayerStorage::StoredPlayerSnapshot;
 
@@ -89,30 +89,30 @@ private:
         std::shared_ptr<LargeCharPlateWidget> widget;
         std::optional<Preview> preview;
         bool bound = false;
-        bool delete_enabled = false;
+        bool deleteEnabled = false;
     };
 
-    [[nodiscard]] std::expected<void, StarException> init();
-    [[nodiscard]] std::expected<void, StarException> shift_characters(int movement);
-    [[nodiscard]] std::expected<void, StarException> select_character(std::size_t button_index);
-    [[nodiscard]] std::expected<void, StarException> delete_character(std::size_t button_index,
-                                                                      Widget const& button);
-    [[nodiscard]] std::expected<void, StarException> refresh_plates();
-    void clear_previews();
-    void update_delete_button(std::size_t button_index);
+    [[nodiscard]] std::expected<void, StarException> init_();
+    [[nodiscard]] std::expected<void, StarException> shift_characters_(int movement);
+    [[nodiscard]] std::expected<void, StarException> select_character_(std::size_t buttonIndex);
+    [[nodiscard]] std::expected<void, StarException> delete_character_(std::size_t buttonIndex,
+                                                                       Widget const& button);
+    [[nodiscard]] std::expected<void, StarException> refresh_plates_();
+    void clear_previews_();
+    void update_delete_button_(std::size_t buttonIndex);
 
-    std::shared_ptr<PlayerStorage> m_player_storage;
-    std::array<Plate, 4> m_plates;
-    std::size_t m_down_scroll = 0;
-    std::size_t m_last_scroll = 0;
-    String m_search;
-    bool m_read_only = false;
+    std::shared_ptr<PlayerStorage> playerStorage_;
+    std::array<Plate, 4> plates_;
+    std::size_t downScroll_ = 0;
+    std::size_t lastScroll_ = 0;
+    String search_;
+    bool readOnly_ = false;
 
-    CreateCharCallback m_create_callback;
-    SelectCharacterCallback m_select_callback;
-    DeleteCharacterCallback m_delete_callback;
-    std::shared_ptr<TrackerListener> m_reload_tracker;
-    ListenerSubscription m_reload_subscription;
+    CreateCharCallback createCallback_;
+    SelectCharacterCallback selectCallback_;
+    DeleteCharacterCallback deleteCallback_;
+    std::shared_ptr<TrackerListener> reloadTracker_;
+    ListenerSubscription reloadSubscription_;
 };
 }  // namespace Star
 

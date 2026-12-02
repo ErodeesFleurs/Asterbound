@@ -24,15 +24,15 @@ public:
 
     using Reply = std::function<std::expected<void, StarException>(bool allow, bool remember)>;
 
-    HttpTrustDialog(ConstructionKey, GuiContext& gui_context);
+    HttpTrustDialog(ConstructionKey, GuiContext& guiContext);
     [[nodiscard]] static std::expected<std::shared_ptr<HttpTrustDialog>, StarException>
-    create(GuiContext& gui_context);
+    create(GuiContext& guiContext);
     [[nodiscard]] std::expected<void, StarException> display_request(String const& domain,
                                                                      Reply reply);
 
     [[nodiscard]] std::expected<void, StarException> dismissed() override;
 private:
-    [[nodiscard]] std::expected<void, StarException> respond(bool allow);
+    [[nodiscard]] std::expected<void, StarException> respond_(bool allow);
     Reply reply_;
 };
 

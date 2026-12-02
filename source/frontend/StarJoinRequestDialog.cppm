@@ -56,17 +56,17 @@ public:
 
     ~JoinRequestDialog() override = default;
 
-    [[nodiscard]] std::expected<void, StarException>
-    displayRequest(String const& userName,
-                   std::function<std::expected<void, StarException>(P2PJoinRequestReply)> callback);
+    [[nodiscard]] std::expected<void, StarException> display_request(
+        String const& userName,
+        std::function<std::expected<void, StarException>(P2PJoinRequestReply)> callback);
 
     [[nodiscard]] std::expected<void, StarException> dismissed() override;
 private:
     explicit JoinRequestDialog(GuiContext& guiContext);
-    [[nodiscard]] std::expected<void, StarException> reply(P2PJoinRequestReply reply);
+    [[nodiscard]] std::expected<void, StarException> reply_(P2PJoinRequestReply reply);
 
-    std::function<std::expected<void, StarException>(P2PJoinRequestReply)> m_callback;
-    bool m_confirmed;
+    std::function<std::expected<void, StarException>(P2PJoinRequestReply)> callback_;
+    bool confirmed_;
 };
 
 }  // namespace Star

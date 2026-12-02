@@ -89,31 +89,31 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
     createTooltip(Vec2I const& screenPosition) override;
 
-    [[nodiscard]] std::expected<bool, StarException> giveContainerResult(ContainerResult result);
+    [[nodiscard]] std::expected<bool, StarException> give_container_result(ContainerResult result);
 protected:
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 private:
     explicit ContainerPane(GuiContext& guiContext);
     [[nodiscard]] std::expected<void, StarException>
-    initialize(std::shared_ptr<WorldClient> worldClient, std::shared_ptr<Player> player,
-               std::shared_ptr<ContainerInteractor> containerInteractor);
+    initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_ptr<Player> player,
+                std::shared_ptr<ContainerInteractor> containerInteractor);
     enum class ExpectingSwap { None, Inventory, SwapSlot, SwapSlotStack };
 
-    [[nodiscard]] std::expected<void, StarException> swapSlot(ItemGridWidget& grid);
-    [[nodiscard]] std::expected<void, StarException> toggle_crafting();
-    [[nodiscard]] std::expected<void, StarException> clear();
-    [[nodiscard]] std::expected<void, StarException> burn();
+    [[nodiscard]] std::expected<void, StarException> swap_slot_(ItemGridWidget& grid);
+    [[nodiscard]] std::expected<void, StarException> toggle_crafting_();
+    [[nodiscard]] std::expected<void, StarException> clear_();
+    [[nodiscard]] std::expected<void, StarException> burn_();
 
-    std::shared_ptr<WorldClient> m_worldClient;
-    std::shared_ptr<Player> m_player;
-    std::shared_ptr<ContainerInteractor> m_containerInteractor;
-    std::shared_ptr<ItemBag> m_itemBag;
+    std::shared_ptr<WorldClient> worldClient_;
+    std::shared_ptr<Player> player_;
+    std::shared_ptr<ContainerInteractor> containerInteractor_;
+    std::shared_ptr<ItemBag> itemBag_;
 
-    ExpectingSwap m_expectingSwap;
+    ExpectingSwap expectingSwap_;
 
-    GuiReader m_reader;
+    GuiReader reader_;
 
-    std::optional<LuaWorldUpdateScript> m_script;
+    std::optional<LuaWorldUpdateScript> script_;
 };
 
 }  // namespace Star

@@ -194,18 +194,18 @@ namespace Star {
 
 CharCreationPane::CharCreationPane(GuiContext& guiContext)
     : Pane(guiContext),
-      m_speciesChoice(0),
-      m_genderChoice(0),
-      m_modeChoice(1),
-      m_bodyColor(0),
-      m_alty(0),
-      m_hairChoice(0),
-      m_heady(0),
-      m_shirtChoice(0),
-      m_shirtColor(0),
-      m_pantsChoice(0),
-      m_pantsColor(0),
-      m_personality(0) {}
+      speciesChoice_(0),
+      genderChoice_(0),
+      modeChoice_(1),
+      bodyColor_(0),
+      alty_(0),
+      hairChoice_(0),
+      heady_(0),
+      shirtChoice_(0),
+      shirtColor_(0),
+      pantsChoice_(0),
+      pantsColor_(0),
+      personality_(0) {}
 
 std::expected<std::shared_ptr<CharCreationPane>, StarException> CharCreationPane::create(
     GuiContext& guiContext,
@@ -216,12 +216,12 @@ std::expected<std::shared_ptr<CharCreationPane>, StarException> CharCreationPane
     auto pane = std::shared_ptr<CharCreationPane>(new CharCreationPane(guiContext));
     if (auto result = pane->initializePane(); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = pane->init(std::move(requestCloseFunc)); !result)
+    if (auto result = pane->init_(std::move(requestCloseFunc)); !result)
         return std::unexpected(std::move(result.error()));
     return pane;
 }
 
-std::expected<void, StarException> CharCreationPane::init(
+std::expected<void, StarException> CharCreationPane::init_(
     std::function<std::expected<void, StarException>(std::shared_ptr<Player>)> requestCloseFunc) {
     auto assets = context().root().assets();
     if (!assets)
@@ -233,18 +233,18 @@ std::expected<void, StarException> CharCreationPane::init(
     auto speciesList = json_to_string_list(*speciesConfig);
     if (!speciesList)
         return std::unexpected(std::move(speciesList.error()));
-    m_speciesList = std::move(*speciesList);
-    if (m_speciesList.empty())
+    speciesList_ = std::move(*speciesList);
+    if (speciesList_.empty())
         return std::unexpected(
             CharCreationException("Character creation species ordering is empty"));
     // Only the first literal occurrence of a catalog key receives its overlay.
     {
         HashSet<std::string_view> seen;
-        seen.reserve(m_speciesList.size());
-        m_species_overlay_indices.reserve(m_speciesList.size());
-        for (std::size_t i = 0; i < m_speciesList.size(); ++i) {
-            if (seen.emplace(m_speciesList[i].utf8()).second)
-                m_species_overlay_indices.push_back(i);
+        seen.reserve(speciesList_.size());
+        speciesOverlayIndices_.reserve(speciesList_.size());
+        for (std::size_t i = 0; i < speciesList_.size(); ++i) {
+            if (seen.emplace(speciesList_[i].utf8()).second)
+                speciesOverlayIndices_.push_back(i);
         }
     }
     GuiReader guiReader(context());
@@ -257,43 +257,40 @@ std::expected<void, StarException> CharCreationPane::init(
                                    if (!skipIntro)
                                        return std::unexpected(std::move(skipIntro.error()));
                                    if ((*skipIntro)->isChecked())
-                                       m_previewPlayer->log().set_intro_complete(true);
-                                   if (auto result = requestCloseFunc(m_previewPlayer); !result)
+                                       previewPlayer_->log().set_intro_complete(true);
+                                   if (auto result = requestCloseFunc(previewPlayer_); !result)
                                        return std::unexpected(std::move(result.error()));
-                                   if (auto result = createPlayer(); !result)
+                                   if (auto result = create_player_(); !result)
                                        return std::unexpected(std::move(result.error()));
                                    if (auto result = randomize(); !result)
                                        return std::unexpected(std::move(result.error()));
                                    return randomize_name();
                                });
     for (auto const& [callback, member, increment, clothing] :
-         {std::tuple{std::string_view("mainSkinColor.up"), &CharCreationPane::m_bodyColor, true,
+         {std::tuple{std::string_view("mainSkinColor.up"), &CharCreationPane::bodyColor_, true,
                      false},
-          std::tuple{std::string_view("mainSkinColor.down"), &CharCreationPane::m_bodyColor, false,
+          std::tuple{std::string_view("mainSkinColor.down"), &CharCreationPane::bodyColor_, false,
                      false},
-          std::tuple{std::string_view("alty.up"), &CharCreationPane::m_alty, true, false},
-          std::tuple{std::string_view("alty.down"), &CharCreationPane::m_alty, false, false},
-          std::tuple{std::string_view("hairStyle.up"), &CharCreationPane::m_hairChoice, true,
+          std::tuple{std::string_view("alty.up"), &CharCreationPane::alty_, true, false},
+          std::tuple{std::string_view("alty.down"), &CharCreationPane::alty_, false, false},
+          std::tuple{std::string_view("hairStyle.up"), &CharCreationPane::hairChoice_, true, false},
+          std::tuple{std::string_view("hairStyle.down"), &CharCreationPane::hairChoice_, false,
                      false},
-          std::tuple{std::string_view("hairStyle.down"), &CharCreationPane::m_hairChoice, false,
-                     false},
-          std::tuple{std::string_view("shirt.up"), &CharCreationPane::m_shirtChoice, true, true},
-          std::tuple{std::string_view("shirt.down"), &CharCreationPane::m_shirtChoice, false, true},
-          std::tuple{std::string_view("pants.up"), &CharCreationPane::m_pantsChoice, true, true},
-          std::tuple{std::string_view("pants.down"), &CharCreationPane::m_pantsChoice, false, true},
-          std::tuple{std::string_view("heady.up"), &CharCreationPane::m_heady, true, false},
-          std::tuple{std::string_view("heady.down"), &CharCreationPane::m_heady, false, false},
-          std::tuple{std::string_view("shirtColor.up"), &CharCreationPane::m_shirtColor, true,
+          std::tuple{std::string_view("shirt.up"), &CharCreationPane::shirtChoice_, true, true},
+          std::tuple{std::string_view("shirt.down"), &CharCreationPane::shirtChoice_, false, true},
+          std::tuple{std::string_view("pants.up"), &CharCreationPane::pantsChoice_, true, true},
+          std::tuple{std::string_view("pants.down"), &CharCreationPane::pantsChoice_, false, true},
+          std::tuple{std::string_view("heady.up"), &CharCreationPane::heady_, true, false},
+          std::tuple{std::string_view("heady.down"), &CharCreationPane::heady_, false, false},
+          std::tuple{std::string_view("shirtColor.up"), &CharCreationPane::shirtColor_, true, true},
+          std::tuple{std::string_view("shirtColor.down"), &CharCreationPane::shirtColor_, false,
                      true},
-          std::tuple{std::string_view("shirtColor.down"), &CharCreationPane::m_shirtColor, false,
+          std::tuple{std::string_view("pantsColor.up"), &CharCreationPane::pantsColor_, true, true},
+          std::tuple{std::string_view("pantsColor.down"), &CharCreationPane::pantsColor_, false,
                      true},
-          std::tuple{std::string_view("pantsColor.up"), &CharCreationPane::m_pantsColor, true,
-                     true},
-          std::tuple{std::string_view("pantsColor.down"), &CharCreationPane::m_pantsColor, false,
-                     true},
-          std::tuple{std::string_view("personality.up"), &CharCreationPane::m_personality, true,
+          std::tuple{std::string_view("personality.up"), &CharCreationPane::personality_, true,
                      false},
-          std::tuple{std::string_view("personality.down"), &CharCreationPane::m_personality, false,
+          std::tuple{std::string_view("personality.down"), &CharCreationPane::personality_, false,
                      false}}) {
         guiReader.registerCallback(callback,
                                    [this, member, increment,
@@ -309,21 +306,22 @@ std::expected<void, StarException> CharCreationPane::init(
                                                return std::unexpected(std::move(toggle.error()));
                                            (*toggle)->setChecked(true);
                                        }
-                                       return changed();
+                                       return changed_();
                                    });
     }
-    guiReader.registerCallback("toggleClothing", [this](Widget&) { return changed(); });
+    guiReader.registerCallback("toggleClothing", [this](Widget&) { return changed_(); });
     guiReader.registerCallback("randomName", [this](Widget&) { return randomize_name(); });
     guiReader.registerCallback("randomize", [this](Widget&) { return randomize(); });
-    guiReader.registerCallback("name", [this](Widget& object) { return nameBoxCallback(object); });
+    guiReader.registerCallback("name",
+                               [this](Widget& object) { return name_box_callback_(object); });
     guiReader.registerCallback("species",
                                [this](Widget& widget) -> std::expected<void, StarException> {
                                    auto button = convert_ref<ButtonWidget>(widget);
                                    if (!button)
                                        return std::unexpected(std::move(button.error()));
                                    std::size_t choice = button->get().buttonGroupId();
-                                   if (choice < m_speciesList.size() && choice != m_speciesChoice) {
-                                       m_speciesChoice = choice;
+                                   if (choice < speciesList_.size() && choice != speciesChoice_) {
+                                       speciesChoice_ = choice;
                                        if (auto result = randomize(); !result)
                                            return std::unexpected(std::move(result.error()));
                                        return randomize_name();
@@ -332,51 +330,51 @@ std::expected<void, StarException> CharCreationPane::init(
                                });
     guiReader.registerCallback("gender",
                                [this](Widget& widget) -> std::expected<void, StarException> {
-                                   if (m_syncing_gender_button)
+                                   if (syncingGenderButton_)
                                        return {};
                                    auto button = convert_ref<ButtonWidget>(widget);
                                    if (!button)
                                        return std::unexpected(std::move(button.error()));
-                                   m_genderChoice = button->get().buttonGroupId();
-                                   return changed();
+                                   genderChoice_ = button->get().buttonGroupId();
+                                   return changed_();
                                });
     guiReader.registerCallback("mode",
                                [this](Widget& widget) -> std::expected<void, StarException> {
                                    auto button = convert_ref<ButtonWidget>(widget);
                                    if (!button)
                                        return std::unexpected(std::move(button.error()));
-                                   m_modeChoice = button->get().buttonGroupId();
-                                   return changed();
+                                   modeChoice_ = button->get().buttonGroupId();
+                                   return changed_();
                                });
     auto layout = (*assets)->json("/interface/windowconfig/charcreation.config:paneLayout");
     if (!layout)
         return std::unexpected(std::move(layout.error()));
     if (auto result = guiReader.construct(*layout, *this); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = createPlayer(); !result)
+    if (auto result = create_player_(); !result)
         return std::unexpected(std::move(result.error()));
     RandomSource random(context().root().random().next_u64());
-    m_speciesChoice = random.next_u32() % m_speciesList.size();
-    m_genderChoice = random.next_u32();
-    m_modeChoice = 1;
+    speciesChoice_ = random.next_u32() % speciesList_.size();
+    genderChoice_ = random.next_u32();
+    modeChoice_ = 1;
     if (auto result = randomize(); !result)
         return std::unexpected(std::move(result.error()));
     return randomize_name();
 }
 
-std::expected<void, StarException> CharCreationPane::createPlayer() {
+std::expected<void, StarException> CharCreationPane::create_player_() {
     auto factory = context().root().player_factory();
     if (!factory)
         return std::unexpected(std::move(factory.error()));
     auto player = (*factory)->create();
     if (!player)
         return std::unexpected(std::move(player.error()));
-    m_previewPlayer = std::move(*player);
+    previewPlayer_ = std::move(*player);
     auto portrait = fetchChild<PortraitWidget>("charPreview");
     if (!portrait)
         return std::unexpected(std::move(portrait.error()));
     if (*portrait)
-        return (*portrait)->setEntity(m_previewPlayer);
+        return (*portrait)->setEntity(previewPlayer_);
     auto error = CharCreationException("The charPreview portrait has the wrong type.");
     return context()
         .root()
@@ -387,56 +385,56 @@ std::expected<void, StarException> CharCreationPane::createPlayer() {
 
 std::expected<void, StarException> CharCreationPane::randomize() {
     RandomSource random(context().root().random().next_u64());
-    m_bodyColor = random.next_u32();
-    m_hairChoice = random.next_u32();
-    m_alty = random.next_u32();
-    m_heady = random.next_u32();
-    m_shirtChoice = random.next_u32();
-    m_shirtColor = random.next_u32();
-    m_pantsChoice = random.next_u32();
-    m_pantsColor = random.next_u32();
-    m_personality = random.next_u32();
-    return changed();
+    bodyColor_ = random.next_u32();
+    hairChoice_ = random.next_u32();
+    alty_ = random.next_u32();
+    heady_ = random.next_u32();
+    shirtChoice_ = random.next_u32();
+    shirtColor_ = random.next_u32();
+    pantsChoice_ = random.next_u32();
+    pantsColor_ = random.next_u32();
+    personality_ = random.next_u32();
+    return changed_();
 }
 
 std::expected<void, StarException> CharCreationPane::tick(float dt) {
     if (auto result = Pane::tick(dt); !result)
         return std::unexpected(std::move(result.error()));
-    if (!active() || !m_previewPlayer)
+    if (!active() || !previewPlayer_)
         return {};
-    return m_previewPlayer->animate_portrait(dt);
+    return previewPlayer_->animate_portrait(dt);
 }
 
 std::expected<bool, StarException> CharCreationPane::sendEvent(InputEvent const& event) {
-    if (active() && m_previewPlayer) {
+    if (active() && previewPlayer_) {
         if (std::holds_alternative<KeyDownEvent>(event)) {
             auto actions = context().actions(event);
             if (actions.contains(InterfaceAction::EmoteBlabbering))
-                m_previewPlayer->add_emote(HumanoidEmote::Blabbering);
+                previewPlayer_->add_emote(HumanoidEmote::Blabbering);
             if (actions.contains(InterfaceAction::EmoteShouting))
-                m_previewPlayer->add_emote(HumanoidEmote::Shouting);
+                previewPlayer_->add_emote(HumanoidEmote::Shouting);
             if (actions.contains(InterfaceAction::EmoteHappy))
-                m_previewPlayer->add_emote(HumanoidEmote::Happy);
+                previewPlayer_->add_emote(HumanoidEmote::Happy);
             if (actions.contains(InterfaceAction::EmoteSad))
-                m_previewPlayer->add_emote(HumanoidEmote::Sad);
+                previewPlayer_->add_emote(HumanoidEmote::Sad);
             if (actions.contains(InterfaceAction::EmoteNeutral))
-                m_previewPlayer->add_emote(HumanoidEmote::Neutral);
+                previewPlayer_->add_emote(HumanoidEmote::Neutral);
             if (actions.contains(InterfaceAction::EmoteLaugh))
-                m_previewPlayer->add_emote(HumanoidEmote::Laugh);
+                previewPlayer_->add_emote(HumanoidEmote::Laugh);
             if (actions.contains(InterfaceAction::EmoteAnnoyed))
-                m_previewPlayer->add_emote(HumanoidEmote::Annoyed);
+                previewPlayer_->add_emote(HumanoidEmote::Annoyed);
             if (actions.contains(InterfaceAction::EmoteOh))
-                m_previewPlayer->add_emote(HumanoidEmote::Oh);
+                previewPlayer_->add_emote(HumanoidEmote::Oh);
             if (actions.contains(InterfaceAction::EmoteOooh))
-                m_previewPlayer->add_emote(HumanoidEmote::Oooh);
+                previewPlayer_->add_emote(HumanoidEmote::Oooh);
             if (actions.contains(InterfaceAction::EmoteBlink))
-                m_previewPlayer->add_emote(HumanoidEmote::Blink);
+                previewPlayer_->add_emote(HumanoidEmote::Blink);
             if (actions.contains(InterfaceAction::EmoteWink))
-                m_previewPlayer->add_emote(HumanoidEmote::Wink);
+                previewPlayer_->add_emote(HumanoidEmote::Wink);
             if (actions.contains(InterfaceAction::EmoteEat))
-                m_previewPlayer->add_emote(HumanoidEmote::Eat);
+                previewPlayer_->add_emote(HumanoidEmote::Eat);
             if (actions.contains(InterfaceAction::EmoteSleep))
-                m_previewPlayer->add_emote(HumanoidEmote::Sleep);
+                previewPlayer_->add_emote(HumanoidEmote::Sleep);
         }
     }
     return Pane::sendEvent(event);
@@ -446,39 +444,39 @@ std::expected<void, StarException> CharCreationPane::randomize_name() {
     auto database = context().root().species_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto species = (*database)->species(m_speciesList[m_speciesChoice]);
+    auto species = (*database)->species(speciesList_[speciesChoice_]);
     if (!species)
         return std::unexpected(std::move(species.error()));
-    auto text_box = requireChild<TextBoxWidget>("name");
-    if (!text_box)
-        return std::unexpected(std::move(text_box.error()));
+    auto textBox = requireChild<TextBoxWidget>("name");
+    if (!textBox)
+        return std::unexpected(std::move(textBox.error()));
     auto const& options = (*species)->options().genderOptions;
-    auto gender_option = options.wrap(m_genderChoice);
-    if (!gender_option)
-        return std::unexpected(std::move(gender_option.error()));
+    auto genderOption = options.wrap(genderChoice_);
+    if (!genderOption)
+        return std::unexpected(std::move(genderOption.error()));
     auto generator = context().root().name_generator();
     if (!generator)
         return std::unexpected(std::move(generator.error()));
-    auto gender = gender_option->get().gender;
+    auto gender = genderOption->get().gender;
     if (!gender)
-        gender = m_genderChoice % options.size() == 0 ? Gender::Male : Gender::Female;
+        gender = genderChoice_ % options.size() == 0 ? Gender::Male : Gender::Female;
     auto const& rules = (*species)->name_gen(*gender);
     int limiter = 100;
     while (true) {
         auto name = (*generator)->generate_name(rules);
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto accepted = (*text_box)->setText(*name);
+        auto accepted = (*textBox)->setText(*name);
         if (!accepted)
             return std::unexpected(std::move(accepted.error()));
         if (*accepted || limiter == 0)
             break;
         --limiter;
     }
-    return changed();
+    return changed_();
 }
 
-std::expected<void, StarException> CharCreationPane::changed() {
+std::expected<void, StarException> CharCreationPane::changed_() {
     auto& root = context().root();
     auto setRequiredLabel = [this](String const& name,
                                    String const& text) -> std::expected<void, StarException> {
@@ -493,14 +491,14 @@ std::expected<void, StarException> CharCreationPane::changed() {
     auto database = root.species_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto speciesDefinition = (*database)->species(m_speciesList[m_speciesChoice]);
+    auto speciesDefinition = (*database)->species(speciesList_[speciesChoice_]);
     if (!speciesDefinition)
         return std::unexpected(std::move(speciesDefinition.error()));
     auto const& species = (*speciesDefinition)->options();
-    auto const& gender_options = species.genderOptions;
-    if (gender_options.empty())
+    auto const& genderOptions = species.genderOptions;
+    if (genderOptions.empty())
         return std::unexpected(OutOfRangeException("wrap() called on empty list"));
-    auto gender_index = m_genderChoice % gender_options.size();
+    auto genderIndex = genderChoice_ % genderOptions.size();
     auto const& labels = (*speciesDefinition)->char_gen_text_labels();
     for (auto const& [name, index] : {std::pair{std::string_view("labelMainSkinColor"), 0},
                                       std::pair{std::string_view("labelHairStyle"), 1},
@@ -531,26 +529,26 @@ std::expected<void, StarException> CharCreationPane::changed() {
         if (auto result = (*child)->setVisibility(!altyLabel->get().empty()); !result)
             return std::unexpected(std::move(result.error()));
     }
-    auto speciesButton = fetchChild<ButtonWidget>(Star::format("species.{}", m_speciesChoice));
+    auto speciesButton = fetchChild<ButtonWidget>(Star::format("species.{}", speciesChoice_));
     if (!speciesButton)
         return std::unexpected(std::move(speciesButton.error()));
     if (*speciesButton) {
         if (auto result = (*speciesButton)->check(); !result)
             return std::unexpected(std::move(result.error()));
     }
-    auto genderButton = fetchChild<ButtonWidget>(Star::format("gender.{}", gender_index));
+    auto genderButton = fetchChild<ButtonWidget>(Star::format("gender.{}", genderIndex));
     if (!genderButton)
         return std::unexpected(std::move(genderButton.error()));
     if (*genderButton) {
         // Checking a radio button also invokes its callback. Keep the raw choice
         // while reflecting the active species' wrapped index.
-        m_syncing_gender_button = true;
+        syncingGenderButton_ = true;
         auto checked = (*genderButton)->check();
-        m_syncing_gender_button = false;
+        syncingGenderButton_ = false;
         if (!checked)
             return std::unexpected(std::move(checked.error()));
     }
-    auto modeButton = requireChild<ButtonWidget>(Star::format("mode.{}", m_modeChoice));
+    auto modeButton = requireChild<ButtonWidget>(Star::format("mode.{}", modeChoice_));
     if (!modeButton)
         return std::unexpected(std::move(modeButton.error()));
     if (auto result = (*modeButton)->check(); !result)
@@ -560,23 +558,23 @@ std::expected<void, StarException> CharCreationPane::changed() {
         return std::unexpected(std::move(description.error()));
     if (auto result = setRequiredLabel("labelMode", *description); !result)
         return std::unexpected(std::move(result.error()));
-    for (std::size_t i = 0; i < gender_options.size(); ++i) {
+    for (std::size_t i = 0; i < genderOptions.size(); ++i) {
         auto button = fetchChild<ButtonWidget>(Star::format("gender.{}", i));
         if (!button)
             return std::unexpected(std::move(button.error()));
         if (*button)
-            (*button)->setOverlayImage(gender_options[i].image);
+            (*button)->setOverlayImage(genderOptions[i].image);
     }
     auto const& catalog = (*database)->all_species();
-    for (auto index : m_species_overlay_indices) {
-        auto found = catalog.find(m_speciesList[index]);
+    for (auto index : speciesOverlayIndices_) {
+        auto found = catalog.find(speciesList_[index]);
         if (found == catalog.end())
             continue;
         auto button = fetchChild<ButtonWidget>(Star::format("species.{}", index));
         if (!button)
             return std::unexpected(std::move(button.error()));
         if (*button) {
-            auto option = found->second->options().genderOptions.wrap(m_genderChoice);
+            auto option = found->second->options().genderOptions.wrap(genderChoice_);
             if (!option)
                 return std::unexpected(std::move(option.error()));
             (*button)->setOverlayImage(option->get().characterImage);
@@ -593,21 +591,20 @@ std::expected<void, StarException> CharCreationPane::changed() {
         !result)
         return std::unexpected(std::move(result.error()));
     auto results =
-        (*database)->create_humanoid((*textBox)->getText(), species.species, m_genderChoice,
-                                     m_bodyColor, m_alty, m_hairChoice, m_heady, m_shirtChoice,
-                                     m_shirtColor, m_pantsChoice, m_pantsColor, m_personality);
+        (*database)->create_humanoid((*textBox)->getText(), species.species, genderChoice_,
+                                     bodyColor_, alty_, hairChoice_, heady_, shirtChoice_,
+                                     shirtColor_, pantsChoice_, pantsColor_, personality_);
     if (!results)
         return std::unexpected(std::move(results.error()));
-    if (auto result = m_previewPlayer->set_mode_type(static_cast<PlayerMode>(m_modeChoice));
-        !result)
+    if (auto result = previewPlayer_->set_mode_type(static_cast<PlayerMode>(modeChoice_)); !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
-            m_previewPlayer->set_humanoid_parameters(std::move(results->humanoidParameters));
+            previewPlayer_->set_humanoid_parameters(std::move(results->humanoidParameters));
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = m_previewPlayer->set_identity(std::move(results->identity)); !result)
+    if (auto result = previewPlayer_->set_identity(std::move(results->identity)); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = m_previewPlayer->refresh_humanoid_parameters(); !result)
+    if (auto result = previewPlayer_->refresh_humanoid_parameters(); !result)
         return std::unexpected(std::move(result.error()));
     auto itemDatabase = root.item_database();
     if (!itemDatabase)
@@ -621,24 +618,24 @@ std::expected<void, StarException> CharCreationPane::changed() {
             if (!item)
                 return std::unexpected(std::move(item.error()));
             if (auto result =
-                    m_previewPlayer->inventory()->set_item(InventorySlot(slot.first), *item);
+                    previewPlayer_->inventory()->set_item(InventorySlot(slot.first), *item);
                 !result)
                 return std::unexpected(std::move(result.error()));
         } else if (auto result =
-                       m_previewPlayer->inventory()->consume_slot(InventorySlot(slot.first));
+                       previewPlayer_->inventory()->consume_slot(InventorySlot(slot.first));
                    !result) {
             return std::unexpected(std::move(result.error()));
         }
     }
-    if (auto result = m_previewPlayer->refresh_equipment(); !result)
+    if (auto result = previewPlayer_->refresh_equipment(); !result)
         return std::unexpected(std::move(result.error()));
-    return m_previewPlayer->finalize_creation();
+    return previewPlayer_->finalize_creation();
 }
 
-std::expected<void, StarException> CharCreationPane::nameBoxCallback(Widget& object) {
+std::expected<void, StarException> CharCreationPane::name_box_callback_(Widget& object) {
     if (!as_ref<TextBoxWidget>(object))
         return std::unexpected(GuiException("Invalid object type, expected TextBoxWidget."));
-    return changed();
+    return changed_();
 }
 
 std::expected<std::shared_ptr<Pane>, StarException>
@@ -649,12 +646,12 @@ CharCreationPane::createTooltip(Vec2I const& screenPosition) {
             if (!button)
                 return std::unexpected(std::move(button.error()));
             std::size_t speciesIndex = (*button)->buttonGroupId();
-            if (speciesIndex >= m_speciesList.size())
+            if (speciesIndex >= speciesList_.size())
                 return std::shared_ptr<Pane>{};
             auto database = context().root().species_database();
             if (!database)
                 return std::unexpected(std::move(database.error()));
-            auto definition = (*database)->species(m_speciesList[speciesIndex]);
+            auto definition = (*database)->species(speciesList_[speciesIndex]);
             if (!definition)
                 return std::unexpected(std::move(definition.error()));
             auto tooltip = Pane::create(context());
@@ -670,7 +667,7 @@ CharCreationPane::createTooltip(Vec2I const& screenPosition) {
                 return std::unexpected(std::move(config.error()));
             if (auto result = reader.construct(*config, **tooltip); !result)
                 return std::unexpected(std::move(result.error()));
-            auto genderOption = (*definition)->options().genderOptions.wrap(m_genderChoice);
+            auto genderOption = (*definition)->options().genderOptions.wrap(genderChoice_);
             if (!genderOption)
                 return std::unexpected(std::move(genderOption.error()));
             auto icon = ImageWidget::create(context(), genderOption->get().characterImage);

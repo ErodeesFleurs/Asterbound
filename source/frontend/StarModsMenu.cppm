@@ -58,24 +58,24 @@ public:
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 private:
     explicit ModsMenu(GuiContext& guiContext);
-    [[nodiscard]] std::expected<void, StarException> init();
+    [[nodiscard]] std::expected<void, StarException> init_();
     [[nodiscard]] static std::expected<String, StarException>
-    bestModName(JsonObject const& metadata, String const& sourcePath);
+    best_mod_name_(JsonObject const& metadata, String const& sourcePath);
 
-    [[nodiscard]] std::expected<void, StarException> openLink();
-    [[nodiscard]] std::expected<void, StarException> openWorkshop();
+    [[nodiscard]] std::expected<void, StarException> open_link_();
+    [[nodiscard]] std::expected<void, StarException> open_workshop_();
 
-    StringList m_assetsSources;
+    StringList assetsSources_;
 
-    std::shared_ptr<ListWidget> m_modList;
-    std::shared_ptr<LabelWidget> m_modName;
-    std::shared_ptr<LabelWidget> m_modAuthor;
-    std::shared_ptr<LabelWidget> m_modVersion;
-    std::shared_ptr<LabelWidget> m_modPath;
-    std::shared_ptr<LabelWidget> m_modDescription;
+    std::shared_ptr<ListWidget> modList_;
+    std::shared_ptr<LabelWidget> modName_;
+    std::shared_ptr<LabelWidget> modAuthor_;
+    std::shared_ptr<LabelWidget> modVersion_;
+    std::shared_ptr<LabelWidget> modPath_;
+    std::shared_ptr<LabelWidget> modDescription_;
 
-    std::shared_ptr<ButtonWidget> m_linkButton;
-    std::shared_ptr<ButtonWidget> m_copyLinkButton;
+    std::shared_ptr<ButtonWidget> linkButton_;
+    std::shared_ptr<ButtonWidget> copyLinkButton_;
 };
 
 }  // namespace Star

@@ -10,5 +10,5 @@ class Voice;
 export module star.voice_lua_bindings;
 
 export namespace Star::lua_bindings {
-[[nodiscard]] std::expected<LuaCallbacks, StarException> makeVoiceCallbacks(Voice& voice);
+[[nodiscard]] std::expected<LuaCallbacks, StarException> make_voice_callbacks(Voice& voice);
 }

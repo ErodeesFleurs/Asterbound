@@ -86,32 +86,32 @@ public:
 private:
     explicit CharCreationPane(GuiContext& guiContext);
     [[nodiscard]] std::expected<void, StarException>
-    init(std::function<std::expected<void, StarException>(std::shared_ptr<Player>)>
-             requestCloseFunc);
-    [[nodiscard]] std::expected<void, StarException> nameBoxCallback(Widget& object);
+    init_(std::function<std::expected<void, StarException>(std::shared_ptr<Player>)>
+              requestCloseFunc);
+    [[nodiscard]] std::expected<void, StarException> name_box_callback_(Widget& object);
 
-    [[nodiscard]] std::expected<void, StarException> changed();
+    [[nodiscard]] std::expected<void, StarException> changed_();
 
-    [[nodiscard]] std::expected<void, StarException> createPlayer();
+    [[nodiscard]] std::expected<void, StarException> create_player_();
 
-    std::shared_ptr<Player> m_previewPlayer;
+    std::shared_ptr<Player> previewPlayer_;
 
-    StringList m_speciesList;
-    std::vector<std::size_t> m_species_overlay_indices;
+    StringList speciesList_;
+    std::vector<std::size_t> speciesOverlayIndices_;
 
-    std::size_t m_speciesChoice;
-    std::size_t m_genderChoice;
-    bool m_syncing_gender_button = false;
-    std::size_t m_modeChoice;
-    std::size_t m_bodyColor;
-    std::size_t m_alty;
-    std::size_t m_hairChoice;
-    std::size_t m_heady;
-    std::size_t m_shirtChoice;
-    std::size_t m_shirtColor;
-    std::size_t m_pantsChoice;
-    std::size_t m_pantsColor;
-    std::size_t m_personality;
+    std::size_t speciesChoice_;
+    std::size_t genderChoice_;
+    bool syncingGenderButton_ = false;
+    std::size_t modeChoice_;
+    std::size_t bodyColor_;
+    std::size_t alty_;
+    std::size_t hairChoice_;
+    std::size_t heady_;
+    std::size_t shirtChoice_;
+    std::size_t shirtColor_;
+    std::size_t pantsChoice_;
+    std::size_t pantsColor_;
+    std::size_t personality_;
 };
 
 }  // namespace Star

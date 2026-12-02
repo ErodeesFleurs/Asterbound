@@ -17,63 +17,62 @@ RectF EdgeIndex::separate(RectF box,
                           std::optional<std::reference_wrapper<RectF const>> previous) const {
     // Every strict X overlap is in BOTH prefixes. Scan only the smaller one;
     // stopping at an intervening non-overlap could hide a containing rectangle.
-    auto left_count =
-        std::ranges::lower_bound(m_left, box.x_max(), std::less{}, left_edge) - m_left.begin();
-    auto right_count = std::ranges::lower_bound(m_right, box.x_min(), std::greater{}, right_edge) -
-                       m_right.begin();
-    auto candidates = left_count <= right_count ? std::span(m_left).first(left_count)
-                                                : std::span(m_right).first(right_count);
+    auto leftCount =
+        std::ranges::lower_bound(left_, box.x_max(), std::less{}, left_edge) - left_.begin();
+    auto rightCount =
+        std::ranges::lower_bound(right_, box.x_min(), std::greater{}, right_edge) - right_.begin();
+    auto candidates = leftCount <= rightCount ? std::span(left_).first(leftCount)
+                                              : std::span(right_).first(rightCount);
     auto width = box.width();
     while (true) {
         auto height = box.height();
-        auto center_y = box.center()[1];
-        auto next_bottom = box.y_min();
-        bool skipped_self = false;
+        auto centerY = box.center()[1];
+        auto nextBottom = box.y_min();
+        bool skippedSelf = false;
         for (auto const& other : candidates) {
             if (!other.intersects(box, false))
                 continue;
-            if (!skipped_self && previous && other == previous->get()) {
-                skipped_self = true;
+            if (!skippedSelf && previous && other == previous->get()) {
+                skippedSelf = true;
                 continue;
             }
-            auto other_width = other.width();
-            if (other_width < width)
+            auto otherWidth = other.width();
+            if (otherWidth < width)
                 continue;
-            if (other_width == width) {
-                auto other_height = other.height();
-                if (other_height < height ||
-                    (other_height == height && other.center()[1] > center_y))
+            if (otherWidth == width) {
+                auto otherHeight = other.height();
+                if (otherHeight < height || (otherHeight == height && other.center()[1] > centerY))
                     continue;
             }
-            next_bottom = std::max(next_bottom, other.y_max());
+            nextBottom = std::max(nextBottom, other.y_max());
         }
-        if (next_bottom == box.y_min())
+        if (nextBottom == box.y_min())
             return box;
         // Move above the union of this iteration's box and its blockers.
-        next_bottom = std::max(next_bottom, box.y_max());
-        box.set_y_min(next_bottom);
-        box.set_y_max(next_bottom + height);
+        nextBottom = std::max(nextBottom, box.y_max());
+        box.set_y_min(nextBottom);
+        box.set_y_max(nextBottom + height);
     }
 }
 
 void EdgeIndex::insert(RectF const& box) {
-    m_left.insert(std::ranges::upper_bound(m_left, box.x_min(), std::less{}, left_edge), box);
-    m_right.insert(std::ranges::upper_bound(m_right, box.x_max(), std::greater{}, right_edge), box);
+    left_.insert(std::ranges::upper_bound(left_, box.x_min(), std::less{}, left_edge), box);
+    right_.insert(std::ranges::upper_bound(right_, box.x_max(), std::greater{}, right_edge), box);
 }
 
 void EdgeIndex::clear() {
-    m_left.clear();
-    m_right.clear();
+    left_.clear();
+    right_.clear();
 }
 
 void EdgeIndex::append(RectF const& box) {
-    m_left.push_back(box);
-    m_right.push_back(box);
+    left_.push_back(box);
+    right_.push_back(box);
 }
 
 void EdgeIndex::sort() {
-    std::ranges::sort(m_left, std::less{}, left_edge);
-    std::ranges::sort(m_right, std::greater{}, right_edge);
+    std::ranges::sort(left_, std::less{}, left_edge);
+    std::ranges::sort(right_, std::greater{}, right_edge);
 }
 
 }  // namespace Star::bubble_detail

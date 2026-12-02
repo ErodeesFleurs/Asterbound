@@ -64,7 +64,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> dismissed() override;
 private:
     ShadersMenu(GuiContext& guiContext, std::shared_ptr<UniverseClient> client);
-    std::shared_ptr<UniverseClient> m_client;
+    std::shared_ptr<UniverseClient> client_;
 };
 
 }  // namespace Star

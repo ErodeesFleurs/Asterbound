@@ -67,7 +67,7 @@ import star.input_lua_bindings;
 namespace Star {
 namespace {
 
-std::expected<void, StarException> setGameBindings(GuiContext& context, Json const& bindings) {
+std::expected<void, StarException> set_game_bindings(GuiContext& context, Json const& bindings) {
     // The runtime loader skips malformed descriptors in existing configs. An editor
     // write must reject the whole change instead of saving a partly usable map.
     if (!InterfaceActionNames)
@@ -156,7 +156,8 @@ BindingsMenu::create(GuiContext& guiContext, Json const& config) {
         return std::unexpected(std::move(result.error()));
     if (auto result = gameBinds.register_callback("set",
                                                   [&guiContext](Json const& bindings) {
-                                                      return setGameBindings(guiContext, bindings);
+                                                      return set_game_bindings(guiContext,
+                                                                               bindings);
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));

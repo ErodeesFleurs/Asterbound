@@ -60,7 +60,7 @@ enum class MainInterfacePanes {
     CharacterSwap
 };
 
-inline constexpr auto MainInterfacePanesNames =
+inline constexpr auto MAIN_INTERFACE_PANES_NAMES =
     sorted_enum_names(std::to_array<std::pair<MainInterfacePanes, std::string_view>>(
         {{MainInterfacePanes::Inventory, "Inventory"},
          {MainInterfacePanes::Cockpit, "Cockpit"},
@@ -80,7 +80,7 @@ using MainInterfacePaneManager = RegisteredPaneManager<MainInterfacePanes>;
 
 struct MainInterfaceConfig {
     [[nodiscard]] static std::expected<std::unique_ptr<MainInterfaceConfig>, StarException>
-    loadFromAssets(GuiContext& context);
+    load_from_assets(GuiContext& context);
 
     TextStyle textStyle;
 
@@ -92,8 +92,8 @@ struct MainInterfaceConfig {
 
     Vec2I debugOffset;
     TextStyle debugTextStyle;
-    float debug_spatial_clear_time;
-    float debug_map_clear_time;
+    float debugSpatialClearTime;
+    float debugMapClearTime;
     Color debugBackgroundColor;
     int debugBackgroundPad;
 
@@ -107,6 +107,6 @@ export module star.main_interface_types;
 export namespace Star {
 using ::Star::MainInterfaceConfig;
 using ::Star::MainInterfacePanes;
-using ::Star::MainInterfacePanesNames;
+using ::Star::MAIN_INTERFACE_PANES_NAMES;
 using ::Star::MainInterfacePaneManager;
 }  // namespace Star

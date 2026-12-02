@@ -18,7 +18,7 @@ std::optional<RectF> box_for(BubbleSeparator<int> const& bubbles, int id) {
     EXPECT_TRUE(bubbles.for_each(
         [&](BubbleState<int> const& bubble, int value) -> std::expected<void, StarException> {
             if (value == id)
-                result = bubble.separated_box;
+                result = bubble.separatedBox;
             return {};
         }));
     return result;
@@ -49,13 +49,13 @@ TEST(ChatBubbleSeparation, BulkQueriesReadOnlyOldGeometryAndPublishNewEdges) {
         [](BubbleState<int>& bubble, int id) -> std::expected<void, StarException> {
             switch (id) {
                 case 1:
-                    bubble.ideal_destination = {90, 5};
+                    bubble.idealDestination = {90, 5};
                     break;
                 case 2:
-                    bubble.ideal_destination = {9, 3};
+                    bubble.idealDestination = {9, 3};
                     break;
                 case 3:
-                    bubble.ideal_destination = {89, 3};
+                    bubble.idealDestination = {89, 3};
                     break;
             }
             return {};
@@ -74,7 +74,7 @@ TEST(ChatBubbleSeparation, CoincidentPreviousBoxesExcludeOnlyOneSelf) {
     insert(bubbles, 1, {0, 0, 10, 10});
     insert(bubbles, 2, {20, 0, 30, 10});
     auto converge = [](BubbleState<int>& bubble, int) -> std::expected<void, StarException> {
-        bubble.ideal_destination = {105, 5};
+        bubble.idealDestination = {105, 5};
         return {};
     };
     ASSERT_TRUE(bubbles.update_destinations(converge));

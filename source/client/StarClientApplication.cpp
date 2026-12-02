@@ -636,14 +636,14 @@ ClientApplication::applicationInit(std::shared_ptr<ApplicationController> appCon
     if (!jVoice)
         return std::unexpected(std::move(jVoice.error()));
     if (*jVoice) {
-        auto loaded = m_voice->loadJson(*jVoice, true);
+        auto loaded = m_voice->load_json(*jVoice, true);
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
     }
     auto initialized = m_voice->init();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    m_voice->setLocalSpeaker(0);
+    m_voice->set_local_speaker(0);
     return {};
 }
 
@@ -682,7 +682,7 @@ ClientApplication::renderInit(std::shared_ptr<Renderer> renderer) {
         return std::unexpected(std::move(errorScreen.error()));
     m_errorScreen = std::move(*errorScreen);
     if (m_titleScreen) {
-        auto title = m_titleScreen->renderInit(renderer);
+        auto title = m_titleScreen->render_init(renderer);
         if (!title)
             return std::unexpected(std::move(title.error()));
     }
@@ -710,7 +710,7 @@ ClientApplication::renderInit(std::shared_ptr<Renderer> renderer) {
                                .and_then([](Json j) { return j.to_string(); });
             if (!message)
                 return std::unexpected(std::move(message.error()));
-            auto displayed = m_errorScreen->setMessage(*message);
+            auto displayed = m_errorScreen->set_message(*message);
             if (!displayed)
                 return std::unexpected(std::move(displayed.error()));
             return changeState(MainAppState::SteamFlatpakWarning);
@@ -806,18 +806,18 @@ std::expected<void, StarException> ClientApplication::processInput(InputEvent co
 
     bool processed = false;
     if (!m_errorScreen->accepted()) {
-        auto handled = m_errorScreen->handleInputEvent(event);
+        auto handled = m_errorScreen->handle_input_event(event);
         if (!handled)
             return std::unexpected(std::move(handled.error()));
         processed = *handled;
     }
     if (!processed && (m_state == MainAppState::Splash || m_state >= MainAppState::Title)) {
-        auto handled = m_cinematicOverlay->handleInputEvent(event);
+        auto handled = m_cinematicOverlay->handle_input_event(event);
         if (!handled)
             return std::unexpected(std::move(handled.error()));
         processed = *handled;
         if (!processed && m_state == MainAppState::Title) {
-            auto title = m_titleScreen->handleInputEvent(event);
+            auto title = m_titleScreen->handle_input_event(event);
             if (!title)
                 return std::unexpected(std::move(title.error()));
             processed = *title;
@@ -877,7 +877,7 @@ std::expected<void, StarException> ClientApplication::update() {
             }
             if (auto request = service->pullJoinRequest()) {
                 auto handled = m_mainInterface
-                                   ? m_mainInterface->queueJoinRequest(std::move(*request))
+                                   ? m_mainInterface->queue_join_request(std::move(*request))
                                    : request->second.fulfill(P2PJoinRequestReply::Ignore);
                 if (!handled)
                     return std::unexpected(std::move(handled.error()));
@@ -950,7 +950,7 @@ std::expected<void, StarException> ClientApplication::update_http() {
     if (next ? displayed_approval == next->id : !displayed_approval)
         return {};
 
-    auto& manager = m_mainInterface->paneManager();
+    auto& manager = m_mainInterface->pane_manager();
     constexpr auto pane = MainInterfacePanes::HttpTrustDialog;
     if (displayed_approval) {
         // Release the old pane and its reply before reusing its widgets.
@@ -1167,7 +1167,7 @@ std::expected<void, StarException> ClientApplication::render() {
             return std::unexpected(std::move(interfaceEffect.error()));
         auto start = std::chrono::time_point_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-        auto inWorld = m_mainInterface->renderInWorldElements(presentation);
+        auto inWorld = m_mainInterface->render_in_world_elements(presentation);
         if (!inWorld)
             return std::unexpected(std::move(inWorld.error()));
         auto interfaceRendered = m_mainInterface->render();
@@ -1478,7 +1478,7 @@ std::expected<void, StarException> ClientApplication::changeState(MainAppState n
     }
     if (newState == MainAppState::Title) {
         if (oldState > MainAppState::Title) {
-            if (auto reset = m_titleScreen->resetState(); !reset)
+            if (auto reset = m_titleScreen->reset_state(); !reset)
                 return reset;
         }
         return prepareTitleForm();
@@ -1495,7 +1495,8 @@ std::expected<void, StarException> ClientApplication::prepareStateCinematic(Main
             return std::unexpected(std::move(assets.error()));
         auto path = newState == MainAppState::Mods ? "/cinematics/mods/modloading.cinematic"
                                                    : "/cinematics/splash.cinematic";
-        if (auto loaded = m_cinematicOverlay->loadOptional((*assets)->json(std::string_view(path)));
+        if (auto loaded =
+                m_cinematicOverlay->load_optional((*assets)->json(std::string_view(path)));
             !loaded)
             return loaded;
         if (newState == MainAppState::Splash) {
@@ -1543,10 +1544,10 @@ std::expected<void, StarException> ClientApplication::teardownTransition(MainApp
             remember(m_mainInterface->close());
         m_mainInterface.reset();
         if (m_player && m_player->is_temporary()) {
-            m_cinematicOverlay->setPlayer({});
+            m_cinematicOverlay->set_player({});
             m_player.reset();
         }
-        m_voice->clearSpeakers();
+        m_voice->clear_speakers();
         if (auto service = app->p2pNetworkingService()) {
             remember(service->setJoinUnavailable());
             service->setAcceptingP2PConnections(false);
@@ -1616,7 +1617,7 @@ std::expected<void, StarException> ClientApplication::prepareTitleServices() {
     if (auto installed = installLuaCallbacks("input", lua_bindings::make_input_callbacks(*m_input));
         !installed)
         return installed;
-    if (auto installed = installLuaCallbacks("voice", lua_bindings::makeVoiceCallbacks(*m_voice));
+    if (auto installed = installLuaCallbacks("voice", lua_bindings::make_voice_callbacks(*m_voice));
         !installed)
         return installed;
     if (auto installed =
@@ -1644,9 +1645,9 @@ std::expected<void, StarException> ClientApplication::prepareTitleServices() {
     }
     if (auto installed =
             installLuaCallbacks("clipboard",
-                                lua_bindings::makeClipboardCallbacks(*m_input, *m_root,
-                                                                     m_root->logger(), app,
-                                                                     allowClipboard));
+                                lua_bindings::make_clipboard_callbacks(*m_input, *m_root,
+                                                                       m_root->logger(), app,
+                                                                       allowClipboard));
         !installed)
         return installed;
     auto http_enabled = (*config)->get_path("safe.luaHttp.enabled").and_then([](Json const& value) {
@@ -1668,7 +1669,7 @@ std::expected<void, StarException> ClientApplication::prepareTitleServices() {
         return std::unexpected(std::move(title.error()));
     m_titleScreen = std::move(*title);
     if (auto renderer = Application::renderer()) {
-        if (auto initialized = m_titleScreen->renderInit(renderer); !initialized)
+        if (auto initialized = m_titleScreen->render_init(renderer); !initialized)
             return initialized;
     }
     return {};
@@ -1708,7 +1709,7 @@ void ClientApplication::installPlayerReloadCallbacks() {
                 m_cinematicOverlay->stop();
             }
             m_player->set_input(optional_ref(m_input));
-            m_cinematicOverlay->setPlayer(m_player);
+            m_cinematicOverlay->set_player(m_player);
             reset_player_camera();
         }
         return m_mainInterface->finish_player_reload(reset_interfaces, player_replaced);
@@ -1725,7 +1726,7 @@ void ClientApplication::reset_player_camera() {
     m_cameraPositionSmoother = m_player->position();
     m_cameraSmoothDelta = {};
     if (auto world = m_universeClient->world_client();
-        world && world->in_world() && !m_mainInterface->fixedCamera())
+        world && world->in_world() && !m_mainInterface->fixed_camera())
         m_worldPainter->setCameraPosition(world->geometry(), m_cameraPositionSmoother);
     m_worldPainter->camera().reset_presentation();
 }
@@ -1736,7 +1737,7 @@ std::expected<void, StarException> ClientApplication::prepareTitleForm() {
         return std::unexpected(std::move(config.error()));
     if (m_pendingMultiPlayerConnection &&
         std::holds_alternative<P2PNetworkingPeerId>(m_pendingMultiPlayerConnection->server))
-        return m_titleScreen->goToMultiPlayerSelectCharacter(true);
+        return m_titleScreen->go_to_multi_player_select_character(true);
     auto address = (*config)->get_path("title.multiPlayerAddress").and_then([](Json const& value) {
         return value.to_string();
     });
@@ -1752,16 +1753,16 @@ std::expected<void, StarException> ClientApplication::prepareTitleForm() {
         *address = Star::to_string(pending.address());
         *port = Star::to_string(pending.port());
     }
-    if (auto updated = m_titleScreen->setMultiPlayerAddress(*address); !updated)
+    if (auto updated = m_titleScreen->set_multi_player_address(*address); !updated)
         return updated;
-    if (auto updated = m_titleScreen->setMultiPlayerPort(*port); !updated)
+    if (auto updated = m_titleScreen->set_multi_player_port(*port); !updated)
         return updated;
     auto account = (*config)->get_path("title.multiPlayerAccount").and_then([](Json const& value) {
         return value.to_string();
     });
     if (!account)
         return std::unexpected(std::move(account.error()));
-    if (auto updated = m_titleScreen->setMultiPlayerAccount(*account); !updated)
+    if (auto updated = m_titleScreen->set_multi_player_account(*account); !updated)
         return updated;
     auto legacy =
         (*config)->get_path("title.multiPlayerForceLegacy").and_then([](Json const& value) {
@@ -1769,10 +1770,11 @@ std::expected<void, StarException> ClientApplication::prepareTitleForm() {
         });
     if (!legacy)
         return std::unexpected(std::move(legacy.error()));
-    if (auto updated = m_titleScreen->setMultiPlayerForceLegacy(legacy->value_or(false)); !updated)
+    if (auto updated = m_titleScreen->set_multi_player_force_legacy(legacy->value_or(false));
+        !updated)
         return updated;
     if (m_pendingMultiPlayerConnection)
-        return m_titleScreen->goToMultiPlayerSelectCharacter(false);
+        return m_titleScreen->go_to_multi_player_select_character(false);
     return {};
 }
 
@@ -1790,7 +1792,7 @@ std::expected<void, StarException> ClientApplication::startSession(MainAppState 
                        ->json("/client.config:loadingCinematic")
                        .and_then([](Json j) { return j.to_string(); })
                        .and_then([&](String path) { return (*assets)->json(path); });
-    if (auto loaded = m_cinematicOverlay->loadOptional(std::move(loading)); !loaded)
+    if (auto loaded = m_cinematicOverlay->load_optional(std::move(loading)); !loaded)
         return loaded;
     Json pendingIntro;
     if (!m_player->log().intro_complete()) {
@@ -1818,8 +1820,8 @@ std::expected<void, StarException> ClientApplication::startSession(MainAppState 
 }
 
 std::expected<bool, StarException> ClientApplication::activateSessionPlayer() {
-    if (m_titleScreen->currentlySelectedPlayer()) {
-        m_player = m_titleScreen->currentlySelectedPlayer();
+    if (m_titleScreen->currently_selected_player()) {
+        m_player = m_titleScreen->currently_selected_player();
     } else {
         if (auto uuid = m_player_storage->player_uuid_at(0)) {
             auto player = m_player_storage->load_player(*uuid);
@@ -1839,7 +1841,7 @@ std::expected<bool, StarException> ClientApplication::activateSessionPlayer() {
         m_player->set_input(std::nullopt);
     m_player = std::move(active_player);
     m_player->set_input(optional_ref(m_input));
-    m_cinematicOverlay->setPlayer(m_player);
+    m_cinematicOverlay->set_player(m_player);
     m_timeSinceJoin = static_cast<std::int64_t>(time::milliseconds_since_epoch()) / 1000;
     return true;
 }
@@ -1854,7 +1856,7 @@ std::expected<bool, StarException> ClientApplication::connectMultiPlayer() {
         auto restored = teardownTransition(oldState, m_state);
         if (!restored)
             return std::unexpected(std::move(restored.error()));
-        auto displayed = m_titleScreen->showConnectionError("address", message);
+        auto displayed = m_titleScreen->show_connection_error("address", message);
         if (!displayed)
             return std::unexpected(std::move(displayed.error()));
         return false;
@@ -1958,7 +1960,7 @@ std::expected<void, StarException> ClientApplication::prepareSessionInterface() 
     if (!createdInterface)
         return std::unexpected(std::move(createdInterface.error()));
     m_mainInterface = std::move(*createdInterface);
-    if (auto installed = installLuaCallbacks("interface", lua_bindings::makeInterfaceCallbacks(
+    if (auto installed = installLuaCallbacks("interface", lua_bindings::make_interface_callbacks(
                                                               *m_mainInterface));
         !installed)
         return installed;
@@ -1999,7 +2001,7 @@ std::expected<void, StarException>
 ClientApplication::recoverToTitle(std::expected<void, StarException> logged,
                                   std::expected<void, StarException> displayed) {
     // Always release live world/server resources, even if logging or the pane failed.
-    auto reset = m_titleScreen->resetState();
+    auto reset = m_titleScreen->reset_state();
     auto changed = changeState(MainAppState::Title);
     std::optional<StarException> failure;
     for (auto const& reference :
@@ -2022,7 +2024,7 @@ ClientApplication::recoverToTitle(std::expected<void, StarException> logged,
 
 std::expected<void, StarException> ClientApplication::setError(String const& error) {
     auto logged = m_root->logger().error("{}", error);
-    auto displayed = m_errorScreen->setMessage(error);
+    auto displayed = m_errorScreen->set_message(error);
     auto recovered = recoverToTitle(std::move(logged), std::move(displayed));
     if (!recovered)
         return std::unexpected(recovered.error().with_context(error.utf8()));
@@ -2032,7 +2034,7 @@ std::expected<void, StarException> ClientApplication::setError(String const& err
 std::expected<void, StarException>
 ClientApplication::setError(String const& error, ExceptionDiagnostic const& diagnostic) {
     auto logged = m_root->logger().error("{}\n{}", error, Star::output_exception(diagnostic, true));
-    auto displayed = m_errorScreen->setMessage(
+    auto displayed = m_errorScreen->set_message(
         Star::format("{}\n{}", error, Star::output_exception(diagnostic, false)));
     auto recovered = recoverToTitle(std::move(logged), std::move(displayed));
     if (!recovered)
@@ -2202,7 +2204,7 @@ std::expected<void, StarException> ClientApplication::updateMods(float dt) {
     });
     if (!message)
         return std::unexpected(std::move(message.error()));
-    if (auto displayed = m_errorScreen->setMessage(*message); !displayed)
+    if (auto displayed = m_errorScreen->set_message(*message); !displayed)
         return std::unexpected(std::move(displayed.error()));
     return changeState(MainAppState::ModsWarning);
 }
@@ -2237,13 +2239,13 @@ std::expected<void, StarException> ClientApplication::updateTitle(float dt) {
     m_mainMixer->set_speed(m_root->timing().timeScale);
 
     auto& app = appController();
-    auto active = m_titleScreen->textInputActive();
+    auto active = m_titleScreen->text_input_active();
     if (!active)
         return std::unexpected(std::move(active.error()));
     bool inputActive = *active;
     m_input->set_text_input_active(inputActive);
     if (inputActive) {
-        auto widget = m_titleScreen->paneManager().keyboardCapturedWidget();
+        auto widget = m_titleScreen->pane_manager().keyboardCapturedWidget();
         if (!widget)
             return std::unexpected(std::move(widget.error()));
         auto area = (*widget)->keyboardCaptureArea();
@@ -2286,22 +2288,23 @@ std::expected<void, StarException> ClientApplication::updateTitle(float dt) {
 
         if (auto activity =
                 p2pNetworkingService->setActivityData("Not In Game",
-                                                      getStateString(m_titleScreen->currentState()),
+                                                      getStateString(
+                                                          m_titleScreen->current_state()),
                                                       0, {});
             !activity)
             return std::unexpected(std::move(activity.error()));
     }
 
-    if (m_titleScreen->currentState() == TitleState::StartSinglePlayer) {
+    if (m_titleScreen->current_state() == TitleState::StartSinglePlayer) {
         return changeState(MainAppState::SinglePlayer);
 
-    } else if (m_titleScreen->currentState() == TitleState::StartMultiPlayer) {
+    } else if (m_titleScreen->current_state() == TitleState::StartMultiPlayer) {
         if (!m_pendingMultiPlayerConnection ||
             std::holds_alternative<HostAddressWithPort>(m_pendingMultiPlayerConnection->server)) {
-            auto host_text = m_titleScreen->multiPlayerAddress().trim();
+            auto host_text = m_titleScreen->multi_player_address().trim();
             if (!host_text)
                 return std::unexpected(std::move(host_text.error()));
-            auto port_text = m_titleScreen->multiPlayerPort().trim();
+            auto port_text = m_titleScreen->multi_player_port().trim();
             if (!port_text)
                 return std::unexpected(std::move(port_text.error()));
             auto config = m_root->configuration();
@@ -2314,7 +2317,7 @@ std::expected<void, StarException> ClientApplication::updateTitle(float dt) {
                 auto default_port = configured->to_uint();
                 if (!default_port)
                     return m_titleScreen
-                        ->showConnectionError("port", "Default port is invalid. Enter a port.");
+                        ->show_connection_error("port", "Default port is invalid. Enter a port.");
                 *port_text = Star::to_string(*default_port);
             }
             auto port = HostAddressWithPort::parse_port(port_text->utf8());
@@ -2322,8 +2325,8 @@ std::expected<void, StarException> ClientApplication::updateTitle(float dt) {
                 if (auto warned = m_root->logger().warn("Invalid multiplayer port: {}", *port_text);
                     !warned)
                     return warned;
-                return m_titleScreen->showConnectionError("port",
-                                                          "Port must be a number from 0 to 65535.");
+                return m_titleScreen
+                    ->show_connection_error("port", "Port must be a number from 0 to 65535.");
             }
             auto address = HostAddressWithPort::lookup(*host_text, *port);
             if (!address) {
@@ -2332,34 +2335,34 @@ std::expected<void, StarException> ClientApplication::updateTitle(float dt) {
                                                         ExceptionDiagnostic(address.error()));
                     !warned)
                     return warned;
-                return m_titleScreen->showConnectionError("address",
-                                                          "Could not resolve server address.");
+                return m_titleScreen->show_connection_error("address",
+                                                            "Could not resolve server address.");
             }
             m_pendingMultiPlayerConnection =
                 PendingMultiPlayerConnection{.server = *address,
-                                             .account = m_titleScreen->multiPlayerAccount(),
-                                             .password = m_titleScreen->multiPlayerPassword(),
+                                             .account = m_titleScreen->multi_player_account(),
+                                             .password = m_titleScreen->multi_player_password(),
                                              .forceLegacy =
-                                                 m_titleScreen->multiPlayerForceLegacy()};
+                                                 m_titleScreen->multi_player_force_legacy()};
             if (auto saved = (*config)->set_path("title.multiPlayerAddress",
-                                                 m_titleScreen->multiPlayerAddress());
+                                                 m_titleScreen->multi_player_address());
                 !saved)
                 return std::unexpected(std::move(saved.error()));
-            if (auto saved =
-                    (*config)->set_path("title.multiPlayerPort", m_titleScreen->multiPlayerPort());
+            if (auto saved = (*config)->set_path("title.multiPlayerPort",
+                                                 m_titleScreen->multi_player_port());
                 !saved)
                 return std::unexpected(std::move(saved.error()));
             if (auto saved = (*config)->set_path("title.multiPlayerAccount",
-                                                 m_titleScreen->multiPlayerAccount());
+                                                 m_titleScreen->multi_player_account());
                 !saved)
                 return std::unexpected(std::move(saved.error()));
             if (auto saved = (*config)->set_path("title.multiPlayerForceLegacy",
-                                                 m_titleScreen->multiPlayerForceLegacy());
+                                                 m_titleScreen->multi_player_force_legacy());
                 !saved)
                 return std::unexpected(std::move(saved.error()));
         }
         return changeState(MainAppState::MultiPlayer);
-    } else if (m_titleScreen->currentState() == TitleState::Quit) {
+    } else if (m_titleScreen->current_state() == TitleState::Quit) {
         return changeState(MainAppState::Quit);
     }
     return {};
@@ -2498,10 +2501,10 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
             return std::unexpected(std::move(activity.error()));
     }
 
-    auto focused = m_mainInterface->inputFocus();
+    auto focused = m_mainInterface->input_focus();
     if (!focused)
         return std::unexpected(std::move(focused.error()));
-    if (!*focused && !m_cinematicOverlay->suppressInput()) {
+    if (!*focused && !m_cinematicOverlay->suppress_input()) {
         // Events and bindings are stable during this gameplay-input interval.
         // Resolve each event once, after UI focus/consumption and any rebinding,
         // and discard both snapshots before the next input/update dispatch.
@@ -2618,7 +2621,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
     else
         m_player->set_move_vector(Vec2F());
 
-    m_voice->setInput(m_input->bind_held("opensb", "pushToTalk"));
+    m_voice->set_input(m_input->bind_held("opensb", "pushToTalk"));
     DataStreamBuffer voiceData;
     voiceData.set_byte_order(ByteOrder::LittleEndian);
     auto voice = m_voice->send(voiceData, 5000);
@@ -2651,7 +2654,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
         return std::unexpected(std::move(disconnected.error()));
     if (*disconnected)
         return {};
-    if (auto updated = m_mainInterface->preUpdate(dt); !updated)
+    if (auto updated = m_mainInterface->pre_update(dt); !updated)
         return std::unexpected(std::move(updated.error()));
     if (auto updated = m_universeClient->update(dt); !updated)
         return std::unexpected(std::move(updated.error()));
@@ -2668,7 +2671,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
             broadcastCallback = [&](std::shared_ptr<Player> player,
                                     StringView broadcast) -> std::expected<bool, StarException> {
                 auto view = broadcast.utf8();
-                if (view.rfind(VoiceBroadcastPrefix.utf8(), 0) != npos) {
+                if (view.rfind(VOICE_BROADCAST_PREFIX.utf8(), 0) != npos) {
                     auto entityId = player->entity_id();
                     auto owner = connection_for_entity(entityId);
                     if (!owner)
@@ -2686,7 +2689,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
                         return std::unexpected(std::move(mouth.error()));
                     (*speaker)->position = *mouth;
                     auto received =
-                        m_voice->receive(*speaker, view.substr(VoiceBroadcastPrefix.utf8_size()));
+                        m_voice->receive(*speaker, view.substr(VOICE_BROADCAST_PREFIX.utf8_size()));
                     if (!received)
                         return std::unexpected(std::move(received.error()));
                 }
@@ -2707,7 +2710,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
                                                    false);  // Packet queueing is nonfallible.
             }
             if (auto mainPlayer = m_universeClient->main_player()) {
-                auto localSpeaker = m_voice->localSpeaker();
+                auto localSpeaker = m_voice->local_speaker();
                 localSpeaker->position = mainPlayer->position();
                 localSpeaker->entityId = mainPlayer->entity_id();
                 auto name = mainPlayer->name();
@@ -2715,7 +2718,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
                     return std::unexpected(std::move(name.error()));
                 localSpeaker->name = std::move(*name);
             }
-            m_voice->setLocalSpeaker(worldClient->connection());
+            m_voice->set_local_speaker(worldClient->connection());
         }
         worldClient->set_interactive_highlight_mode(isHeldActionTaken(InterfaceAction::ShowLabels));
     }
@@ -2725,19 +2728,19 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
     m_cinematicOverlay->update(dt);
     if (auto updated = m_mainInterface->update(dt); !updated)
         return std::unexpected(std::move(updated.error()));
-    if (auto mixed =
-            m_mainMixer->update(dt, m_cinematicOverlay->muteSfx(), m_cinematicOverlay->muteMusic());
+    if (auto mixed = m_mainMixer->update(dt, m_cinematicOverlay->mute_sfx(),
+                                         m_cinematicOverlay->mute_music());
         !mixed)
         return std::unexpected(std::move(mixed.error()));
     m_mainMixer->set_speed(m_root->timing().timeScale);
 
-    auto active = m_mainInterface->textInputActive();
+    auto active = m_mainInterface->text_input_active();
     if (!active)
         return std::unexpected(std::move(active.error()));
     bool inputActive = *active;
     m_input->set_text_input_active(inputActive);
     if (inputActive) {
-        auto widget = m_mainInterface->paneManager().keyboardCapturedWidget();
+        auto widget = m_mainInterface->pane_manager().keyboardCapturedWidget();
         if (!widget)
             return std::unexpected(std::move(widget.error()));
         auto area = (*widget)->keyboardCaptureArea();
@@ -2771,7 +2774,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
             }
         }
 
-        auto paused = m_mainInterface->pauseRequested();
+        auto paused = m_mainInterface->pause_requested();
         if (!paused)
             return std::unexpected(std::move(paused.error()));
         if (auto pause = m_universeServer->set_pause(*paused); !pause)
@@ -2786,7 +2789,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
     m_root->log_map().set("client_render_rate", Star::format("{:4.2f} FPS ({:4.2f}ms)", fps,
                                                              (1.0f / app->renderFps()) * 1000.0f));
     m_root->log_map().set("client_update_rate", Star::format("{:4.2f}Hz", app->updateRate()));
-    if (m_mainInterface->isDebugDisplayed()) {
+    if (m_mainInterface->is_debug_displayed()) {
         auto const& frame = frameTimings();
         m_root->log_map().set("client_frame_previous",
                               Star::format("{}us; events={}us; updates={}us/{}; throttle={}us",
@@ -2815,7 +2818,7 @@ std::expected<void, StarException> ClientApplication::update_running(float dt) {
                                   : Star::to_string(world->dungeon_id(aim)));
     }
 
-    if (m_mainInterface->currentState() == MainInterface::ReturnToTitle)
+    if (m_mainInterface->current_state() == MainInterface::ReturnToTitle)
         return changeState(MainAppState::Title);
     return {};
 }
@@ -2839,7 +2842,7 @@ std::expected<void, StarException> ClientApplication::updateCamera(float dt) {
     camera.set_target_pixel_ratio(m_guiContext->renderPreferences().zoomLevel);
     camera.update(dt);
 
-    if (m_mainInterface->fixedCamera() || dt <= 0.0f) {
+    if (m_mainInterface->fixed_camera() || dt <= 0.0f) {
         m_universeClient->world_client()->set_client_window(camera.world_tile_rect());
         return {};
     }
@@ -2865,7 +2868,7 @@ std::expected<void, StarException> ClientApplication::updateCamera(float dt) {
         m_cameraOffsetDownTime += dt;
         Vec2F aim = m_universeClient->world_client()
                         ->geometry()
-                        .diff(m_mainInterface->cursorWorldPosition(), playerCameraPosition);
+                        .diff(m_mainInterface->cursor_world_position(), playerCameraPosition);
 
         float magnitude = aim.magnitude() / (triggerRadius / camera.pixel_ratio());
         if (magnitude > deadzone) {
